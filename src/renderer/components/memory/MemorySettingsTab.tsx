@@ -5,6 +5,10 @@ import type {
   MemoryFeaturesSettings,
   Workspace,
 } from "../../../shared/types";
+import { translate, createTranslator } from "../../i18n/catalog";
+import { getLanguage, type SupportedLanguage } from "../../i18n/index";
+import { renderRichTemplate } from "../../i18n/renderRichTemplate";
+import { useTranslation } from "../../i18n/useTranslation";
 import { hasHostMethod, hasHostMethods, isBrowserHost } from "../../host/browser-capabilities";
 import { AwarenessDetailsPanel } from "./AwarenessDetailsPanel";
 import { LinkedMemoryCard } from "./LinkedMemoryCard";
@@ -12,6 +16,7 @@ import { MemoryForAgentsCard } from "./MemoryForAgentsCard";
 import "../memory-hub-settings.css";
 import {
   BROWSER_PENDING_FEATURES,
+  browserPendingFeatureLabel,
   compressionCostNotice,
   isMemoryInUse,
   isSessionRecoveryOn,
@@ -19,6 +24,7 @@ import {
   parseCompressionBudget,
   parseStorageCapMb,
   RETENTION_OPTIONS,
+  retentionDaysLabel,
   scopeCaption,
   sessionRecoveryPatch,
   strictPrivacyPatch,
@@ -62,23 +68,25 @@ export interface WorkspaceMemorySectionProps {
   onSave: (updates: Partial<WorkspaceMemorySettings>) => void;
   onClear: () => void;
   onRetry: () => void;
+  language?: SupportedLanguage;
 }
 
-function SessionMemoryClear(props: WorkspaceMemorySectionProps) {
+function SessionMemoryClear(props: WorkspaceMemorySectionProps & { language: SupportedLanguage }) {
+  const t = createTranslator(props.language);
   const [selectedSession, setSelectedSession] = useState("");
   return (
     <SettingsRow
-      label="Clear one session's memory"
-      hint="Includes its agents. Keeps task history and files, and turns memory capture off for this session."
+      label={t("settings.memory.workspace.clearSessionLabel")}
+      hint={t("settings.memory.workspace.clearSessionHint")}
     >
       <select
-        aria-label="Session memory scope"
+        aria-label={t("settings.memory.workspace.sessionScopeAria")}
         className="settings-select"
         value={selectedSession}
         onChange={(event) => setSelectedSession(event.target.value)}
         disabled={props.clearing}
       >
-        <option value="">Choose a session</option>
+        <option value="">{t("settings.memory.workspace.chooseSession")}</option>
         {(props.sessions || [])
           .filter((session) => !session.parentTaskId)
           .map((session) => (
@@ -93,7 +101,7 @@ function SessionMemoryClear(props: WorkspaceMemorySectionProps) {
         disabled={!selectedSession || !props.canDelete || props.clearing || props.saving}
         onClick={() => props.onClearSession?.(selectedSession)}
       >
-        Clear session memory
+        {t("settings.memory.workspace.clearSessionButton")}
       </button>
     </SettingsRow>
   );
@@ -101,56 +109,66 @@ function SessionMemoryClear(props: WorkspaceMemorySectionProps) {
 
 /** "This workspace": use memory, learn from chats, strict privacy, history, clear. */
 export function WorkspaceMemorySection(props: WorkspaceMemorySectionProps) {
+  const language = props.language ?? getLanguage();
+  const t = createTranslator(language);
   const { settings } = props;
   if (props.loadError) {
     return (
-      <div role="alert" className="memory-settings-load-error">
+      <div role="alert" className="memory-settings-load-error" lang={language}>
         {props.loadError}{" "}
         <button type="button" className="settings-button" onClick={props.onRetry}>
-          Retry
+          {t("settings.memory.common.retry")}
         </button>
       </div>
     );
   }
-  if (!settings) return <div className="settings-empty">Loading...</div>;
+  if (!settings)
+    return (
+      <div className="settings-empty" lang={language}>
+        {t("settings.memory.common.loading")}
+      </div>
+    );
   const inUse = isMemoryInUse(settings);
   const retentionKnown = RETENTION_OPTIONS.some((option) => option.days === settings.retentionDays);
   return (
     <>
-      <SettingsRow label="Use memory" hint="Let CoWork remember and recall context here.">
+      <SettingsRow
+        label={t("settings.memory.workspace.useMemory")}
+        hint={t("settings.memory.workspace.useMemoryHint")}
+      >
         <SettingsSwitch
-          label="Use memory"
+          label={t("settings.memory.workspace.useMemory")}
           checked={inUse}
           onChange={(on) => props.onSave(memoryInUsePatch(on, settings.privacyMode))}
           disabled={props.saving}
         />
       </SettingsRow>
       <SettingsRow
-        label="Learn from chats"
-        hint="Save useful context from chats and tasks automatically."
+        label={t("settings.memory.workspace.learnFromChats")}
+        hint={t("settings.memory.workspace.learnFromChatsHint")}
       >
         <SettingsSwitch
-          label="Learn from chats"
+          label={t("settings.memory.workspace.learnFromChats")}
           checked={settings.autoCapture}
           onChange={(on) => props.onSave({ autoCapture: on })}
           disabled={props.saving || !inUse}
         />
       </SettingsRow>
       <SettingsRow
-        label="Strict privacy"
-        hint="Keep every new memory private. Off: sensitive data is detected automatically."
+        label={t("settings.memory.workspace.strictPrivacy")}
+        hint={t("settings.memory.workspace.strictPrivacyHint")}
       >
         <SettingsSwitch
-          label="Strict privacy"
+          label={t("settings.memory.workspace.strictPrivacy")}
           checked={settings.privacyMode === "strict"}
           onChange={(on) => props.onSave(strictPrivacyPatch(on))}
           disabled={props.saving || !inUse}
         />
       </SettingsRow>
       <SettingsRow
-        label="Keep history for"
+        label={t("settings.memory.workspace.keepHistoryLabel")}
         htmlFor="memory-retention"
-        hint="Older memories are deleted automatically."
+        hint={t("settings.memory.workspace.keepHistoryHint")}
       >
         <select
           id="memory-retention"
@@ -162,23 +180,27 @@ export function WorkspaceMemorySection(props: WorkspaceMemorySectionProps) {
           disabled={props.saving}
         >
           {!retentionKnown && (
-            <option value={settings.retentionDays}>{settings.retentionDays} days</option>
+            <option value={settings.retentionDays}>
+              {retentionDaysLabel(settings.retentionDays, language)}
+            </option>
           )}
           {RETENTION_OPTIONS.map((option) => (
             <option key={option.days} value={option.days}>
-              {option.label}
+              {retentionDaysLabel(option.days, language)}
             </option>
           ))}
         </select>
       </SettingsRow>
-      {props.sessions && props.onClearSession && <SessionMemoryClear {...props} />}
+      {props.sessions && props.onClearSession && (
+        <SessionMemoryClear {...props} language={language} />
+      )}
       <SettingsRow
-        label="Clear this workspace's memory"
-        hint="Deletes this workspace's memories for good. Facts about you are cleared in What CoWork knows."
+        label={t("settings.memory.workspace.clearWorkspaceLabel")}
+        hint={t("settings.memory.workspace.clearWorkspaceHint")}
         below={
           props.clearSummary && (
             <div role="status" className="memory-settings-clear-summary">
-              <p className="settings-form-hint">Cleared:</p>
+              <p className="settings-form-hint">{t("settings.memory.common.cleared")}</p>
               <ul className="memory-clear-summary">
                 {props.clearSummary.lines.map((line) => (
                   <li key={line}>{line}</li>
@@ -186,7 +208,9 @@ export function WorkspaceMemorySection(props: WorkspaceMemorySectionProps) {
               </ul>
               {props.clearSummary.errors.length > 0 && (
                 <p className="settings-form-hint" role="alert">
-                  Some stores could not be cleared: {props.clearSummary.errors.join("; ")}
+                  {t("settings.memory.workspace.clearErrors", {
+                    errors: props.clearSummary.errors.join("; "),
+                  })}
                 </p>
               )}
               {props.clearSummary.notes.map((note) => (
@@ -203,9 +227,11 @@ export function WorkspaceMemorySection(props: WorkspaceMemorySectionProps) {
           className="settings-button settings-button-danger"
           onClick={props.onClear}
           disabled={props.saving || props.clearing || !props.canDelete}
-          title={!props.canDelete ? "This workspace does not permit memory deletion." : undefined}
+          title={!props.canDelete ? t("settings.memory.common.deleteNotPermitted") : undefined}
         >
-          {props.clearing ? "Clearing..." : "Clear memory"}
+          {props.clearing
+            ? t("settings.memory.workspace.clearing")
+            : t("settings.memory.workspace.clearMemory")}
         </button>
       </SettingsRow>
     </>
@@ -215,19 +241,26 @@ export function WorkspaceMemorySection(props: WorkspaceMemorySectionProps) {
 /** Connections → Chronicle: configured with the other tools; this row links there. */
 export function ChronicleConnectionRow({
   onOpenSettingsTab,
+  language = getLanguage(),
 }: {
   onOpenSettingsTab?: (tab: MemorySettingsLinkTab) => void;
+  language?: SupportedLanguage;
 }) {
   return (
-    <SettingsRow label="Chronicle" hint="Screen context · managed in Tools" testId="chronicle-link">
+    <SettingsRow
+      label={translate(language, "settings.memory.settingsTab.chronicleLabel")}
+      hint={translate(language, "settings.memory.settingsTab.chronicleHint")}
+      testId="chronicle-link"
+      lang={language}
+    >
       {onOpenSettingsTab && (
         <button
           type="button"
           className="settings-button"
-          aria-label="Open Chronicle in Tools"
+          aria-label={translate(language, "settings.memory.settingsTab.openChronicleAria")}
           onClick={() => onOpenSettingsTab("tools")}
         >
-          Open
+          {translate(language, "settings.memory.common.open")}
         </button>
       )}
     </SettingsRow>
@@ -240,12 +273,16 @@ export function ProactiveSection(props: {
   awarenessSaving: boolean;
   onSaveAwareness: (next: AwarenessConfig) => void;
   loaded: boolean;
+  language?: SupportedLanguage;
 }) {
+  const language = props.language ?? getLanguage();
   const { awarenessConfig } = props;
   if (!awarenessConfig) {
     return (
-      <div className="settings-empty">
-        {props.loaded ? "Proactive features are not available here." : "Loading..."}
+      <div className="settings-empty" lang={language}>
+        {props.loaded
+          ? translate(language, "settings.memory.settingsTab.proactiveUnavailable")
+          : translate(language, "settings.memory.common.loading")}
       </div>
     );
   }
@@ -253,11 +290,11 @@ export function ProactiveSection(props: {
     <>
       {awarenessConfig && (
         <SettingsRow
-          label="Awareness private mode"
-          hint="Pause browser, clipboard and notification signals; tasks keep running."
+          label={translate(language, "settings.memory.settingsTab.awarenessPrivateMode")}
+          hint={translate(language, "settings.memory.settingsTab.awarenessPrivateModeHint")}
         >
           <SettingsSwitch
-            label="Awareness private mode"
+            label={translate(language, "settings.memory.settingsTab.awarenessPrivateMode")}
             checked={awarenessConfig.privateModeEnabled}
             onChange={(privateModeEnabled) =>
               props.onSaveAwareness({ ...awarenessConfig, privateModeEnabled })
@@ -322,9 +359,11 @@ function CostAndStorageRows(props: {
   saving: boolean;
   features: MemoryFeaturesSettings;
   featuresSaving: boolean;
+  language: SupportedLanguage;
   onSaveWorkspace: (updates: Partial<WorkspaceMemorySettings>) => void;
   onSaveFeatures: (updates: Partial<MemoryFeaturesSettings>) => void;
 }) {
+  const t = createTranslator(props.language);
   const budget =
     props.features.memoryCompressionDailyTokenBudget ??
     props.stats?.compressionDailyTokenBudget ??
@@ -332,31 +371,32 @@ function CostAndStorageRows(props: {
   return (
     <>
       <SettingsRow
-        label="AI memory compression (this workspace)"
-        hint="Summarize long memories and group related ones with your model."
+        label={t("settings.memory.settingsTab.compressionLabel")}
+        hint={t("settings.memory.settingsTab.compressionHint")}
         below={
           <>
-            <p className="settings-form-hint">{compressionCostNotice(budget)}</p>
+            <p className="settings-form-hint">{compressionCostNotice(budget, props.language)}</p>
             {typeof props.stats?.compressionTokensLast24h === "number" && (
               <p className="settings-form-hint">
-                Used in the last 24 hours: {props.stats.compressionTokensLast24h.toLocaleString()}{" "}
-                tokens.
+                {t("settings.memory.settingsTab.compressionUsed24h", {
+                  tokens: props.stats.compressionTokensLast24h.toLocaleString(props.language),
+                })}
               </p>
             )}
           </>
         }
       >
         <SettingsSwitch
-          label="AI memory compression"
+          label={t("settings.memory.settingsTab.compressionSwitch")}
           checked={props.settings?.compressionEnabled === true}
           onChange={(on) => props.onSaveWorkspace({ compressionEnabled: on })}
           disabled={props.saving || !props.settings}
         />
       </SettingsRow>
       <SettingsRow
-        label="Daily compression budget (all workspaces)"
+        label={t("settings.memory.settingsTab.compressionBudgetLabel")}
         htmlFor="memory-compression-budget"
-        hint="Tokens per day; saved when you leave the field."
+        hint={t("settings.memory.settingsTab.compressionBudgetHint")}
       >
         <CommitNumberField
           id="memory-compression-budget"
@@ -370,9 +410,9 @@ function CostAndStorageRows(props: {
         />
       </SettingsRow>
       <SettingsRow
-        label="Storage cap in MB (this workspace)"
+        label={t("settings.memory.settingsTab.storageCapLabel")}
         htmlFor="memory-storage-cap"
-        hint="Text, summaries, embeddings and metadata; the oldest memories go past it."
+        hint={t("settings.memory.settingsTab.storageCapHint")}
       >
         <CommitNumberField
           id="memory-storage-cap"
@@ -408,6 +448,7 @@ export interface MemorySettingsTabProps {
  * proactive features, and everything else under a collapsed Advanced.
  */
 export function MemorySettingsTab(props: MemorySettingsTabProps) {
+  const { t, language } = useTranslation();
   const { workspace, features } = props;
   const workspaceId = workspace?.id ?? "";
   const [actionError, setActionError] = useState<string | null>(null);
@@ -451,14 +492,17 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
       try {
         return await read();
       } catch (error) {
-        if (!cancelled) showError(errorText(error, `Failed to load ${what}.`));
+        if (!cancelled)
+          showError(
+            errorText(error, translate(getLanguage(), "settings.memory.loadFailed", { what })),
+          );
         return null;
       }
     };
     void load(
       awarenessAvailable,
       () => window.electronAPI.getAwarenessConfig(),
-      "awareness settings",
+      translate(getLanguage(), "settings.memory.settingsTab.awarenessSettings"),
     ).then((awareness) => {
       if (cancelled) return;
       setAwarenessConfig(awareness);
@@ -496,7 +540,12 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
       }
       setAwarenessConfig(await window.electronAPI.saveAwarenessConfig(request));
     } catch (error) {
-      showError(errorText(error, "Failed to save awareness config."));
+      showError(
+        errorText(
+          error,
+          translate(getLanguage(), "settings.memory.settingsTab.awarenessSaveFailed"),
+        ),
+      );
     } finally {
       setAwarenessSaving(false);
     }
@@ -517,18 +566,24 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
     void props
       .onSaveFeatures(updates)
       .catch((error: unknown) =>
-        showError(errorText(error, "Failed to save memory feature settings.")),
+        showError(
+          errorText(
+            error,
+            translate(getLanguage(), "settings.memory.settingsTab.featuresSaveFailed"),
+          ),
+        ),
       );
 
   const workspaceScope = scopeCaption(
     workspace ? { kind: "workspace", name: workspace.name } : { kind: "all" },
+    language,
   );
-  const allScope = scopeCaption({ kind: "all" });
+  const allScope = scopeCaption({ kind: "all" }, language);
   const memoryInUse = memory.settings ? isMemoryInUse(memory.settings) : false;
   const sessionOn = isSessionRecoveryOn(features);
   const pendingBrowserFeatures = BROWSER_PENDING_FEATURES.filter(
     ([method]) => !hasHostMethod(method),
-  ).map(([, label]) => label);
+  ).map(([method, label]) => browserPendingFeatureLabel(method, language) ?? label);
 
   const featureSwitch = (
     key:
@@ -552,13 +607,14 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
   );
 
   return (
-    <div className="memory-settings">
+    <div className="memory-settings" lang={language}>
       {isBrowserHost() && (
         <p className="settings-form-hint">
-          Workspace memory, text imports, profile facts and the observation inspector are connected
-          to the host.
+          {t("settings.memory.settingsTab.browserHostConnected")}
           {pendingBrowserFeatures.length > 0
-            ? ` Still in progress for browser access: ${pendingBrowserFeatures.join(", ")}.`
+            ? ` ${t("settings.memory.settingsTab.browserPending", {
+                features: pendingBrowserFeatures.join(", "),
+              })}`
             : ""}
         </p>
       )}
@@ -575,12 +631,16 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
             className="settings-button small"
             onClick={() => setActionError(null)}
           >
-            Dismiss
+            {t("settings.memory.common.dismiss")}
           </button>
         </div>
       )}
 
-      <SettingsSection id="workspace" title="This workspace" scope={workspaceScope}>
+      <SettingsSection
+        id="workspace"
+        title={t("settings.memory.section.workspace")}
+        scope={workspaceScope}
+      >
         {workspace ? (
           <WorkspaceMemorySection
             settings={memory.settings}
@@ -594,14 +654,19 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
             onSave={(updates) => void memory.save(updates)}
             onClear={() => void memory.clear()}
             onRetry={memory.reload}
+            language={language}
           />
         ) : (
-          <div className="settings-empty">Select a workspace above.</div>
+          <div className="settings-empty">{t("settings.memory.settingsTab.selectWorkspace")}</div>
         )}
       </SettingsSection>
 
       {repoAvailable && (
-        <SettingsSection id="memory-folder" title="Memory folder" scope={allScope}>
+        <SettingsSection
+          id="memory-folder"
+          title={t("settings.memory.section.memoryFolder")}
+          scope={allScope}
+        >
           <MemoryRepoCard
             repo={repo}
             backgroundUpkeepOn={features.heartbeatMaintenanceEnabled !== false}
@@ -621,7 +686,11 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
       </SettingsSection>
 
       {workspace && (
-        <SettingsSection id="import" title="Import" scope={workspaceScope}>
+        <SettingsSection
+          id="import"
+          title={t("settings.memory.section.import")}
+          scope={workspaceScope}
+        >
           <MemoryImportSection
             key={workspace.id}
             workspaceId={workspace.id}
@@ -631,17 +700,26 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
         </SettingsSection>
       )}
 
-      <SettingsSection id="connections" title="Connections" scope={allScope}>
-        <ChronicleConnectionRow onOpenSettingsTab={props.onOpenSettingsTab} />
+      <SettingsSection
+        id="connections"
+        title={t("settings.memory.section.connections")}
+        scope={allScope}
+      >
+        <ChronicleConnectionRow onOpenSettingsTab={props.onOpenSettingsTab} language={language} />
       </SettingsSection>
 
       {awarenessAvailable && (
-        <SettingsSection id="proactive" title="Proactive" scope={allScope}>
+        <SettingsSection
+          id="proactive"
+          title={t("settings.memory.section.proactive")}
+          scope={allScope}
+        >
           <ProactiveSection
             awarenessConfig={awarenessConfig}
             awarenessSaving={awarenessSaving}
             onSaveAwareness={(next) => void saveAwareness(next)}
             loaded={configsLoaded}
+            language={language}
           />
         </SettingsSection>
       )}
@@ -652,39 +730,54 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
         onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
       >
         <summary>
-          Advanced <span className="memory-settings-scope">scope shown per group</span>
+          {t("settings.memory.settingsTab.advanced")}{" "}
+          <span className="memory-settings-scope">
+            {t("settings.memory.settingsTab.scopePerGroup")}
+          </span>
         </summary>
         {advancedOpen && (
           <div className="memory-settings-advanced-body">
-            <SettingsGroup id="background-upkeep" title="Background upkeep" scope={allScope}>
+            <SettingsGroup
+              id="background-upkeep"
+              title={t("settings.memory.settingsTab.group.backgroundUpkeep")}
+              scope={allScope}
+            >
               <SettingsRow
-                label="Background upkeep"
-                hint="Run dreaming on schedule and close finished commitments."
+                label={t("settings.memory.settingsTab.group.backgroundUpkeep")}
+                hint={t("settings.memory.settingsTab.backgroundUpkeepHint")}
               >
-                {featureSwitch("heartbeatMaintenanceEnabled", "Background upkeep")}
+                {featureSwitch(
+                  "heartbeatMaintenanceEnabled",
+                  t("settings.memory.settingsTab.group.backgroundUpkeep"),
+                )}
               </SettingsRow>
             </SettingsGroup>
 
-            <SettingsGroup id="prompt" title="Prompt" scope={allScope}>
+            <SettingsGroup
+              id="prompt"
+              title={t("settings.memory.settingsTab.group.prompt")}
+              scope={allScope}
+            >
               <SettingsRow
-                label="Workspace context pack"
-                hint={
-                  <>
-                    Add redacted notes from <code>.cowork/</code> to agent context.
-                  </>
-                }
+                label={t("settings.memory.settingsTab.contextPack")}
+                hint={renderRichTemplate(t("settings.memory.settingsTab.contextPackHint"), {
+                  path: <code>.cowork/</code>,
+                })}
               >
-                {featureSwitch("contextPackInjectionEnabled", "Workspace context pack")}
+                {featureSwitch(
+                  "contextPackInjectionEnabled",
+                  t("settings.memory.settingsTab.contextPack"),
+                )}
               </SettingsRow>
               <SettingsRow
-                label="Wake-up layers"
-                hint="Add the pinned profile (L0) and memory context (L1) to prompts; deep recall (L3) stays on demand."
+                label={t("settings.memory.settingsTab.wakeUpLayers")}
+                hint={t("settings.memory.settingsTab.wakeUpLayersHint")}
                 below={
                   features.wakeUpLayersEnabled !== false &&
                   workspace &&
                   hasHostMethod("getMemoryLayerPreview") ? (
                     <details className="memory-settings-details">
-                      <summary>Preview for this workspace</summary>
+                      <summary>{t("settings.memory.settingsTab.wakeUpPreview")}</summary>
                       <WakeUpLayersPreview
                         key={workspace.id}
                         workspaceId={workspace.id}
@@ -695,68 +788,93 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
                   ) : null
                 }
               >
-                {featureSwitch("wakeUpLayersEnabled", "Wake-up layers")}
+                {featureSwitch(
+                  "wakeUpLayersEnabled",
+                  t("settings.memory.settingsTab.wakeUpLayers"),
+                )}
               </SettingsRow>
               <SettingsRow
-                label="Temporal knowledge"
-                hint="Track when facts were true, so stale ones leave current context."
+                label={t("settings.memory.settingsTab.temporalKnowledge")}
+                hint={t("settings.memory.settingsTab.temporalKnowledgeHint")}
               >
-                {featureSwitch("temporalKnowledgeEnabled", "Temporal knowledge")}
+                {featureSwitch(
+                  "temporalKnowledgeEnabled",
+                  t("settings.memory.settingsTab.temporalKnowledge"),
+                )}
               </SettingsRow>
               <SettingsRow
-                label="Structured observations"
-                hint="Keep inspectable metadata next to each memory."
+                label={t("settings.memory.settingsTab.structuredObservations")}
+                hint={t("settings.memory.settingsTab.structuredObservationsHint")}
               >
-                {featureSwitch("structuredObservationsEnabled", "Structured observations")}
+                {featureSwitch(
+                  "structuredObservationsEnabled",
+                  t("settings.memory.settingsTab.structuredObservations"),
+                )}
               </SettingsRow>
             </SettingsGroup>
 
-            <SettingsGroup id="session-recovery" title="Session recovery" scope={allScope}>
+            <SettingsGroup
+              id="session-recovery"
+              title={t("settings.memory.settingsTab.group.sessionRecovery")}
+              scope={allScope}
+            >
               <SettingsRow
-                label="Session recovery"
-                hint="Keep compacted task context with source links that context_recall can expand."
+                label={t("settings.memory.settingsTab.sessionRecovery")}
+                hint={t("settings.memory.settingsTab.sessionRecoveryHint")}
               >
                 <SettingsSwitch
-                  label="Session recovery"
+                  label={t("settings.memory.settingsTab.sessionRecovery")}
                   checked={sessionOn}
                   onChange={(on) => saveFeatures(sessionRecoveryPatch(on))}
                   disabled={props.featuresSaving}
                 />
               </SettingsRow>
               <SettingsRow
-                label="Checkpoint capture"
-                hint="Save summaries and evidence at snapshots and task ends. Stays on while session recovery is on."
+                label={t("settings.memory.settingsTab.checkpointCapture")}
+                hint={t("settings.memory.settingsTab.checkpointCaptureHint")}
               >
                 <SettingsSwitch
-                  label="Checkpoint capture"
+                  label={t("settings.memory.settingsTab.checkpointCapture")}
                   checked={sessionOn || features.checkpointCaptureEnabled !== false}
                   onChange={(on) => saveFeatures({ checkpointCaptureEnabled: on })}
                   disabled={props.featuresSaving || sessionOn}
-                  title={sessionOn ? "Stays on while session recovery is on." : undefined}
+                  title={sessionOn ? t("settings.memory.settingsTab.checkpointStaysOn") : undefined}
                 />
               </SettingsRow>
             </SettingsGroup>
 
-            <SettingsGroup id="cost-and-storage" title="Cost and storage">
+            <SettingsGroup
+              id="cost-and-storage"
+              title={t("settings.memory.settingsTab.group.costAndStorage")}
+            >
               <CostAndStorageRows
                 settings={memory.settings}
                 stats={memory.stats}
                 saving={memory.saving}
                 features={features}
                 featuresSaving={props.featuresSaving}
+                language={language}
                 onSaveWorkspace={(updates) => void memory.save(updates)}
                 onSaveFeatures={saveFeatures}
               />
             </SettingsGroup>
 
             {repoAvailable && (
-              <SettingsGroup id="memory-folder" title="Memory folder" scope={allScope}>
+              <SettingsGroup
+                id="memory-folder"
+                title={t("settings.memory.section.memoryFolder")}
+                scope={allScope}
+              >
                 <MemoryRepoLocation repo={repo} />
               </SettingsGroup>
             )}
 
             {workspace && (
-              <SettingsGroup id="inspector" title="Inspector" scope={workspaceScope}>
+              <SettingsGroup
+                id="inspector"
+                title={t("settings.memory.section.inspector")}
+                scope={workspaceScope}
+              >
                 <MemoryInspectorPanel
                   key={workspace.id}
                   workspaceId={workspace.id}
@@ -769,7 +887,11 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
             )}
 
             {workspace && awarenessConfig && (
-              <SettingsGroup id="awareness" title="Awareness details" scope={workspaceScope}>
+              <SettingsGroup
+                id="awareness"
+                title={t("settings.memory.section.awareness")}
+                scope={workspaceScope}
+              >
                 <AwarenessDetailsPanel
                   key={workspace.id}
                   workspaceId={workspace.id}
@@ -782,7 +904,11 @@ export function MemorySettingsTab(props: MemorySettingsTabProps) {
             )}
 
             {workspace && hasHostMethod("getWorkspaceKitStatus") && (
-              <SettingsGroup id="workspace-kit" title="Workspace kit" scope={workspaceScope}>
+              <SettingsGroup
+                id="workspace-kit"
+                title={t("settings.memory.section.workspaceKit")}
+                scope={workspaceScope}
+              >
                 <WorkspaceKitPanel key={workspace.id} workspace={workspace} onError={showError} />
               </SettingsGroup>
             )}

@@ -4,7 +4,9 @@ import type {
   MemoryRepoHubFile,
   MemoryRepoKeepTarget,
 } from "../../../shared/memory-repo-types";
-import { KIND_LABELS } from "./memory-knowledge-model";
+import type { CatalogStringKey, Translator } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
+import { KIND_LABEL_KEYS } from "./memory-knowledge-model";
 import { folderFileHint } from "./memory-folder-model";
 import type { MemoryHubKind } from "../../../shared/memory-hub-types";
 
@@ -35,21 +37,33 @@ export interface MemoryFolderKnowledgeProps {
   onOpenTask?: (taskId: string) => void;
 }
 
-function kindLabel(kind: string | null): string | null {
+function kindLabel(kind: string | null, t: Translator): string | null {
   if (!kind || kind === "identity" || kind === "preference") return null;
-  return KIND_LABELS[kind as MemoryHubKind] ?? null;
+  const key = KIND_LABEL_KEYS[kind as MemoryHubKind];
+  return key ? t(key) : null;
 }
 
-const KEEP_ACTIONS: ReadonlyArray<{ target: MemoryRepoKeepTarget; label: string; title: string }> =
-  [
-    { target: "me", label: "Keep: about me", title: "Keep it as yours in me.md" },
-    { target: "lessons", label: "Keep: lesson", title: "Keep it as yours in lessons.md" },
-    {
-      target: "workspace",
-      label: "Keep: this workspace",
-      title: "Keep it as yours in this workspace's file",
-    },
-  ];
+const KEEP_ACTIONS: ReadonlyArray<{
+  target: MemoryRepoKeepTarget;
+  labelKey: CatalogStringKey;
+  titleKey: CatalogStringKey;
+}> = [
+  {
+    target: "me",
+    labelKey: "settings.memory.folder.keepAboutMe",
+    titleKey: "settings.memory.folder.keepAboutMeTitle",
+  },
+  {
+    target: "lessons",
+    labelKey: "settings.memory.folder.keepLesson",
+    titleKey: "settings.memory.folder.keepLessonTitle",
+  },
+  {
+    target: "workspace",
+    labelKey: "settings.memory.folder.keepWorkspace",
+    titleKey: "settings.memory.folder.keepWorkspaceTitle",
+  },
+];
 
 function FolderEntryRow({
   entry,
@@ -60,16 +74,17 @@ function FolderEntryRow({
   file: MemoryRepoHubFile;
   props: MemoryFolderKnowledgeProps;
 }) {
+  const { t } = useTranslation();
   const editing = props.editing?.ref === entry.ref ? props.editing : null;
   const busy = props.busyRef === entry.ref;
-  const kind = kindLabel(entry.kind);
+  const kind = kindLabel(entry.kind, t);
   return (
     <li className="memory-knowledge-item" data-entry-ref={entry.ref}>
       {editing ? (
         <div className="memory-knowledge-edit">
           <textarea
             className="settings-input"
-            aria-label="Edit memory"
+            aria-label={t("settings.memory.knowledge.editAria")}
             value={editing.draft}
             maxLength={1000}
             onChange={(event) => props.onEditDraftChange(event.target.value)}
@@ -82,7 +97,7 @@ function FolderEntryRow({
               onClick={props.onSaveEdit}
               disabled={busy || !editing.draft.trim()}
             >
-              {busy ? "Saving..." : "Save"}
+              {busy ? t("settings.memory.common.saving") : t("settings.memory.common.save")}
             </button>
             <button
               type="button"
@@ -90,7 +105,7 @@ function FolderEntryRow({
               onClick={props.onCancelEdit}
               disabled={busy}
             >
-              Cancel
+              {t("settings.memory.common.cancel")}
             </button>
           </div>
         </div>
@@ -101,13 +116,17 @@ function FolderEntryRow({
         <span
           className={`settings-badge settings-badge--${entry.by === "user" ? "success" : "neutral"}`}
         >
-          {entry.by === "user" ? "By you" : "By CoWork"}
+          {entry.by === "user"
+            ? t("settings.memory.folder.byYou")
+            : t("settings.memory.folder.byCoWork")}
         </span>
         {entry.source === "import" && (
-          <span className="settings-badge settings-badge--outline">Imported</span>
+          <span className="settings-badge settings-badge--outline">
+            {t("settings.memory.folder.imported")}
+          </span>
         )}
         {kind && <span className="memory-knowledge-kind">{kind}</span>}
-        {entry.added && <span>Added {entry.added}</span>}
+        {entry.added && <span>{t("settings.memory.folder.added", { date: entry.added })}</span>}
         {entry.taskId &&
           (props.onOpenTask ? (
             <button
@@ -115,10 +134,10 @@ function FolderEntryRow({
               className="memory-inline-btn"
               onClick={() => props.onOpenTask?.(entry.taskId as string)}
             >
-              Source task
+              {t("settings.memory.folder.sourceTask")}
             </button>
           ) : (
-            <span>From a task</span>
+            <span>{t("settings.memory.folder.fromTask")}</span>
           ))}
       </div>
       {!editing && (
@@ -132,9 +151,9 @@ function FolderEntryRow({
                 className="memory-inline-btn"
                 onClick={() => props.onKeep?.(entry, action.target)}
                 disabled={busy || !props.canWrite}
-                title={action.title}
+                title={t(action.titleKey)}
               >
-                {action.label}
+                {t(action.labelKey)}
               </button>
             ))}
           {file.role !== "entry" && file.role !== "bot" && (
@@ -143,9 +162,11 @@ function FolderEntryRow({
               className="memory-inline-btn"
               onClick={() => props.onPin(entry)}
               disabled={busy || !props.canWrite}
-              title="Keep it in every prompt (moves it to MEMORY.md)"
+              title={t("settings.memory.folder.pinTitle")}
             >
-              {file.role === "inbox" ? "Keep and pin" : "Pin"}
+              {file.role === "inbox"
+                ? t("settings.memory.folder.keepAndPin")
+                : t("settings.memory.knowledge.pin")}
             </button>
           )}
           <button
@@ -154,7 +175,7 @@ function FolderEntryRow({
             onClick={() => props.onStartEdit(entry)}
             disabled={busy || !props.canWrite}
           >
-            Edit
+            {t("settings.memory.common.edit")}
           </button>
           <button
             type="button"
@@ -162,7 +183,7 @@ function FolderEntryRow({
             onClick={() => props.onDelete(entry)}
             disabled={busy || !props.canDelete}
           >
-            Delete
+            {t("settings.memory.common.delete")}
           </button>
         </div>
       )}
@@ -177,15 +198,18 @@ function FolderFileSection({
   file: MemoryRepoHubFile;
   props: MemoryFolderKnowledgeProps;
 }) {
+  const { t, language } = useTranslation();
   return (
     <>
       <h4>
         {file.title} <span className="memory-knowledge-count">{file.entries.length}</span>
         {file.botDeleted && (
-          <span className="settings-badge settings-badge--outline">Bot deleted</span>
+          <span className="settings-badge settings-badge--outline">
+            {t("settings.memory.folder.botDeleted")}
+          </span>
         )}
         <span className="memory-knowledge-file-path">
-          {file.path} · {folderFileHint(file)}
+          {file.path} · {folderFileHint(file, language)}
         </span>
         {props.canOpenFile && (
           <button
@@ -193,7 +217,7 @@ function FolderFileSection({
             className="memory-inline-btn"
             onClick={() => props.onOpenFile(file.path)}
           >
-            Open file
+            {t("settings.memory.folder.openFile")}
           </button>
         )}
       </h4>
@@ -203,7 +227,7 @@ function FolderFileSection({
         ))}
       </ul>
       {file.truncated && (
-        <p className="settings-form-hint">More entries are in the file; open it to see them all.</p>
+        <p className="settings-form-hint">{t("settings.memory.folder.truncated")}</p>
       )}
     </>
   );
@@ -211,6 +235,7 @@ function FolderFileSection({
 
 /** The memory folder part of "What CoWork knows": one section per file, the inbox apart. */
 export function MemoryFolderKnowledge(props: MemoryFolderKnowledgeProps) {
+  const { t } = useTranslation();
   const botsRef = useRef<HTMLElement | null>(null);
   const bots = props.bots ?? [];
   const focusVisible = Boolean(
@@ -239,14 +264,13 @@ export function MemoryFolderKnowledge(props: MemoryFolderKnowledgeProps) {
         <section
           ref={botsRef}
           className="memory-knowledge-group"
-          aria-label="Bots"
+          aria-label={t("settings.memory.folder.botsAria")}
           data-group="bots"
         >
-          <h3 className="memory-knowledge-bots-heading">Bots</h3>
-          <p className="settings-form-hint">
-            What each bot saved about its job and what you want from it. A bot uses only its own
-            memory, in its own conversations.
-          </p>
+          <h3 className="memory-knowledge-bots-heading">
+            {t("settings.memory.folder.botsHeading")}
+          </h3>
+          <p className="settings-form-hint">{t("settings.memory.folder.botsHint")}</p>
           {bots.map((file) => (
             <div
               key={file.path}
@@ -266,12 +290,10 @@ export function MemoryFolderKnowledge(props: MemoryFolderKnowledgeProps) {
           data-group="unreviewed"
         >
           <summary>
-            Unreviewed <span className="memory-knowledge-count">{props.inbox.entries.length}</span>
+            {t("settings.memory.folder.unreviewed")}{" "}
+            <span className="memory-knowledge-count">{props.inbox.entries.length}</span>
           </summary>
-          <p className="settings-form-hint">
-            Saved by CoWork after reading untrusted content, or imported from a folder. Not used in
-            replies until you keep it.
-          </p>
+          <p className="settings-form-hint">{t("settings.memory.folder.inboxHint")}</p>
           <FolderFileSection file={props.inbox} props={props} />
         </details>
       )}

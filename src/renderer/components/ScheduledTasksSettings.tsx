@@ -7,7 +7,6 @@ import {
   type CronOutcomeCounts,
   type CronRunSuccessSummary,
 } from "../../shared/cron-outcomes";
-import { useAgentContext } from "../hooks/useAgentContext";
 import { createRendererLogger } from "../utils/logger";
 import {
   BUILTIN_ACCESS_PROFILE_IDS,
@@ -17,6 +16,11 @@ import {
   type AccessProfileId,
 } from "../../shared/access-profiles";
 import { endOfLocalDay, formatLocalDateInput } from "../utils/schedule-end-date";
+import { settingsChannelsCommonCopy } from "../i18n/settings/channels-common";
+import { settingsCommonCopy } from "../i18n/settings/common";
+import { translate, type Translator } from "../i18n/catalog";
+import { getLanguage } from "../i18n";
+import { useTranslation } from "../i18n/useTranslation";
 
 const logger = createRendererLogger("ScheduledTasks");
 
@@ -153,28 +157,61 @@ interface Workspace {
 }
 
 // Schedule presets
-const SCHEDULE_PRESETS = [
-  { label: "Every 5 minutes", schedule: { kind: "every" as const, everyMs: 5 * 60 * 1000 } },
-  { label: "Every 15 minutes", schedule: { kind: "every" as const, everyMs: 15 * 60 * 1000 } },
-  { label: "Every 30 minutes", schedule: { kind: "every" as const, everyMs: 30 * 60 * 1000 } },
-  { label: "Every hour", schedule: { kind: "every" as const, everyMs: 60 * 60 * 1000 } },
-  { label: "Every 2 hours", schedule: { kind: "every" as const, everyMs: 2 * 60 * 60 * 1000 } },
-  { label: "Every 6 hours", schedule: { kind: "every" as const, everyMs: 6 * 60 * 60 * 1000 } },
-  { label: "Every 12 hours", schedule: { kind: "every" as const, everyMs: 12 * 60 * 60 * 1000 } },
-  { label: "Daily", schedule: { kind: "every" as const, everyMs: 24 * 60 * 60 * 1000 } },
+type SchedulePresetKey =
+  | "every5Minutes"
+  | "every15Minutes"
+  | "every30Minutes"
+  | "everyHour"
+  | "every2Hours"
+  | "every6Hours"
+  | "every12Hours"
+  | "daily";
+type CronPresetKey =
+  | "everyMinute"
+  | "every5Minutes"
+  | "every15Minutes"
+  | "everyHour"
+  | "dailyMidnight"
+  | "daily9am"
+  | "daily6pm"
+  | "weekdays9am"
+  | "weeklyMonday"
+  | "monthlyFirst";
+
+// Stable access-profile ids mapped to their catalog label keys.
+const ACCESS_PROFILE_LABEL_KEYS = {
+  ask_for_approval: "settings.scheduledTasks.accessProfileLabels.ask_for_approval",
+  approve_for_me: "settings.scheduledTasks.accessProfileLabels.approve_for_me",
+  full_access: "settings.scheduledTasks.accessProfileLabels.full_access",
+} as const;
+
+type BuiltinAccessProfileLabelId = keyof typeof ACCESS_PROFILE_LABEL_KEYS;
+
+const SCHEDULE_PRESETS: Array<{
+  labelKey: SchedulePresetKey;
+  schedule: Extract<CronSchedule, { kind: "every" }>;
+}> = [
+  { labelKey: "every5Minutes", schedule: { kind: "every", everyMs: 5 * 60 * 1000 } },
+  { labelKey: "every15Minutes", schedule: { kind: "every", everyMs: 15 * 60 * 1000 } },
+  { labelKey: "every30Minutes", schedule: { kind: "every", everyMs: 30 * 60 * 1000 } },
+  { labelKey: "everyHour", schedule: { kind: "every", everyMs: 60 * 60 * 1000 } },
+  { labelKey: "every2Hours", schedule: { kind: "every", everyMs: 2 * 60 * 60 * 1000 } },
+  { labelKey: "every6Hours", schedule: { kind: "every", everyMs: 6 * 60 * 60 * 1000 } },
+  { labelKey: "every12Hours", schedule: { kind: "every", everyMs: 12 * 60 * 60 * 1000 } },
+  { labelKey: "daily", schedule: { kind: "every", everyMs: 24 * 60 * 60 * 1000 } },
 ];
 
-const CRON_PRESETS = [
-  { label: "Every minute", value: "* * * * *", desc: "Runs every minute" },
-  { label: "Every 5 minutes", value: "*/5 * * * *", desc: "At minutes 0, 5, 10..." },
-  { label: "Every 15 minutes", value: "*/15 * * * *", desc: "At :00, :15, :30, :45" },
-  { label: "Every hour", value: "0 * * * *", desc: "At the start of each hour" },
-  { label: "Daily at midnight", value: "0 0 * * *", desc: "12:00 AM every day" },
-  { label: "Daily at 9:00 AM", value: "0 9 * * *", desc: "9:00 AM every day" },
-  { label: "Daily at 6:00 PM", value: "0 18 * * *", desc: "6:00 PM every day" },
-  { label: "Weekdays at 9:00 AM", value: "0 9 * * 1-5", desc: "Mon-Fri at 9:00 AM" },
-  { label: "Weekly on Monday", value: "0 0 * * 1", desc: "Every Monday at midnight" },
-  { label: "Monthly on the 1st", value: "0 0 1 * *", desc: "1st day of month at midnight" },
+const CRON_PRESETS: Array<{ key: CronPresetKey; value: string }> = [
+  { key: "everyMinute", value: "* * * * *" },
+  { key: "every5Minutes", value: "*/5 * * * *" },
+  { key: "every15Minutes", value: "*/15 * * * *" },
+  { key: "everyHour", value: "0 * * * *" },
+  { key: "dailyMidnight", value: "0 0 * * *" },
+  { key: "daily9am", value: "0 9 * * *" },
+  { key: "daily6pm", value: "0 18 * * *" },
+  { key: "weekdays9am", value: "0 9 * * 1-5" },
+  { key: "weeklyMonday", value: "0 0 * * 1" },
+  { key: "monthlyFirst", value: "0 0 1 * *" },
 ];
 
 // Icons as inline SVGs
@@ -372,35 +409,45 @@ const Icons = {
   ),
 };
 
-function describeSchedule(schedule: CronSchedule, schedulerTimeZone?: string): string {
+function describeSchedule(
+  schedule: CronSchedule,
+  schedulerTimeZone: string | undefined,
+  t: Translator,
+): string {
   switch (schedule.kind) {
     case "at": {
-      return `Once at ${
-        schedulerTimeZone
+      return t("settings.scheduledTasks.onceAt", {
+        time: schedulerTimeZone
           ? formatScheduledTime(schedule.atMs, schedulerTimeZone)
-          : new Date(schedule.atMs).toLocaleString()
-      }`;
+          : new Date(schedule.atMs).toLocaleString(),
+      });
     }
     case "every": {
       const ms = schedule.everyMs;
       if (ms >= 86400000) {
         const days = Math.round(ms / 86400000);
-        return `Every ${days} day${days > 1 ? "s" : ""}`;
+        return days === 1
+          ? t("settings.scheduledTasks.everyDays.one")
+          : t("settings.scheduledTasks.everyDays.many", { count: days });
       }
       if (ms >= 3600000) {
         const hours = Math.round(ms / 3600000);
-        return `Every ${hours} hour${hours > 1 ? "s" : ""}`;
+        return hours === 1
+          ? t("settings.scheduledTasks.everyHours.one")
+          : t("settings.scheduledTasks.everyHours.many", { count: hours });
       }
       if (ms >= 60000) {
         const minutes = Math.round(ms / 60000);
-        return `Every ${minutes} minute${minutes > 1 ? "s" : ""}`;
+        return minutes === 1
+          ? t("settings.scheduledTasks.everyMinutes.one")
+          : t("settings.scheduledTasks.everyMinutes.many", { count: minutes });
       }
-      return `Every ${Math.round(ms / 1000)} seconds`;
+      return t("settings.scheduledTasks.everySeconds", { count: Math.round(ms / 1000) });
     }
     case "cron": {
       // Try to find a matching preset for friendly name
       const preset = CRON_PRESETS.find((p) => p.value === schedule.expr);
-      return preset ? preset.label : schedule.expr;
+      return preset ? t(`settings.scheduledTasks.cronPresets.${preset.key}.label`) : schedule.expr;
     }
   }
 }
@@ -410,25 +457,33 @@ function getScheduleIcon(schedule: CronSchedule) {
   return Icons.repeat;
 }
 
-function formatRelativeTime(ms: number): string {
+function formatRelativeTime(ms: number, t: Translator): string {
   const now = Date.now();
   const diff = ms - now;
   const absDiff = Math.abs(diff);
   const isPast = diff < 0;
 
   if (absDiff < 60000) {
-    return isPast ? "just now" : "in < 1 min";
+    return isPast
+      ? t("settings.scheduledTasks.justNow")
+      : t("settings.scheduledTasks.inLessThanMinute");
   }
   if (absDiff < 3600000) {
     const minutes = Math.round(absDiff / 60000);
-    return isPast ? `${minutes}m ago` : `in ${minutes}m`;
+    return isPast
+      ? t("settings.scheduledTasks.minutesAgo", { minutes })
+      : t("settings.scheduledTasks.inMinutes", { minutes });
   }
   if (absDiff < 86400000) {
     const hours = Math.round(absDiff / 3600000);
-    return isPast ? `${hours}h ago` : `in ${hours}h`;
+    return isPast
+      ? t("settings.scheduledTasks.hoursAgo", { hours })
+      : t("settings.scheduledTasks.inHours", { hours });
   }
   const days = Math.round(absDiff / 86400000);
-  return isPast ? `${days}d ago` : `in ${days}d`;
+  return isPast
+    ? t("settings.scheduledTasks.daysAgo", { days })
+    : t("settings.scheduledTasks.inDays", { days });
 }
 
 function formatScheduledTime(ms: number, timeZone: string): string {
@@ -452,28 +507,36 @@ function formatLocalDateTimeInput(timestampMs: number): string {
   return new Date(timestampMs - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-function schedulerStateLabel(state?: CronSchedulerObservation["state"]): string {
+function schedulerStateLabel(
+  state: CronSchedulerObservation["state"] | undefined,
+  t: Translator,
+): string {
   switch (state) {
     case "running":
-      return "running in this process";
+      return t("settings.scheduledTasks.schedulerRunning");
     case "disabled":
-      return "disabled in this process";
+      return t("settings.scheduledTasks.schedulerDisabled");
     case "not_started":
-      return "initialized but not started in this process";
+      return t("settings.scheduledTasks.schedulerNotStarted");
     default:
-      return "unavailable from this process";
+      return t("settings.scheduledTasks.schedulerUnavailable");
   }
 }
 
-function schedulerRunnerLabel(scheduler?: CronSchedulerObservation): string {
-  if (!scheduler) return "scheduler runner unknown";
+function schedulerRunnerLabel(
+  scheduler: CronSchedulerObservation | undefined,
+  t: Translator,
+): string {
+  if (!scheduler) return t("settings.scheduledTasks.schedulerRunnerUnknown");
   const kind =
     scheduler.runnerKind === "desktop"
-      ? "desktop app"
+      ? t("settings.scheduledTasks.runnerDesktop")
       : scheduler.runnerKind === "daemon"
-        ? "daemon"
-        : "CoWork process";
-  return scheduler.runnerHost ? `${kind} on ${scheduler.runnerHost}` : kind;
+        ? t("settings.scheduledTasks.runnerDaemon")
+        : t("settings.scheduledTasks.runnerProcess");
+  return scheduler.runnerHost
+    ? `${kind}${t("settings.scheduledTasks.runnerHostSuffix", { host: scheduler.runnerHost })}`
+    : kind;
 }
 
 function getJobScheduleTimeZone(job: CronJob, scheduler?: CronSchedulerObservation): string | null {
@@ -491,32 +554,32 @@ function formatDuration(ms: number): string {
   return `${minutes}m ${seconds}s`;
 }
 
-function formatStatusLabel(status?: CronJobState["lastStatus"]): string {
+function formatStatusLabel(status: CronJobState["lastStatus"] | undefined, t: Translator): string {
   switch (status) {
     case "ok":
-      return "Completed";
+      return t("settings.scheduledTasks.statusCompleted");
     case "partial_success":
-      return "Partial result";
+      return t("settings.scheduledTasks.statusPartialResult");
     case "needs_user_action":
-      return "Needs reply";
+      return t("settings.scheduledTasks.statusNeedsReply");
     case "awaiting_approval":
-      return "Awaiting approval";
+      return t("settings.scheduledTasks.statusAwaitingApproval");
     case "awaiting_verification":
-      return "Verifying before completion";
+      return t("settings.scheduledTasks.statusVerifying");
     case "resume_available":
-      return "Resume available";
+      return t("settings.scheduledTasks.statusResumeAvailable");
     case "error":
-      return "Failed";
+      return t("settings.scheduledTasks.statusFailed");
     case "skipped":
-      return "Skipped";
+      return t("settings.scheduledTasks.statusSkipped");
     case "timeout":
-      return "Timed out";
+      return t("settings.scheduledTasks.statusTimedOut");
     case "cancelled":
-      return "Cancelled";
+      return t("settings.scheduledTasks.statusCancelled");
     case "unknown":
-      return "Outcome unknown";
+      return t("settings.scheduledTasks.statusUnknown");
     default:
-      return "No runs yet";
+      return t("settings.scheduledTasks.statusNoRuns");
   }
 }
 
@@ -559,16 +622,22 @@ function getToneColors(tone: "success" | "warning" | "error" | "muted") {
   }
 }
 
-function getDeliveryLabel(job: CronJob, entry?: CronRunHistoryEntry): string {
-  if (!job.delivery?.enabled) return "Delivery off";
-  if (!entry) return "Delivery configured";
+function getDeliveryLabel(
+  job: CronJob,
+  entry: CronRunHistoryEntry | undefined,
+  t: Translator,
+): string {
+  if (!job.delivery?.enabled) return t("settings.scheduledTasks.deliveryOff");
+  if (!entry) return t("settings.scheduledTasks.deliveryConfigured");
   if (entry.deliveryStatus === "success") {
-    return entry.deliverableStatus === "queued" ? "Delivery queued" : "Delivered";
+    return entry.deliverableStatus === "queued"
+      ? t("settings.scheduledTasks.deliveryQueued")
+      : t("settings.scheduledTasks.delivered");
   }
-  if (entry.deliveryStatus === "failed") return "Delivery failed";
-  if (entry.deliverableStatus === "queued") return "Delivery queued";
-  if (entry.deliveryStatus === "skipped") return "Delivery skipped";
-  return "Delivery pending";
+  if (entry.deliveryStatus === "failed") return t("settings.scheduledTasks.deliveryFailed");
+  if (entry.deliverableStatus === "queued") return t("settings.scheduledTasks.deliveryQueued");
+  if (entry.deliveryStatus === "skipped") return t("settings.scheduledTasks.deliverySkipped");
+  return t("settings.scheduledTasks.deliveryPending");
 }
 
 function getDeliveryTone(
@@ -589,16 +658,32 @@ function jobOutcomeCounts(state: CronJobState): CronOutcomeCountMap {
 }
 
 /** Secondary line for a run-success figure: what the rate excludes and why. */
-function describeRunSuccess(summary: CronRunSuccessSummary): string {
-  const parts = [`${summary.ok} ok`];
-  if (summary.partial) parts.push(`${summary.partial} partial`);
-  if (summary.needsAttention) parts.push(`${summary.needsAttention} need attention`);
-  if (summary.failed) parts.push(`${summary.failed} failed`);
-  if (summary.cancelled) parts.push(`${summary.cancelled} cancelled`);
+function describeRunSuccess(summary: CronRunSuccessSummary, t: Translator): string {
+  const parts = [t("settings.scheduledTasks.runSuccessOk", { count: summary.ok })];
+  if (summary.partial)
+    parts.push(t("settings.scheduledTasks.runSuccessPartial", { count: summary.partial }));
+  if (summary.needsAttention)
+    parts.push(
+      t("settings.scheduledTasks.runSuccessNeedsAttention", { count: summary.needsAttention }),
+    );
+  if (summary.failed)
+    parts.push(t("settings.scheduledTasks.runSuccessFailed", { count: summary.failed }));
+  if (summary.cancelled)
+    parts.push(t("settings.scheduledTasks.runSuccessCancelled", { count: summary.cancelled }));
   const excluded: string[] = [];
-  if (summary.skipped) excluded.push(`${summary.skipped} skipped`);
-  if (summary.unclassified) excluded.push(`${summary.unclassified} unclassified`);
-  return `${parts.join(" · ")} among classified attempts${excluded.length ? `; excludes ${excluded.join(", ")}` : ""}`;
+  if (summary.skipped)
+    excluded.push(t("settings.scheduledTasks.runSuccessSkipped", { count: summary.skipped }));
+  if (summary.unclassified)
+    excluded.push(
+      t("settings.scheduledTasks.runSuccessUnclassified", { count: summary.unclassified }),
+    );
+  const joinedParts = parts.join(" · ");
+  return excluded.length > 0
+    ? t("settings.scheduledTasks.runSuccessSummary.withExcluded", {
+        parts: joinedParts,
+        excluded: excluded.join(", "),
+      })
+    : t("settings.scheduledTasks.runSuccessSummary.withoutExcluded", { parts: joinedParts });
 }
 
 // Styles
@@ -896,6 +981,8 @@ interface ScheduledTasksSettingsProps {
 }
 
 export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTasksSettingsProps) {
+  const { t, language } = useTranslation();
+  const channelsCommon = settingsChannelsCommonCopy[language];
   const [status, setStatus] = useState<CronStatusSummary | null>(null);
   const [jobs, setJobs] = useState<CronJob[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -940,12 +1027,12 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
       });
     } catch (err: Any) {
       if (requestId === loadRequestId.current) {
-        setError(err.message || "Failed to load scheduled tasks");
+        setError(err.message || translate(getLanguage(), "settings.scheduledTasks.loadFailed"));
       }
     } finally {
       if (requestId === loadRequestId.current) setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   const loadRunHistory = useCallback(
     async (job: CronJob, force = false) => {
@@ -963,12 +1050,14 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
           },
         }));
       } catch (err: Any) {
-        setError(err.message || "Failed to load run history");
+        setError(
+          err.message || translate(getLanguage(), "settings.scheduledTasks.loadRunHistoryFailed"),
+        );
       } finally {
         setHistoryLoadingJobId((current) => (current === job.id ? null : current));
       }
     },
-    [runHistoryByJobId],
+    [runHistoryByJobId, t],
   );
 
   const handleExpandJob = (job: CronJob) => {
@@ -984,12 +1073,12 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
     appliedFocusJobId.current = focusJobId;
     const job = jobs.find((entry) => entry.id === focusJobId);
     if (!job) {
-      setError("This scheduled task is no longer available in the current profile.");
+      setError(t("settings.scheduledTasks.focusUnavailable"));
       return;
     }
     setExpandedJobId(job.id);
     void loadRunHistory(job);
-  }, [focusJobId, jobs, loading, loadRunHistory]);
+  }, [focusJobId, jobs, loading, loadRunHistory, t]);
 
   useEffect(() => {
     loadData();
@@ -1022,12 +1111,14 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
 
   const handleDeleteJob = async (job: CronJob, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!confirm(`Delete "${job.name}"?\n\nThis action cannot be undone.`)) return;
+    if (!confirm(t("settings.scheduledTasks.deleteConfirm", { name: job.name }))) return;
 
     try {
       const result = await window.electronAPI.removeCronJob(job.id);
       if (!result.ok) {
-        setError((result as Any).error || "Failed to delete job");
+        setError(
+          (result as Any).error || translate(getLanguage(), "settings.scheduledTasks.deleteFailed"),
+        );
         return;
       }
       await loadData();
@@ -1056,17 +1147,13 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
   };
 
   const handleClearRunHistory = async (job: CronJob) => {
-    if (
-      !confirm(
-        `Clear run history for "${job.name}"?\n\nThis only clears the scheduled task history, not task sessions.`,
-      )
-    ) {
+    if (!confirm(t("settings.scheduledTasks.clearRunHistoryConfirm", { name: job.name }))) {
       return;
     }
     try {
       const ok = await window.electronAPI.clearCronRunHistory(job.id);
       if (!ok) {
-        setError("Failed to clear run history");
+        setError(translate(getLanguage(), "settings.scheduledTasks.clearRunHistoryFailed"));
         return;
       }
       setRunHistoryByJobId((prev) => {
@@ -1081,7 +1168,9 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
       });
       await loadData();
     } catch (err: Any) {
-      setError(err.message || "Failed to clear run history");
+      setError(
+        err.message || translate(getLanguage(), "settings.scheduledTasks.clearRunHistoryFailed"),
+      );
     }
   };
 
@@ -1092,7 +1181,11 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading scheduled tasks...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.scheduledTasks.loading")}
+      </div>
+    );
   }
 
   const lastRunJob = jobs.reduce<CronJob | null>((latest, job) => {
@@ -1119,15 +1212,12 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
   const nextWakeTimeZone = status?.nextWakeTimeZone || schedulerTimeZone;
 
   return (
-    <div style={styles.container}>
+    <div style={styles.container} lang={language}>
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Scheduled Tasks</h3>
+          <h3>{t("settings.scheduledTasks.heading")}</h3>
         </div>
-        <p className="settings-description">
-          Schedules are stored in this CoWork profile and can run while a desktop app or daemon
-          process is available. Results appear in your workspace.
-        </p>
+        <p className="settings-description">{t("settings.scheduledTasks.description")}</p>
         <div
           role="note"
           style={{
@@ -1143,45 +1233,40 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
           }}
         >
           <div>
-            <strong style={{ color: "var(--color-text-primary)" }}>Scheduler availability</strong>
+            <strong style={{ color: "var(--color-text-primary)" }}>
+              {t("settings.scheduledTasks.schedulerAvailability")}
+            </strong>
             {status?.scheduler ? (
               <span>
-                {`: ${schedulerRunnerLabel(status.scheduler)} is ${schedulerStateLabel(status.scheduler.state)}. `}
-                Observed {new Date(status.scheduler.observedAtMs).toLocaleTimeString()} in{" "}
-                {status.scheduler.timeZone}.
+                {t("settings.scheduledTasks.schedulerSummary", {
+                  runner: schedulerRunnerLabel(status.scheduler, t),
+                  state: schedulerStateLabel(status.scheduler.state, t),
+                  observed: new Date(status.scheduler.observedAtMs).toLocaleTimeString(),
+                  timeZone: status.scheduler.timeZone,
+                })}
               </span>
             ) : (
               <span>
                 {status
-                  ? ": scheduler details are unavailable from this process."
-                  : ": checking the current process…"}
+                  ? t("settings.scheduledTasks.schedulerUnavailableFromProcess")
+                  : t("settings.scheduledTasks.schedulerChecking")}
               </span>
             )}
           </div>
-          <span>
-            This reports only the current process. CoWork does not verify whether another desktop
-            app or daemon is using the same profile, and this snapshot cannot promise future uptime.
-            Keep the scheduler host awake and the process running.
-          </span>
-          <span>
-            If the scheduler resumes with a saved job overdue, it may run once; missed schedule
-            slots are not replayed individually. Calendar schedules without their own timezone use
-            the scheduler process timezone. A one-shot time newly set in the past has no next run.
-          </span>
-          <span>
-            Saved credentials are not a guarantee that a provider will accept a later run. Review
-            the latest run error for connection or permission problems; pending approvals stay in
-            their task or workflow record. Turning triggers off does not stop work already running.
-          </span>
+          <span>{t("settings.scheduledTasks.schedulerProcessScope")}</span>
+          <span>{t("settings.scheduledTasks.schedulerTimingNote")}</span>
+          <span>{t("settings.scheduledTasks.schedulerCredentialsNote")}</span>
         </div>
       </div>
 
       {/* Error Banner */}
       {error && (
-        <div style={styles.errorBanner}>
+        <div style={styles.errorBanner} role="alert">
           {Icons.x}
           <span style={{ flex: 1 }}>{error}</span>
           <button
+            type="button"
+            aria-label={t("settings.scheduledTasks.dismissError")}
             onClick={() => setError(null)}
             style={{
               background: "none",
@@ -1199,38 +1284,46 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
       {/* Stats Cards */}
       <div style={styles.statsGrid}>
         <div style={styles.statCard}>
-          <span style={styles.statLabel}>Scheduled</span>
+          <span style={styles.statLabel}>{t("settings.scheduledTasks.scheduledStat")}</span>
           <span style={styles.statValue}>{status?.jobCount || 0}</span>
-          <span style={styles.statHint}>{status?.enabledJobCount || 0} active</span>
+          <span style={styles.statHint}>
+            {t("settings.scheduledTasks.activeCount", { count: status?.enabledJobCount || 0 })}
+          </span>
         </div>
         <div style={styles.statCard}>
-          <span style={styles.statLabel}>Run Success</span>
+          <span style={styles.statLabel}>{t("settings.scheduledTasks.runSuccessStat")}</span>
           <span style={{ ...styles.statValue, color: "var(--color-success)" }}>
             {aggregateSuccess.ratePercent === null ? "-" : `${aggregateSuccess.ratePercent}%`}
           </span>
-          <span style={styles.statHint}>{describeRunSuccess(aggregateSuccess)}</span>
+          <span style={styles.statHint}>{describeRunSuccess(aggregateSuccess, t)}</span>
         </div>
         <div style={styles.statCard}>
-          <span style={styles.statLabel}>Scheduled for</span>
+          <span style={styles.statLabel}>{t("settings.scheduledTasks.scheduledForStat")}</span>
           <span style={{ ...styles.statValue, fontSize: "16px" }}>
             {status?.nextWakeAtMs
               ? status.nextWakeReason === "task_recovery_check"
-                ? `Checking a recovered task ${formatRelativeTime(status.nextWakeAtMs)}`
+                ? t("settings.scheduledTasks.checkingRecoveredTask", {
+                    time: formatRelativeTime(status.nextWakeAtMs, t),
+                  })
                 : status.nextWakeReason === "run_timeout_check"
-                  ? `Checking a recovered run ${formatRelativeTime(status.nextWakeAtMs)}`
+                  ? t("settings.scheduledTasks.checkingRecoveredRun", {
+                      time: formatRelativeTime(status.nextWakeAtMs, t),
+                    })
                   : status.nextWakeAtMs <= Date.now()
-                    ? "Due when scheduler is available"
+                    ? t("settings.scheduledTasks.dueWhenSchedulerAvailable")
                     : status.nextWakeScheduleKind === "every"
-                      ? formatRelativeTime(status.nextWakeAtMs)
+                      ? formatRelativeTime(status.nextWakeAtMs, t)
                       : `${formatScheduledTime(status.nextWakeAtMs, nextWakeTimeZone)} · ${nextWakeTimeZone}`
               : "-"}
           </span>
           <span style={styles.statHint}>
-            {status?.runningJobCount ? `${status.runningJobCount} running now` : "No active run"}
+            {status?.runningJobCount
+              ? t("settings.scheduledTasks.runningNow", { count: status.runningJobCount })
+              : t("settings.scheduledTasks.noActiveRun")}
           </span>
         </div>
         <div style={styles.statCard}>
-          <span style={styles.statLabel}>Attention</span>
+          <span style={styles.statLabel}>{t("settings.scheduledTasks.attentionStat")}</span>
           <span
             style={{
               ...styles.statValue,
@@ -1241,8 +1334,10 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
           </span>
           <span style={styles.statHint}>
             {lastRunJob?.state.lastRunAtMs
-              ? `Last run ${formatRelativeTime(lastRunJob.state.lastRunAtMs)}`
-              : "No runs yet"}
+              ? t("settings.scheduledTasks.lastRunWithTime", {
+                  time: formatRelativeTime(lastRunJob.state.lastRunAtMs, t),
+                })
+              : t("settings.scheduledTasks.noRunsYet")}
           </span>
         </div>
       </div>
@@ -1256,7 +1351,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
         }}
       >
         {Icons.plus}
-        <span>New Scheduled Task</span>
+        <span>{t("settings.scheduledTasks.newScheduledTask")}</span>
       </button>
 
       {/* Jobs List */}
@@ -1268,10 +1363,9 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
               <polyline points="12 6 12 12 16 14" />
             </svg>
           </div>
-          <div style={styles.emptyTitle}>No scheduled tasks yet</div>
+          <div style={styles.emptyTitle}>{t("settings.scheduledTasks.noScheduledTasksTitle")}</div>
           <div style={styles.emptyDesc}>
-            Create a scheduled task to automatically run prompts on a schedule. Great for daily
-            reports, periodic checks, and automated workflows.
+            {t("settings.scheduledTasks.noScheduledTasksDescription")}
           </div>
         </div>
       ) : (
@@ -1360,19 +1454,19 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                             : isWarningLikeLastStatus(lastStatus)
                               ? Icons.clock
                               : Icons.x}
-                          {formatStatusLabel(lastStatus)}
+                          {formatStatusLabel(lastStatus, t)}
                         </span>
                       )}
                     </div>
                     <div style={styles.jobMeta}>
                       <span style={styles.scheduleTag}>
                         {getScheduleIcon(job.schedule)}
-                        {describeSchedule(job.schedule, schedulerTimeZone)}
+                        {describeSchedule(job.schedule, schedulerTimeZone, t)}
                         {job.schedule.kind === "cron" && (
                           <span>
                             {job.schedule.tz
                               ? ` · ${job.schedule.tz}`
-                              : ` · scheduler time ${jobTimeZone || "unknown"}`}
+                              : ` · ${t("settings.scheduledTasks.schedulerTimeLabel", { timeZone: jobTimeZone || t("settings.scheduledTasks.unknownTimezone") })}`}
                           </span>
                         )}
                       </span>
@@ -1390,7 +1484,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                             fontWeight: 600,
                           }}
                         >
-                          Inbox
+                          {t("settings.scheduledTasks.inboxBadge")}
                         </span>
                       )}
                       {workspace && <span style={{ opacity: 0.7 }}>{workspace.name}</span>}
@@ -1404,11 +1498,16 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                       <span>
                         {job.state.nextRunAtMs <= Date.now()
                           ? status?.scheduler?.state === "running"
-                            ? "Due · may run once when eligible"
-                            : "Due when scheduler is available"
+                            ? t("settings.scheduledTasks.dueMayRunOnce")
+                            : t("settings.scheduledTasks.dueWhenSchedulerAvailable")
                           : jobTimeZone
-                            ? `Scheduled for ${formatScheduledTime(job.state.nextRunAtMs, jobTimeZone)} · ${jobTimeZone}`
-                            : `Scheduled for ${formatRelativeTime(job.state.nextRunAtMs)} (interval)`}
+                            ? t("settings.scheduledTasks.scheduledForAt", {
+                                time: formatScheduledTime(job.state.nextRunAtMs, jobTimeZone),
+                                timeZone: jobTimeZone,
+                              })
+                            : t("settings.scheduledTasks.scheduledForInterval", {
+                                time: formatRelativeTime(job.state.nextRunAtMs, t),
+                              })}
                       </span>
                     </div>
                   )}
@@ -1424,21 +1523,32 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                         color: job.enabled ? "var(--color-success)" : "var(--color-text-muted)",
                       }}
                       onClick={(e) => handleToggleJob(job, e)}
-                      title={job.enabled ? "Disable" : "Enable"}
+                      title={
+                        job.enabled
+                          ? t("settings.scheduledTasks.disable")
+                          : t("settings.scheduledTasks.enable")
+                      }
+                      aria-label={
+                        job.enabled
+                          ? t("settings.scheduledTasks.disable")
+                          : t("settings.scheduledTasks.enable")
+                      }
                     >
                       {job.enabled ? Icons.pause : Icons.play}
                     </button>
                     <button
                       style={styles.actionBtn}
                       onClick={(e) => handleRunNow(job, e)}
-                      title="Run now"
+                      title={t("settings.scheduledTasks.runNow")}
+                      aria-label={t("settings.scheduledTasks.runNow")}
                     >
                       {Icons.play}
                     </button>
                     <button
                       style={styles.actionBtn}
                       onClick={(e) => handleEditJob(job, e)}
-                      title="Edit"
+                      title={t("settings.scheduledTasks.edit")}
+                      aria-label={t("settings.scheduledTasks.edit")}
                     >
                       {Icons.edit}
                     </button>
@@ -1448,7 +1558,8 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                         color: "var(--color-error)",
                       }}
                       onClick={(e) => handleDeleteJob(job, e)}
-                      title="Delete"
+                      title={channelsCommon.delete}
+                      aria-label={channelsCommon.delete}
                     >
                       {Icons.trash}
                     </button>
@@ -1458,7 +1569,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                   <button
                     type="button"
                     className="scheduled-job-expand"
-                    aria-label={`${isExpanded ? "Collapse" : "Expand"} ${job.name}`}
+                    aria-label={`${isExpanded ? t("settings.scheduledTasks.collapse") : t("settings.scheduledTasks.expand")} ${job.name}`}
                     aria-expanded={isExpanded}
                     aria-controls={`scheduled-job-details-${job.id}`}
                     onClick={() => handleExpandJob(job)}
@@ -1478,7 +1589,9 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                     <div style={styles.runResults}>
                       <div style={styles.latestRunPanel}>
                         <div style={styles.latestRunTitle}>
-                          <span style={styles.panelEyebrow}>Latest result</span>
+                          <span style={styles.panelEyebrow}>
+                            {t("settings.scheduledTasks.latestResult")}
+                          </span>
                           <span
                             style={{
                               ...styles.resultBadge,
@@ -1494,7 +1607,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                 : latestTone === "error"
                                   ? Icons.x
                                   : Icons.activity}
-                            {formatStatusLabel(latestRun?.status ?? lastStatus)}
+                            {formatStatusLabel(latestRun?.status ?? lastStatus, t)}
                           </span>
                         </div>
                         <div style={styles.resultMetrics}>
@@ -1502,7 +1615,9 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                             <span style={styles.resultMetricValue}>
                               {runHistory.totalRuns || 0}
                             </span>
-                            <span style={styles.resultMetricLabel}>Total runs</span>
+                            <span style={styles.resultMetricLabel}>
+                              {t("settings.scheduledTasks.totalRuns")}
+                            </span>
                           </div>
                           <div style={styles.resultMetric}>
                             <span style={styles.resultMetricValue}>
@@ -1510,9 +1625,9 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                             </span>
                             <span
                               style={styles.resultMetricLabel}
-                              title="Fully successful runs among classified attempts. Skipped runs and runs without a known outcome are excluded. This is not a measure of whether the result was accepted."
+                              title={t("settings.scheduledTasks.runSuccessMetricTitle")}
                             >
-                              Run success
+                              {t("settings.scheduledTasks.runSuccessMetric")}
                             </span>
                           </div>
                           <div style={styles.resultMetric}>
@@ -1523,7 +1638,9 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                   ? formatDuration(job.state.lastDurationMs)
                                   : "-"}
                             </span>
-                            <span style={styles.resultMetricLabel}>Last duration</span>
+                            <span style={styles.resultMetricLabel}>
+                              {t("settings.scheduledTasks.lastDuration")}
+                            </span>
                           </div>
                         </div>
                         <div
@@ -1543,7 +1660,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                             }}
                           >
                             {Icons.send}
-                            {getDeliveryLabel(job, latestRun)}
+                            {getDeliveryLabel(job, latestRun, t)}
                           </span>
                           {latestRun?.runWorkspacePath && (
                             <span
@@ -1556,7 +1673,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                 maxWidth: "100%",
                               }}
                             >
-                              Run folder saved
+                              {t("settings.scheduledTasks.runFolderSaved")}
                             </span>
                           )}
                         </div>
@@ -1589,7 +1706,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                               onOpenTask?.((latestRun?.taskId || job.state.lastTaskId) as string);
                             }}
                           >
-                            Open generated task
+                            {t("settings.scheduledTasks.openGeneratedTask")}
                           </button>
                         )}
                       </div>
@@ -1597,7 +1714,9 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                       <div style={styles.runHistoryPanel}>
                         <div style={styles.runHistoryHeader}>
                           <div>
-                            <span style={styles.panelEyebrow}>Run history</span>
+                            <span style={styles.panelEyebrow}>
+                              {t("settings.scheduledTasks.runHistory")}
+                            </span>
                             <div
                               style={{
                                 marginTop: "4px",
@@ -1605,7 +1724,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                 fontSize: "12px",
                               }}
                             >
-                              {describeRunSuccess(runSuccess)}
+                              {describeRunSuccess(runSuccess, t)}
                             </div>
                           </div>
                           <div style={{ display: "flex", gap: "8px" }}>
@@ -1617,7 +1736,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                 void loadRunHistory(job, true);
                               }}
                             >
-                              Refresh
+                              {t("settings.scheduledTasks.refresh")}
                             </button>
                             {runHistory.entries.length > 0 && (
                               <button
@@ -1628,7 +1747,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                   void handleClearRunHistory(job);
                                 }}
                               >
-                                Clear
+                                {t("settings.scheduledTasks.clear")}
                               </button>
                             )}
                           </div>
@@ -1642,7 +1761,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                 fontSize: "13px",
                               }}
                             >
-                              Loading run history...
+                              {t("settings.scheduledTasks.loadingRunHistory")}
                             </div>
                           ) : runHistory.entries.length === 0 ? (
                             <div
@@ -1652,7 +1771,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                 fontSize: "13px",
                               }}
                             >
-                              No automated runs have finished yet.
+                              {t("settings.scheduledTasks.noAutomatedRuns")}
                             </div>
                           ) : (
                             runHistory.entries.slice(0, 8).map((entry) => {
@@ -1664,7 +1783,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                   style={styles.runHistoryRow}
                                 >
                                   <span style={styles.runHistoryCell}>
-                                    {formatRelativeTime(entry.runAtMs)}
+                                    {formatRelativeTime(entry.runAtMs, t)}
                                   </span>
                                   <span
                                     style={{
@@ -1674,7 +1793,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                       borderColor: rowToneColors.border,
                                     }}
                                   >
-                                    {formatStatusLabel(entry.status)}
+                                    {formatStatusLabel(entry.status, t)}
                                   </span>
                                   <span style={styles.runHistoryCell}>
                                     {formatDuration(entry.durationMs)}
@@ -1688,7 +1807,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                     }}
                                     title={entry.deliveryError}
                                   >
-                                    {getDeliveryLabel(job, entry)}
+                                    {getDeliveryLabel(job, entry, t)}
                                   </span>
                                   {entry.taskId && onOpenTask ? (
                                     <button
@@ -1699,7 +1818,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                         onOpenTask?.(entry.taskId as string);
                                       }}
                                     >
-                                      Open
+                                      {t("settings.scheduledTasks.open")}
                                     </button>
                                   ) : (
                                     <span
@@ -1708,7 +1827,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                                         color: "var(--color-text-muted)",
                                       }}
                                     >
-                                      No task
+                                      {t("settings.scheduledTasks.noTask")}
                                     </span>
                                   )}
                                 </div>
@@ -1730,8 +1849,8 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                           color: "var(--color-text-secondary)",
                         }}
                       >
-                        Inbox automation
-                        {threadId ? ` · Thread ${threadId}` : ""}
+                        {t("settings.scheduledTasks.inboxAutomation")}
+                        {threadId ? t("settings.scheduledTasks.threadSuffix", { threadId }) : ""}
                       </div>
                     )}
                     {job.runMode === "thread_follow_up" && (
@@ -1745,8 +1864,12 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                           color: "var(--color-text-secondary)",
                         }}
                       >
-                        Thread automation
-                        {job.targetTaskId ? ` · Continues task ${job.targetTaskId}` : ""}
+                        {t("settings.scheduledTasks.threadAutomation")}
+                        {job.targetTaskId
+                          ? t("settings.scheduledTasks.continuesTaskSuffix", {
+                              taskId: job.targetTaskId,
+                            })
+                          : ""}
                       </div>
                     )}
                     {job.description && (
@@ -1765,10 +1888,14 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                     )}
 
                     <div style={styles.detailGrid}>
-                      <span style={styles.detailLabel}>Workspace</span>
+                      <span style={styles.detailLabel}>
+                        {t("settings.scheduledTasks.workspaceLabel")}
+                      </span>
                       <span style={styles.detailValue}>{workspace?.name || job.workspaceId}</span>
 
-                      <span style={styles.detailLabel}>Prompt</span>
+                      <span style={styles.detailLabel}>
+                        {t("settings.scheduledTasks.promptLabel")}
+                      </span>
                       <span
                         style={{
                           ...styles.detailValue,
@@ -1784,28 +1911,36 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
 
                       {job.schedule.kind === "cron" && (
                         <>
-                          <span style={styles.detailLabel}>Cron Expression</span>
+                          <span style={styles.detailLabel}>
+                            {t("settings.scheduledTasks.cronExpressionLabel")}
+                          </span>
                           <span style={{ ...styles.detailValue, fontFamily: "monospace" }}>
                             {job.schedule.expr}
                           </span>
                         </>
                       )}
 
-                      <span style={styles.detailLabel}>Created</span>
+                      <span style={styles.detailLabel}>
+                        {t("settings.scheduledTasks.createdLabel")}
+                      </span>
                       <span style={styles.detailValue}>
                         {new Date(job.createdAtMs).toLocaleString()}
                       </span>
 
                       {job.state.totalRuns !== undefined && job.state.totalRuns > 0 && (
                         <>
-                          <span style={styles.detailLabel}>Total Runs</span>
+                          <span style={styles.detailLabel}>
+                            {t("settings.scheduledTasks.totalRunsLabel")}
+                          </span>
                           <span style={styles.detailValue}>{job.state.totalRuns}</span>
                         </>
                       )}
 
                       {job.state.lastRunAtMs && (
                         <>
-                          <span style={styles.detailLabel}>Last Run</span>
+                          <span style={styles.detailLabel}>
+                            {t("settings.scheduledTasks.lastRunLabel")}
+                          </span>
                           <span style={styles.detailValue}>
                             {new Date(job.state.lastRunAtMs).toLocaleString()}
                             {job.state.lastDurationMs && (
@@ -1819,7 +1954,9 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
 
                       {job.state.lastError && (
                         <>
-                          <span style={styles.detailLabel}>Last Error</span>
+                          <span style={styles.detailLabel}>
+                            {t("settings.scheduledTasks.lastErrorLabel")}
+                          </span>
                           <span style={{ ...styles.detailValue, color: "var(--color-error)" }}>
                             {job.state.lastError}
                           </span>
@@ -1828,7 +1965,9 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
 
                       {job.delivery?.enabled && (
                         <>
-                          <span style={styles.detailLabel}>Delivery</span>
+                          <span style={styles.detailLabel}>
+                            {t("settings.scheduledTasks.deliveryLabel")}
+                          </span>
                           <span style={styles.detailValue}>
                             <span
                               style={{
@@ -1856,16 +1995,26 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
                               &rarr; {job.delivery.channelId}
                             </span>
                           </span>
-                          <span style={styles.detailLabel}>Deliver When</span>
+                          <span style={styles.detailLabel}>
+                            {t("settings.scheduledTasks.deliverWhenLabel")}
+                          </span>
                           <span style={styles.detailValue}>
                             {[
-                              job.delivery.deliverOnSuccess !== false ? "Success" : null,
-                              job.delivery.deliverOnError !== false ? "Error" : null,
+                              job.delivery.deliverOnSuccess !== false
+                                ? t("settings.scheduledTasks.deliverSuccess")
+                                : null,
+                              job.delivery.deliverOnError !== false
+                                ? t("settings.scheduledTasks.deliverError")
+                                : null,
                             ]
                               .filter(Boolean)
                               .join(", ")}
-                            {job.delivery.summaryOnly ? " (summary only)" : ""}
-                            {job.delivery.deliverOnlyIfResult ? " (only if result)" : ""}
+                            {job.delivery.summaryOnly
+                              ? t("settings.scheduledTasks.summaryOnlySuffix")
+                              : ""}
+                            {job.delivery.deliverOnlyIfResult
+                              ? t("settings.scheduledTasks.onlyIfResultSuffix")
+                              : ""}
                           </span>
                         </>
                       )}
@@ -1906,8 +2055,9 @@ interface JobModalProps {
 }
 
 function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
+  const { t, language } = useTranslation();
+  const common = settingsCommonCopy[language];
   const isEditing = job !== null;
-  const agentContext = useAgentContext();
 
   const [name, setName] = useState(job?.name || "");
   const [description, setDescription] = useState(job?.description || "");
@@ -2032,25 +2182,25 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
 
   const handleSave = async () => {
     if (!name.trim()) {
-      setError("Name is required");
+      setError(t("settings.scheduledTasks.nameRequired"));
       return;
     }
     if (!workspaceId) {
-      setError("Workspace is required");
+      setError(t("settings.scheduledTasks.workspaceRequired"));
       return;
     }
     if (!taskPrompt.trim()) {
-      setError("Task prompt is required");
+      setError(t("settings.scheduledTasks.taskPromptRequired"));
       return;
     }
 
     if (deliveryEnabled) {
       if (!deliveryChannelDbId) {
-        setError("Please select a channel for delivery");
+        setError(t("settings.scheduledTasks.selectChannelForDelivery"));
         return;
       }
       if (!deliveryChatId.trim()) {
-        setError("Please enter a Chat ID for delivery");
+        setError(t("settings.scheduledTasks.enterChatIdForDelivery"));
         return;
       }
     }
@@ -2075,7 +2225,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
     } else {
       const atMs = new Date(atDateTime).getTime();
       if (isNaN(atMs) || atMs < Date.now()) {
-        setError("Please select a future date and time");
+        setError(t("settings.scheduledTasks.futureDateTimeRequired"));
         return;
       }
       schedule = { kind: "at", atMs };
@@ -2084,7 +2234,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
     if (schedule.kind !== "at" && endDate !== initialEndDate) {
       const endAtMs = endOfLocalDay(endDate);
       if (endDate && (endAtMs === null || endAtMs < Date.now())) {
-        setError("Please choose an end date that hasn't passed");
+        setError(t("settings.scheduledTasks.endDateNotPast"));
         return;
       }
       const { endAtMs: _previousEnd, ...rest } = schedule;
@@ -2308,6 +2458,15 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
     },
   };
 
+  const resolveAccessProfileLabel = (id: AccessProfileId, label?: string) => {
+    if (Object.hasOwn(ACCESS_PROFILE_LABEL_KEYS, id)) {
+      return t(ACCESS_PROFILE_LABEL_KEYS[id as BuiltinAccessProfileLabelId]);
+    }
+    if (label) return label;
+    const fallback = getAccessProfileLabel(id);
+    return fallback === "Custom profile" ? t("settings.scheduledTasks.customProfile") : fallback;
+  };
+
   return (
     <div
       style={modalStyles.overlay}
@@ -2317,51 +2476,64 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
     >
       <div
         style={modalStyles.content}
+        lang={language}
         role="dialog"
         aria-modal="true"
-        aria-label={isEditing ? "Edit Scheduled Task" : "New Scheduled Task"}
+        aria-label={
+          isEditing
+            ? t("settings.scheduledTasks.editScheduledTask")
+            : t("settings.scheduledTasks.newScheduledTask")
+        }
       >
         <div style={modalStyles.title}>
           {Icons.clock}
-          {isEditing ? "Edit Scheduled Task" : "New Scheduled Task"}
+          {isEditing
+            ? t("settings.scheduledTasks.editScheduledTask")
+            : t("settings.scheduledTasks.newScheduledTask")}
         </div>
 
-        {error && <div style={modalStyles.error}>{error}</div>}
+        {error && (
+          <div style={modalStyles.error} role="alert">
+            {error}
+          </div>
+        )}
 
         {/* Name */}
         <div style={modalStyles.field}>
-          <label style={modalStyles.label}>Name *</label>
+          <label style={modalStyles.label}>{t("settings.scheduledTasks.nameLabel")}</label>
           <input
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g., Daily AI News Report"
+            placeholder={t("settings.scheduledTasks.namePlaceholder")}
             style={modalStyles.input}
           />
         </div>
 
         {/* Description */}
         <div style={modalStyles.field}>
-          <label style={modalStyles.label}>Description</label>
+          <label style={modalStyles.label}>{t("settings.scheduledTasks.descriptionLabel")}</label>
           <input
             type="text"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="Optional description"
+            placeholder={t("settings.scheduledTasks.descriptionPlaceholder")}
             style={modalStyles.input}
           />
         </div>
 
         {/* Workspace */}
         <div style={modalStyles.field}>
-          <label style={modalStyles.label}>Workspace *</label>
+          <label style={modalStyles.label}>
+            {t("settings.scheduledTasks.workspaceRequiredLabel")}
+          </label>
           <select
             value={workspaceId}
             onChange={(e) => setWorkspaceId(e.target.value)}
             style={modalStyles.select}
           >
             {workspaces.length === 0 && (
-              <option value="">{agentContext.getUiCopy("scheduledNoWorkspaces")}</option>
+              <option value="">{t("settings.scheduledTasks.noWorkspaces")}</option>
             )}
             {workspaces.map((w) => (
               <option key={w.id} value={w.id}>
@@ -2373,30 +2545,30 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
 
         {/* Task Prompt */}
         <div style={modalStyles.field}>
-          <label style={modalStyles.label}>Task Prompt *</label>
+          <label style={modalStyles.label}>{t("settings.scheduledTasks.taskPromptLabel")}</label>
           <textarea
             value={taskPrompt}
             onChange={(e) => setTaskPrompt(e.target.value)}
-            placeholder="What should the agent do? Be specific about the task..."
+            placeholder={t("settings.scheduledTasks.taskPromptPlaceholder")}
             style={modalStyles.textarea}
           />
         </div>
 
         {/* Task Title */}
         <div style={modalStyles.field}>
-          <label style={modalStyles.label}>Task Title (optional)</label>
+          <label style={modalStyles.label}>{t("settings.scheduledTasks.taskTitleLabel")}</label>
           <input
             type="text"
             value={taskTitle}
             onChange={(e) => setTaskTitle(e.target.value)}
-            placeholder="Custom title for created tasks"
+            placeholder={t("settings.scheduledTasks.taskTitlePlaceholder")}
             style={modalStyles.input}
           />
         </div>
 
         {/* Schedule Type */}
         <div style={modalStyles.field}>
-          <label style={modalStyles.label}>Schedule *</label>
+          <label style={modalStyles.label}>{t("settings.scheduledTasks.scheduleLabel")}</label>
           <div style={modalStyles.scheduleToggle}>
             <button
               type="button"
@@ -2404,7 +2576,9 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
               onClick={() => setScheduleType("every")}
             >
               {Icons.repeat}
-              <span style={{ marginLeft: "6px" }}>Interval</span>
+              <span style={{ marginLeft: "6px" }}>
+                {t("settings.scheduledTasks.scheduleInterval")}
+              </span>
             </button>
             <button
               type="button"
@@ -2412,7 +2586,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
               onClick={() => setScheduleType("cron")}
             >
               {Icons.activity}
-              <span style={{ marginLeft: "6px" }}>Cron</span>
+              <span style={{ marginLeft: "6px" }}>{t("settings.scheduledTasks.scheduleCron")}</span>
             </button>
             <button
               type="button"
@@ -2420,7 +2594,9 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
               onClick={() => setScheduleType("at")}
             >
               {Icons.calendar}
-              <span style={{ marginLeft: "6px" }}>One-time</span>
+              <span style={{ marginLeft: "6px" }}>
+                {t("settings.scheduledTasks.scheduleOneTime")}
+              </span>
             </button>
           </div>
 
@@ -2432,8 +2608,8 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
               style={modalStyles.select}
             >
               {SCHEDULE_PRESETS.map((preset) => (
-                <option key={preset.label} value={preset.schedule.everyMs}>
-                  {preset.label}
+                <option key={preset.labelKey} value={preset.schedule.everyMs}>
+                  {t(`settings.scheduledTasks.schedulePresets.${preset.labelKey}`)}
                 </option>
               ))}
             </select>
@@ -2453,16 +2629,17 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
               >
                 {CRON_PRESETS.map((preset) => (
                   <option key={preset.value} value={preset.value}>
-                    {preset.label} - {preset.desc}
+                    {t(`settings.scheduledTasks.cronPresets.${preset.key}.label`)} -{" "}
+                    {t(`settings.scheduledTasks.cronPresets.${preset.key}.desc`)}
                   </option>
                 ))}
-                <option value="custom">Custom expression</option>
+                <option value="custom">{t("settings.scheduledTasks.customExpression")}</option>
               </select>
               <input
                 type="text"
                 value={cronExpr}
                 onChange={(e) => setCronExpr(e.target.value)}
-                placeholder="minute hour day month weekday (e.g., 0 9 * * 1-5)"
+                placeholder={t("settings.scheduledTasks.cronExpressionPlaceholder")}
                 style={{ ...modalStyles.input, fontFamily: "monospace" }}
               />
               <div
@@ -2472,17 +2649,17 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                   color: "var(--color-text-muted)",
                 }}
               >
-                Format: minute (0-59) hour (0-23) day (1-31) month (1-12) weekday (0-6, 0=Sun)
+                {t("settings.scheduledTasks.cronFormatHint")}
               </div>
             </div>
           )}
 
           {scheduleType !== "at" && (
             <label className="scheduled-task-end">
-              <span>Ends on</span>
+              <span>{t("settings.scheduledTasks.endsOn")}</span>
               <input
                 type="date"
-                aria-label="Last day this schedule runs"
+                aria-label={t("settings.scheduledTasks.lastScheduleDayAriaLabel")}
                 value={endDate}
                 min={formatLocalDateInput(Date.now())}
                 onChange={(e) => setEndDate(e.target.value)}
@@ -2493,10 +2670,12 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                   className="scheduled-task-end-clear"
                   onClick={() => setEndDate("")}
                 >
-                  Never
+                  {t("settings.scheduledTasks.never")}
                 </button>
               ) : (
-                <span className="scheduled-task-end-hint">Never (optional)</span>
+                <span className="scheduled-task-end-hint">
+                  {t("settings.scheduledTasks.neverOptional")}
+                </span>
               )}
             </label>
           )}
@@ -2506,13 +2685,13 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
             <>
               <input
                 type="datetime-local"
-                aria-label="One-time run date and time"
+                aria-label={t("settings.scheduledTasks.oneTimeRunAriaLabel")}
                 value={atDateTime}
                 onChange={(e) => setAtDateTime(e.target.value)}
                 style={modalStyles.input}
               />
               <p style={{ ...modalStyles.hint, marginTop: "6px" }}>
-                Local time · {getLocalTimeZone()}
+                {t("settings.scheduledTasks.localTime", { timeZone: getLocalTimeZone() })}
               </p>
             </>
           )}
@@ -2520,7 +2699,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
 
         {/* Options */}
         <div style={modalStyles.field}>
-          <label style={modalStyles.label}>Access profile</label>
+          <label style={modalStyles.label}>{t("settings.scheduledTasks.accessProfileLabel")}</label>
           <select
             value={accessProfileSelection}
             onChange={(e) =>
@@ -2529,22 +2708,21 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
             style={modalStyles.select}
           >
             {job && !job.accessProfileId && (
-              <option value="legacy">Legacy access (compatibility)</option>
+              <option value="legacy">{t("settings.scheduledTasks.legacyAccess")}</option>
             )}
             {BUILTIN_ACCESS_PROFILES.map((profile) => (
               <option key={profile.id} value={profile.id}>
-                {profile.label}
+                {resolveAccessProfileLabel(profile.id, profile.label)}
               </option>
             ))}
             {accessProfiles.map((profile) => (
               <option key={profile.id} value={profile.id}>
-                {profile.label || getAccessProfileLabel(profile.id)}
+                {resolveAccessProfileLabel(profile.id, profile.label)}
               </option>
             ))}
           </select>
           <p style={{ ...modalStyles.hint, marginTop: "6px" }}>
-            The access profile controls command tools, filesystem boundaries, network access, and
-            approval behavior for each run.
+            {t("settings.scheduledTasks.accessProfileHint")}
           </p>
           <label style={modalStyles.checkbox}>
             <input
@@ -2552,7 +2730,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
               checked={enabled}
               onChange={(e) => setEnabled(e.target.checked)}
             />
-            Enable immediately after saving
+            {t("settings.scheduledTasks.enableAfterSaving")}
           </label>
           <label style={{ ...modalStyles.checkbox, marginTop: "8px" }}>
             <input
@@ -2560,18 +2738,18 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
               checked={allowUserInput}
               onChange={(e) => setAllowUserInput(e.target.checked)}
             />
-            Allow interactive pauses when the task needs extra approvals or input
+            {t("settings.scheduledTasks.allowInteractivePauses")}
           </label>
           <label className="scheduled-task-notify">
-            <span>Notify me</span>
+            <span>{t("settings.scheduledTasks.notifyMe")}</span>
             <select
               className="settings-select"
               value={notify}
               onChange={(e) => setNotify(e.target.value as "all" | "attention" | "none")}
             >
-              <option value="all">After every run</option>
-              <option value="attention">Only when a run needs attention</option>
-              <option value="none">Never</option>
+              <option value="all">{t("settings.scheduledTasks.notifyAll")}</option>
+              <option value="attention">{t("settings.scheduledTasks.notifyAttention")}</option>
+              <option value="none">{t("settings.scheduledTasks.notifyNever")}</option>
             </select>
           </label>
           {scheduleType === "at" && (
@@ -2581,7 +2759,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                 checked={deleteAfterRun}
                 onChange={(e) => setDeleteAfterRun(e.target.checked)}
               />
-              Delete after execution (one-shot)
+              {t("settings.scheduledTasks.deleteAfterExecution")}
             </label>
           )}
         </div>
@@ -2595,19 +2773,25 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
             overflow: "hidden",
           }}
         >
-          <div
+          <button
+            type="button"
+            aria-expanded={deliveryExpanded}
             style={{
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
+              width: "100%",
               padding: "12px 14px",
               backgroundColor: "var(--color-bg-glass)",
+              border: 0,
+              fontFamily: "inherit",
+              color: "inherit",
               cursor: "pointer",
               gap: "10px",
             }}
-            onClick={() => setDeliveryExpanded(!deliveryExpanded)}
+            onClick={() => setDeliveryExpanded((expanded) => !expanded)}
           >
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <span style={{ display: "flex", alignItems: "center", gap: "8px" }}>
               {Icons.send}
               <span
                 style={{
@@ -2616,7 +2800,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                   color: "var(--color-text-primary)",
                 }}
               >
-                Delivery
+                {t("settings.scheduledTasks.deliveryTitle")}
               </span>
               {deliveryEnabled && (
                 <span
@@ -2629,10 +2813,10 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                     fontWeight: 500,
                   }}
                 >
-                  ON
+                  {t("settings.scheduledTasks.enabledBadge")}
                 </span>
               )}
-            </div>
+            </span>
             <span
               style={{
                 color: "var(--color-text-muted)",
@@ -2642,7 +2826,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
             >
               {Icons.chevronDown}
             </span>
-          </div>
+          </button>
 
           {deliveryExpanded && (
             <div style={{ padding: "14px", borderTop: "1px solid var(--color-border-subtle)" }}>
@@ -2652,7 +2836,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                   checked={deliveryEnabled}
                   onChange={(e) => setDeliveryEnabled(e.target.checked)}
                 />
-                Send results to a messaging channel
+                {t("settings.scheduledTasks.sendToChannel")}
               </label>
 
               {deliveryEnabled && (
@@ -2666,7 +2850,9 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                 >
                   {/* Channel dropdown */}
                   <div>
-                    <label style={modalStyles.label}>Channel *</label>
+                    <label style={modalStyles.label}>
+                      {t("settings.scheduledTasks.channelLabel")}
+                    </label>
                     {connectedChannels.length > 0 ? (
                       <select
                         value={deliveryChannelDbId}
@@ -2678,7 +2864,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                         }}
                         style={modalStyles.select}
                       >
-                        <option value="">Select a channel...</option>
+                        <option value="">{t("settings.scheduledTasks.selectChannel")}</option>
                         {connectedChannels.map((ch) => (
                           <option key={ch.id} value={ch.id}>
                             {ch.name} ({ch.type})
@@ -2696,19 +2882,21 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                           color: "var(--color-text-muted)",
                         }}
                       >
-                        No channels configured. Add a channel in Settings &rarr; Channels first.
+                        {t("settings.scheduledTasks.noChannelsConfigured")}
                       </div>
                     )}
                   </div>
 
                   {/* Chat ID */}
                   <div>
-                    <label style={modalStyles.label}>Chat ID / Conversation ID *</label>
+                    <label style={modalStyles.label}>
+                      {t("settings.scheduledTasks.chatIdLabel")}
+                    </label>
                     <input
                       type="text"
                       value={deliveryChatId}
                       onChange={(e) => setDeliveryChatId(e.target.value)}
-                      placeholder="e.g., -1001234567890 or 14155551234@s.whatsapp.net"
+                      placeholder={t("settings.scheduledTasks.chatIdPlaceholder")}
                       list="delivery-chat-ids"
                       style={modalStyles.input}
                     />
@@ -2716,8 +2904,10 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                       <datalist id="delivery-chat-ids">
                         {knownChatIds.map((c) => (
                           <option key={c.chatId} value={c.chatId}>
-                            {c.chatId} (last message:{" "}
-                            {new Date(c.lastTimestamp).toLocaleDateString()})
+                            {c.chatId}
+                            {t("settings.scheduledTasks.lastMessageSuffix", {
+                              date: new Date(c.lastTimestamp).toLocaleDateString(),
+                            })}
                           </option>
                         ))}
                       </datalist>
@@ -2730,8 +2920,8 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                       }}
                     >
                       {knownChatIds.length > 0
-                        ? "Select from recent conversations or enter a chat ID manually"
-                        : "The target chat/conversation ID on the selected channel"}
+                        ? t("settings.scheduledTasks.knownChatsHint")
+                        : t("settings.scheduledTasks.targetChatHint")}
                     </div>
                   </div>
 
@@ -2743,7 +2933,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                         checked={deliverOnSuccess}
                         onChange={(e) => setDeliverOnSuccess(e.target.checked)}
                       />
-                      Deliver on success
+                      {t("settings.scheduledTasks.deliverOnSuccess")}
                     </label>
                     <label style={modalStyles.checkbox}>
                       <input
@@ -2751,7 +2941,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                         checked={deliverOnError}
                         onChange={(e) => setDeliverOnError(e.target.checked)}
                       />
-                      Deliver on error
+                      {t("settings.scheduledTasks.deliverOnError")}
                     </label>
                     <label style={modalStyles.checkbox}>
                       <input
@@ -2759,7 +2949,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                         checked={summaryOnly}
                         onChange={(e) => setSummaryOnly(e.target.checked)}
                       />
-                      Summary only (omit full result text)
+                      {t("settings.scheduledTasks.summaryOnly")}
                     </label>
                     <label style={modalStyles.checkbox}>
                       <input
@@ -2767,7 +2957,7 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                         checked={deliverOnlyIfResult}
                         onChange={(e) => setDeliverOnlyIfResult(e.target.checked)}
                       />
-                      Only deliver if result is non-empty
+                      {t("settings.scheduledTasks.onlyIfResult")}
                     </label>
                   </div>
 
@@ -2807,12 +2997,17 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                             });
                             setTestDeliveryResult({
                               ok: true,
-                              message: "Test message sent successfully!",
+                              message: translate(
+                                getLanguage(),
+                                "settings.scheduledTasks.testMessageSent",
+                              ),
                             });
                           } catch (err: Any) {
                             setTestDeliveryResult({
                               ok: false,
-                              message: err.message || "Failed to send test message",
+                              message:
+                                err.message ||
+                                translate(getLanguage(), "settings.scheduledTasks.sendTestFailed"),
                             });
                           } finally {
                             setTestingDelivery(false);
@@ -2820,10 +3015,13 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
                         }}
                       >
                         {Icons.send}
-                        {testingDelivery ? "Sending..." : "Send Test Message"}
+                        {testingDelivery
+                          ? t("settings.scheduledTasks.sending")
+                          : t("settings.scheduledTasks.sendTestMessage")}
                       </button>
                       {testDeliveryResult && (
                         <div
+                          role={testDeliveryResult.ok ? "status" : "alert"}
                           style={{
                             marginTop: "8px",
                             fontSize: "12px",
@@ -2846,10 +3044,14 @@ function JobModal({ job, workspaces, onClose, onSave }: JobModalProps) {
         {/* Actions */}
         <div style={modalStyles.actions}>
           <button style={modalStyles.cancelBtn} onClick={onClose} disabled={saving}>
-            Cancel
+            {t("settings.scheduledTasks.cancel")}
           </button>
           <button style={modalStyles.saveBtn} onClick={handleSave} disabled={saving}>
-            {saving ? "Saving..." : isEditing ? "Save Changes" : "Create Task"}
+            {saving
+              ? common.saving
+              : isEditing
+                ? t("settings.scheduledTasks.saveChanges")
+                : t("settings.scheduledTasks.createTask")}
           </button>
         </div>
       </div>

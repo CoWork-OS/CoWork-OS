@@ -6,6 +6,9 @@ import type {
   Workspace,
 } from "../../shared/types";
 import { isTempWorkspaceId } from "../../shared/types";
+import { useTranslation } from "../i18n/useTranslation";
+import { translate } from "../i18n/catalog";
+import { getLanguage } from "../i18n";
 
 const DEFAULT_BRAIN_SETTINGS: BoxBrainSettings = {
   enabled: false,
@@ -19,6 +22,98 @@ const DEFAULT_BRAIN_SETTINGS: BoxBrainSettings = {
 };
 
 export function BoxSettings() {
+  const { language, t } = useTranslation();
+  const emit = (key: string, params?: Record<string, string | number>) =>
+    (translate as (l: string, k: string, p?: Record<string, string | number>) => string)(
+      getLanguage(),
+      key,
+      params,
+    );
+  const copy = {
+    accessTokenHint: t("settings.storage.box.accessTokenHint"),
+    accessTokenPlaceholder: t("settings.storage.box.accessTokenPlaceholder"),
+    boxMcpConnected: t("settings.storage.box.boxMcpConnected"),
+    boxMcpPrefix: t("settings.storage.box.boxMcpPrefix"),
+    boxMcpSetup: t("settings.storage.box.boxMcpSetup"),
+    boxOauthFailed: t("settings.storage.box.boxOauthFailed"),
+    brainDeleted: t("settings.storage.box.brainDeleted"),
+    brainDescription: t("settings.storage.box.brainDescription"),
+    brainDreamingHint: t("settings.storage.box.brainDreamingHint"),
+    brainDreamingLabel: t("settings.storage.box.brainDreamingLabel"),
+    brainEnableSync: t("settings.storage.box.brainEnableSync"),
+    brainEnableSyncHint: t("settings.storage.box.brainEnableSyncHint"),
+    brainEnabled: t("settings.storage.box.brainEnabled"),
+    brainErrorPrefix: t("settings.storage.box.brainErrorPrefix"),
+    brainErrorSuffix: t("settings.storage.box.brainErrorSuffix"),
+    brainFolderIdHintAfter: t("settings.storage.box.brainFolderIdHintAfter"),
+    brainFolderIdHintBefore: t("settings.storage.box.brainFolderIdHintBefore"),
+    brainFolderIdLabel: t("settings.storage.box.brainFolderIdLabel"),
+    brainFolderIdPlaceholder: t("settings.storage.box.brainFolderIdPlaceholder"),
+    brainHeading: t("settings.storage.box.brainHeading"),
+    brainIndexContentHint: t("settings.storage.box.brainIndexContentHint"),
+    brainIndexContentLabel: t("settings.storage.box.brainIndexContentLabel"),
+    brainIndexed: t("settings.storage.box.brainIndexed"),
+    brainLastRun: t("settings.storage.box.brainLastRun"),
+    brainMaxCharsLabel: t("settings.storage.box.brainMaxCharsLabel"),
+    brainMaxItemsLabel: t("settings.storage.box.brainMaxItemsLabel"),
+    brainMcpNotConnectedHint: t("settings.storage.box.brainMcpNotConnectedHint"),
+    brainNoWorkspace: t("settings.storage.box.brainNoWorkspace"),
+    brainNoWorkspaceError: t("settings.storage.box.brainNoWorkspaceError"),
+    brainOff: t("settings.storage.box.brainOff"),
+    brainRefreshStatus: t("settings.storage.box.brainRefreshStatus"),
+    brainSyncFailed: t("settings.storage.box.brainSyncFailed"),
+    brainSyncIntervalHint: t("settings.storage.box.brainSyncIntervalHint"),
+    brainSyncIntervalLabel: t("settings.storage.box.brainSyncIntervalLabel"),
+    brainSyncNow: t("settings.storage.box.brainSyncNow"),
+    brainSyncing: t("settings.storage.box.brainSyncing"),
+    brainUnchanged: t("settings.storage.box.brainUnchanged"),
+    brainUseAiSummariesHint: t("settings.storage.box.brainUseAiSummariesHint"),
+    brainUseAiSummariesLabel: t("settings.storage.box.brainUseAiSummariesLabel"),
+    brainWorkspaceHint: t("settings.storage.box.brainWorkspaceHint"),
+    brainWorkspaceLabel: t("settings.storage.box.brainWorkspaceLabel"),
+    connectHeading: t("settings.storage.box.connectHeading"),
+    connectWithBoxOAuth: t("settings.storage.box.connectWithBoxOAuth"),
+    description: t("settings.storage.box.description"),
+    enableHostedBoxMcp: t("settings.storage.box.enableHostedBoxMcp"),
+    hostedMcpHintAfter: t("settings.storage.box.hostedMcpHintAfter"),
+    hostedMcpHintBefore: t("settings.storage.box.hostedMcpHintBefore"),
+    loadingSettings: t("settings.storage.box.loadingSettings"),
+    notRunYet: t("settings.storage.box.notRunYet"),
+    oauthClientIdLabel: t("settings.storage.box.oauthClientIdLabel"),
+    oauthClientIdPlaceholder: t("settings.storage.box.oauthClientIdPlaceholder"),
+    oauthClientIdSecretFirst: t("settings.storage.box.oauthClientIdSecretFirst"),
+    oauthClientSecretLabel: t("settings.storage.box.oauthClientSecretLabel"),
+    oauthClientSecretPlaceholder: t("settings.storage.box.oauthClientSecretPlaceholder"),
+    oauthRedirectHintAfter: t("settings.storage.box.oauthRedirectHintAfter"),
+    oauthRedirectHintBefore: t("settings.storage.box.oauthRedirectHintBefore"),
+    oauthScopesHintAfter: t("settings.storage.box.oauthScopesHintAfter"),
+    oauthScopesHintBefore: t("settings.storage.box.oauthScopesHintBefore"),
+    oauthScopesLabel: t("settings.storage.box.oauthScopesLabel"),
+    openBoxConsole: t("settings.storage.box.openBoxConsole"),
+    openingBox: t("settings.storage.box.openingBox"),
+  };
+  const storage = {
+    accessToken: t("settings.storage.common.accessToken"),
+    connectionFailedPrefix: t("settings.storage.common.connectionFailedPrefix"),
+    enableIntegration: t("settings.storage.common.enableIntegration"),
+    failedToTestConnection: t("settings.storage.common.failedToTestConnection"),
+    quickUsage: t("settings.storage.common.quickUsage"),
+    refreshStatus: t("settings.storage.common.refreshStatus"),
+    statusCheckPrefix: t("settings.storage.common.statusCheckPrefix"),
+    statusChecking: t("settings.storage.common.statusChecking"),
+    statusCheckingEllipsis: t("settings.storage.common.statusCheckingEllipsis"),
+    statusConfigured: t("settings.storage.common.statusConfigured"),
+    statusMissingToken: t("settings.storage.common.statusMissingToken"),
+    statusTokenNotConfigured: t("settings.storage.common.statusTokenNotConfigured"),
+    timeoutMs: t("settings.storage.common.timeoutMs"),
+  };
+  const common = {
+    connected: t("settings.storage.common.connected"),
+    testing: t("settings.mcp.actions.testing"),
+    testConnection: t("settings.mcp.actions.testConnection"),
+    saving: t("settings.mcp.actions.saving"),
+    saveSettings: t("settings.mcp.actions.saveSettings"),
+  };
   const [settings, setSettings] = useState<BoxSettingsData | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -114,24 +209,27 @@ export function BoxSettings() {
   const handleBrainSync = async () => {
     const workspaceId = brainSettings.workspaceId || workspaces[0]?.id;
     if (!workspaceId) {
-      setBrainError("Create or select a non-temporary workspace before syncing Box Brain.");
+      setBrainError(emit("settings.storage.box.brainNoWorkspaceError"));
       return;
     }
     setBrainSyncing(true);
     setBrainError(null);
     try {
       const result = await window.electronAPI.syncBoxBrainNow(workspaceId);
-      if (!result.success) setBrainError(result.error || "Box Brain sync failed");
+      if (!result.success)
+        setBrainError(result.error || emit("settings.storage.box.brainSyncFailed"));
       await refreshBrainStatus(workspaceId);
     } catch (error: unknown) {
-      setBrainError(error instanceof Error ? error.message : "Box Brain sync failed");
+      setBrainError(
+        error instanceof Error ? error.message : emit("settings.storage.box.brainSyncFailed"),
+      );
     } finally {
       setBrainSyncing(false);
     }
   };
 
   const formatTimestamp = (timestamp?: number) =>
-    timestamp ? new Date(timestamp).toLocaleString() : "Not run yet";
+    timestamp ? new Date(timestamp).toLocaleString() : copy.notRunYet;
 
   const refreshStatus = async () => {
     try {
@@ -155,7 +253,10 @@ export function BoxSettings() {
     } catch (error: unknown) {
       setTestResult({
         success: false,
-        error: error instanceof Error ? error.message : "Failed to test connection",
+        error:
+          error instanceof Error
+            ? error.message
+            : emit("settings.storage.common.failedToTestConnection"),
       });
     } finally {
       setTesting(false);
@@ -173,7 +274,7 @@ export function BoxSettings() {
     if (!currentSettings) return;
 
     if (!currentSettings.clientId || !currentSettings.clientSecret) {
-      setOauthError("Enter the Box OAuth client ID and client secret first.");
+      setOauthError(emit("settings.storage.box.oauthClientIdSecretFirst"));
       return;
     }
 
@@ -201,26 +302,34 @@ export function BoxSettings() {
       const saveResult = await window.electronAPI.saveBoxSettings(payload);
       setSettings(payload);
       if (saveResult?.mcp?.error) {
-        setOauthError(`Box connected, but Box MCP could not connect: ${saveResult.mcp.error}`);
+        setOauthError(
+          emit("settings.storage.box.boxConnectedMcpFailed", { error: saveResult.mcp.error }),
+        );
       }
       await refreshStatus();
       await refreshBrainStatus(payload.brain?.workspaceId);
     } catch (error: unknown) {
-      setOauthError(error instanceof Error ? error.message : "Box OAuth failed");
+      setOauthError(
+        error instanceof Error ? error.message : emit("settings.storage.box.boxOauthFailed"),
+      );
     } finally {
       setOauthBusy(false);
     }
   };
 
   if (!settings) {
-    return <div className="settings-loading">Loading Box settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {copy.loadingSettings}
+      </div>
+    );
   }
 
   const statusLabel = !status?.configured
-    ? "Missing Token"
+    ? storage.statusMissingToken
     : status.connected
-      ? "Connected"
-      : "Configured";
+      ? common.connected
+      : storage.statusConfigured;
 
   const statusClass = !status?.configured
     ? "missing"
@@ -229,41 +338,47 @@ export function BoxSettings() {
       : "configured";
 
   return (
-    <div className="box-settings">
+    <div className="box-settings" lang={language}>
       <div className="settings-section">
         <div className="settings-section-header">
           <div className="settings-title-with-badge">
-            <h3>Connect Box</h3>
+            <h3>{copy.connectHeading}</h3>
             {status && (
               <span
                 className={`box-status-badge ${statusClass}`}
                 title={
                   !status.configured
-                    ? "Access token not configured"
+                    ? storage.statusTokenNotConfigured
                     : status.connected
-                      ? "Connected to Box"
-                      : "Configured"
+                      ? t("settings.storage.common.statusConnectedTo", { name: "Box" })
+                      : storage.statusConfigured
                 }
               >
                 {statusLabel}
               </span>
             )}
             {statusLoading && !status && (
-              <span className="box-status-badge configured">Checking…</span>
+              <span className="box-status-badge configured">{storage.statusCheckingEllipsis}</span>
             )}
           </div>
           <button className="btn-secondary btn-sm" onClick={refreshStatus} disabled={statusLoading}>
-            {statusLoading ? "Checking..." : "Refresh Status"}
+            {statusLoading ? storage.statusChecking : storage.refreshStatus}
           </button>
         </div>
-        <p className="settings-description">
-          Connect the agent to Box with OAuth or an access token. The native `box_action` tool
-          handles basic file operations; hosted Box MCP adds Box AI, Hubs, citations, and the
-          broader Box toolset.
-        </p>
-        {status?.error && <p className="settings-hint">Status check: {status.error}</p>}
-        {status?.mcpError && <p className="settings-hint">Box MCP: {status.mcpError}</p>}
-        {status?.mcpConnected && <p className="settings-hint">Box MCP is connected.</p>}
+        <p className="settings-description">{copy.description}</p>
+        {status?.error && (
+          <p className="settings-hint">
+            {storage.statusCheckPrefix}
+            {status.error}
+          </p>
+        )}
+        {status?.mcpError && (
+          <p className="settings-hint">
+            {copy.boxMcpPrefix}
+            {status.mcpError}
+          </p>
+        )}
+        {status?.mcpConnected && <p className="settings-hint">{copy.boxMcpConnected}</p>}
         <div className="settings-actions">
           <button
             className="btn-secondary btn-sm"
@@ -271,7 +386,7 @@ export function BoxSettings() {
               window.electronAPI.openExternal("https://app.box.com/developers/console")
             }
           >
-            Open Box Console
+            {copy.openBoxConsole}
           </button>
           <button
             className="btn-secondary btn-sm"
@@ -279,14 +394,14 @@ export function BoxSettings() {
               window.electronAPI.openExternal("https://developer.box.com/guides/box-mcp")
             }
           >
-            Box MCP Setup
+            {copy.boxMcpSetup}
           </button>
         </div>
       </div>
 
       <div className="settings-section">
         <div className="settings-field">
-          <label>Enable Integration</label>
+          <label>{storage.enableIntegration}</label>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -298,11 +413,11 @@ export function BoxSettings() {
         </div>
 
         <div className="settings-field">
-          <label>Access Token</label>
+          <label>{storage.accessToken}</label>
           <input
             type="password"
             className="settings-input"
-            placeholder="Box access token"
+            placeholder={copy.accessTokenPlaceholder}
             value={settings.accessToken || ""}
             onChange={(e) =>
               updateSettings({
@@ -312,39 +427,38 @@ export function BoxSettings() {
               })
             }
           />
-          <p className="settings-hint">
-            Use a developer token or OAuth access token with required scopes.
-          </p>
+          <p className="settings-hint">{copy.accessTokenHint}</p>
         </div>
 
         <div className="settings-field">
-          <label>OAuth Client ID</label>
+          <label>{copy.oauthClientIdLabel}</label>
           <input
             type="text"
             className="settings-input"
-            placeholder="Box Integration Credentials client ID"
+            placeholder={copy.oauthClientIdPlaceholder}
             value={settings.clientId || ""}
             onChange={(e) => updateSettings({ clientId: e.target.value || undefined })}
           />
         </div>
 
         <div className="settings-field">
-          <label>OAuth Client Secret</label>
+          <label>{copy.oauthClientSecretLabel}</label>
           <input
             type="password"
             className="settings-input"
-            placeholder="Box Integration Credentials client secret"
+            placeholder={copy.oauthClientSecretPlaceholder}
             value={settings.clientSecret || ""}
             onChange={(e) => updateSettings({ clientSecret: e.target.value || undefined })}
           />
           <p className="settings-hint">
-            In Box Admin Console, add <code>http://127.0.0.1:18765/oauth/callback</code> to the
-            app's redirect URIs before starting OAuth.
+            {copy.oauthRedirectHintBefore}
+            <code>http://127.0.0.1:18765/oauth/callback</code>
+            {copy.oauthRedirectHintAfter}
           </p>
         </div>
 
         <div className="settings-field">
-          <label>OAuth Scopes</label>
+          <label>{copy.oauthScopesLabel}</label>
           <input
             type="text"
             className="settings-input"
@@ -353,7 +467,9 @@ export function BoxSettings() {
             onChange={(e) => updateSettings({ scopes: parseScopes(e.target.value) })}
           />
           <p className="settings-hint">
-            Add <code>docgen.readwrite</code> only when your Box plan supports Doc Gen.
+            {copy.oauthScopesHintBefore}
+            <code>docgen.readwrite</code>
+            {copy.oauthScopesHintAfter}
           </p>
         </div>
 
@@ -363,13 +479,13 @@ export function BoxSettings() {
             onClick={handleBoxOAuth}
             disabled={oauthBusy || !settings.clientId || !settings.clientSecret}
           >
-            {oauthBusy ? "Opening Box..." : "Connect with Box OAuth"}
+            {oauthBusy ? copy.openingBox : copy.connectWithBoxOAuth}
           </button>
         </div>
         {oauthError && <p className="settings-hint">{oauthError}</p>}
 
         <div className="settings-field">
-          <label>Enable Hosted Box MCP</label>
+          <label>{copy.enableHostedBoxMcp}</label>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -379,13 +495,14 @@ export function BoxSettings() {
             <span className="toggle-slider" />
           </label>
           <p className="settings-hint">
-            Uses <code>https://mcp.box.com</code> for Box AI, Hubs, search, citations, and advanced
-            Box operations. Saving reconnects the MCP server.
+            {copy.hostedMcpHintBefore}
+            <code>https://mcp.box.com</code>
+            {copy.hostedMcpHintAfter}
           </p>
         </div>
 
         <div className="settings-field">
-          <label>Timeout (ms)</label>
+          <label>{storage.timeoutMs}</label>
           <input
             type="number"
             className="settings-input"
@@ -402,19 +519,24 @@ export function BoxSettings() {
             onClick={handleTestConnection}
             disabled={testing}
           >
-            {testing ? "Testing..." : "Test Connection"}
+            {testing ? common.testing : common.testConnection}
           </button>
           <button className="btn-primary btn-sm" onClick={handleSave} disabled={saving}>
-            {saving ? "Saving..." : "Save Settings"}
+            {saving ? common.saving : common.saveSettings}
           </button>
         </div>
 
         {testResult && (
           <div className={`test-result ${testResult.success ? "success" : "error"}`}>
             {testResult.success ? (
-              <span>Connected{testResult.name ? ` as ${testResult.name}` : ""}</span>
+              <span>
+                {t("settings.storage.common.connectedAs", { name: testResult.name || "" })}
+              </span>
             ) : (
-              <span>Connection failed: {testResult.error}</span>
+              <span>
+                {storage.connectionFailedPrefix}
+                {testResult.error}
+              </span>
             )}
           </div>
         )}
@@ -423,20 +545,16 @@ export function BoxSettings() {
       <div className="settings-section">
         <div className="settings-section-header">
           <div>
-            <h3>Box Brain</h3>
-            <p className="settings-description">
-              Keep a bounded, local company index from one Box folder. Changed files are synced
-              incrementally and cited with their Box URLs. Nothing is promoted to curated memory
-              automatically.
-            </p>
+            <h3>{copy.brainHeading}</h3>
+            <p className="settings-description">{copy.brainDescription}</p>
           </div>
           <span className={`box-status-badge ${brainStatus?.enabled ? "connected" : "configured"}`}>
-            {brainStatus?.enabled ? "Enabled" : "Off"}
+            {brainStatus?.enabled ? copy.brainEnabled : copy.brainOff}
           </span>
         </div>
 
         <div className="settings-field">
-          <label>Enable background company-brain sync</label>
+          <label>{copy.brainEnableSync}</label>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -445,14 +563,11 @@ export function BoxSettings() {
             />
             <span className="toggle-slider" />
           </label>
-          <p className="settings-hint">
-            This is opt-in. It reads Box through Hosted MCP and writes only private local memory; it
-            never writes back to Box.
-          </p>
+          <p className="settings-hint">{copy.brainEnableSyncHint}</p>
         </div>
 
         <div className="settings-field">
-          <label htmlFor="box-brain-workspace">Local index workspace</label>
+          <label htmlFor="box-brain-workspace">{copy.brainWorkspaceLabel}</label>
           <select
             id="box-brain-workspace"
             className="settings-input"
@@ -461,7 +576,7 @@ export function BoxSettings() {
             disabled={workspaces.length === 0}
           >
             {workspaces.length === 0 ? (
-              <option value="">No non-temporary workspace available</option>
+              <option value="">{copy.brainNoWorkspace}</option>
             ) : (
               workspaces.map((workspace) => (
                 <option key={workspace.id} value={workspace.id}>
@@ -470,29 +585,28 @@ export function BoxSettings() {
               ))
             )}
           </select>
-          <p className="settings-hint">
-            Imported Box memories remain available to other workspaces through global imported
-            recall, while this workspace owns the source and sync state.
-          </p>
+          <p className="settings-hint">{copy.brainWorkspaceHint}</p>
         </div>
 
         <div className="settings-field">
-          <label htmlFor="box-brain-folder">Box folder ID</label>
+          <label htmlFor="box-brain-folder">{copy.brainFolderIdLabel}</label>
           <input
             id="box-brain-folder"
             type="text"
             className="settings-input"
-            placeholder="0 (Box root)"
+            placeholder={copy.brainFolderIdPlaceholder}
             value={brainSettings.rootFolderId}
             onChange={(e) => updateBrainSettings({ rootFolderId: e.target.value })}
           />
           <p className="settings-hint">
-            Use <code>0</code> for the Box root or paste a specific folder ID.
+            {copy.brainFolderIdHintBefore}
+            <code>0</code>
+            {copy.brainFolderIdHintAfter}
           </p>
         </div>
 
         <div className="settings-field">
-          <label htmlFor="box-brain-interval">Sync interval (minutes)</label>
+          <label htmlFor="box-brain-interval">{copy.brainSyncIntervalLabel}</label>
           <input
             id="box-brain-interval"
             type="number"
@@ -502,13 +616,11 @@ export function BoxSettings() {
             value={brainSettings.syncIntervalMinutes}
             onChange={(e) => updateBrainSettings({ syncIntervalMinutes: Number(e.target.value) })}
           />
-          <p className="settings-hint">
-            Minimum 5 minutes; the first run starts after CoWork connects to Box MCP.
-          </p>
+          <p className="settings-hint">{copy.brainSyncIntervalHint}</p>
         </div>
 
         <div className="settings-field">
-          <label htmlFor="box-brain-max-items">Maximum files per run</label>
+          <label htmlFor="box-brain-max-items">{copy.brainMaxItemsLabel}</label>
           <input
             id="box-brain-max-items"
             type="number"
@@ -521,7 +633,7 @@ export function BoxSettings() {
         </div>
 
         <div className="settings-field">
-          <label>Index document text</label>
+          <label>{copy.brainIndexContentLabel}</label>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -530,14 +642,11 @@ export function BoxSettings() {
             />
             <span className="toggle-slider" />
           </label>
-          <p className="settings-hint">
-            When off, the index keeps metadata and source links only. Large files are bounded and
-            never downloaded as arbitrary binaries.
-          </p>
+          <p className="settings-hint">{copy.brainIndexContentHint}</p>
         </div>
 
         <div className="settings-field">
-          <label>Use Box AI summaries</label>
+          <label>{copy.brainUseAiSummariesLabel}</label>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -546,14 +655,11 @@ export function BoxSettings() {
             />
             <span className="toggle-slider" />
           </label>
-          <p className="settings-hint">
-            Uses Box AI when available, then falls back to Box file content. AI calls are paced and
-            capped per run.
-          </p>
+          <p className="settings-hint">{copy.brainUseAiSummariesHint}</p>
         </div>
 
         <div className="settings-field">
-          <label htmlFor="box-brain-max-chars">Maximum text per file</label>
+          <label htmlFor="box-brain-max-chars">{copy.brainMaxCharsLabel}</label>
           <input
             id="box-brain-max-chars"
             type="number"
@@ -566,7 +672,7 @@ export function BoxSettings() {
         </div>
 
         <div className="settings-field">
-          <label>Run Dreaming review pass</label>
+          <label>{copy.brainDreamingLabel}</label>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -575,11 +681,7 @@ export function BoxSettings() {
             />
             <span className="toggle-slider" />
           </label>
-          <p className="settings-hint">
-            After a sync, new or changed files can trigger a Dreaming run that records candidate
-            notes (conflicts, stale policies, workflows, open loops). There is no review screen for
-            these candidates yet, and they are never promoted to memory automatically.
-          </p>
+          <p className="settings-hint">{copy.brainDreamingHint}</p>
         </div>
 
         <div className="settings-actions">
@@ -593,35 +695,41 @@ export function BoxSettings() {
               workspaces.length === 0
             }
           >
-            {brainSyncing ? "Syncing Box Brain..." : "Sync Box Brain Now"}
+            {brainSyncing ? copy.brainSyncing : copy.brainSyncNow}
           </button>
           <button
             className="btn-secondary btn-sm"
             onClick={() => refreshBrainStatus(brainSettings.workspaceId || workspaces[0]?.id)}
             disabled={brainSyncing}
           >
-            Refresh Brain Status
+            {copy.brainRefreshStatus}
           </button>
         </div>
 
-        {brainError && <p className="settings-hint warning">Box Brain: {brainError}</p>}
+        {brainError && (
+          <p className="settings-hint warning">
+            {copy.brainErrorPrefix}
+            {brainError}
+          </p>
+        )}
         {brainStatus && (
           <p className="settings-hint">
-            Last run: {formatTimestamp(brainStatus.lastRunAt)} · indexed{" "}
-            {brainStatus.lastIndexedCount} · unchanged {brainStatus.lastUnchangedCount} · deleted{" "}
+            {copy.brainLastRun}
+            {formatTimestamp(brainStatus.lastRunAt)}
+            {copy.brainIndexed}
+            {brainStatus.lastIndexedCount}
+            {copy.brainUnchanged}
+            {brainStatus.lastUnchangedCount}
+            {copy.brainDeleted}
             {brainStatus.lastDeletedCount}
-            {brainStatus.lastError ? ` · error: ${brainStatus.lastError}` : ""}
+            {brainStatus.lastError ? `${copy.brainErrorSuffix}${brainStatus.lastError}` : ""}
           </p>
         )}
-        {!status?.mcpConnected && (
-          <p className="settings-hint">
-            Connect and save Hosted Box MCP above before starting the background index.
-          </p>
-        )}
+        {!status?.mcpConnected && <p className="settings-hint">{copy.brainMcpNotConnectedHint}</p>}
       </div>
 
       <div className="settings-section">
-        <h4>Quick Usage</h4>
+        <h4>{storage.quickUsage}</h4>
         <pre className="settings-info-box">{`// List root folder items
 box_action({
   action: "list_folder_items",

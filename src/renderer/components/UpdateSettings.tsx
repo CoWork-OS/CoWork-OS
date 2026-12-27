@@ -5,6 +5,9 @@ import { Download, CheckCircle, XCircle } from "lucide-react";
 import { MarkdownTable } from "./MarkdownTable";
 import { transformReleaseNotesUrl } from "../utils/release-notes-markdown";
 import type { UpdateInfo, UpdatePreferences, UpdateProgress } from "../../shared/types";
+import { translate } from "../i18n/catalog";
+import type { SupportedLanguage } from "../i18n";
+import { useTranslation } from "../i18n/useTranslation";
 
 interface VersionInfo {
   version: string;
@@ -28,19 +31,20 @@ function ReleaseNotesLink({ href, children, ...props }: React.ComponentPropsWith
 }
 
 /** One line describing when and against what an update answer was checked. */
-function describeUpdateCheck(info: UpdateInfo): string {
+function describeUpdateCheck(info: UpdateInfo, language: SupportedLanguage): string {
   const checked = new Date(info.provenance.checkedAt).toLocaleString();
   if (info.provenance.source === "unavailable") {
     const reason = info.provenance.networkError ? ` (${info.provenance.networkError})` : "";
-    return `Couldn't verify origin/main at ${checked}${reason}. Check your Git connection and try again.`;
+    return translate(language, "settings.system.update.couldNotVerify", { checked, reason });
   }
   if (info.sourceUpdateStatus === "current" || info.sourceUpdateStatus === "new_target") {
-    return `Checked ${checked} against origin/main.`;
+    return translate(language, "settings.system.update.checkedAgainstOrigin", { checked });
   }
-  return `Checked ${checked}.`;
+  return translate(language, "settings.system.update.checked", { checked });
 }
 
 export function UpdateSettings() {
+  const { t, language } = useTranslation();
   const [versionInfo, setVersionInfo] = useState<VersionInfo | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
@@ -161,23 +165,19 @@ export function UpdateSettings() {
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading version info...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.system.update.loadingVersionInfo")}
+      </div>
+    );
   }
 
   return (
-    <div className="update-settings">
+    <div className="update-settings" lang={language}>
       <div className="settings-section">
-        <h3>About CoWork OS</h3>
-        <p className="settings-description">
-          CoWork OS is the free, open-source AI super app for real work. Its multi-provider agent
-          harness keeps tools, skills, memory, agents, approvals, artifacts, and workflows in one
-          workspace while you use supported accounts, APIs, gateways, cloud credentials, or local
-          models.
-        </p>
-        <p className="settings-description">
-          CoWork OS is MIT-licensed and does not require a CoWork subscription. Model eligibility,
-          limits, and usage charges remain with each provider.
-        </p>
+        <h3>{t("settings.system.update.aboutHeading")}</h3>
+        <p className="settings-description">{t("settings.system.update.aboutDescription1")}</p>
+        <p className="settings-description">{t("settings.system.update.aboutDescription2")}</p>
         <div className="update-actions">
           <a
             className="button-secondary"
@@ -185,7 +185,7 @@ export function UpdateSettings() {
             target="_blank"
             rel="noopener noreferrer"
           >
-            View source
+            {t("settings.system.update.viewSource")}
           </a>
           <a
             className="button-secondary"
@@ -193,7 +193,7 @@ export function UpdateSettings() {
             target="_blank"
             rel="noopener noreferrer"
           >
-            Read documentation
+            {t("settings.system.update.readDocumentation")}
           </a>
           <a
             className="button-secondary"
@@ -201,17 +201,23 @@ export function UpdateSettings() {
             target="_blank"
             rel="noopener noreferrer"
           >
-            MIT license
+            {t("settings.system.update.mitLicense")}
           </a>
         </div>
       </div>
 
       <div className="settings-section">
-        <h3>Current Version</h3>
+        <h3>{t("settings.system.update.currentVersionHeading")}</h3>
         <div className="version-info">
-          <div className="version-number">v{versionInfo?.version || "Unknown"}</div>
-          {versionInfo?.isDev && <span className="version-badge dev">Development Mode</span>}
-          {versionInfo?.isNpmGlobal && <span className="version-badge npm">Installed via npm</span>}
+          <div className="version-number">
+            v{versionInfo?.version || t("settings.system.update.unknown")}
+          </div>
+          {versionInfo?.isDev && (
+            <span className="version-badge dev">{t("settings.system.update.developmentMode")}</span>
+          )}
+          {versionInfo?.isNpmGlobal && (
+            <span className="version-badge npm">{t("settings.system.update.installedViaNpm")}</span>
+          )}
           {versionInfo?.isGitRepo && (
             <div className="git-info">
               <span className="git-branch">{versionInfo.gitBranch}</span>
@@ -224,13 +230,13 @@ export function UpdateSettings() {
       </div>
 
       <div className="settings-section">
-        <h3>Check for Updates</h3>
+        <h3>{t("settings.system.update.checkForUpdatesHeading")}</h3>
         <p className="settings-description">
           {versionInfo?.isNpmGlobal
-            ? "Updates will be installed via npm."
+            ? t("settings.system.update.updatesViaNpm")
             : versionInfo?.isGitRepo
-              ? "Updates will be pulled from GitHub and rebuilt automatically."
-              : "Updates will be downloaded and installed automatically."}
+              ? t("settings.system.update.updatesViaGit")
+              : t("settings.system.update.updatesAuto")}
         </p>
 
         <div className="update-actions">
@@ -239,7 +245,9 @@ export function UpdateSettings() {
             onClick={handleCheckForUpdates}
             disabled={checking || updating}
           >
-            {checking ? "Checking..." : "Check for Updates"}
+            {checking
+              ? t("settings.system.update.checking")
+              : t("settings.system.update.checkForUpdates")}
           </button>
         </div>
 
@@ -249,19 +257,27 @@ export function UpdateSettings() {
               <>
                 <div className="update-header">
                   <Download size={20} strokeWidth={2} />
-                  <span>Update Available!</span>
+                  <span>{t("settings.system.update.updateAvailable")}</span>
                 </div>
                 <div className="update-versions">
-                  <span className="current">Current: {updateInfo.currentVersion}</span>
+                  <span className="current">
+                    {t("settings.system.update.current")} {updateInfo.currentVersion}
+                  </span>
                   <span className="arrow">→</span>
-                  <span className="latest">Latest: {updateInfo.latestVersion}</span>
+                  <span className="latest">
+                    {t("settings.system.update.latest")} {updateInfo.latestVersion}
+                  </span>
                 </div>
                 {updateInfo.supported === false && (
                   <div className="update-error" role="alert">
                     <XCircle size={16} strokeWidth={2} />
                     <div>
                       <strong>
-                        This update requires {updateInfo.minimumSystemLabel || "a newer macOS"}.
+                        {t("settings.system.update.requiresNewer", {
+                          minimumSystemLabel:
+                            updateInfo.minimumSystemLabel ||
+                            t("settings.system.update.aNewerMacOS"),
+                        })}
                       </strong>
                       <div>{updateInfo.unsupportedReason}</div>
                       {updateInfo.recoveryCommand && (
@@ -274,12 +290,13 @@ export function UpdateSettings() {
                 )}
                 {updateInfo.publishedAt && (
                   <div className="update-date">
-                    Released: {new Date(updateInfo.publishedAt).toLocaleDateString()}
+                    {t("settings.system.update.released")}{" "}
+                    {new Date(updateInfo.publishedAt).toLocaleDateString()}
                   </div>
                 )}
                 {updateInfo.releaseNotes && (
                   <div className="release-notes">
-                    <h4>Release Notes</h4>
+                    <h4>{t("settings.system.update.releaseNotes")}</h4>
                     <div className="release-notes-content markdown-content">
                       <ReactMarkdown
                         remarkPlugins={[remarkGfm]}
@@ -298,37 +315,37 @@ export function UpdateSettings() {
                     rel="noopener noreferrer"
                     className="release-link"
                   >
-                    View on GitHub →
+                    {t("settings.system.update.viewOnGitHub")}
                   </a>
                 )}
                 <div className="update-mode">
-                  Update method:{" "}
+                  {t("settings.system.update.updateMethod")}{" "}
                   <strong>
                     {updateInfo.updateMode === "npm"
-                      ? "npm update"
+                      ? t("settings.system.update.updateModeNpm")
                       : updateInfo.updateMode === "git"
-                        ? "Git Pull + Rebuild"
-                        : "Auto-download"}
+                        ? t("settings.system.update.updateModeGit")
+                        : t("settings.system.update.updateModeAuto")}
                   </strong>
                 </div>
               </>
             ) : updateInfo.provenance.source === "unavailable" ? (
               <div className="update-header">
                 <XCircle size={20} strokeWidth={2} />
-                <span>Could not confirm you're up to date.</span>
+                <span>{t("settings.system.update.couldNotConfirm")}</span>
               </div>
             ) : updateInfo.provenance.source === "no_release" ? (
               <div className="update-header up-to-date">
                 <CheckCircle size={20} strokeWidth={2} />
-                <span>No published release found.</span>
+                <span>{t("settings.system.update.noReleaseFound")}</span>
               </div>
             ) : (
               <div className="update-header up-to-date">
                 <CheckCircle size={20} strokeWidth={2} />
-                <span>You're up to date!</span>
+                <span>{t("settings.system.update.upToDate")}</span>
               </div>
             )}
-            <div className="update-date">{describeUpdateCheck(updateInfo)}</div>
+            <div className="update-date">{describeUpdateCheck(updateInfo, language)}</div>
           </div>
         )}
 
@@ -342,7 +359,7 @@ export function UpdateSettings() {
             )}
             {updating && packagedBuild && progress.phase === "downloading" && (
               <button className="button-secondary" onClick={handleCancelDownload}>
-                Cancel
+                {t("settings.system.update.cancel")}
               </button>
             )}
           </div>
@@ -362,26 +379,26 @@ export function UpdateSettings() {
             disabled={updating}
           >
             {versionInfo?.isNpmGlobal
-              ? "Update Now (npm install)"
+              ? t("settings.system.update.updateNowNpm")
               : versionInfo?.isGitRepo
-                ? "Update Now (Git Pull + Rebuild)"
-                : "Download & Install Update"}
+                ? t("settings.system.update.updateNowGit")
+                : t("settings.system.update.downloadAndInstall")}
           </button>
         )}
 
         {updateReady && updateInfo?.supported !== false && (
           <button className="button-primary update-button restart" onClick={handleInstallUpdate}>
-            Restart to Apply Update
+            {t("settings.system.update.restartToApply")}
           </button>
         )}
       </div>
 
       {packagedBuild && preferences && (
         <div className="settings-section">
-          <h3>Automatic Updates</h3>
+          <h3>{t("settings.system.update.automaticUpdatesHeading")}</h3>
           <div className="settings-field">
             <div className="settings-checkbox-label">
-              <span>Automatically download updates</span>
+              <span>{t("settings.system.update.autoDownloadLabel")}</span>
               <label className="settings-toggle">
                 <input
                   type="checkbox"
@@ -391,19 +408,21 @@ export function UpdateSettings() {
                 <span className="toggle-slider" />
               </label>
             </div>
-            <p className="settings-hint">
-              New versions download and are verified in the background. You choose when to relaunch.
-            </p>
+            <p className="settings-hint">{t("settings.system.update.autoDownloadHint")}</p>
           </div>
           {preferences.skippedVersion && (
             <div className="settings-field">
               <div className="settings-checkbox-label">
-                <span>Skipping version {preferences.skippedVersion}</span>
+                <span>
+                  {t("settings.system.update.skippingVersion", {
+                    version: preferences.skippedVersion,
+                  })}
+                </span>
                 <button
                   className="button-secondary"
                   onClick={() => void savePreferences({ skippedVersion: null })}
                 >
-                  Stop skipping
+                  {t("settings.system.update.stopSkipping")}
                 </button>
               </div>
             </div>
@@ -412,10 +431,13 @@ export function UpdateSettings() {
       )}
 
       <div className="settings-section">
-        <h3>Manual Update</h3>
+        <h3>{t("settings.system.update.manualUpdateHeading")}</h3>
         <p className="settings-description">
-          You can also manually update by running{" "}
-          {versionInfo?.isNpmGlobal ? "this command" : "these commands"} in the terminal:
+          {t("settings.system.update.manualUpdateDescriptionBefore")}
+          {versionInfo?.isNpmGlobal
+            ? t("settings.system.update.manualUpdateThisCommand")
+            : t("settings.system.update.manualUpdateTheseCommands")}
+          {t("settings.system.update.manualUpdateDescriptionAfter")}
         </p>
         <div className="manual-update-commands">
           {versionInfo?.isNpmGlobal ? (
@@ -429,7 +451,7 @@ export function UpdateSettings() {
             </code>
           )}
         </div>
-        <p className="settings-hint">After updating, restart the application to apply changes.</p>
+        <p className="settings-hint">{t("settings.system.update.afterUpdatingHint")}</p>
       </div>
     </div>
   );

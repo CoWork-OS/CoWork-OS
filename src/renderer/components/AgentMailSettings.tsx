@@ -20,15 +20,19 @@ import {
   loadAgentMailPods,
 } from "./agentmail-settings-model";
 import "./agentmail-settings.css";
+import { useTranslation } from "../i18n/useTranslation";
+import { renderRichTemplate } from "../i18n/renderRichTemplate";
+import { channelStatusLabel } from "./channel-status-copy";
 
 const DEFAULT_TIMEOUT_MS = 20000;
 
-function formatTimestamp(value?: number): string {
-  if (!value) return "Never";
+function formatTimestamp(value: number | undefined, neverLabel: string): string {
+  if (!value) return neverLabel;
   return new Date(value).toLocaleString();
 }
 
 export function AgentMailSettings() {
+  const { t, language } = useTranslation();
   const [settings, setSettings] = useState<AgentMailSettingsData | null>(null);
   const [status, setStatus] = useState<AgentMailStatus | null>(null);
   const [pods, setPods] = useState<AgentMailPod[]>([]);
@@ -248,9 +252,9 @@ export function AgentMailSettings() {
 
   const renameInbox = async (inbox: AgentMailInbox) => {
     const nextDisplayName = await promptForText({
-      title: "Display name",
+      title: t("settings.channels.agentmail.displayName"),
       defaultValue: inbox.displayName || inbox.email || inbox.inboxId,
-      confirmLabel: "Save",
+      confirmLabel: t("settings.channels.common.save"),
     });
     if (!nextDisplayName || !selectedWorkspaceId) return;
     await withBusy(`rename-${inbox.inboxId}`, async () => {
@@ -265,7 +269,12 @@ export function AgentMailSettings() {
 
   const deleteInbox = async (inbox: AgentMailInbox) => {
     if (!selectedWorkspaceId) return;
-    if (!window.confirm(`Delete inbox ${inbox.email || inbox.inboxId}?`)) return;
+    if (
+      !window.confirm(
+        t("settings.channels.agentmail.confirmDeleteInbox", { name: inbox.email || inbox.inboxId }),
+      )
+    )
+      return;
     await withBusy(`delete-${inbox.inboxId}`, async () => {
       await window.electronAPI.deleteAgentMailInbox({
         workspaceId: selectedWorkspaceId,
@@ -301,7 +310,14 @@ export function AgentMailSettings() {
 
   const deleteDomain = async (domain: AgentMailDomain) => {
     if (!selectedWorkspaceId) return;
-    if (!window.confirm(`Delete domain ${domain.domain || domain.domainId}?`)) return;
+    if (
+      !window.confirm(
+        t("settings.channels.agentmail.confirmDeleteDomain", {
+          name: domain.domain || domain.domainId,
+        }),
+      )
+    )
+      return;
     await withBusy(`delete-domain-${domain.domainId}`, async () => {
       await window.electronAPI.deleteAgentMailDomain({
         workspaceId: selectedWorkspaceId,
@@ -368,62 +384,75 @@ export function AgentMailSettings() {
   };
 
   if (!settings) {
-    return <div className="settings-loading">Loading AgentMail settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.channels.agentmail.loadingSettings")}
+      </div>
+    );
   }
 
   return (
-    <div className="agentmail-settings">
+    <div className="agentmail-settings" lang={language}>
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Connect AgentMail</h3>
+          <h3>{t("settings.channels.common.connectHeading", { channel: "AgentMail" })}</h3>
           <div className="agentmail-header-actions">
             <button
               className="btn-secondary btn-sm"
               onClick={testConnection}
               disabled={busy !== null}
             >
-              {busy === "test-connection" ? "Testing..." : "Test Connection"}
+              {busy === "test-connection"
+                ? t("settings.channels.common.testing")
+                : t("settings.channels.common.testConnection")}
             </button>
             <button className="btn-primary btn-sm" onClick={saveSettings} disabled={busy !== null}>
-              {busy === "save-settings" ? "Saving..." : "Save"}
+              {busy === "save-settings"
+                ? t("settings.channels.common.saving")
+                : t("settings.channels.common.save")}
             </button>
           </div>
         </div>
-        <p className="settings-description">
-          Native AgentMail support for workspace pods, inbox provisioning, domains, lists,
-          inbox-scoped API keys, REST sync, and realtime event streaming.
-        </p>
+        <p className="settings-description">{t("settings.channels.agentmail.description")}</p>
         {error && (
           <p className="agentmail-message agentmail-message-error" role="alert">
             {error}
           </p>
         )}
         {!apiKeyConfigured && (
-          <p className="agentmail-message">
-            Add your org API key and save to load pods, lists, and inbox keys.
-          </p>
+          <p className="agentmail-message">{t("settings.channels.agentmail.addApiKeyHint")}</p>
         )}
         {testResult && (
           <div className={`test-result ${testResult.success ? "success" : "error"}`}>
             <span>
               {testResult.success
-                ? `Connected. ${formatCount(testResult.podCount || 0, "pod")}, ${formatCount(
-                    testResult.inboxCount || 0,
-                    "inbox",
-                    "inboxes",
-                  )}.`
-                : `Connection failed: ${testResult.error || "Unknown error"}`}
+                ? t("settings.channels.agentmail.connectionSummary", {
+                    pods: formatCount(
+                      testResult.podCount || 0,
+                      t("settings.channels.agentmail.podOne"),
+                      t("settings.channels.agentmail.podMany"),
+                    ),
+                    inboxes: formatCount(
+                      testResult.inboxCount || 0,
+                      t("settings.channels.agentmail.inboxOne"),
+                      t("settings.channels.agentmail.inboxMany"),
+                    ),
+                  })
+                : t("settings.channels.agentmail.connectionFailedDetail", {
+                    error: testResult.error || t("settings.channels.agentmail.unknownError"),
+                  })}
             </span>
           </div>
         )}
         {createdApiKey && (
           <p className="agentmail-message">
-            New inbox key: <code>{createdApiKey}</code> (shown once only)
+            {t("settings.channels.agentmail.newInboxKeyLabel")} <code>{createdApiKey}</code>{" "}
+            {t("settings.channels.agentmail.shownOnceOnly")}
           </p>
         )}
         <div className="agentmail-toggles">
           <label className="agentmail-toggle-row">
-            <span>Enable AgentMail</span>
+            <span>{t("settings.channels.agentmail.enableAgentMail")}</span>
             <span className="settings-toggle">
               <input
                 type="checkbox"
@@ -434,7 +463,7 @@ export function AgentMailSettings() {
             </span>
           </label>
           <label className="agentmail-toggle-row">
-            <span>Enable realtime WebSocket sync</span>
+            <span>{t("settings.channels.agentmail.enableRealtimeSync")}</span>
             <span className="settings-toggle">
               <input
                 type="checkbox"
@@ -449,7 +478,7 @@ export function AgentMailSettings() {
         </div>
         <div className="settings-form-grid two-columns agentmail-fields">
           <label className="settings-field agentmail-field-full">
-            <span>Org API key</span>
+            <span>{t("settings.channels.agentmail.orgApiKey")}</span>
             <input
               className="settings-input"
               type="password"
@@ -459,7 +488,7 @@ export function AgentMailSettings() {
             />
           </label>
           <label className="settings-field">
-            <span>Base URL</span>
+            <span>{t("settings.channels.common.baseUrl")}</span>
             <input
               className="settings-input"
               type="text"
@@ -469,7 +498,7 @@ export function AgentMailSettings() {
             />
           </label>
           <label className="settings-field">
-            <span>WebSocket URL</span>
+            <span>{t("settings.channels.agentmail.webSocketUrl")}</span>
             <input
               className="settings-input"
               type="text"
@@ -479,7 +508,7 @@ export function AgentMailSettings() {
             />
           </label>
           <label className="settings-field">
-            <span>Timeout (ms)</span>
+            <span>{t("settings.channels.agentmail.timeoutMs")}</span>
             <input
               className="settings-input"
               type="number"
@@ -494,26 +523,35 @@ export function AgentMailSettings() {
           </label>
         </div>
         <p className="agentmail-status-line">
-          Status: {status?.connected ? "Connected" : "Not connected"} · Realtime:{" "}
-          {status?.connectionState || "disconnected"} · Last event:{" "}
-          {formatTimestamp(status?.lastEventAt)}
+          {t("settings.channels.common.status")}{" "}
+          {status?.connected
+            ? t("settings.channels.common.connected")
+            : t("settings.channels.agentmail.notConnected")}{" "}
+          · {t("settings.channels.agentmail.realtimeLabel")}{" "}
+          {status?.connectionState
+            ? channelStatusLabel(t, status.connectionState)
+            : t("settings.channels.agentmail.disconnectedFallback")}{" "}
+          · {t("settings.channels.agentmail.lastEventLabel")}{" "}
+          {formatTimestamp(status?.lastEventAt, t("settings.channels.agentmail.never"))}
         </p>
       </div>
 
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Workspace pod</h3>
+          <h3>{t("settings.channels.agentmail.workspacePodHeading")}</h3>
           <button
             className="btn-secondary btn-sm"
             onClick={refreshWorkspace}
             disabled={!selectedWorkspaceId || busy !== null}
           >
-            {busy === "refresh-workspace" ? "Refreshing..." : "Refresh Workspace"}
+            {busy === "refresh-workspace"
+              ? t("settings.channels.agentmail.refreshing")
+              : t("settings.channels.agentmail.refreshWorkspace")}
           </button>
         </div>
         <div className="settings-form-grid two-columns agentmail-fields">
           <label className="settings-field">
-            <span>Workspace</span>
+            <span>{t("settings.channels.agentmail.workspace")}</span>
             <select
               className="settings-select"
               value={selectedWorkspaceId}
@@ -527,20 +565,24 @@ export function AgentMailSettings() {
             </select>
           </label>
           <div className="settings-field">
-            <span>Bound pod</span>
+            <span>{t("settings.channels.agentmail.boundPod")}</span>
             <div className={`agentmail-readonly${binding ? "" : " is-empty"}`}>
-              {binding ? `${binding.podName || binding.podId} (${binding.podId})` : "Not bound"}
+              {binding
+                ? `${binding.podName || binding.podId} (${binding.podId})`
+                : t("settings.channels.agentmail.notBound")}
             </div>
           </div>
           <label className="settings-field">
-            <span>Bind existing pod</span>
+            <span>{t("settings.channels.agentmail.bindExistingPod")}</span>
             <select
               className="settings-select"
               value={workspacePodChoice}
               onChange={(event) => setWorkspacePodChoice(event.target.value)}
             >
               <option value="">
-                {apiKeyConfigured ? "Select pod..." : "Add an API key to list pods"}
+                {apiKeyConfigured
+                  ? t("settings.channels.agentmail.selectPod")
+                  : t("settings.channels.agentmail.addApiKeyToListPods")}
               </option>
               {pods.map((pod) => (
                 <option key={pod.podId} value={pod.podId}>
@@ -550,13 +592,13 @@ export function AgentMailSettings() {
             </select>
           </label>
           <label className="settings-field">
-            <span>New pod name</span>
+            <span>{t("settings.channels.agentmail.newPodName")}</span>
             <input
               className="settings-input"
               type="text"
               value={workspacePodName}
               onChange={(event) => setWorkspacePodName(event.target.value)}
-              placeholder="Acme workspace"
+              placeholder={t("settings.channels.agentmail.newPodNamePlaceholder")}
             />
           </label>
         </div>
@@ -566,28 +608,34 @@ export function AgentMailSettings() {
             onClick={bindWorkspacePod}
             disabled={!workspacePodChoice || busy !== null}
           >
-            {busy === "bind-pod" ? "Binding..." : "Bind Pod"}
+            {busy === "bind-pod"
+              ? t("settings.channels.agentmail.binding")
+              : t("settings.channels.agentmail.bindPod")}
           </button>
           <button
             className="btn-primary btn-sm"
             onClick={createWorkspacePod}
             disabled={!selectedWorkspaceId || busy !== null}
           >
-            {busy === "create-pod" ? "Creating..." : "Create Pod"}
+            {busy === "create-pod"
+              ? t("settings.channels.agentmail.creating")
+              : t("settings.channels.agentmail.createPod")}
           </button>
         </div>
       </div>
 
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Inboxes</h3>
+          <h3>{t("settings.channels.agentmail.inboxesHeading")}</h3>
         </div>
         <p className="settings-description">
-          Inbox Agent shows the <code>agentmail</code> provider badge on threads from these inboxes.
+          {renderRichTemplate(t("settings.channels.agentmail.inboxesDescription"), {
+            provider: <code>agentmail</code>,
+          })}
         </p>
         <div className="settings-form-grid two-columns agentmail-fields">
           <label className="settings-field">
-            <span>Username</span>
+            <span>{t("settings.channels.agentmail.username")}</span>
             <input
               className="settings-input"
               type="text"
@@ -597,7 +645,7 @@ export function AgentMailSettings() {
             />
           </label>
           <label className="settings-field">
-            <span>Domain</span>
+            <span>{t("settings.channels.agentmail.domain")}</span>
             <input
               className="settings-input"
               type="text"
@@ -607,13 +655,13 @@ export function AgentMailSettings() {
             />
           </label>
           <label className="settings-field">
-            <span>Display name</span>
+            <span>{t("settings.channels.agentmail.displayName")}</span>
             <input
               className="settings-input"
               type="text"
               value={inboxForm.displayName}
               onChange={(event) => setInboxForm({ ...inboxForm, displayName: event.target.value })}
-              placeholder="Support"
+              placeholder={t("settings.channels.agentmail.displayNamePlaceholder")}
             />
           </label>
         </div>
@@ -623,7 +671,9 @@ export function AgentMailSettings() {
             onClick={createInbox}
             disabled={!binding || busy !== null}
           >
-            {busy === "create-inbox" ? "Creating..." : "Create Inbox"}
+            {busy === "create-inbox"
+              ? t("settings.channels.agentmail.creating")
+              : t("settings.channels.agentmail.createInbox")}
           </button>
         </div>
         <div className="agentmail-item-list">
@@ -644,37 +694,39 @@ export function AgentMailSettings() {
                   onClick={() => renameInbox(inbox)}
                   disabled={busy !== null}
                 >
-                  Rename
+                  {t("settings.channels.agentmail.rename")}
                 </button>
                 <button
                   className="btn-secondary btn-sm"
                   onClick={() => setSelectedInboxId(inbox.inboxId)}
                 >
-                  {selectedInboxId === inbox.inboxId ? "Selected" : "Manage"}
+                  {selectedInboxId === inbox.inboxId
+                    ? t("settings.channels.agentmail.selected")
+                    : t("settings.channels.agentmail.manage")}
                 </button>
                 <button
                   className="btn-secondary btn-sm"
                   onClick={() => deleteInbox(inbox)}
                   disabled={busy !== null}
                 >
-                  Delete
+                  {t("settings.channels.common.delete")}
                 </button>
               </div>
             </div>
           ))}
           {inboxes.length === 0 && (
-            <p className="agentmail-empty">No inboxes yet for this workspace pod.</p>
+            <p className="agentmail-empty">{t("settings.channels.agentmail.noInboxes")}</p>
           )}
         </div>
       </div>
 
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Domains</h3>
+          <h3>{t("settings.channels.agentmail.domainsHeading")}</h3>
         </div>
         <div className="settings-form-grid two-columns agentmail-fields">
           <label className="settings-field">
-            <span>Domain</span>
+            <span>{t("settings.channels.agentmail.domain")}</span>
             <input
               className="settings-input"
               type="text"
@@ -684,7 +736,7 @@ export function AgentMailSettings() {
             />
           </label>
           <label className="agentmail-toggle-row agentmail-toggle-inline">
-            <span>Feedback enabled</span>
+            <span>{t("settings.channels.agentmail.feedbackEnabled")}</span>
             <span className="settings-toggle">
               <input
                 type="checkbox"
@@ -703,7 +755,9 @@ export function AgentMailSettings() {
             onClick={createDomain}
             disabled={!binding || busy !== null}
           >
-            {busy === "create-domain" ? "Creating..." : "Create Domain"}
+            {busy === "create-domain"
+              ? t("settings.channels.agentmail.creating")
+              : t("settings.channels.agentmail.createDomain")}
           </button>
         </div>
         <div className="agentmail-item-list">
@@ -712,7 +766,9 @@ export function AgentMailSettings() {
               <div className="agentmail-item-main">
                 <div className="agentmail-item-title">
                   {domain.domain}{" "}
-                  <span className="agentmail-item-meta">({domain.status || "unknown"})</span>
+                  <span className="agentmail-item-meta">
+                    ({domain.status || t("settings.channels.agentmail.unknownStatus")})
+                  </span>
                 </div>
                 {domain.records.length > 0 && (
                   <div className="agentmail-records">
@@ -731,35 +787,37 @@ export function AgentMailSettings() {
                   onClick={() => verifyDomain(domain)}
                   disabled={busy !== null}
                 >
-                  Verify
+                  {t("settings.channels.agentmail.verify")}
                 </button>
                 <button
                   className="btn-secondary btn-sm"
                   onClick={() => deleteDomain(domain)}
                   disabled={busy !== null}
                 >
-                  Delete
+                  {t("settings.channels.common.delete")}
                 </button>
               </div>
             </div>
           ))}
-          {domains.length === 0 && <p className="agentmail-empty">No custom domains yet.</p>}
+          {domains.length === 0 && (
+            <p className="agentmail-empty">{t("settings.channels.agentmail.noDomains")}</p>
+          )}
         </div>
       </div>
 
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Lists and inbox keys</h3>
+          <h3>{t("settings.channels.agentmail.listsAndKeysHeading")}</h3>
         </div>
         <div className="settings-form-grid two-columns agentmail-fields">
           <label className="settings-field">
-            <span>Inbox scope</span>
+            <span>{t("settings.channels.agentmail.inboxScope")}</span>
             <select
               className="settings-select"
               value={selectedInboxId}
               onChange={(event) => setSelectedInboxId(event.target.value)}
             >
-              <option value="">Organization scope</option>
+              <option value="">{t("settings.channels.agentmail.organizationScope")}</option>
               {inboxes.map((inbox) => (
                 <option key={inbox.inboxId} value={inbox.inboxId}>
                   {inbox.email || inbox.inboxId}
@@ -768,7 +826,7 @@ export function AgentMailSettings() {
             </select>
           </label>
           <label className="settings-field">
-            <span>Direction</span>
+            <span>{t("settings.channels.agentmail.direction")}</span>
             <select
               className="settings-select"
               value={listForm.direction}
@@ -779,13 +837,13 @@ export function AgentMailSettings() {
                 })
               }
             >
-              <option value="receive">Receive</option>
-              <option value="reply">Reply</option>
-              <option value="send">Send</option>
+              <option value="receive">{t("settings.channels.agentmail.receive")}</option>
+              <option value="reply">{t("settings.channels.agentmail.reply")}</option>
+              <option value="send">{t("settings.channels.agentmail.send")}</option>
             </select>
           </label>
           <label className="settings-field">
-            <span>Type</span>
+            <span>{t("settings.channels.agentmail.type")}</span>
             <select
               className="settings-select"
               value={listForm.listType}
@@ -796,34 +854,36 @@ export function AgentMailSettings() {
                 })
               }
             >
-              <option value="allow">Allow</option>
-              <option value="block">Block</option>
+              <option value="allow">{t("settings.channels.agentmail.allow")}</option>
+              <option value="block">{t("settings.channels.agentmail.block")}</option>
             </select>
           </label>
           <label className="settings-field">
-            <span>Entry</span>
+            <span>{t("settings.channels.agentmail.entry")}</span>
             <input
               className="settings-input"
               type="text"
               value={listForm.entry}
               onChange={(event) => setListForm({ ...listForm, entry: event.target.value })}
-              placeholder="vip@example.com or example.com"
+              placeholder={t("settings.channels.agentmail.entryPlaceholder")}
             />
           </label>
           <label className="settings-field">
-            <span>Reason</span>
+            <span>{t("settings.channels.agentmail.reason")}</span>
             <input
               className="settings-input"
               type="text"
               value={listForm.reason}
               onChange={(event) => setListForm({ ...listForm, reason: event.target.value })}
-              placeholder="Optional"
+              placeholder={t("settings.channels.agentmail.optionalPlaceholder")}
             />
           </label>
         </div>
         <div className="settings-actions">
           <button className="btn-primary btn-sm" onClick={createListEntry} disabled={busy !== null}>
-            {busy === "create-list-entry" ? "Saving..." : "Add List Entry"}
+            {busy === "create-list-entry"
+              ? t("settings.channels.common.saving")
+              : t("settings.channels.agentmail.addListEntry")}
           </button>
         </div>
         <div className="agentmail-item-list">
@@ -847,7 +907,7 @@ export function AgentMailSettings() {
                   onClick={() => deleteListEntry(entry)}
                   disabled={busy !== null}
                 >
-                  Delete
+                  {t("settings.channels.common.delete")}
                 </button>
               </div>
             </div>
@@ -855,8 +915,8 @@ export function AgentMailSettings() {
           {listEntries.length === 0 && (
             <p className="agentmail-empty">
               {apiKeyConfigured
-                ? "No list entries for this scope."
-                : "Add your API key to manage allow and block lists."}
+                ? t("settings.channels.agentmail.noListEntries")
+                : t("settings.channels.agentmail.addApiKeyToManageLists")}
             </p>
           )}
         </div>
@@ -864,7 +924,7 @@ export function AgentMailSettings() {
         <div className="agentmail-subsection">
           <div className="settings-form-grid two-columns agentmail-fields">
             <label className="settings-field">
-              <span>New inbox API key name</span>
+              <span>{t("settings.channels.agentmail.newInboxApiKeyName")}</span>
               <input
                 className="settings-input"
                 type="text"
@@ -880,7 +940,9 @@ export function AgentMailSettings() {
               onClick={createApiKey}
               disabled={!selectedInboxId || busy !== null}
             >
-              {busy === "create-api-key" ? "Creating..." : "Create Inbox API Key"}
+              {busy === "create-api-key"
+                ? t("settings.channels.agentmail.creating")
+                : t("settings.channels.agentmail.createInboxApiKey")}
             </button>
           </div>
           <div className="agentmail-item-list">
@@ -889,7 +951,8 @@ export function AgentMailSettings() {
                 <div className="agentmail-item-main">
                   <div className="agentmail-item-title">{apiKey.name || apiKey.prefix}</div>
                   <div className="agentmail-item-meta">
-                    {apiKey.prefix} · {formatTimestamp(apiKey.createdAt)}
+                    {apiKey.prefix} ·{" "}
+                    {formatTimestamp(apiKey.createdAt, t("settings.channels.agentmail.never"))}
                   </div>
                 </div>
                 <div className="agentmail-item-actions">
@@ -898,7 +961,7 @@ export function AgentMailSettings() {
                     onClick={() => deleteApiKey(apiKey)}
                     disabled={busy !== null}
                   >
-                    Delete
+                    {t("settings.channels.common.delete")}
                   </button>
                 </div>
               </div>
@@ -906,8 +969,8 @@ export function AgentMailSettings() {
             {selectedInboxId && apiKeys.length === 0 && (
               <p className="agentmail-empty">
                 {apiKeyConfigured
-                  ? "No inbox-scoped API keys for the selected inbox."
-                  : "Add your API key to manage inbox keys."}
+                  ? t("settings.channels.agentmail.noInboxApiKeys")
+                  : t("settings.channels.agentmail.addApiKeyToManageInboxKeys")}
               </p>
             )}
           </div>

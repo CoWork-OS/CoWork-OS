@@ -4,6 +4,7 @@ import type { CapabilitySecurityReport, QuarantinedImportRecord } from "../../sh
 import { getEmojiIcon } from "../utils/emoji-icon-map";
 import { MESSAGE_SHORTCUTS_UPDATED_EVENT } from "../utils/message-slash-options";
 import { hasHostMethod } from "../host/browser-capabilities";
+import { useTranslation } from "../i18n/useTranslation";
 import { PluginStore } from "./PluginStore";
 import { ConfirmDialog } from "./ConfirmDialog";
 import type { AddToolsSelection } from "./AddToolsPanel";
@@ -53,6 +54,7 @@ export function CustomizePanel({
   onCreateTask,
   initialSelection,
 }: CustomizePanelProps) {
+  const { language, t } = useTranslation();
   const [packs, setPacks] = useState<PluginPackData[]>([]);
   const [selectedPack, setSelectedPack] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<DetailTab>("commands");
@@ -97,7 +99,7 @@ export function CustomizePanel({
         setError(null);
       } catch (err) {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to load plugin packs");
+        setError(err instanceof Error ? err.message : t("settings.extensions.packs.error.load"));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -184,7 +186,9 @@ export function CustomizePanel({
       window.dispatchEvent(new Event(MESSAGE_SHORTCUTS_UPDATED_EVENT));
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update plugin pack");
+      setError(
+        err instanceof Error ? err.message : t("settings.extensions.packs.error.updatePack"),
+      );
     }
   };
 
@@ -196,7 +200,9 @@ export function CustomizePanel({
       if (!result?.success) {
         setPackActionError({
           packName: pack.name,
-          message: result?.error || `Could not uninstall ${pack.displayName}.`,
+          message:
+            result?.error ||
+            t("settings.extensions.packs.error.uninstallPack", { name: pack.displayName }),
         });
         return;
       }
@@ -207,7 +213,10 @@ export function CustomizePanel({
     } catch (err) {
       setPackActionError({
         packName: pack.name,
-        message: err instanceof Error ? err.message : `Could not uninstall ${pack.displayName}.`,
+        message:
+          err instanceof Error
+            ? err.message
+            : t("settings.extensions.packs.error.uninstallPack", { name: pack.displayName }),
       });
     }
   };
@@ -228,7 +237,9 @@ export function CustomizePanel({
       window.dispatchEvent(new Event(MESSAGE_SHORTCUTS_UPDATED_EVENT));
       setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update plugin skill");
+      setError(
+        err instanceof Error ? err.message : t("settings.extensions.packs.error.updateSkill"),
+      );
     }
   };
 
@@ -246,7 +257,9 @@ export function CustomizePanel({
       <span
         className={`settings-badge ${report.verdict === "quarantined" ? "settings-badge--error" : "settings-badge--warning"}`}
       >
-        {report.verdict === "quarantined" ? "Quarantined" : "Security Warning"}
+        {report.verdict === "quarantined"
+          ? t("settings.extensions.common.quarantined")
+          : t("settings.extensions.common.securityWarning")}
       </span>
     );
   };
@@ -288,27 +301,25 @@ export function CustomizePanel({
     : [];
 
   return (
-    <div className="cp-container">
+    <div className="cp-container" lang={language}>
       {/* Sidebar */}
       <div className="cp-sidebar">
         <div className="cp-sidebar-header">
-          <h3>Feature Packs</h3>
+          <h3>{t("settings.extensions.packs.sidebar.title")}</h3>
           <button
             className="cp-store-btn"
             onClick={() => setShowStore(true)}
-            title="Browse plugin store"
+            title={t("settings.extensions.packs.sidebar.browseStore")}
           >
             +
           </button>
         </div>
-        <p className="cp-sidebar-note">
-          Enable bundled workflows like Legal, SMB, finance, and other domain packs.
-        </p>
+        <p className="cp-sidebar-note">{t("settings.extensions.packs.sidebar.note")}</p>
         {window.coworkBrowserHost === true && (
           <p className="cp-sidebar-note" role="status">
             {canTogglePack && canTogglePackSkill
-              ? "This browser host can show installed pack details and toggle pack and skill states. Installing, importing, and creating packs requires the desktop app."
-              : "This browser host can show installed pack details. Pack and skill changes, installing, importing, and creating packs require the desktop app."}
+              ? t("settings.extensions.packs.sidebar.browserHostToggle")
+              : t("settings.extensions.packs.sidebar.browserHostReadOnly")}
           </p>
         )}
 
@@ -317,7 +328,7 @@ export function CustomizePanel({
           <input
             type="text"
             className="cp-search-input"
-            placeholder="Search packs & skills..."
+            placeholder={t("settings.extensions.packs.sidebar.searchPlaceholder")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -336,14 +347,14 @@ export function CustomizePanel({
             disabled={!canNavigateToConnectors}
             title={
               window.coworkBrowserHost === true && !canNavigateToConnectors
-                ? "Connector setup is available in the desktop app."
+                ? t("settings.extensions.packs.sidebar.connectorsDesktopOnly")
                 : undefined
             }
           >
             <span className="cp-sidebar-icon">
               <Plug size={16} strokeWidth={1.5} />
             </span>
-            <span>Connectors</span>
+            <span>{t("settings.extensions.packs.sidebar.connectors")}</span>
           </button>
           <button
             className="cp-sidebar-item cp-sidebar-item--nav"
@@ -353,7 +364,7 @@ export function CustomizePanel({
             <span className="cp-sidebar-icon">
               <Zap size={16} strokeWidth={1.5} />
             </span>
-            <span>Skills</span>
+            <span>{t("settings.extensions.common.skills")}</span>
           </button>
         </div>
 
@@ -361,7 +372,7 @@ export function CustomizePanel({
         {personalPacks.length > 0 && (
           <>
             <div className="cp-sidebar-group-header">
-              <span>Personal plugins</span>
+              <span>{t("settings.extensions.packs.sidebar.personalPlugins")}</span>
             </div>
             {personalPacks.map((p) => (
               <button
@@ -385,7 +396,7 @@ export function CustomizePanel({
         {orgPacks.length > 0 && (
           <>
             <div className="cp-sidebar-group-header">
-              <span>Organization plugins</span>
+              <span>{t("settings.extensions.packs.sidebar.organizationPlugins")}</span>
             </div>
             {orgPacks.map((p) => (
               <button
@@ -409,7 +420,7 @@ export function CustomizePanel({
         {bundledPacks.length > 0 && (
           <>
             <div className="cp-sidebar-group-header">
-              <span>Built-in packs</span>
+              <span>{t("settings.extensions.packs.sidebar.builtInPacks")}</span>
             </div>
             {bundledPacks.map((p) => (
               <button
@@ -425,9 +436,17 @@ export function CustomizePanel({
                 </span>
                 <span>{p.displayName}</span>
                 <span className="cp-pack-indicators">
-                  {!p.enabled && <span className="cp-disabled-dot" title="Disabled" />}
+                  {!p.enabled && (
+                    <span
+                      className="cp-disabled-dot"
+                      title={t("settings.extensions.common.disabled")}
+                    />
+                  )}
                   {packUpdates.has(p.name) && (
-                    <span className="cp-update-dot" title="Update available" />
+                    <span
+                      className="cp-update-dot"
+                      title={t("settings.extensions.packs.sidebar.updateAvailable")}
+                    />
                   )}
                 </span>
               </button>
@@ -438,7 +457,7 @@ export function CustomizePanel({
         {quarantinedPacks.length > 0 && (
           <>
             <div className="cp-sidebar-group-header">
-              <span>Quarantined</span>
+              <span>{t("settings.extensions.common.quarantined")}</span>
             </div>
             {quarantinedPacks.map((record) => (
               <button
@@ -458,10 +477,10 @@ export function CustomizePanel({
 
       {/* Detail Panel */}
       <div className="cp-detail">
-        {loading && <div className="cp-empty">Loading plugin packs...</div>}
+        {loading && <div className="cp-empty">{t("settings.extensions.packs.detail.loading")}</div>}
         {error && <div className="cp-empty cp-error">{error}</div>}
         {!loading && !error && !activePack && (
-          <div className="cp-empty">Select a plugin pack from the sidebar</div>
+          <div className="cp-empty">{t("settings.extensions.packs.detail.selectPack")}</div>
         )}
 
         {activePack && (
@@ -477,7 +496,7 @@ export function CustomizePanel({
                       className="cp-uninstall-btn"
                       onClick={() => setUninstallTarget(activePack)}
                     >
-                      Uninstall
+                      {t("settings.extensions.common.uninstall")}
                     </button>
                   )}
                   <label className="cp-toggle">
@@ -492,9 +511,9 @@ export function CustomizePanel({
                       }
                       title={
                         activePackQuarantined && !activePack.enabled
-                          ? "A quarantined pack cannot be enabled"
+                          ? t("settings.extensions.packs.detail.quarantinedCannotEnable")
                           : !canTogglePack
-                            ? "Change pack state in the desktop app"
+                            ? t("settings.extensions.packs.detail.changeStateDesktop")
                             : undefined
                       }
                       onChange={(e) => handleToggle(activePack.name, e.target.checked)}
@@ -506,13 +525,15 @@ export function CustomizePanel({
               <div className="cp-pack-status-row">
                 <span className={`cp-pack-status ${activePack.enabled ? "enabled" : "disabled"}`}>
                   {activePack.policyBlocked
-                    ? "Blocked by policy"
+                    ? t("settings.extensions.common.blockedByPolicy")
                     : activePack.enabled
-                      ? "Enabled"
-                      : "Disabled"}
+                      ? t("settings.extensions.common.enabled")
+                      : t("settings.extensions.common.disabled")}
                 </span>
                 {activePack.policyRequired && (
-                  <span className="settings-badge">Required by policy</span>
+                  <span className="settings-badge">
+                    {t("settings.extensions.common.requiredByPolicy")}
+                  </span>
                 )}
               </div>
               {packActionError?.packName === activePack.name && (
@@ -527,26 +548,34 @@ export function CustomizePanel({
               )}
               {packUpdates.has(activePack.name) && (
                 <div className="cp-update-badge">
-                  <span>Update available: v{packUpdates.get(activePack.name)}</span>
+                  <span>
+                    {t("settings.extensions.packs.detail.updateAvailableVersion", {
+                      version: packUpdates.get(activePack.name) ?? "",
+                    })}
+                  </span>
                 </div>
               )}
               {activePack.bestFitWorkflows && activePack.bestFitWorkflows.length > 0 && (
                 <div className="cp-best-fit-row">
-                  <span className="cp-rc-label">Best for:</span>
+                  <span className="cp-rc-label">
+                    {t("settings.extensions.packs.detail.bestFor")}
+                  </span>
                   {activePack.bestFitWorkflows.map((lane) => (
                     <span key={lane} className={`cp-best-fit-badge cp-best-fit-badge--${lane}`}>
                       {lane === "support_ops"
-                        ? "Support Ops"
+                        ? t("settings.extensions.packs.workflow.supportOps")
                         : lane === "it_ops"
-                          ? "IT Ops"
-                          : "Sales Ops"}
+                          ? t("settings.extensions.packs.workflow.itOps")
+                          : t("settings.extensions.packs.workflow.salesOps")}
                     </span>
                   ))}
                 </div>
               )}
               {activePack.outcomeExamples && activePack.outcomeExamples.length > 0 && (
                 <div className="cp-outcome-examples">
-                  <span className="cp-rc-label">Outcome examples:</span>
+                  <span className="cp-rc-label">
+                    {t("settings.extensions.packs.detail.outcomeExamples")}
+                  </span>
                   <ul className="cp-outcome-list">
                     {activePack.outcomeExamples.map((ex, i) => (
                       <li key={i} className="cp-outcome-item">
@@ -558,7 +587,9 @@ export function CustomizePanel({
               )}
               {activePack.recommendedConnectors && activePack.recommendedConnectors.length > 0 && (
                 <div className="cp-recommended-connectors">
-                  <span className="cp-rc-label">Recommended connectors:</span>
+                  <span className="cp-rc-label">
+                    {t("settings.extensions.packs.detail.recommendedConnectors")}
+                  </span>
                   {activePack.recommendedConnectors.map((c) => (
                     <button
                       key={c}
@@ -568,9 +599,11 @@ export function CustomizePanel({
                       title={
                         window.coworkBrowserHost === true
                           ? canNavigateToConnectors
-                            ? `View connector availability for ${c}`
-                            : "Connector setup is available in the desktop app."
-                          : `Set up ${c}`
+                            ? t("settings.extensions.packs.detail.viewConnectorAvailability", {
+                                name: c,
+                              })
+                            : t("settings.extensions.packs.sidebar.connectorsDesktopOnly")
+                          : t("settings.extensions.packs.detail.setUpConnector", { name: c })
                       }
                     >
                       <span>
@@ -589,19 +622,19 @@ export function CustomizePanel({
                 className={`cp-tab ${detailTab === "commands" ? "cp-tab--active" : ""}`}
                 onClick={() => setDetailTab("commands")}
               >
-                Commands
+                {t("settings.extensions.packs.tabs.commands")}
               </button>
               <button
                 className={`cp-tab ${detailTab === "skills" ? "cp-tab--active" : ""}`}
                 onClick={() => setDetailTab("skills")}
               >
-                Skills
+                {t("settings.extensions.packs.tabs.skills")}
               </button>
               <button
                 className={`cp-tab ${detailTab === "agents" ? "cp-tab--active" : ""}`}
                 onClick={() => setDetailTab("agents")}
               >
-                Agents
+                {t("settings.extensions.packs.tabs.agents")}
               </button>
             </div>
 
@@ -609,10 +642,7 @@ export function CustomizePanel({
             <div className="cp-tab-content">
               {detailTab === "commands" && (
                 <>
-                  <p className="cp-tab-hint">
-                    Use these shortcuts to trigger a workflow by name. Search your list of commands
-                    at any time by typing / in the chat window.
-                  </p>
+                  <p className="cp-tab-hint">{t("settings.extensions.packs.tabs.commandsHint")}</p>
                   <div className="cp-command-grid">
                     {commandCards.map((c) => (
                       <div key={c.name} className="cp-command-card">
@@ -622,7 +652,7 @@ export function CustomizePanel({
                     ))}
                   </div>
                   {commandCards.length === 0 && (
-                    <p className="cp-tab-empty">No commands in this pack</p>
+                    <p className="cp-tab-empty">{t("settings.extensions.packs.tabs.noCommands")}</p>
                   )}
                 </>
               )}
@@ -650,9 +680,9 @@ export function CustomizePanel({
                           }
                           title={
                             activePackQuarantined && s.enabled === false
-                              ? "A skill in a quarantined pack cannot be enabled"
+                              ? t("settings.extensions.packs.detail.quarantinedSkillCannotEnable")
                               : !canTogglePackSkill
-                                ? "Change pack skill state in the desktop app"
+                                ? t("settings.extensions.packs.detail.changeSkillStateDesktop")
                                 : undefined
                           }
                           onChange={(e) =>
@@ -664,7 +694,7 @@ export function CustomizePanel({
                     </div>
                   ))}
                   {activePack.skills.length === 0 && (
-                    <p className="cp-tab-empty">No skills in this pack</p>
+                    <p className="cp-tab-empty">{t("settings.extensions.packs.tabs.noSkills")}</p>
                   )}
                 </div>
               )}
@@ -688,7 +718,7 @@ export function CustomizePanel({
                     </div>
                   ))}
                   {activePack.agentRoles.length === 0 && (
-                    <p className="cp-tab-empty">No agents in this pack</p>
+                    <p className="cp-tab-empty">{t("settings.extensions.packs.tabs.noAgents")}</p>
                   )}
                 </div>
               )}
@@ -697,7 +727,7 @@ export function CustomizePanel({
             {/* Try asking section */}
             {activePack.tryAsking && activePack.tryAsking.length > 0 && (
               <div className="cp-try-asking">
-                <h4>Try asking</h4>
+                <h4>{t("settings.extensions.packs.detail.tryAsking")}</h4>
                 <div className="cp-try-list">
                   {activePack.tryAsking.map((prompt, i) => (
                     <button key={i} className="cp-try-item" onClick={() => handleTryAsking(prompt)}>
@@ -711,7 +741,7 @@ export function CustomizePanel({
 
             {quarantinedPacks.length > 0 && (
               <div className="cp-try-asking">
-                <h4>Quarantined Imports</h4>
+                <h4>{t("settings.extensions.common.quarantinedImports")}</h4>
                 <div className="cp-try-list">
                   {quarantinedPacks.map((record) => (
                     <div
@@ -733,7 +763,9 @@ export function CustomizePanel({
                               )
                             }
                           >
-                            {expandedReportId === record.id ? "Hide Report" : "View Report"}
+                            {expandedReportId === record.id
+                              ? t("settings.extensions.common.hideReport")
+                              : t("settings.extensions.common.viewReport")}
                           </button>
                           <button
                             className="button-secondary button-small"
@@ -741,11 +773,13 @@ export function CustomizePanel({
                             disabled={actioningRecordId === record.id || !canRetryQuarantinedImport}
                             title={
                               !canRetryQuarantinedImport
-                                ? "Retry this security scan in the desktop app"
+                                ? t("settings.extensions.packs.quarantine.retryDesktop")
                                 : undefined
                             }
                           >
-                            {actioningRecordId === record.id ? "Scanning..." : "Retry Scan"}
+                            {actioningRecordId === record.id
+                              ? t("settings.extensions.common.scanning")
+                              : t("settings.extensions.common.retryScan")}
                           </button>
                           <button
                             className="button-danger button-small"
@@ -755,11 +789,11 @@ export function CustomizePanel({
                             }
                             title={
                               !canRemoveQuarantinedImport
-                                ? "Remove this quarantined pack in the desktop app"
+                                ? t("settings.extensions.packs.quarantine.removeDesktop")
                                 : undefined
                             }
                           >
-                            Remove
+                            {t("settings.extensions.common.remove")}
                           </button>
                         </div>
                       </div>
@@ -784,9 +818,12 @@ export function CustomizePanel({
 
       {uninstallTarget && (
         <ConfirmDialog
-          title={`Uninstall ${uninstallTarget.displayName}?`}
-          message="This removes the pack and its skills, commands and agents from this computer."
-          confirmLabel="Uninstall"
+          title={t("settings.extensions.packs.uninstallDialog.title", {
+            name: uninstallTarget.displayName,
+          })}
+          message={t("settings.extensions.packs.uninstallDialog.message")}
+          confirmLabel={t("settings.extensions.common.uninstall")}
+          cancelLabel={t("settings.extensions.common.cancel")}
           danger
           onConfirm={() => void handleUninstall(uninstallTarget)}
           onCancel={() => setUninstallTarget(null)}

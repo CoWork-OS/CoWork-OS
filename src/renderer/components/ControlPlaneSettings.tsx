@@ -12,6 +12,9 @@ import type {
   SSHHostKeyIssue,
   SSHHostKeyScanResult,
 } from "../../shared/types";
+import { settingsControlPlaneCopy } from "../i18n/settings/control-plane";
+import { settingsChannelsCommonCopy } from "../i18n/settings/channels-common";
+import { useLanguage } from "../i18n/useLanguage";
 
 /** OpenSSH-style fingerprint of a "<keytype> <base64>" key, or null if it cannot be computed. */
 async function hostKeyFingerprint(publicKey: string): Promise<string | null> {
@@ -30,6 +33,9 @@ async function hostKeyFingerprint(publicKey: string): Promise<string | null> {
 }
 
 export function ControlPlaneSettings() {
+  const language = useLanguage();
+  const copy = settingsControlPlaneCopy[language];
+  const common = settingsChannelsCommonCopy[language];
   const [settings, setSettings] = useState<ControlPlaneSettingsData | null>(null);
   const [status, setStatus] = useState<ControlPlaneStatus | null>(null);
   const [remoteStatus, setRemoteStatus] = useState<RemoteGatewayStatus | null>(null);
@@ -149,7 +155,7 @@ export function ControlPlaneSettings() {
       setSshHostKeyReview({ issue, retry, message, scanning: false });
       return;
     }
-    setSshTestResult({ success: false, message: "This host's SSH key is not trusted yet." });
+    setSshTestResult({ success: false, message: copy.hostKeyNotTrusted });
     setSshHostKeyReview({ issue, retry, scanning: true });
     try {
       const result = await window.electronAPI?.scanSSHHostKey?.({
@@ -163,7 +169,7 @@ export function ControlPlaneSettings() {
               issue,
               retry,
               scanning: false,
-              scanError: result?.error || "Could not read the host key.",
+              scanError: result?.error || copy.couldNotReadHostKey,
             },
       );
     } catch (error: unknown) {
@@ -171,7 +177,7 @@ export function ControlPlaneSettings() {
         issue,
         retry,
         scanning: false,
-        scanError: error instanceof Error ? error.message : "Could not read the host key.",
+        scanError: error instanceof Error ? error.message : copy.couldNotReadHostKey,
       });
     }
   };
@@ -410,19 +416,19 @@ export function ControlPlaneSettings() {
       if (result?.ok) {
         setTestResult({
           success: true,
-          message: `Connection successful`,
+          message: common.connectionSuccessful,
           latencyMs: result.latencyMs,
         });
       } else {
         setTestResult({
           success: false,
-          message: result?.error || "Connection failed",
+          message: result?.error || common.connectionFailed,
         });
       }
     } catch (error: Any) {
       setTestResult({
         success: false,
-        message: error.message || "Connection failed",
+        message: error.message || common.connectionFailed,
       });
     } finally {
       setTesting(false);
@@ -441,14 +447,14 @@ export function ControlPlaneSettings() {
       if (!result?.ok) {
         setTestResult({
           success: false,
-          message: result?.error || "Connection failed",
+          message: result?.error || common.connectionFailed,
         });
       }
       await loadData();
     } catch (error: Any) {
       setTestResult({
         success: false,
-        message: error.message || "Connection failed",
+        message: error.message || common.connectionFailed,
       });
     } finally {
       setSaving(false);
@@ -482,17 +488,17 @@ export function ControlPlaneSettings() {
       } else if (result?.ok) {
         setSshTestResult({
           success: true,
-          message: "SSH connection successful",
+          message: copy.sshConnectionSuccessful,
           latencyMs: result.latencyMs,
         });
       } else {
         setSshTestResult({
           success: false,
-          message: result?.error || "SSH connection failed",
+          message: result?.error || copy.sshConnectionFailed,
         });
       }
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : "SSH connection failed";
+      const errorMessage = error instanceof Error ? error.message : copy.sshConnectionFailed;
       setSshTestResult({
         success: false,
         message: errorMessage,
@@ -514,7 +520,7 @@ export function ControlPlaneSettings() {
       if (!result?.ok) {
         setSshTestResult({
           success: false,
-          message: result?.error || "Failed to create SSH tunnel",
+          message: result?.error || copy.failedToCreateTunnel,
         });
         if (result?.hostKeyIssue) {
           void reviewSshHostKey(result.hostKeyIssue, "connect", result.error);
@@ -526,7 +532,7 @@ export function ControlPlaneSettings() {
       }
       await loadData();
     } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : "Failed to create SSH tunnel";
+      const errorMessage = error instanceof Error ? error.message : copy.failedToCreateTunnel;
       setSshTestResult({
         success: false,
         message: errorMessage,
@@ -573,20 +579,21 @@ export function ControlPlaneSettings() {
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading control plane settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {copy.loadingSettings}
+      </div>
+    );
   }
 
   return (
-    <div className="settings-section">
-      <h2>Control Plane</h2>
-      <p className="settings-description">
-        WebSocket gateway for remote management. Connect via SSH tunnel, Tailscale, or direct
-        network.
-      </p>
+    <div className="settings-section" lang={language}>
+      <h2>{copy.heading}</h2>
+      <p className="settings-description">{copy.description}</p>
 
       {/* Connection Mode Selector */}
       <div className="settings-subsection">
-        <h3>Connection Mode</h3>
+        <h3>{copy.connectionMode}</h3>
         <div className="connection-mode-selector">
           <label className={`mode-option ${connectionMode === "local" ? "selected" : ""}`}>
             <input
@@ -597,8 +604,8 @@ export function ControlPlaneSettings() {
               onChange={() => handleConnectionModeChange("local")}
             />
             <div className="mode-content">
-              <span className="mode-title">Local Server</span>
-              <span className="mode-description">Host the Control Plane on this machine</span>
+              <span className="mode-title">{copy.localServer}</span>
+              <span className="mode-description">{copy.localServerDescription}</span>
             </div>
           </label>
           <label className={`mode-option ${connectionMode === "remote" ? "selected" : ""}`}>
@@ -610,10 +617,8 @@ export function ControlPlaneSettings() {
               onChange={() => handleConnectionModeChange("remote")}
             />
             <div className="mode-content">
-              <span className="mode-title">Remote Gateway</span>
-              <span className="mode-description">
-                Connect to a Control Plane on another machine
-              </span>
+              <span className="mode-title">{copy.remoteGateway}</span>
+              <span className="mode-description">{copy.remoteGatewayDescription}</span>
             </div>
           </label>
         </div>
@@ -623,7 +628,7 @@ export function ControlPlaneSettings() {
         <>
           {/* Local Server Settings */}
           <div className="settings-subsection">
-            <h3>Server Status</h3>
+            <h3>{copy.serverStatus}</h3>
             <div className="settings-row">
               <label>
                 <input
@@ -632,7 +637,7 @@ export function ControlPlaneSettings() {
                   onChange={handleToggleEnabled}
                   disabled={saving}
                 />
-                Enable Control Plane
+                {copy.enableControlPlane}
               </label>
             </div>
 
@@ -645,10 +650,10 @@ export function ControlPlaneSettings() {
                     onChange={handleToggleLAN}
                     disabled={saving}
                   />
-                  Allow LAN Connections
+                  {copy.allowLanConnections}
                 </label>
                 <p className="hint" style={{ marginLeft: "1.5rem", marginTop: "0.25rem" }}>
-                  Enable this to allow other CoWork devices on your local network to connect
+                  {copy.allowLanHint}
                 </p>
               </div>
             )}
@@ -658,26 +663,28 @@ export function ControlPlaneSettings() {
                 <div className="status-card">
                   <div className="status-indicator">
                     <span className={`status-dot ${status?.running ? "running" : "stopped"}`} />
-                    <span>{status?.running ? "Running" : "Stopped"}</span>
+                    <span>{status?.running ? copy.running : copy.stopped}</span>
                   </div>
                   {status?.running && status.address && (
                     <div className="status-details">
                       <div className="detail-row">
-                        <span className="label">Local URL:</span>
+                        <span className="label">{copy.localUrl}</span>
                         <code>{status.address.wsUrl}</code>
                         <button
                           className="copy-btn"
                           onClick={() => copyToClipboard(status.address!.wsUrl)}
-                          title="Copy"
+                          title={copy.copy}
                         >
-                          Copy
+                          {copy.copy}
                         </button>
                       </div>
                       <div className="detail-row">
-                        <span className="label">Clients:</span>
+                        <span className="label">{copy.clients}</span>
                         <span>
-                          {status.clients.authenticated} authenticated, {status.clients.pending}{" "}
-                          pending
+                          {copy.clientsSummary(
+                            status.clients.authenticated,
+                            status.clients.pending,
+                          )}
                         </span>
                       </div>
                     </div>
@@ -685,7 +692,7 @@ export function ControlPlaneSettings() {
                   {!status?.running && (
                     <div className="status-details">
                       <p className="hint" style={{ margin: 0 }}>
-                        Server is not running. Click the button below to start it.
+                        {copy.serverNotRunning}
                       </p>
                     </div>
                   )}
@@ -703,12 +710,12 @@ export function ControlPlaneSettings() {
                     }
                   >
                     {saving ? (
-                      "Please wait..."
+                      copy.pleaseWait
                     ) : status?.running ? (
-                      "Stop Server"
+                      copy.stopServer
                     ) : (
                       <>
-                        <Play size={14} strokeWidth={2} /> Start Server
+                        <Play size={14} strokeWidth={2} /> {copy.startServer}
                       </>
                     )}
                   </button>
@@ -720,7 +727,7 @@ export function ControlPlaneSettings() {
           {/* Token Management */}
           {settings?.enabled && (
             <div className="settings-subsection">
-              <h3>Operator Token</h3>
+              <h3>{copy.operatorToken}</h3>
               <div className="token-display">
                 <input
                   type={showToken ? "text" : "password"}
@@ -731,49 +738,47 @@ export function ControlPlaneSettings() {
                 <button
                   className="btn-icon"
                   onClick={handleToggleTokenVisibility}
-                  title={showToken ? "Hide" : "Show"}
+                  title={showToken ? copy.hide : copy.show}
                 >
-                  {showToken ? "Hide" : "Show"}
+                  {showToken ? copy.hide : copy.show}
                 </button>
-                <button className="btn-icon" onClick={handleCopyLocalToken} title="Copy">
-                  Copy
+                <button className="btn-icon" onClick={handleCopyLocalToken} title={copy.copy}>
+                  {copy.copy}
                 </button>
               </div>
               <button onClick={handleRegenerateToken} disabled={saving} className="btn-secondary">
-                Regenerate Token
+                {copy.regenerateToken}
               </button>
-              <p className="hint">
-                Warning: Regenerating the token will disconnect all existing clients.
-              </p>
+              <p className="hint">{copy.regenerateWarning}</p>
             </div>
           )}
 
           {/* Tailscale Integration */}
           {settings?.enabled && (
             <div className="settings-subsection">
-              <h3>Remote Access (Tailscale)</h3>
+              <h3>{copy.remoteAccessTailscale}</h3>
               {!tailscaleAvailability?.installed ? (
                 <p className="hint">
-                  Tailscale is not installed. Install from{" "}
+                  {copy.tailscaleNotInstalledPrefix}{" "}
                   <a href="https://tailscale.com" target="_blank" rel="noopener noreferrer">
                     tailscale.com
                   </a>{" "}
-                  for remote access.
+                  {copy.tailscaleNotInstalledSuffix}
                 </p>
               ) : (
                 <>
                   <div className="settings-row">
-                    <label>Exposure Mode:</label>
+                    <label>{copy.exposureMode}</label>
                     <select
                       value={settings.tailscale?.mode || "off"}
                       onChange={(e) => handleTailscaleModeChange(e.target.value as Any)}
                       disabled={saving}
                     >
-                      <option value="off">Off (Local only)</option>
-                      <option value="serve">Serve (Tailnet only)</option>
+                      <option value="off">{copy.exposureOff}</option>
+                      <option value="serve">{copy.exposureServe}</option>
                       <option value="funnel" disabled={!tailscaleAvailability.funnelAvailable}>
-                        Funnel (Public Internet)
-                        {!tailscaleAvailability.funnelAvailable && " - Not available"}
+                        {copy.exposureFunnel}
+                        {!tailscaleAvailability.funnelAvailable && copy.notAvailable}
                       </option>
                     </select>
                   </div>
@@ -781,14 +786,14 @@ export function ControlPlaneSettings() {
                   {status?.tailscale?.active && status.tailscale.wssUrl && (
                     <div className="status-card">
                       <div className="detail-row">
-                        <span className="label">Remote URL:</span>
+                        <span className="label">{copy.remoteUrl}</span>
                         <code>{status.tailscale.wssUrl}</code>
                         <button
                           className="copy-btn"
                           onClick={() => copyToClipboard(status.tailscale.wssUrl!)}
-                          title="Copy"
+                          title={copy.copy}
                         >
-                          Copy
+                          {copy.copy}
                         </button>
                       </div>
                     </div>
@@ -801,8 +806,8 @@ export function ControlPlaneSettings() {
           {/* SSH Tunnel Instructions */}
           {settings?.enabled && (
             <div className="settings-subsection">
-              <h3>SSH Tunnel (Alternative)</h3>
-              <p className="hint">Use SSH port forwarding to access the Control Plane remotely:</p>
+              <h3>{copy.sshTunnelAlternative}</h3>
+              <p className="hint">{copy.sshForwardingHint}</p>
               <div className="code-block">
                 <code>ssh -N -L 18789:127.0.0.1:{settings.port || 18789} user@remote-host</code>
                 <button
@@ -813,7 +818,7 @@ export function ControlPlaneSettings() {
                     )
                   }
                 >
-                  Copy
+                  {copy.copy}
                 </button>
               </div>
             </div>
@@ -823,16 +828,13 @@ export function ControlPlaneSettings() {
         <>
           {/* Remote Gateway Settings */}
           <div className="settings-subsection">
-            <h3>Remote Gateway Configuration</h3>
-            <p className="hint">
-              Connect to a Control Plane server running on another machine via SSH tunnel or
-              Tailscale.
-            </p>
+            <h3>{copy.remoteGatewayConfiguration}</h3>
+            <p className="hint">{copy.remoteGatewayConfigurationHint}</p>
 
             <RemoteDeviceControlVisual />
 
             <div className="settings-row">
-              <label>Gateway URL:</label>
+              <label>{copy.gatewayUrl}</label>
               <input
                 type="text"
                 value={remoteUrl}
@@ -846,7 +848,7 @@ export function ControlPlaneSettings() {
             </div>
 
             <div className="settings-row">
-              <label>Token:</label>
+              <label>{copy.token}</label>
               <div className="token-display">
                 <input
                   type={showRemoteToken ? "text" : "password"}
@@ -855,21 +857,21 @@ export function ControlPlaneSettings() {
                     remoteConfigDirtyRef.current = true;
                     setRemoteToken(e.target.value);
                   }}
-                  placeholder="Enter authentication token"
+                  placeholder={copy.enterAuthenticationToken}
                   className="token-input"
                 />
                 <button
                   className="btn-icon"
                   onClick={handleToggleRemoteTokenVisibility}
-                  title={showRemoteToken ? "Hide" : "Show"}
+                  title={showRemoteToken ? copy.hide : copy.show}
                 >
-                  {showRemoteToken ? "Hide" : "Show"}
+                  {showRemoteToken ? copy.hide : copy.show}
                 </button>
               </div>
             </div>
 
             <div className="settings-row">
-              <label>Device Name:</label>
+              <label>{copy.deviceName}</label>
               <input
                 type="text"
                 value={remoteDeviceName}
@@ -885,7 +887,10 @@ export function ControlPlaneSettings() {
             {testResult && (
               <div className={`test-result ${testResult.success ? "success" : "error"}`}>
                 {testResult.success ? (
-                  <>Connection successful{testResult.latencyMs && ` (${testResult.latencyMs}ms)`}</>
+                  <>
+                    {common.connectionSuccessful}
+                    {testResult.latencyMs && ` (${testResult.latencyMs}ms)`}
+                  </>
                 ) : (
                   testResult.message
                 )}
@@ -898,44 +903,45 @@ export function ControlPlaneSettings() {
                 disabled={testing || !remoteUrl || !remoteToken}
                 className="btn-secondary"
               >
-                {testing ? "Testing..." : "Test Connection"}
+                {testing ? common.testing : common.testConnection}
               </button>
               <button onClick={handleSaveRemoteConfig} disabled={saving} className="btn-secondary">
-                Save Config
+                {copy.saveConfig}
               </button>
             </div>
           </div>
 
           {/* Remote Connection Status */}
           <div className="settings-subsection">
-            <h3>Connection Status</h3>
+            <h3>{copy.connectionStatus}</h3>
             <div className="status-card">
               <div className="status-indicator">
                 <span
                   className={`status-dot ${remoteStatus?.state === "connected" ? "running" : remoteStatus?.state === "connecting" || remoteStatus?.state === "authenticating" ? "connecting" : "stopped"}`}
                 />
                 <span className="status-text">
-                  {remoteStatus?.state === "connected" && "Connected"}
-                  {remoteStatus?.state === "connecting" && "Connecting..."}
-                  {remoteStatus?.state === "authenticating" && "Authenticating..."}
+                  {remoteStatus?.state === "connected" && common.connected}
+                  {remoteStatus?.state === "connecting" && copy.connecting}
+                  {remoteStatus?.state === "authenticating" && copy.authenticating}
                   {remoteStatus?.state === "reconnecting" &&
-                    `Reconnecting (attempt ${remoteStatus.reconnectAttempts})...`}
-                  {remoteStatus?.state === "error" && `Error: ${remoteStatus.error}`}
-                  {remoteStatus?.state === "disconnected" && "Disconnected"}
+                    copy.reconnecting(remoteStatus.reconnectAttempts ?? 0)}
+                  {remoteStatus?.state === "error" &&
+                    copy.errorWithMessage(remoteStatus.error ?? "")}
+                  {remoteStatus?.state === "disconnected" && common.disconnected}
                 </span>
               </div>
               {remoteStatus?.state === "connected" && (
                 <div className="status-details">
                   <div className="detail-row">
-                    <span className="label">Client ID:</span>
+                    <span className="label">{copy.clientId}</span>
                     <code>{remoteStatus.clientId}</code>
                   </div>
                   <div className="detail-row">
-                    <span className="label">Connected:</span>
+                    <span className="label">{copy.connectedLabel}</span>
                     <span>
                       {remoteStatus.connectedAt
                         ? new Date(remoteStatus.connectedAt).toLocaleTimeString()
-                        : "Unknown"}
+                        : copy.unknown}
                     </span>
                   </div>
                 </div>
@@ -945,11 +951,12 @@ export function ControlPlaneSettings() {
             <div className="button-row" style={{ marginTop: "0.5rem", marginBottom: "1.5rem" }}>
               {remoteStatus?.state === "connected" ? (
                 <button
+                  lang={language}
                   onClick={handleDisconnectRemote}
                   disabled={saving}
                   className="btn-secondary"
                 >
-                  Disconnect
+                  {copy.disconnect}
                 </button>
               ) : (
                 <button
@@ -957,7 +964,7 @@ export function ControlPlaneSettings() {
                   disabled={saving || !remoteUrl || !remoteToken}
                   className="btn-primary"
                 >
-                  {saving ? "Connecting..." : "Connect"}
+                  {saving ? copy.connecting : copy.connect}
                 </button>
               )}
             </div>
@@ -965,10 +972,8 @@ export function ControlPlaneSettings() {
 
           {/* SSH Tunnel Configuration */}
           <div className="settings-subsection">
-            <h3>SSH Tunnel</h3>
-            <p className="hint">
-              Automatically create an SSH tunnel to connect to the remote gateway securely.
-            </p>
+            <h3>{copy.sshTunnel}</h3>
+            <p className="hint">{copy.sshTunnelHint}</p>
 
             {/* SSH Tunnel Status */}
             {sshTunnelStatus && sshTunnelStatus.state !== "disconnected" && (
@@ -978,22 +983,23 @@ export function ControlPlaneSettings() {
                     className={`status-dot ${sshTunnelStatus.state === "connected" ? "running" : sshTunnelStatus.state === "connecting" || sshTunnelStatus.state === "reconnecting" ? "connecting" : "stopped"}`}
                   />
                   <span className="status-text">
-                    {sshTunnelStatus.state === "connected" && "Tunnel Connected"}
-                    {sshTunnelStatus.state === "connecting" && "Creating Tunnel..."}
+                    {sshTunnelStatus.state === "connected" && copy.tunnelConnected}
+                    {sshTunnelStatus.state === "connecting" && copy.creatingTunnel}
                     {sshTunnelStatus.state === "reconnecting" &&
-                      `Reconnecting (attempt ${sshTunnelStatus.reconnectAttempts})...`}
-                    {sshTunnelStatus.state === "error" && `Error: ${sshTunnelStatus.error}`}
+                      copy.reconnecting(sshTunnelStatus.reconnectAttempts ?? 0)}
+                    {sshTunnelStatus.state === "error" &&
+                      copy.errorWithMessage(sshTunnelStatus.error ?? "")}
                   </span>
                 </div>
                 {sshTunnelStatus.state === "connected" && sshTunnelStatus.localEndpoint && (
                   <div className="status-details">
                     <div className="detail-row">
-                      <span className="label">Local Endpoint:</span>
+                      <span className="label">{copy.localEndpoint}</span>
                       <code>{sshTunnelStatus.localEndpoint}</code>
                     </div>
                     {sshTunnelStatus.pid && (
                       <div className="detail-row">
-                        <span className="label">Process ID:</span>
+                        <span className="label">{copy.processId}</span>
                         <span>{sshTunnelStatus.pid}</span>
                       </div>
                     )}
@@ -1003,7 +1009,7 @@ export function ControlPlaneSettings() {
             )}
 
             <div className="settings-row">
-              <label>SSH Host:</label>
+              <label>{copy.sshHost}</label>
               <input
                 type="text"
                 value={sshHost}
@@ -1019,7 +1025,7 @@ export function ControlPlaneSettings() {
 
             <div className="settings-row-group">
               <div className="settings-row half">
-                <label>Username:</label>
+                <label>{copy.username}</label>
                 <input
                   type="text"
                   value={sshUsername}
@@ -1030,7 +1036,7 @@ export function ControlPlaneSettings() {
                 />
               </div>
               <div className="settings-row half">
-                <label>SSH Port:</label>
+                <label>{copy.sshPort}</label>
                 <input
                   type="number"
                   value={sshPort}
@@ -1045,7 +1051,7 @@ export function ControlPlaneSettings() {
             </div>
 
             <div className="settings-row">
-              <label>SSH Key Path (optional):</label>
+              <label>{copy.sshKeyPath}</label>
               <input
                 type="text"
                 value={sshKeyPath}
@@ -1058,7 +1064,7 @@ export function ControlPlaneSettings() {
 
             <div className="settings-row-group">
               <div className="settings-row half">
-                <label>Local Port:</label>
+                <label>{copy.localPort}</label>
                 <input
                   type="number"
                   value={sshLocalPort}
@@ -1068,7 +1074,7 @@ export function ControlPlaneSettings() {
                 />
               </div>
               <div className="settings-row half">
-                <label>Remote Port:</label>
+                <label>{copy.remotePort}</label>
                 <input
                   type="number"
                   value={sshRemotePort}
@@ -1080,7 +1086,7 @@ export function ControlPlaneSettings() {
             </div>
 
             <div className="settings-row ssh-host-key">
-              <label>Trusted host key:</label>
+              <label>{copy.trustedHostKey}</label>
               {sshHostKey ? (
                 <div className="detail-row">
                   <code>
@@ -1091,53 +1097,49 @@ export function ControlPlaneSettings() {
                     disabled={sshTunnelStatus?.state === "connected"}
                     className="btn-secondary"
                   >
-                    Remove
+                    {copy.remove}
                   </button>
                 </div>
               ) : (
-                <p className="hint">
-                  None saved here. The host must already be in your known_hosts file, or you can
-                  trust it after Test SSH.
-                </p>
+                <p className="hint">{copy.trustedHostKeyNone}</p>
               )}
             </div>
 
             {sshHostKeyReview?.issue === "unknown" && (
               <div className="status-card ssh-host-key">
-                {sshHostKeyReview.scanning && <p className="hint">Reading the host key...</p>}
+                {sshHostKeyReview.scanning && <p className="hint">{copy.readingHostKey}</p>}
                 {sshHostKeyReview.scanError && (
                   <div className="test-result error">{sshHostKeyReview.scanError}</div>
                 )}
                 {sshHostKeyReview.scan && (
                   <>
                     <p className="hint">
-                      This is the key the server presented just now. It is not verified yet. Compare
-                      it with the key on the server itself, for example by running{" "}
-                      <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code> there, and only
-                      trust it if the fingerprints match.
+                      {copy.hostKeyComparePrefix}{" "}
+                      <code>ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</code>{" "}
+                      {copy.hostKeyCompareSuffix}
                     </p>
                     <div className="status-details">
                       <div className="detail-row">
-                        <span className="label">Key type:</span>
+                        <span className="label">{copy.keyType}</span>
                         <code>{sshHostKeyReview.scan.keyType}</code>
                       </div>
                       <div className="detail-row">
-                        <span className="label">Fingerprint:</span>
+                        <span className="label">{copy.fingerprint}</span>
                         <code>{sshHostKeyReview.scan.fingerprint}</code>
                         <button
                           onClick={() => copyToClipboard(sshHostKeyReview.scan?.fingerprint || "")}
                           className="btn-secondary"
                         >
-                          Copy
+                          {copy.copy}
                         </button>
                       </div>
                     </div>
                     <div className="button-row">
                       <button onClick={handleTrustSshHostKey} className="btn-primary">
-                        Trust this host
+                        {copy.trustThisHost}
                       </button>
                       <button onClick={() => setSshHostKeyReview(null)} className="btn-secondary">
-                        Cancel
+                        {copy.cancel}
                       </button>
                     </div>
                   </>
@@ -1148,9 +1150,8 @@ export function ControlPlaneSettings() {
             {sshHostKeyReview?.issue === "changed" && (
               <div className="test-result error">
                 <span>
-                  <strong>Host key changed.</strong>{" "}
-                  {sshHostKeyReview.message ||
-                    "The server presented a different key from the trusted one, so the connection was blocked."}
+                  <strong>{copy.hostKeyChanged}</strong>{" "}
+                  {sshHostKeyReview.message || copy.hostKeyChangedMessage}
                 </span>
               </div>
             )}
@@ -1159,7 +1160,7 @@ export function ControlPlaneSettings() {
               <div className={`test-result ${sshTestResult.success ? "success" : "error"}`}>
                 {sshTestResult.success ? (
                   <>
-                    SSH connection successful
+                    {copy.sshConnectionSuccessful}
                     {sshTestResult.latencyMs && ` (${sshTestResult.latencyMs}ms)`}
                   </>
                 ) : (
@@ -1175,7 +1176,7 @@ export function ControlPlaneSettings() {
                   disabled={saving}
                   className="btn-secondary"
                 >
-                  Disconnect Tunnel
+                  {copy.disconnectTunnel}
                 </button>
               ) : (
                 <>
@@ -1184,14 +1185,14 @@ export function ControlPlaneSettings() {
                     disabled={testingSshTunnel || !sshHost || !sshUsername}
                     className="btn-secondary"
                   >
-                    {testingSshTunnel ? "Testing..." : "Test SSH"}
+                    {testingSshTunnel ? common.testing : copy.testSsh}
                   </button>
                   <button
                     onClick={() => void handleConnectSshTunnel()}
                     disabled={saving || !sshHost || !sshUsername}
                     className="btn-primary"
                   >
-                    {saving ? "Creating Tunnel..." : "Create Tunnel"}
+                    {saving ? copy.creatingTunnel : copy.createTunnel}
                   </button>
                 </>
               )}
@@ -1199,7 +1200,7 @@ export function ControlPlaneSettings() {
 
             {sshTunnelStatus?.state !== "connected" && (
               <p className="hint" style={{ marginTop: "0.75rem" }}>
-                <strong>Manual alternative:</strong> Run{" "}
+                <strong>{copy.manualAlternative}</strong> {copy.manualAlternativeRun}{" "}
                 <code>
                   ssh -N -L {sshLocalPort}:127.0.0.1:{sshRemotePort} {sshUsername || "user"}@
                   {sshHost || "remote-host"}

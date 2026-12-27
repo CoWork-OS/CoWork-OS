@@ -5,6 +5,10 @@ import {
   type AgentIdentityDirectoryResult,
   type DeclaredAgentSettings,
 } from "../../shared/browser-settings";
+import { translate } from "../i18n/catalog";
+import { getLanguage } from "../i18n";
+import { renderRichTemplate } from "../i18n/renderRichTemplate";
+import { useTranslation } from "../i18n/useTranslation";
 
 const DIRECTORY_PATH = "/.well-known/http-message-signatures-directory";
 
@@ -19,6 +23,7 @@ export function DeclaredAgentSettingsGroup({
   value: DeclaredAgentSettings;
   onChange: (next: DeclaredAgentSettings) => void;
 }) {
+  const { t, language } = useTranslation();
   const [origin, setOrigin] = useState(value.signatureAgent);
   const [domains, setDomains] = useState(value.compatibleUserAgentDomains.join("\n"));
   const [directory, setDirectory] = useState<{ keyid: string; directory: string } | null>(null);
@@ -54,7 +59,7 @@ export function DeclaredAgentSettingsGroup({
   const saveOrigin = () => {
     const normalized = normalizeHttpsOrigin(origin);
     if (origin.trim() && !normalized) {
-      setMessage("Use an https origin with no path, for example https://agent.example.com.");
+      setMessage(translate(getLanguage(), "settings.browser.invalidOriginMessage"));
       return;
     }
     setMessage("");
@@ -68,30 +73,23 @@ export function DeclaredAgentSettingsGroup({
     if (!next) return;
     applyDirectory(next);
     setMessage(
-      "error" in next ? "" : "New key created. Publish the new directory before sites see it.",
+      "error" in next ? "" : translate(getLanguage(), "settings.browser.newKeyCreatedMessage"),
     );
   };
 
   return (
-    <div className="settings-group">
-      <h3 className="settings-label">Agent identity</h3>
-      <p className="settings-description">
-        How CoWork identifies itself on the requests it makes for you (web fetch, HTTP requests and
-        pages it opens). Your own browsing is not changed.
-      </p>
+    <div className="settings-group" lang={language}>
+      <h3 className="settings-label">{t("settings.browser.declaredHeading")}</h3>
+      <p className="settings-description">{t("settings.browser.declaredDescription")}</p>
       <div className="settings-field browser-settings-toggle-row">
         <div>
-          <span className="settings-label">Identify CoWork as an agent</span>
-          <p className="settings-description">
-            Sends a CoWork-OS user agent instead of a browser&apos;s, and signs each https request
-            with a key you publish (Web Bot Auth) when a key directory is set. Some sites block
-            agents; add them below to keep a browser user agent there.
-          </p>
+          <span className="settings-label">{t("settings.browser.declaredToggle")}</span>
+          <p className="settings-description">{t("settings.browser.declaredToggleDescription")}</p>
         </div>
         <label className="settings-toggle">
           <input
             type="checkbox"
-            aria-label="Identify CoWork as an agent"
+            aria-label={t("settings.browser.declaredToggle")}
             checked={value.enabled}
             onChange={(event) => save({ enabled: event.target.checked })}
           />
@@ -102,12 +100,12 @@ export function DeclaredAgentSettingsGroup({
         <>
           <div className="settings-field">
             <label className="settings-label" htmlFor="declared-agent-origin">
-              Key directory origin
+              {t("settings.browser.declaredOriginLabel")}
             </label>
             <p className="settings-description">
-              The https origin that serves {DIRECTORY_PATH}. A self-hosted coworkd with a public
-              address serves it for you; otherwise host the directory below yourself. Requests are
-              signed only when this is set.
+              {renderRichTemplate(t("settings.browser.declaredOriginDescription"), {
+                directoryPath: DIRECTORY_PATH,
+              })}
             </p>
             <input
               id="declared-agent-origin"
@@ -121,9 +119,11 @@ export function DeclaredAgentSettingsGroup({
           </div>
           <div className="settings-field">
             <label className="settings-label" htmlFor="declared-agent-domains">
-              Keep a browser user agent on these domains
+              {t("settings.browser.declaredDomainsLabel")}
             </label>
-            <p className="settings-description">One domain per line; subdomains included.</p>
+            <p className="settings-description">
+              {t("settings.browser.declaredDomainsDescription")}
+            </p>
             <textarea
               id="declared-agent-domains"
               className="settings-input"
@@ -135,11 +135,12 @@ export function DeclaredAgentSettingsGroup({
           </div>
           {directory && (
             <div className="settings-field">
-              <span className="settings-label">Public key directory</span>
+              <span className="settings-label">{t("settings.browser.declaredDirectoryLabel")}</span>
               <p className="settings-description">
-                Serve this JSON at {DIRECTORY_PATH} with content type
-                application/http-message-signatures-directory+json. It holds only public keys
-                (current key id {directory.keyid}); a replaced key stays listed for 7 days.
+                {renderRichTemplate(t("settings.browser.declaredDirectoryDescription"), {
+                  directoryPath: DIRECTORY_PATH,
+                  keyId: directory.keyid,
+                })}
               </p>
               <pre className="browser-settings-code">{directory.directory}</pre>
               <div className="settings-actions">
@@ -148,10 +149,10 @@ export function DeclaredAgentSettingsGroup({
                   className="button-secondary"
                   onClick={() => void navigator.clipboard?.writeText(directory.directory)}
                 >
-                  Copy directory
+                  {t("settings.browser.copyDirectory")}
                 </button>
                 <button type="button" className="button-secondary" onClick={() => void rotate()}>
-                  Replace key
+                  {t("settings.browser.replaceKey")}
                 </button>
               </div>
             </div>
@@ -159,11 +160,11 @@ export function DeclaredAgentSettingsGroup({
           {keyError && (
             <div className="settings-field">
               <p className="settings-description" role="alert">
-                {keyError} Replacing the key creates a new one; publish its directory afterwards.
+                {keyError} {t("settings.browser.replaceKeyNote")}
               </p>
               <div className="settings-actions">
                 <button type="button" className="button-secondary" onClick={() => void rotate()}>
-                  Replace key
+                  {t("settings.browser.replaceKey")}
                 </button>
               </div>
             </div>

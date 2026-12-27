@@ -23,6 +23,10 @@ import {
   type AccessProfileId,
 } from "../../shared/access-profiles";
 import type { BuiltinToolsSettings as BuiltinToolsSettingsData } from "../../electron/agent/tools/builtin-settings";
+import { settingsCommonCopy } from "../i18n/settings/common";
+import { settingsPermissionCopy, type SettingsPermissionCopy } from "../i18n/settings/permission";
+import { settingsSystemSecurityCopy } from "../i18n/settings/system-security";
+import { useLanguage } from "../i18n/useLanguage";
 
 type RuleDraft = {
   effect: "allow" | "deny" | "ask";
@@ -66,15 +70,17 @@ const DEFAULT_RULE_DRAFT: RuleDraft = {
   serverName: "",
 };
 
-const DEFAULT_CUSTOM_PROFILE: AccessProfileDefinition = {
-  id: "custom_workspace",
-  label: "Custom workspace",
-  description: "A named CoWork access profile.",
-  sandbox: "workspace-write",
-  approval: "on-request",
-  reviewer: "user",
-  network: "on-request",
-};
+function defaultCustomProfile(copy: SettingsPermissionCopy): AccessProfileDefinition {
+  return {
+    id: "custom_workspace",
+    label: copy.customWorkspace,
+    description: copy.customProfileDescription,
+    sandbox: "workspace-write",
+    approval: "on-request",
+    reviewer: "user",
+    network: "on-request",
+  };
+}
 
 function updateProfileList(
   profiles: AccessProfileDefinition[],
@@ -151,17 +157,18 @@ export function PermissionUnsavedChangesBar({
   onSave: () => void;
   onDiscard: () => void;
 }) {
+  const language = useLanguage();
+  const copy = settingsPermissionCopy[language];
   return (
     <div
       className={`permission-unsaved-bar${error ? " permission-unsaved-bar--error" : ""}`}
       role={error ? "alert" : "status"}
+      lang={language}
     >
       <div className="permission-unsaved-bar-copy">
-        <span className="permission-unsaved-bar-title">Unsaved changes</span>
+        <span className="permission-unsaved-bar-title">{copy.unsavedChanges}</span>
         <span className="permission-unsaved-bar-detail">
-          {error
-            ? `Couldn't save: ${error}`
-            : "Not applied until saved. Leaving this page saves them."}
+          {error ? copy.couldNotSave(error) : copy.unsavedChangesDetail}
         </span>
       </div>
       <div className="permission-unsaved-bar-actions">
@@ -171,7 +178,7 @@ export function PermissionUnsavedChangesBar({
           onClick={onDiscard}
           disabled={saving}
         >
-          Discard
+          {copy.discard}
         </button>
         <button
           type="button"
@@ -179,31 +186,36 @@ export function PermissionUnsavedChangesBar({
           onClick={onSave}
           disabled={saving}
         >
-          {saving ? "Saving..." : "Save changes"}
+          {saving ? copy.saving : copy.saveChanges}
         </button>
       </div>
     </div>
   );
 }
 
-export function scopeToLabel(scope: PermissionRuleScope): string {
+export function scopeToLabel(
+  scope: PermissionRuleScope,
+  copy: SettingsPermissionCopy = settingsPermissionCopy.en,
+): string {
   switch (scope.kind) {
     case "tool":
-      return `Tool: ${scope.toolName}`;
+      return copy.scopeTool(scope.toolName);
     case "domain":
       if (scope.toolName) {
-        return `Domain: ${scope.domain} (${scope.toolName})`;
+        return copy.scopeDomainTool(scope.domain, scope.toolName);
       }
       if (scope.toolPrefix) {
-        return `Domain: ${scope.domain} (${scope.toolPrefix}*)`;
+        return copy.scopeDomainPrefix(scope.domain, scope.toolPrefix);
       }
-      return `Domain: ${scope.domain}`;
+      return copy.scopeDomain(scope.domain);
     case "path":
-      return scope.toolName ? `Path: ${scope.path} (${scope.toolName})` : `Path: ${scope.path}`;
+      return scope.toolName
+        ? copy.scopePathTool(scope.path, scope.toolName)
+        : copy.scopePath(scope.path);
     case "command_prefix":
-      return `Command prefix: ${scope.prefix}`;
+      return copy.scopeCommandPrefix(scope.prefix);
     case "mcp_server":
-      return `MCP server: ${scope.serverName}`;
+      return copy.scopeMcpServer(scope.serverName);
   }
   const exhaustiveCheck: never = scope;
   return exhaustiveCheck;
@@ -299,6 +311,10 @@ export function detectApprovalExperiencePreset(
 }
 
 export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanelProps) {
+  const language = useLanguage();
+  const copy = settingsPermissionCopy[language];
+  const common = settingsCommonCopy[language];
+  const systemSecurity = settingsSystemSecurityCopy[language];
   const fullAccessConfirmation = useFullAccessConfirmation();
   const [settings, setSettings] = useState<PermissionSettingsData>(DEFAULT_SETTINGS);
   // What main last stored or returned; `settings` differing from it means unsaved edits.
@@ -320,7 +336,9 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
   const deletingRuleId = workspaceRemoval?.state === "removing" ? workspaceRemoval.ruleId : null;
   const workspaceListing =
     workspaceRuleListing?.workspaceId === workspaceId ? workspaceRuleListing : null;
-  const [newProfile, setNewProfile] = useState<AccessProfileDefinition>(DEFAULT_CUSTOM_PROFILE);
+  const [newProfile, setNewProfile] = useState<AccessProfileDefinition>(() =>
+    defaultCustomProfile(copy),
+  );
   // Secondary "add" forms stay collapsed until the user asks for them.
   const [profileFormOpen, setProfileFormOpen] = useState(false);
   const [ruleFormOpen, setRuleFormOpen] = useState(false);
@@ -350,7 +368,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
           setWorkspaceRuleListing({
             workspaceId,
             state: "error",
-            message: permissionSaveErrorMessage(error, "Couldn't load workspace rules."),
+            message: permissionSaveErrorMessage(error, copy.loadWorkspaceRulesFailed),
           });
         }
       }
@@ -434,7 +452,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
       // Edits made while the save ran stay unsaved; only what was sent is stored.
       setSavedSettings(next);
       if (!hasUnsavedPermissionChanges(next, latestStateRef.current.settings)) {
-        setStatusMessage("Permission settings saved.");
+        setStatusMessage(copy.permissionSettingsSaved);
       }
     } catch (error) {
       console.error("Failed to save permission settings:", error);
@@ -451,7 +469,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
 
   const applyApprovalPreset = async (preset: Exclude<ApprovalExperiencePreset, "custom">) => {
     if (!builtinSettings) {
-      setStatusMessage("Built-in tools settings are unavailable right now.");
+      setStatusMessage(copy.builtinSettingsUnavailable);
       return;
     }
 
@@ -477,13 +495,11 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
         }),
       );
       setStatusMessage(
-        preset === "fewer_prompts"
-          ? "Fewer approval prompts enabled."
-          : "Standard approval prompts restored.",
+        preset === "fewer_prompts" ? copy.fewerPromptsEnabled : copy.standardPromptsRestored,
       );
     } catch (error) {
       console.error("Failed to apply approval preset:", error);
-      setStatusMessage(`Failed to update approval settings: ${permissionSaveErrorMessage(error)}`);
+      setStatusMessage(copy.updateApprovalFailed(permissionSaveErrorMessage(error)));
     } finally {
       setSaving(false);
     }
@@ -523,7 +539,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
         workspaceId,
         ruleId,
       });
-      if (!result.success || !result.removed) throw new Error("Failed to remove workspace rule.");
+      if (!result.success || !result.removed) throw new Error(copy.removeWorkspaceRuleFailed);
       setWorkspaceRuleListing((previous) =>
         previous?.workspaceId === workspaceId && previous.state === "ready"
           ? { ...previous, rules: previous.rules.filter((rule) => rule.id !== ruleId) }
@@ -532,16 +548,16 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
       setRemoval({
         state: "finished",
         message: result.manifestRemoved
-          ? "Workspace rule removed from the database and manifest."
+          ? copy.workspaceRuleRemovedManifest
           : result.manifestError
-            ? `Workspace rule removed from the database. Manifest removal failed: ${result.manifestError}`
-            : "Workspace rule removed.",
+            ? copy.workspaceRuleManifestFailed(result.manifestError)
+            : copy.workspaceRuleRemoved,
         error: Boolean(result.manifestError),
       });
     } catch (error) {
       setRemoval({
         state: "finished",
-        message: permissionSaveErrorMessage(error, "Failed to remove workspace rule."),
+        message: permissionSaveErrorMessage(error, copy.removeWorkspaceRuleFailed),
         error: true,
       });
     }
@@ -568,11 +584,11 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
     const id = newProfile.id.trim();
     const label = newProfile.label.trim();
     if (!id || !label || BUILTIN_ACCESS_PROFILES.some((profile) => profile.id === id)) {
-      setStatusMessage("Choose a unique custom profile ID and label.");
+      setStatusMessage(copy.chooseUniqueProfileId);
       return;
     }
     if (settings.accessProfiles?.some((profile) => profile.id === id)) {
-      setStatusMessage("That custom profile ID is already in use.");
+      setStatusMessage(copy.profileIdInUse);
       return;
     }
     updateSettings({
@@ -580,9 +596,9 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
       accessProfiles: [...(settings.accessProfiles || []), { ...newProfile, id, label }],
     });
     setNewProfile({
-      ...DEFAULT_CUSTOM_PROFILE,
+      ...defaultCustomProfile(copy),
       id: `custom_${(settings.accessProfiles?.length || 0) + 2}`,
-      label: "Custom profile",
+      label: copy.customProfile,
     });
     setProfileFormOpen(false);
   };
@@ -603,14 +619,14 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
   const inheritanceOptions = [...BUILTIN_ACCESS_PROFILES, ...(settings.accessProfiles || [])];
 
   if (loading) {
-    return <div className="settings-loading">Loading permission settings...</div>;
+    return <div className="settings-loading">{copy.loading}</div>;
   }
 
   return (
     <div className="settings-section">
       {fullAccessConfirmation.dialog}
       <div className="settings-section-header">
-        <h3>Permissions</h3>
+        <h3>{systemSecurity.permissions}</h3>
       </div>
       <p className="settings-description">
         Configure task access profiles, the legacy permission fallback, global profile rules,
@@ -618,18 +634,15 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
       </p>
 
       <div className="settings-subsection">
-        <h4 style={{ margin: "0 0 8px" }}>Approval experience</h4>
-        <p className="settings-hint">
-          Fewer prompts keeps approvals for deletes, risky command tools, browser/system actions,
-          and external side effects, while letting routine repo work proceed with less friction.
-        </p>
+        <h4 style={{ margin: "0 0 8px" }}>{copy.approvalExperience}</h4>
+        <p className="settings-hint">{copy.approvalExperienceHint}</p>
         <p className="settings-hint" style={{ marginTop: "6px" }}>
-          Current:{" "}
+          {copy.current}
           {approvalPreset === "fewer_prompts"
-            ? "Fewer prompts"
+            ? copy.fewerPrompts
             : approvalPreset === "standard"
-              ? "Standard prompts"
-              : "Custom"}
+              ? copy.standardPrompts
+              : copy.custom}
         </p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "10px" }}>
           <button
@@ -637,20 +650,20 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
             onClick={() => void applyApprovalPreset("fewer_prompts")}
             disabled={saving || !builtinSettings}
           >
-            Use fewer prompts
+            {copy.useFewerPrompts}
           </button>
           <button
             className="button-small button-secondary"
             onClick={() => void applyApprovalPreset("standard")}
             disabled={saving || !builtinSettings}
           >
-            Restore standard prompts
+            {copy.restoreStandardPrompts}
           </button>
         </div>
       </div>
 
       <div className="settings-subsection">
-        <label className="settings-label">Legacy fallback mode (advanced)</label>
+        <label className="settings-label">{copy.legacyFallbackMode}</label>
         <select
           className="settings-select"
           value={settings.defaultMode}
@@ -661,23 +674,20 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
             );
           }}
         >
-          <option value="default">Default</option>
-          <option value="plan">Plan</option>
-          <option value="dangerous_only">Dangerous only</option>
-          <option value="accept_edits">Accept edits</option>
-          <option value="dont_ask">Don't ask</option>
-          <option value="bypass_permissions">Bypass permissions</option>
+          <option value="default">{copy.modeDefault}</option>
+          <option value="plan">{copy.modePlan}</option>
+          <option value="dangerous_only">{copy.modeDangerousOnly}</option>
+          <option value="accept_edits">{copy.modeAcceptEdits}</option>
+          <option value="dont_ask">{copy.modeDontAsk}</option>
+          <option value="bypass_permissions">{copy.modeBypassPermissions}</option>
         </select>
-        <p className="settings-hint">
-          Named access profiles control new tasks. This compatibility fallback is retained for older
-          tasks and API callers that do not select a profile.
-        </p>
+        <p className="settings-hint">{copy.legacyFallbackHint}</p>
       </div>
 
       <div className="settings-subsection">
-        <h4 style={{ margin: "0 0 8px" }}>Default access</h4>
+        <h4 style={{ margin: "0 0 8px" }}>{copy.defaultAccess}</h4>
         <label className="settings-label" style={{ marginTop: "12px" }}>
-          New task access
+          {copy.newTaskAccess}
         </label>
         <select
           className="settings-select"
@@ -716,26 +726,14 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
             </option>
           ))}
         </select>
-        <p className="settings-hint">
-          Ask and Approve for me use the workspace-write sandbox. Full access can run commands
-          without a local sandbox when administrator policy and access restrictions permit it. Full
-          access blocks most actions that need separate consent. Visual file analysis and reading
-          your terminal tabs can still ask when you can answer in the app. In profiles that prompt
-          for approval, interactive tasks show a Deny / Allow once card. Unattended tasks deny
-          requests that need a person. Set COWORK_APPROVAL_PROMPTS=on before launch to restore the
-          legacy approval queue for a diagnostic run. Custom profiles can narrow the command-tool
-          surface further.
-        </p>
+        <p className="settings-hint">{copy.defaultAccessHint}</p>
       </div>
 
       <div className="settings-subsection">
-        <h4 style={{ margin: "0 0 8px" }}>Custom access profiles</h4>
-        <p className="settings-hint">
-          Named profiles are stored in encrypted settings and applied by the main process. Use
-          comma- or newline-separated paths and domains when a profile needs additional scope.
-        </p>
+        <h4 style={{ margin: "0 0 8px" }}>{copy.customAccessProfiles}</h4>
+        <p className="settings-hint">{copy.customAccessProfilesHint}</p>
         {(settings.accessProfiles || []).length === 0 ? (
-          <p className="settings-hint">No custom profiles yet.</p>
+          <p className="settings-hint">{copy.noCustomProfiles}</p>
         ) : (
           <div className="access-profile-list">
             {(settings.accessProfiles || []).map((profile) => (
@@ -745,12 +743,12 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
               >
                 <div className="access-profile-card-title">{profile.id}</div>
                 <div className="settings-inline-input">
-                  <label htmlFor={`${profile.id}-label`}>Label</label>
+                  <label htmlFor={`${profile.id}-label`}>{copy.profileLabel}</label>
                   <input
                     id={`${profile.id}-label`}
                     className="settings-input"
                     value={profile.label}
-                    aria-label={`${profile.id} label`}
+                    aria-label={copy.profileLabelAria(profile.id)}
                     onChange={(e) =>
                       updateSettings({
                         ...settings,
@@ -766,12 +764,12 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                   />
                 </div>
                 <div className="settings-inline-input">
-                  <label htmlFor={`${profile.id}-description`}>Description</label>
+                  <label htmlFor={`${profile.id}-description`}>{copy.profileDescription}</label>
                   <input
                     id={`${profile.id}-description`}
                     className="settings-input"
                     value={profile.description}
-                    aria-label={`${profile.id} description`}
+                    aria-label={copy.profileDescriptionAria(profile.id)}
                     onChange={(e) =>
                       updateSettings({
                         ...settings,
@@ -787,7 +785,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                   />
                 </div>
                 <div className="settings-inline-input">
-                  <label htmlFor={`${profile.id}-extends`}>Inherit from</label>
+                  <label htmlFor={`${profile.id}-extends`}>{copy.inheritFrom}</label>
                   <select
                     id={`${profile.id}-extends`}
                     className="settings-select"
@@ -807,7 +805,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                       })
                     }
                   >
-                    <option value="">None</option>
+                    <option value="">{common.none}</option>
                     {inheritanceOptions
                       .filter((candidate) => candidate.id !== profile.id)
                       .map((candidate) => (
@@ -816,12 +814,10 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                         </option>
                       ))}
                   </select>
-                  <span className="settings-hint">
-                    Inheritance can narrow access, but cannot widen the parent boundary.
-                  </span>
+                  <span className="settings-hint">{copy.inheritanceHint}</span>
                 </div>
                 <div className="settings-inline-input">
-                  <label>Sandbox</label>
+                  <label>{copy.sandbox}</label>
                   <select
                     className="settings-select"
                     value={profile.sandbox}
@@ -838,13 +834,13 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                       })
                     }
                   >
-                    <option value="read-only">Read-only</option>
-                    <option value="workspace-write">Workspace-write</option>
-                    <option value="danger-full-access">Danger full access</option>
+                    <option value="read-only">{copy.sandboxReadOnly}</option>
+                    <option value="workspace-write">{copy.sandboxWorkspaceWrite}</option>
+                    <option value="danger-full-access">{copy.sandboxDangerFullAccess}</option>
                   </select>
                 </div>
                 <div className="settings-inline-input">
-                  <label>Approval</label>
+                  <label>{copy.approval}</label>
                   <select
                     className="settings-select"
                     value={profile.approval}
@@ -861,13 +857,13 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                       })
                     }
                   >
-                    <option value="untrusted">Untrusted</option>
-                    <option value="on-request">On request</option>
-                    <option value="never">Never</option>
+                    <option value="untrusted">{copy.approvalUntrusted}</option>
+                    <option value="on-request">{copy.approvalOnRequest}</option>
+                    <option value="never">{copy.approvalNever}</option>
                   </select>
                 </div>
                 <div className="settings-inline-input">
-                  <label>Reviewer</label>
+                  <label>{copy.reviewer}</label>
                   <select
                     className="settings-select"
                     value={profile.reviewer}
@@ -884,13 +880,13 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                       })
                     }
                   >
-                    <option value="user">User</option>
-                    <option value="auto-review">Auto-review</option>
-                    <option value="none">None</option>
+                    <option value="user">{copy.reviewerUser}</option>
+                    <option value="auto-review">{copy.reviewerAutoReview}</option>
+                    <option value="none">{common.none}</option>
                   </select>
                 </div>
                 <div className="settings-inline-input">
-                  <label>Network</label>
+                  <label>{copy.network}</label>
                   <select
                     className="settings-select"
                     value={profile.network}
@@ -907,20 +903,17 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                       })
                     }
                   >
-                    <option value="disabled">Disabled</option>
-                    <option value="on-request">On request</option>
-                    <option value="enabled">Enabled</option>
+                    <option value="disabled">{copy.networkDisabled}</option>
+                    <option value="on-request">{copy.networkOnRequest}</option>
+                    <option value="enabled">{copy.networkEnabled}</option>
                   </select>
                 </div>
-                <p className="settings-help">
-                  Command tools follow this profile&apos;s access mode. There is no separate shell
-                  switch.
-                </p>
+                <p className="settings-help">{copy.commandToolsHint}</p>
                 <input
                   className="settings-input"
                   value={(profile.workspaceRoots || []).join(", ")}
-                  aria-label={`${profile.id} additional roots`}
-                  placeholder="Additional workspace roots"
+                  aria-label={copy.profileRootsAria(profile.id)}
+                  placeholder={copy.workspaceRootsPlaceholder}
                   onChange={(e) =>
                     updateSettings({
                       ...settings,
@@ -935,8 +928,8 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                   value={(profile.filesystemRules || [])
                     .map((rule) => `${rule.access}:${rule.path}`)
                     .join(", ")}
-                  aria-label={`${profile.id} filesystem rules`}
-                  placeholder="Filesystem rules: read:/path, write:/path, deny:/path"
+                  aria-label={copy.profileFilesystemRulesAria(profile.id)}
+                  placeholder={copy.filesystemRulesPlaceholder}
                   onChange={(e) =>
                     updateSettings({
                       ...settings,
@@ -951,8 +944,8 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                   value={(profile.domainRules || [])
                     .map((rule) => `${rule.access}:${rule.pattern}`)
                     .join(", ")}
-                  aria-label={`${profile.id} domain rules`}
-                  placeholder="Domain rules: allow:example.com, deny:private.example.com"
+                  aria-label={copy.profileDomainRulesAria(profile.id)}
+                  placeholder={copy.domainRulesPlaceholder}
                   onChange={(e) =>
                     updateSettings({
                       ...settings,
@@ -966,7 +959,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                   className="button-small button-secondary"
                   onClick={() => removeCustomProfile(profile.id)}
                 >
-                  Remove profile
+                  {copy.removeProfile}
                 </button>
               </div>
             ))}
@@ -974,21 +967,21 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
         )}
         {profileFormOpen ? (
           <div className="access-profile-form">
-            <label>New profile ID</label>
+            <label>{copy.newProfileId}</label>
             <input
               className="settings-input"
               value={newProfile.id}
               onChange={(e) => setNewProfile((profile) => ({ ...profile, id: e.target.value }))}
               placeholder="custom_workspace"
             />
-            <label>Display label</label>
+            <label>{copy.displayLabel}</label>
             <input
               className="settings-input"
               value={newProfile.label}
               onChange={(e) => setNewProfile((profile) => ({ ...profile, label: e.target.value }))}
-              placeholder="Custom workspace"
+              placeholder={copy.customWorkspace}
             />
-            <label htmlFor="new-access-profile-extends">Inherit from</label>
+            <label htmlFor="new-access-profile-extends">{copy.inheritFrom}</label>
             <select
               id="new-access-profile-extends"
               className="settings-select"
@@ -1000,7 +993,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                 }))
               }
             >
-              <option value="">None</option>
+              <option value="">{common.none}</option>
               {inheritanceOptions
                 .filter((candidate) => candidate.id !== newProfile.id)
                 .map((candidate) => (
@@ -1014,13 +1007,13 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
               onClick={addCustomProfile}
               disabled={saving}
             >
-              Add custom profile
+              {copy.addCustomProfile}
             </button>
             <button
               className="button-secondary access-profile-form-submit"
               onClick={() => setProfileFormOpen(false)}
             >
-              Cancel
+              {copy.cancel}
             </button>
           </div>
         ) : (
@@ -1029,30 +1022,30 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
             onClick={() => setProfileFormOpen(true)}
             aria-expanded={false}
           >
-            New profile
+            {copy.newProfile}
           </button>
         )}
       </div>
 
       <div className="settings-subsection">
-        <h4 style={{ margin: "0 0 8px" }}>Profile rules</h4>
+        <h4 style={{ margin: "0 0 8px" }}>{copy.profileRules}</h4>
         {settings.rules.length === 0 ? (
-          <p className="settings-hint">No profile rules saved yet.</p>
+          <p className="settings-hint">{copy.noProfileRules}</p>
         ) : (
           <div style={{ display: "grid", gap: "8px" }}>
             {settings.rules.map((rule, index) => (
               <div
-                key={`${rule.source}:${index}:${scopeToLabel(rule.scope)}`}
+                key={`${rule.source}:${index}:${scopeToLabel(rule.scope, copy)}`}
                 className="settings-list-row"
               >
                 <div style={{ minWidth: 0 }}>
                   <div className="settings-label settings-list-row-title">
-                    {rule.effect.toUpperCase()} via {rule.source}
+                    {copy.ruleViaSource(rule.effect.toUpperCase(), rule.source)}
                   </div>
-                  <div className="settings-hint">{scopeToLabel(rule.scope)}</div>
+                  <div className="settings-hint">{scopeToLabel(rule.scope, copy)}</div>
                 </div>
                 <button className="button-small button-secondary" onClick={() => removeRule(index)}>
-                  Remove
+                  {copy.remove}
                 </button>
               </div>
             ))}
@@ -1063,9 +1056,9 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
       <div className="settings-subsection">
         {ruleFormOpen ? (
           <>
-            <h4 style={{ margin: "0 0 8px" }}>Add rule</h4>
+            <h4 style={{ margin: "0 0 8px" }}>{copy.addRule}</h4>
             <div className="settings-inline-input">
-              <label>Effect</label>
+              <label>{copy.effect}</label>
               <select
                 className="settings-select"
                 value={ruleDraft.effect}
@@ -1076,14 +1069,14 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                   }))
                 }
               >
-                <option value="allow">Allow</option>
-                <option value="deny">Deny</option>
-                <option value="ask">Ask</option>
+                <option value="allow">{copy.effectAllow}</option>
+                <option value="deny">{copy.effectDeny}</option>
+                <option value="ask">{copy.effectAsk}</option>
               </select>
             </div>
 
             <div className="settings-inline-input">
-              <label>Scope</label>
+              <label>{copy.scope}</label>
               <select
                 className="settings-select"
                 value={ruleDraft.scopeKind}
@@ -1094,17 +1087,17 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                   }))
                 }
               >
-                <option value="tool">Tool</option>
-                <option value="domain">Domain</option>
-                <option value="path">Path</option>
-                <option value="command_prefix">Command prefix</option>
-                <option value="mcp_server">MCP server</option>
+                <option value="tool">{copy.scopeToolOption}</option>
+                <option value="domain">{copy.scopeDomainOption}</option>
+                <option value="path">{copy.scopePathOption}</option>
+                <option value="command_prefix">{copy.scopeCommandPrefixOption}</option>
+                <option value="mcp_server">{copy.scopeMcpServerOption}</option>
               </select>
             </div>
 
             {ruleDraft.scopeKind === "tool" && (
               <div className="settings-inline-input">
-                <label>Tool name</label>
+                <label>{copy.toolName}</label>
                 <input
                   className="settings-input"
                   value={ruleDraft.toolName}
@@ -1117,7 +1110,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
             {ruleDraft.scopeKind === "path" && (
               <>
                 <div className="settings-inline-input">
-                  <label>Tool name</label>
+                  <label>{copy.toolName}</label>
                   <input
                     className="settings-input"
                     value={ruleDraft.toolName}
@@ -1128,7 +1121,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                   />
                 </div>
                 <div className="settings-inline-input">
-                  <label>Path prefix</label>
+                  <label>{copy.pathPrefix}</label>
                   <input
                     className="settings-input"
                     value={ruleDraft.path}
@@ -1142,7 +1135,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
             {ruleDraft.scopeKind === "domain" && (
               <>
                 <div className="settings-inline-input">
-                  <label>Tool name</label>
+                  <label>{copy.toolName}</label>
                   <input
                     className="settings-input"
                     value={ruleDraft.toolName}
@@ -1153,7 +1146,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                   />
                 </div>
                 <div className="settings-inline-input">
-                  <label>Domain</label>
+                  <label>{copy.domain}</label>
                   <input
                     className="settings-input"
                     value={ruleDraft.domain}
@@ -1166,7 +1159,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
 
             {ruleDraft.scopeKind === "command_prefix" && (
               <div className="settings-inline-input">
-                <label>Command prefix</label>
+                <label>{copy.commandPrefix}</label>
                 <input
                   className="settings-input"
                   value={ruleDraft.prefix}
@@ -1178,7 +1171,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
 
             {ruleDraft.scopeKind === "mcp_server" && (
               <div className="settings-inline-input">
-                <label>MCP server name</label>
+                <label>{copy.mcpServerName}</label>
                 <input
                   className="settings-input"
                   value={ruleDraft.serverName}
@@ -1198,13 +1191,13 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                   setRuleFormOpen(false);
                 }}
               >
-                Cancel
+                {copy.cancel}
               </button>
               <button className="button-secondary" onClick={loadSettings}>
-                Reload
+                {copy.reload}
               </button>
               <button className="button-primary" onClick={addRule} disabled={!canAddRule}>
-                Add Rule
+                {copy.addRuleButton}
               </button>
             </div>
           </>
@@ -1214,7 +1207,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
             onClick={() => setRuleFormOpen(true)}
             aria-expanded={false}
           >
-            Add rule
+            {copy.addRule}
           </button>
         )}
       </div>
@@ -1222,20 +1215,18 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
       {statusMessage && <div className="settings-hint">{statusMessage}</div>}
 
       <div className="settings-subsection">
-        <h4 style={{ margin: "0 0 8px" }}>Workspace-local rules</h4>
-        <p className="settings-hint">
-          These rules are persisted for the current workspace and can be removed directly here.
-        </p>
+        <h4 style={{ margin: "0 0 8px" }}>{copy.workspaceLocalRules}</h4>
+        <p className="settings-hint">{copy.workspaceLocalRulesHint}</p>
         {workspaceRemoval?.state === "finished" && (
           <p className="settings-hint" role={workspaceRemoval.error ? "alert" : "status"}>
             {workspaceRemoval.message}
           </p>
         )}
         {!workspaceId ? (
-          <p className="settings-hint">Open a workspace to manage its local rules.</p>
+          <p className="settings-hint">{copy.openWorkspaceToManageRules}</p>
         ) : !workspaceListing || workspaceListing.state === "loading" ? (
           <p className="settings-hint" role="status">
-            {deletingRuleId ? "Removing workspace rule..." : "Loading workspace rules..."}
+            {deletingRuleId ? copy.removingWorkspaceRule : copy.loadingWorkspaceRules}
           </p>
         ) : workspaceListing.state === "error" ? (
           <>
@@ -1247,23 +1238,23 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
               className="button-small button-secondary"
               onClick={() => setWorkspaceRuleRetry((retry) => retry + 1)}
             >
-              Retry workspace rules
+              {copy.retryWorkspaceRules}
             </button>
           </>
         ) : workspaceListing.rules.length === 0 ? (
-          <p className="settings-hint">No workspace-local rules saved yet.</p>
+          <p className="settings-hint">{copy.noWorkspaceRules}</p>
         ) : (
           <div style={{ display: "grid", gap: "8px" }}>
             {workspaceListing.rules.map((rule) => (
               <div
-                key={rule.id || `${rule.source}:${scopeToLabel(rule.scope)}`}
+                key={rule.id || `${rule.source}:${scopeToLabel(rule.scope, copy)}`}
                 className="settings-list-row"
               >
                 <div style={{ minWidth: 0 }}>
                   <div className="settings-label settings-list-row-title">
-                    {rule.effect.toUpperCase()} via workspace
+                    {copy.ruleViaWorkspace(rule.effect.toUpperCase())}
                   </div>
-                  <div className="settings-hint">{scopeToLabel(rule.scope)}</div>
+                  <div className="settings-hint">{scopeToLabel(rule.scope, copy)}</div>
                 </div>
                 <button
                   type="button"
@@ -1271,7 +1262,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
                   onClick={() => void removeWorkspaceRule(rule.id || "")}
                   disabled={!rule.id || Boolean(deletingRuleId)}
                 >
-                  {deletingRuleId === rule.id ? "Removing..." : "Remove"}
+                  {deletingRuleId === rule.id ? copy.removing : copy.remove}
                 </button>
               </div>
             ))}

@@ -1,4 +1,7 @@
 import type { GameBriefStatus, GameBriefSummary } from "../../../shared/game-brief";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
+import { getLanguage, type SupportedLanguage } from "../../i18n/index";
+import { renderRichTemplate } from "../../i18n/renderRichTemplate";
 import { SettingsBadge, SettingsRow } from "./SettingsRow";
 
 /**
@@ -19,10 +22,13 @@ export const GAME_BRIEF_ROOT_NOTICE =
 export const GAME_BRIEF_SPEND_TITLE =
   "When someone can answer, every paid image, video, voice or costed connector call asks first, one call per approval. Unattended runs may only make paid calls that have a listed price and fit that service's per-task limit; everything else is refused. A figure in GAME.md is a note you wrote, never an approval.";
 
-const UNREADABLE_TITLES: Record<NonNullable<GameBriefStatus["unreadable"]>, string> = {
-  symlink: "GAME.md is a link to another file, so CoWork does not read it.",
-  too_large: "GAME.md is over 64 KB, so CoWork does not read it.",
-  error: "CoWork could not read GAME.md.",
+const UNREADABLE_TITLE_KEYS: Record<
+  NonNullable<GameBriefStatus["unreadable"]>,
+  CatalogStringKey
+> = {
+  symlink: "settings.memory.gameBrief.unreadable.symlink",
+  too_large: "settings.memory.gameBrief.unreadable.tooLarge",
+  error: "settings.memory.gameBrief.unreadable.error",
 };
 
 export interface GameBriefRowProps {
@@ -31,53 +37,88 @@ export interface GameBriefRowProps {
   browserHost: boolean;
   onSetUp: () => Promise<void>;
   onOpen: () => void;
+  language?: SupportedLanguage;
 }
 
-function SummaryBadges({ summary }: { summary: GameBriefSummary }) {
+function SummaryBadges({
+  summary,
+  language,
+}: {
+  summary: GameBriefSummary;
+  language: SupportedLanguage;
+}) {
   if (summary.kind === "guide") {
     return (
-      <span title="CoWork does not load a long guide as the brief. Keep the guide elsewhere and fill in the template here.">
-        <SettingsBadge tone="warning">Looks like a pasted guide</SettingsBadge>
+      <span title={translate(language, "settings.memory.gameBrief.guideTitle")}>
+        <SettingsBadge tone="warning">
+          {translate(language, "settings.memory.gameBrief.guideBadge")}
+        </SettingsBadge>
       </span>
     );
   }
   if (summary.kind === "empty") {
-    return <SettingsBadge tone="neutral">Not filled in</SettingsBadge>;
+    return (
+      <SettingsBadge tone="neutral">
+        {translate(language, "settings.memory.gameBrief.emptyBadge")}
+      </SettingsBadge>
+    );
   }
   const missing = summary.missingFiveLines;
   return (
     <>
       <span
         title={
-          missing.length > 0 ? `Still blank: ${missing.join(", ")}` : "All five core-loop lines set"
+          missing.length > 0
+            ? translate(language, "settings.memory.gameBrief.stillBlank", {
+                list: missing.join(", "),
+              })
+            : translate(language, "settings.memory.gameBrief.allFiveSet")
         }
       >
         <SettingsBadge tone={summary.fiveLinesFilled >= 5 ? "success" : "warning"}>
-          Core loop {summary.fiveLinesFilled}/5
+          {translate(language, "settings.memory.gameBrief.coreLoopBadge", {
+            filled: summary.fiveLinesFilled,
+          })}
         </SettingsBadge>
       </span>
       <SettingsBadge tone={summary.hasLaunch ? "success" : "warning"}>
-        {summary.hasLaunch ? "Launch set" : "No launch path"}
+        {summary.hasLaunch
+          ? translate(language, "settings.memory.gameBrief.launchSet")
+          : translate(language, "settings.memory.gameBrief.noLaunchPath")}
       </SettingsBadge>
     </>
   );
 }
 
-export function GameBriefRow({ gameBrief, busy, browserHost, onSetUp, onOpen }: GameBriefRowProps) {
+export function GameBriefRow({
+  gameBrief,
+  busy,
+  browserHost,
+  onSetUp,
+  onOpen,
+  language = getLanguage(),
+}: GameBriefRowProps) {
   if (!gameBrief) return null;
+  const label = translate(language, "settings.memory.gameBrief.label");
   const rootNotice = gameBrief.rootGuidePresent ? (
     <p className="settings-form-hint" data-testid="game-brief-root-notice">
-      {GAME_BRIEF_ROOT_NOTICE}
+      {translate(language, "settings.memory.gameBrief.rootNotice")}
     </p>
   ) : null;
 
   if (!gameBrief.present) {
     return (
       <SettingsRow
-        label="Game brief"
+        label={label}
         testId="game-brief-row"
+        lang={language}
         hint={
-          browserHost ? `${GAME_BRIEF_ROW_HINT} ${GAME_BRIEF_BROWSER_HINT}` : GAME_BRIEF_ROW_HINT
+          browserHost
+            ? `${translate(language, "settings.memory.gameBrief.rowHint")} ${translate(
+                language,
+                "settings.memory.gameBrief.browserHint",
+              )}`
+            : translate(language, "settings.memory.gameBrief.rowHint")
         }
         below={rootNotice}
       >
@@ -88,7 +129,7 @@ export function GameBriefRow({ gameBrief, busy, browserHost, onSetUp, onOpen }: 
             onClick={() => void onSetUp()}
             disabled={busy}
           >
-            Set up GAME.md
+            {translate(language, "settings.memory.gameBrief.setUp")}
           </button>
         )}
       </SettingsRow>
@@ -97,25 +138,28 @@ export function GameBriefRow({ gameBrief, busy, browserHost, onSetUp, onOpen }: 
 
   return (
     <SettingsRow
-      label="Game brief"
+      label={label}
       testId="game-brief-row"
-      hint={
-        <>
-          <code>{gameBrief.relPath}</code> · read on game tasks only
-        </>
-      }
+      lang={language}
+      hint={renderRichTemplate(translate(language, "settings.memory.gameBrief.readHint"), {
+        path: <code>{gameBrief.relPath}</code>,
+      })}
       below={
         <div className="workspace-kit-status">
           <div className="memory-hub-stack-wrap">
             {gameBrief.unreadable ? (
-              <span title={UNREADABLE_TITLES[gameBrief.unreadable]}>
-                <SettingsBadge tone="warning">Not read</SettingsBadge>
+              <span title={translate(language, UNREADABLE_TITLE_KEYS[gameBrief.unreadable])}>
+                <SettingsBadge tone="warning">
+                  {translate(language, "settings.memory.gameBrief.notRead")}
+                </SettingsBadge>
               </span>
             ) : gameBrief.summary ? (
-              <SummaryBadges summary={gameBrief.summary} />
+              <SummaryBadges summary={gameBrief.summary} language={language} />
             ) : null}
-            <span title={GAME_BRIEF_SPEND_TITLE}>
-              <SettingsBadge tone="neutral">Paid jobs checked</SettingsBadge>
+            <span title={translate(language, "settings.memory.gameBrief.spendTitle")}>
+              <SettingsBadge tone="neutral">
+                {translate(language, "settings.memory.gameBrief.paidJobsChecked")}
+              </SettingsBadge>
             </span>
           </div>
           {rootNotice}
@@ -123,7 +167,7 @@ export function GameBriefRow({ gameBrief, busy, browserHost, onSetUp, onOpen }: 
       }
     >
       <button type="button" className="settings-button" onClick={onOpen} disabled={busy}>
-        Open GAME.md
+        {translate(language, "settings.memory.gameBrief.open")}
       </button>
     </SettingsRow>
   );

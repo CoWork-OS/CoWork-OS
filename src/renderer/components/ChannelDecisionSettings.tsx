@@ -4,6 +4,9 @@ import {
   saveChannelDecisionSetting,
   type DecisionSettingsChannel,
 } from "./channel-decision-settings";
+import { useTranslation } from "../i18n/useTranslation";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 
 interface Props {
   channel: DecisionSettingsChannel;
@@ -11,6 +14,7 @@ interface Props {
 }
 
 export function ChannelDecisionSettings({ channel, onSaved }: Props) {
+  const { t, language } = useTranslation();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const pending = useRef(false);
@@ -40,7 +44,11 @@ export function ChannelDecisionSettings({ channel, onSaved }: Props) {
       if (generation.current === revision) onSaved(next);
     } catch (failure) {
       if (generation.current === revision)
-        setError(failure instanceof Error ? failure.message : "Could not save decision cards.");
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : translate(getLanguage(), "settings.channels.decision.saveFailed"),
+        );
     } finally {
       if (generation.current === revision) {
         pending.current = false;
@@ -51,13 +59,9 @@ export function ChannelDecisionSettings({ channel, onSaved }: Props) {
 
   if (channel.type !== "slack" && channel.type !== "teams") return null;
   return (
-    <div className="settings-section">
-      <h4>Decision Cards</h4>
-      <p className="settings-description">
-        Review requests from tasks you started in this channel. Your configured account can approve
-        the displayed request once or deny it. Requests expire after 24 hours; changed requests or
-        files need a fresh review in CoWork.
-      </p>
+    <div className="settings-section" lang={language}>
+      <h4>{t("settings.channels.decision.heading")}</h4>
+      <p className="settings-description">{t("settings.channels.decision.description")}</p>
       <label className="settings-checkbox" htmlFor={`decision-cards-${channel.id}`}>
         <input
           id={`decision-cards-${channel.id}`}
@@ -66,17 +70,14 @@ export function ChannelDecisionSettings({ channel, onSaved }: Props) {
           disabled={saving || (!enabled && !!enableError)}
           onChange={(event) => void save(event.target.checked)}
         />
-        Send approval decision cards
+        {t("settings.channels.decision.sendApprovalCards")}
       </label>
       <p className="settings-hint">
         {saving
-          ? "Saving..."
-          : enableError || "Off by default. Approval uses this channel's existing permissions."}
+          ? t("settings.channels.common.saving")
+          : enableError || t("settings.channels.decision.offByDefault")}
       </p>
-      <p className="settings-hint">
-        Requests that cannot be reviewed here direct you to CoWork. An interrupted delivery may have
-        an unknown outcome; check CoWork before responding there.
-      </p>
+      <p className="settings-hint">{t("settings.channels.decision.reviewHint")}</p>
       {error ? (
         <p className="settings-error" role="alert">
           {error}

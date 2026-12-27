@@ -9,30 +9,11 @@ import type {
   PactSettings as PactSettingsValue,
   PactStatusView,
 } from "../../shared/pact";
+import { settingsPactCopy } from "../i18n/settings/pact";
+import { useLanguage } from "../i18n/useLanguage";
 
-const PREFERENCE_LABELS: Record<BusinessAgentProtocolPreference, string> = {
-  "prefer-pact": "Prefer PACT when a business supports it",
-  "require-pact": "Only use PACT for business interactions",
-  disabled: "Do not use PACT",
-};
-
-const DEPLOYMENT_LABELS: Record<PactIdentityDeployment, string> = {
-  none: "Not set up",
-  managed: "CoWork-managed signer",
-  self_hosted: "Self-hosted signer",
-  development: "Development signer (local testing only)",
-};
-
-const UNAVAILABLE_LABELS: Record<string, string> = {
-  disabled_by_admin: "Turned off by your administrator",
-  disabled_by_env: "Turned off for support (COWORK_PACT_DISABLED)",
-  disabled_in_settings: "Turned off",
-  identity_not_configured: "Identity is not set up",
-  identity_unavailable: "Identity is unavailable",
-};
-
-function formatDate(value?: number): string {
-  return value ? new Date(value).toLocaleString() : "unknown";
+function formatDate(value: number | undefined, unknownLabel: string): string {
+  return value ? new Date(value).toLocaleString() : unknownLabel;
 }
 
 function errorText(error: unknown): string {
@@ -74,15 +55,20 @@ function PactStatus({ ok, label }: { ok: boolean; label: string }) {
 export function PactSettingsLoadFailure({
   message,
   onRetry,
+  copy,
 }: {
   message: string;
   onRetry: () => void;
+  copy: { couldNotLoad: string; retry: string };
 }) {
   return (
     <div className="pact-settings pact-settings-failure" role="alert">
-      <p className="settings-error">Could not load PACT settings: {message}</p>
+      <p className="settings-error">
+        {copy.couldNotLoad}
+        {message}
+      </p>
       <button type="button" className="pact-settings-button" onClick={onRetry}>
-        Retry
+        {copy.retry}
       </button>
     </div>
   );
@@ -94,6 +80,8 @@ export function PactSettingsLoadFailure({
  * with local Disconnect. PACT 1.0 has no revocation endpoint, so Disconnect is local only.
  */
 export function PactSettings() {
+  const language = useLanguage();
+  const copy = settingsPactCopy[language];
   const [settings, setSettings] = useState<PactSettingsValue | null>(null);
   const [status, setStatus] = useState<PactStatusView | null>(null);
   const [grants, setGrants] = useState<PactGrantView[]>([]);
@@ -148,8 +136,15 @@ export function PactSettings() {
   };
 
   if (!settings || !status) {
-    if (loadError) return <PactSettingsLoadFailure message={loadError} onRetry={initialLoad} />;
-    return <div className="pact-settings pact-settings-loading">Loading PACT settings...</div>;
+    if (loadError)
+      return (
+        <PactSettingsLoadFailure
+          message={loadError}
+          onRetry={initialLoad}
+          copy={{ couldNotLoad: copy.couldNotLoad, retry: copy.retry }}
+        />
+      );
+    return <div className="pact-settings pact-settings-loading">{copy.loading}</div>;
   }
 
   const providers: PactProviderConfig[] = settings.providers;
@@ -157,37 +152,31 @@ export function PactSettings() {
   const activeGrants = grants.filter((grant) => isPactGrantConnected(grant, now));
 
   const statusLabel = status.available
-    ? "Available"
-    : (UNAVAILABLE_LABELS[status.unavailableReason ?? ""] ?? "Unavailable");
+    ? copy.available
+    : status.unavailableReason
+      ? (copy.unavailableLabels[status.unavailableReason] ?? copy.unavailable)
+      : copy.unavailable;
 
   return (
     <div className="pact-settings">
-      <p className="pact-settings-intro">
-        Lets CoWork talk to a business&apos;s own agent for you, with your identity and, when the
-        business offers it, only the account permissions you approve on the business&apos;s own
-        sign-in page. CoWork never sees your password and asks before sending anything that changes
-        your account.
-      </p>
+      <p className="pact-settings-intro">{copy.intro}</p>
       <div className="pact-settings-summary">
         <PactStatus ok={status.available} label={statusLabel} />
         <span className="pact-settings-muted">
-          {status.activeGrants} connected permission(s) · {status.pendingAuthorizations} pending
-          sign-in(s)
+          {copy.connectedPermissions(status.activeGrants, status.pendingAuthorizations)}
         </span>
       </div>
 
       <section className="pact-settings-section">
         <div className="pact-settings-row">
           <div className="pact-settings-row-text">
-            <div className="pact-settings-row-title">Use PACT for business interactions</div>
-            <div className="pact-settings-hint">
-              Talk to a business&apos;s agent when the business offers one.
-            </div>
+            <div className="pact-settings-row-title">{copy.usePactTitle}</div>
+            <div className="pact-settings-hint">{copy.usePactHint}</div>
           </div>
           <label className="settings-toggle">
             <input
               type="checkbox"
-              aria-label="Use PACT for business interactions"
+              aria-label={copy.usePactTitle}
               checked={settings.enabled}
               disabled={busy !== null}
               onChange={(event) =>
@@ -200,7 +189,7 @@ export function PactSettings() {
           </label>
         </div>
         <div className="pact-settings-field">
-          <label htmlFor="pact-preference">Preference</label>
+          <label htmlFor="pact-preference">{copy.preference}</label>
           <select
             id="pact-preference"
             className="settings-input"
@@ -214,33 +203,32 @@ export function PactSettings() {
               )
             }
           >
-            {(Object.keys(PREFERENCE_LABELS) as BusinessAgentProtocolPreference[]).map((value) => (
-              <option key={value} value={value}>
-                {PREFERENCE_LABELS[value]}
-              </option>
-            ))}
+            {(Object.keys(copy.preferenceLabels) as BusinessAgentProtocolPreference[]).map(
+              (value) => (
+                <option key={value} value={value}>
+                  {copy.preferenceLabels[value]}
+                </option>
+              ),
+            )}
           </select>
-          <div className="pact-settings-hint">
-            A preference never grants permission: every request is still checked, approved and
-            consented to.
-          </div>
+          <div className="pact-settings-hint">{copy.preferenceHint}</div>
         </div>
       </section>
 
       <section className="pact-settings-section">
         <div className="pact-settings-section-header">
-          <h4>Identity</h4>
+          <h4>{copy.identity}</h4>
           <PactStatus
             ok={status.identity.ready}
-            label={status.identity.ready ? "Ready" : "Not ready"}
+            label={status.identity.ready ? copy.ready : copy.notReady}
           />
         </div>
         <div className="pact-settings-hint pact-settings-section-note">
-          {DEPLOYMENT_LABELS[status.identity.deployment]}
+          {copy.deploymentLabels[status.identity.deployment]}
           {status.identity.reason && !status.identity.ready ? ` · ${status.identity.reason}` : ""}
         </div>
         <div className="pact-settings-field">
-          <label htmlFor="pact-signer">Signer</label>
+          <label htmlFor="pact-signer">{copy.signer}</label>
           <select
             id="pact-signer"
             className="settings-input"
@@ -250,7 +238,7 @@ export function PactSettings() {
             {(["none", "managed", "self_hosted", "development"] as PactIdentityDeployment[]).map(
               (value) => (
                 <option key={value} value={value}>
-                  {DEPLOYMENT_LABELS[value]}
+                  {copy.deploymentLabels[value]}
                 </option>
               ),
             )}
@@ -259,7 +247,7 @@ export function PactSettings() {
         {deployment !== "none" && (
           <>
             <div className="pact-settings-field">
-              <label htmlFor="pact-issuer">Issuer URL</label>
+              <label htmlFor="pact-issuer">{copy.issuerUrl}</label>
               <input
                 id="pact-issuer"
                 className="settings-input"
@@ -267,14 +255,12 @@ export function PactSettings() {
                 placeholder="https://pa.example.com"
                 onChange={(event) => setIssuer(event.target.value)}
               />
-              <div className="pact-settings-hint">
-                The issuer must serve its public keys at /.well-known/jwks.json.
-              </div>
+              <div className="pact-settings-hint">{copy.issuerHint}</div>
             </div>
             {deployment !== "development" && (
               <>
                 <div className="pact-settings-field">
-                  <label htmlFor="pact-signer-url">Signer URL</label>
+                  <label htmlFor="pact-signer-url">{copy.signerUrl}</label>
                   <input
                     id="pact-signer-url"
                     className="settings-input"
@@ -284,13 +270,13 @@ export function PactSettings() {
                   />
                 </div>
                 <div className="pact-settings-field">
-                  <label htmlFor="pact-signer-credential">Signer credential</label>
+                  <label htmlFor="pact-signer-credential">{copy.signerCredential}</label>
                   <input
                     id="pact-signer-credential"
                     className="settings-input"
                     type="password"
                     value={credential}
-                    placeholder="Stored encrypted; leave empty to keep the current one"
+                    placeholder={copy.credentialPlaceholder}
                     onChange={(event) => setCredential(event.target.value)}
                   />
                 </div>
@@ -322,25 +308,22 @@ export function PactSettings() {
                     setCredential("");
                   }
                 },
-                "Identity settings saved.",
+                copy.identitySaved,
               )
             }
           >
-            Save identity
+            {copy.saveIdentity}
           </button>
         </div>
       </section>
 
       <section className="pact-settings-section">
         <div className="pact-settings-section-header">
-          <h4>Providers</h4>
+          <h4>{copy.providers}</h4>
         </div>
-        <div className="pact-settings-hint pact-settings-section-note">
-          A provider assigns CoWork an audience when it registers CoWork&apos;s issuer. Add the
-          audience it gave you; a business card can never supply it.
-        </div>
+        <div className="pact-settings-hint pact-settings-section-note">{copy.providersHint}</div>
         {status.providers.length === 0 ? (
-          <div className="pact-settings-empty">No providers yet.</div>
+          <div className="pact-settings-empty">{copy.noProviders}</div>
         ) : (
           <ul className="pact-settings-list">
             {status.providers.map((provider) => (
@@ -351,7 +334,10 @@ export function PactSettings() {
                     <div className="pact-settings-hint">{provider.reason}</div>
                   )}
                 </div>
-                <PactStatus ok={provider.ready} label={provider.ready ? "Ready" : "Not ready"} />
+                <PactStatus
+                  ok={provider.ready}
+                  label={provider.ready ? copy.ready : copy.notReady}
+                />
                 {providers.some((entry) => entry.origin === provider.origin) && (
                   <button
                     type="button"
@@ -365,7 +351,7 @@ export function PactSettings() {
                       )
                     }
                   >
-                    Remove
+                    {copy.remove}
                   </button>
                 )}
               </li>
@@ -374,7 +360,7 @@ export function PactSettings() {
         )}
         <div className="pact-settings-inline-form">
           <div className="pact-settings-field">
-            <label htmlFor="pact-provider-origin">Provider origin</label>
+            <label htmlFor="pact-provider-origin">{copy.providerOrigin}</label>
             <input
               id="pact-provider-origin"
               className="settings-input"
@@ -384,7 +370,7 @@ export function PactSettings() {
             />
           </div>
           <div className="pact-settings-field">
-            <label htmlFor="pact-provider-audience">Assigned audience</label>
+            <label htmlFor="pact-provider-audience">{copy.assignedAudience}</label>
             <input
               id="pact-provider-audience"
               className="settings-input"
@@ -411,24 +397,21 @@ export function PactSettings() {
                   setProviderOrigin("");
                   setProviderAudience("");
                 },
-                "Provider saved.",
+                copy.providerSaved,
               )
             }
           >
-            Add provider
+            {copy.addProvider}
           </button>
         </div>
       </section>
 
       <section className="pact-settings-section">
         <div className="pact-settings-section-header">
-          <h4>Connected businesses</h4>
+          <h4>{copy.connectedBusinesses}</h4>
         </div>
         {activeGrants.length === 0 ? (
-          <div className="pact-settings-empty">
-            No business permissions yet. CoWork asks you to sign in with a business the first time a
-            request needs access to your account there.
-          </div>
+          <div className="pact-settings-empty">{copy.noBusinessPermissions}</div>
         ) : (
           <ul className="pact-settings-list">
             {activeGrants.map((grant) => (
@@ -436,8 +419,10 @@ export function PactSettings() {
                 <div className="pact-settings-row-text">
                   <div className="pact-settings-row-title">{grant.businessName}</div>
                   <div className="pact-settings-hint">
-                    Connected {formatDate(grant.createdAt)}
-                    {grant.grantExpiresAt ? ` · expires ${formatDate(grant.grantExpiresAt)}` : ""}
+                    {copy.connected} {formatDate(grant.createdAt, copy.unknown)}
+                    {grant.grantExpiresAt
+                      ? ` · ${copy.expires} ${formatDate(grant.grantExpiresAt, copy.unknown)}`
+                      : ""}
                   </div>
                   <ul className="pact-authorization-scopes">
                     {grant.scopes.map((scope) => (
@@ -455,20 +440,15 @@ export function PactSettings() {
                   className="pact-settings-button pact-settings-button-danger"
                   disabled={busy !== null}
                   onClick={() => {
-                    if (
-                      !confirm(
-                        `Disconnect ${grant.businessName}? CoWork deletes its stored permission now. The business is not notified; to revoke it there, use the business's own account settings.`,
-                      )
-                    )
-                      return;
+                    if (!confirm(copy.disconnectConfirm(grant.businessName))) return;
                     void run(
                       `disconnect-${grant.id}`,
                       () => window.electronAPI.disconnectPactGrant({ id: grant.id }),
-                      "Disconnected locally.",
+                      copy.disconnectedLocally,
                     );
                   }}
                 >
-                  Disconnect
+                  {copy.disconnect}
                 </button>
               </li>
             ))}
@@ -476,7 +456,7 @@ export function PactSettings() {
         )}
         {businesses.length > 0 && (
           <div className="pact-settings-hint pact-settings-known">
-            Known businesses:{" "}
+            {copy.knownBusinesses}{" "}
             {businesses
               .map((business) => `${business.displayName} (${new URL(business.cardUrl).hostname})`)
               .join(", ")}

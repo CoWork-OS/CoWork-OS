@@ -13,6 +13,8 @@ import {
   type TasteVibeId,
 } from "../../../shared/taste";
 import { referencesForSave, type UseTasteProfile } from "../../hooks/useTasteProfile";
+import { useTranslation } from "../../i18n/useTranslation";
+import { tasteInterestLabel, tasteVibeLabel } from "./taste-copy";
 import "./taste-editor.css";
 
 interface TasteEditorProps {
@@ -60,6 +62,7 @@ function ReferenceTile({
   onNote: (note: string) => void;
 }) {
   const [note, setNote] = useState(reference.note ?? "");
+  const { t } = useTranslation();
   useEffect(() => setNote(reference.note ?? ""), [reference.note]);
   const commit = () => {
     if (note.trim() !== (reference.note ?? "")) onNote(note.trim());
@@ -79,8 +82,8 @@ function ReferenceTile({
           type="button"
           className="taste-ref-remove"
           onClick={onRemove}
-          aria-label={`Remove ${reference.label}`}
-          title="Remove"
+          aria-label={t("taste.removeAria", { label: reference.label })}
+          title={t("taste.removeTitle")}
         >
           <X size={12} aria-hidden="true" />
         </button>
@@ -89,8 +92,8 @@ function ReferenceTile({
         className="taste-ref-note"
         value={note}
         maxLength={TASTE_MAX_NOTE_LENGTH}
-        placeholder="What do you like about it?"
-        aria-label={`What you like about ${reference.label}`}
+        placeholder={t("taste.notePlaceholder")}
+        aria-label={t("taste.noteAria", { label: reference.label })}
         onChange={(e) => setNote(e.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
@@ -103,8 +106,9 @@ function ReferenceTile({
 
 export function TasteEditor({ taste, variant }: TasteEditorProps) {
   const { view, save, addImages, describe, saving, describing, error, skipped } = taste;
+  const { t, language } = useTranslation();
   const [linkDraft, setLinkDraft] = useState("");
-  const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkError, setLinkError] = useState<"invalid" | "duplicate" | null>(null);
   const [summaryDraft, setSummaryDraft] = useState("");
   const profile: TasteProfile | null = view?.profile ?? null;
 
@@ -119,11 +123,11 @@ export function TasteEditor({ taste, variant }: TasteEditorProps) {
   const addLink = async () => {
     const url = normalizeUrl(linkDraft);
     if (!url) {
-      setLinkError("Enter a web address, like example.com.");
+      setLinkError("invalid");
       return;
     }
     if (profile.references.some((ref) => ref.url === url)) {
-      setLinkError("That link is already saved.");
+      setLinkError("duplicate");
       return;
     }
     setLinkError(null);
@@ -142,10 +146,10 @@ export function TasteEditor({ taste, variant }: TasteEditorProps) {
     });
 
   return (
-    <div className={`taste-editor taste-editor-${variant}`}>
+    <div className={`taste-editor taste-editor-${variant}`} lang={language}>
       <section className="taste-section" aria-labelledby="taste-interests-label">
         <h4 id="taste-interests-label" className="taste-section-title">
-          What do you make?
+          {t("taste.interestsHeading")}
         </h4>
         <div className="taste-chips">
           {TASTE_INTERESTS.map((option) => {
@@ -160,7 +164,7 @@ export function TasteEditor({ taste, variant }: TasteEditorProps) {
                   save({ interests: toggle<TasteInterestId>(profile.interests, option.id) })
                 }
               >
-                {option.label}
+                {tasteInterestLabel(t, option.id, option.label)}
               </button>
             );
           })}
@@ -169,7 +173,7 @@ export function TasteEditor({ taste, variant }: TasteEditorProps) {
 
       <section className="taste-section" aria-labelledby="taste-vibes-label">
         <h4 id="taste-vibes-label" className="taste-section-title">
-          Looks you like
+          {t("taste.vibesHeading")}
         </h4>
         <div className="taste-chips">
           {TASTE_VIBES.map((option) => {
@@ -182,7 +186,7 @@ export function TasteEditor({ taste, variant }: TasteEditorProps) {
                 aria-pressed={selected}
                 onClick={() => save({ vibes: toggle<TasteVibeId>(profile.vibes, option.id) })}
               >
-                {option.label}
+                {tasteVibeLabel(t, option.id, option.label)}
               </button>
             );
           })}
@@ -192,18 +196,15 @@ export function TasteEditor({ taste, variant }: TasteEditorProps) {
       <section className="taste-section" aria-labelledby="taste-refs-label">
         <div className="taste-section-head">
           <h4 id="taste-refs-label" className="taste-section-title">
-            References
+            {t("taste.referencesHeading")}
           </h4>
           <span className="taste-count" aria-live="polite">
             {refCount < TASTE_MIN_REFERENCES
-              ? `${refCount} of ${TASTE_MIN_REFERENCES} saved`
-              : `${refCount} saved`}
+              ? t("taste.referencesCountMin", { count: refCount, min: TASTE_MIN_REFERENCES })
+              : t("taste.referencesCountSaved", { count: refCount })}
           </span>
         </div>
-        <p className="taste-hint">
-          Save at least {TASTE_MIN_REFERENCES} screenshots or sites whose look you'd like your work
-          to have.
-        </p>
+        <p className="taste-hint">{t("taste.referencesHint", { min: TASTE_MIN_REFERENCES })}</p>
 
         {refCount > 0 && (
           <ul className="taste-refs">
@@ -227,7 +228,7 @@ export function TasteEditor({ taste, variant }: TasteEditorProps) {
             disabled={full}
           >
             <ImagePlus size={14} aria-hidden="true" />
-            Add images
+            {t("taste.addImages")}
           </button>
           <form
             className="taste-link-form"
@@ -239,8 +240,8 @@ export function TasteEditor({ taste, variant }: TasteEditorProps) {
             <input
               className="taste-link-input"
               value={linkDraft}
-              placeholder="Paste a link"
-              aria-label="Link to a site you like"
+              placeholder={t("taste.linkPlaceholder")}
+              aria-label={t("taste.linkAria")}
               disabled={full}
               onChange={(e) => {
                 setLinkDraft(e.target.value);
@@ -252,11 +253,15 @@ export function TasteEditor({ taste, variant }: TasteEditorProps) {
               className="taste-button"
               disabled={full || !linkDraft.trim() || saving}
             >
-              Add
+              {t("taste.add")}
             </button>
           </form>
         </div>
-        {linkError && <p className="taste-error">{linkError}</p>}
+        {linkError && (
+          <p className="taste-error">
+            {linkError === "invalid" ? t("taste.linkErrorInvalid") : t("taste.linkErrorDuplicate")}
+          </p>
+        )}
         {skipped.length > 0 && (
           <ul className="taste-skipped">
             {skipped.map((item) => (
@@ -272,7 +277,7 @@ export function TasteEditor({ taste, variant }: TasteEditorProps) {
         <section className="taste-section" aria-labelledby="taste-summary-label">
           <div className="taste-section-head">
             <h4 id="taste-summary-label" className="taste-section-title">
-              Your taste in a few words
+              {t("taste.summaryHeading")}
             </h4>
             <button
               type="button"
@@ -281,19 +286,21 @@ export function TasteEditor({ taste, variant }: TasteEditorProps) {
               disabled={describing || (refCount === 0 && profile.vibes.length === 0)}
             >
               <Sparkles size={14} aria-hidden="true" />
-              {describing ? "Describing…" : profile.summary ? "Describe again" : "Describe it"}
+              {describing
+                ? t("taste.describing")
+                : profile.summary
+                  ? t("taste.describeAgain")
+                  : t("taste.describe")}
             </button>
           </div>
           <p className="taste-hint">
-            {stale && profile.summary
-              ? "Your references changed since this was written."
-              : "Written from your references. Design work reads this; edit it if it's off."}
+            {stale && profile.summary ? t("taste.summaryStaleHint") : t("taste.summaryHint")}
           </p>
           <textarea
             className="taste-summary"
             rows={4}
             value={summaryDraft}
-            placeholder="Describe it from your references, or write it yourself."
+            placeholder={t("taste.summaryPlaceholder")}
             onChange={(e) => setSummaryDraft(e.target.value)}
             onBlur={() => {
               if (summaryDraft.trim() !== (profile.summary ?? "")) {
@@ -307,7 +314,7 @@ export function TasteEditor({ taste, variant }: TasteEditorProps) {
               checked={profile.enabled}
               onChange={(e) => void save({ enabled: e.target.checked })}
             />
-            Use my taste in design work
+            {t("taste.summaryToggle")}
           </label>
         </section>
       )}

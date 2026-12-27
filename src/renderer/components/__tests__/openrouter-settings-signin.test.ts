@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { OPENROUTER_FREE_MODEL_ID } from "../../../shared/llm-provider-catalog";
+import { settingsLlmProvidersCopy } from "../../i18n/settings/llm-providers";
 import { resolveOpenRouterSignIn } from "../settings-llm-helpers";
 
 const source = (relative: string) =>
@@ -30,9 +31,13 @@ describe("OpenRouter sign-in in Settings", () => {
 
   it("offers the browser sign-in above the API key field", () => {
     const settings = source("../Settings.tsx");
-    const signIn = settings.indexOf("<h3>OpenRouter Account</h3>");
+    const signIn = settings.indexOf("<h3>{llmProvidersCopy.openrouterAccountHeading}</h3>");
     expect(signIn).toBeGreaterThan(-1);
-    expect(signIn).toBeLessThan(settings.indexOf("<h3>OpenRouter API Key</h3>"));
+    expect(signIn).toBeLessThan(
+      settings.indexOf("<h3>{llmProvidersCopy.openrouterApiKeyHeading}</h3>"),
+    );
+    expect(settingsLlmProvidersCopy.en.openrouterAccountHeading).toBe("OpenRouter Account");
+    expect(settingsLlmProvidersCopy.en.openrouterApiKeyHeading).toBe("OpenRouter API Key");
     expect(settings).toContain("window.electronAPI.openrouterOAuthStart()");
     expect(settings).toContain('hasHostMethods("openrouterOAuthStart")');
   });

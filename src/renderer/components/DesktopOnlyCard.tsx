@@ -8,13 +8,15 @@ export function DesktopOnlyCard({
   icon,
   title,
   description,
+  lang,
 }: {
   icon: ReactNode;
   title: string;
   description: string;
+  lang?: string;
 }) {
   return (
-    <div className="computer-use-settings">
+    <div className="computer-use-settings" lang={lang}>
       <div className="settings-section computer-use-settings-heading">
         <h3>
           <span className="computer-use-settings-heading-icon" aria-hidden="true">

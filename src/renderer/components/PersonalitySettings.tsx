@@ -7,6 +7,7 @@ import { PersonalityStyleTab } from "./personality/PersonalityStyleTab";
 import { PersonalityAdvancedTab } from "./personality/PersonalityAdvancedTab";
 import { PersonalityMemoryTab } from "./personality/PersonalityMemoryTab";
 import { PersonalityTasteTab } from "./personality/PersonalityTasteTab";
+import { useTranslation } from "../i18n/useTranslation";
 
 type TabId =
   | "identity"
@@ -52,6 +53,7 @@ export function PersonalitySettings({
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<TabId>("identity");
   const [toast, setToast] = useState<string | null>(null);
+  const { t, language } = useTranslation();
 
   useEffect(() => {
     loadData();
@@ -150,21 +152,25 @@ export function PersonalitySettings({
   };
 
   if (loading || !config) {
-    return <div className="settings-loading">Loading personality settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.personality.loading")}
+      </div>
+    );
   }
 
   const tabs: { id: TabId; label: string }[] = [
-    { id: "identity", label: "Identity" },
-    { id: "memory", label: "Memory" },
-    { id: "personality", label: "Personality" },
-    { id: "instructions", label: "Instructions" },
-    { id: "style", label: "Style" },
-    { id: "taste", label: "Taste" },
-    { id: "advanced", label: "Advanced" },
+    { id: "identity", label: t("settings.personality.tabs.identity") },
+    { id: "memory", label: t("settings.personality.tabs.memory") },
+    { id: "personality", label: t("settings.personality.tabs.personality") },
+    { id: "instructions", label: t("settings.personality.tabs.instructions") },
+    { id: "style", label: t("settings.personality.tabs.style") },
+    { id: "taste", label: t("settings.personality.tabs.taste") },
+    { id: "advanced", label: t("settings.personality.tabs.advanced") },
   ];
 
   return (
-    <div className="personality-settings">
+    <div className="personality-settings" lang={language}>
       <div className="personality-nav">
         {tabs.map((t) => (
           <button
@@ -228,19 +234,23 @@ export function PersonalitySettings({
       {toast && <div className="personality-toast">{toast}</div>}
 
       <div className="settings-tip">
-        <h4>Chat Commands</h4>
+        <h4>{t("settings.personality.chatCommands.heading")}</h4>
         <ul className="command-examples">
           <li>
-            <code>be more friendly</code> — Switch personality
+            <code>{t("settings.personality.chatCommands.friendlyPhrase")}</code> —{" "}
+            {t("settings.personality.chatCommands.friendlyAction")}
           </li>
           <li>
-            <code>call yourself Jarvis</code> — Change name
+            <code>{t("settings.personality.chatCommands.namePhrase")}</code> —{" "}
+            {t("settings.personality.chatCommands.nameAction")}
           </li>
           <li>
-            <code>my name is Alex</code> — Set your name
+            <code>{t("settings.personality.chatCommands.myNamePhrase")}</code> —{" "}
+            {t("settings.personality.chatCommands.myNameAction")}
           </li>
           <li>
-            <code>be like a pirate</code> — Apply persona
+            <code>{t("settings.personality.chatCommands.piratePhrase")}</code> —{" "}
+            {t("settings.personality.chatCommands.pirateAction")}
           </li>
         </ul>
       </div>

@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import type { WatchdogSettings } from "../../shared/types";
+import { useTranslation } from "../i18n/useTranslation";
 
 /**
  * Settings > Automations > Queue: the watchdog control loop. Each toggle saves at once; the
  * section stays hidden on hosts that do not offer the watchdog settings.
  */
 export function WatchdogSettingsSection() {
+  const { t, language } = useTranslation();
   const api = window.electronAPI;
   const supported =
     typeof api?.getWatchdogSettings === "function" &&
@@ -25,16 +27,14 @@ export function WatchdogSettingsSection() {
       .catch((loadError: unknown) => {
         if (!cancelled) {
           setError(
-            loadError instanceof Error
-              ? loadError.message
-              : "Watchdog settings could not be loaded.",
+            loadError instanceof Error ? loadError.message : t("settings.queue.watchdog.loadError"),
           );
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [api, supported]);
+  }, [api, supported, t]);
 
   if (!supported) return null;
 
@@ -44,11 +44,13 @@ export function WatchdogSettingsSection() {
     setError(null);
     try {
       const result = await api.saveWatchdogSettings(patch);
-      if (!result?.success) throw new Error("The host did not confirm the watchdog settings save.");
+      if (!result?.success) {
+        throw new Error(t("settings.queue.watchdog.saveNotConfirmed"));
+      }
       setSettings(result.settings);
     } catch (saveError) {
       setError(
-        saveError instanceof Error ? saveError.message : "Watchdog settings could not be saved.",
+        saveError instanceof Error ? saveError.message : t("settings.queue.watchdog.saveError"),
       );
     } finally {
       setSaving(false);
@@ -56,25 +58,23 @@ export function WatchdogSettingsSection() {
   };
 
   return (
-    <div className="settings-section">
-      <h3>Progress Watchdog</h3>
+    <div className="settings-section" lang={language}>
+      <h3>{t("settings.queue.watchdog.heading")}</h3>
       <p className="settings-description">
-        A separate check that runs every {settings?.intervalMinutes ?? 5} minutes. It recovers tasks
-        stalled by infrastructure problems (lost executors, stuck retries, provider outages) and
-        asks your cheapest model whether long-running tasks still make progress. A task that drifts
-        gets a steering note first; if it keeps drifting, it is paused and you are notified. Every
-        decision is written to the task&apos;s activity log.
+        {t("settings.queue.watchdog.description", {
+          minutes: settings?.intervalMinutes ?? 5,
+        })}
       </p>
 
       {settings && (
         <>
           <div className="settings-field">
             <div className="settings-checkbox-label">
-              <span>Watch running tasks</span>
+              <span>{t("settings.queue.watchdog.watchRunningLabel")}</span>
               <label className="settings-toggle">
                 <input
                   type="checkbox"
-                  aria-label="Watch running tasks"
+                  aria-label={t("settings.queue.watchdog.watchRunningLabel")}
                   checked={settings.enabled}
                   disabled={saving}
                   onChange={(event) => void save({ enabled: event.target.checked })}
@@ -83,18 +83,20 @@ export function WatchdogSettingsSection() {
               </label>
             </div>
             <p className="settings-hint">
-              Off by default. Checks start {settings.progressCheckAfterMinutes} minutes into a task;
-              a task silent for {settings.stallMinutes} minutes counts as stalled.
+              {t("settings.queue.watchdog.watchRunningHint", {
+                after: settings.progressCheckAfterMinutes,
+                stall: settings.stallMinutes,
+              })}
             </p>
           </div>
 
           <div className="settings-field">
             <div className="settings-checkbox-label">
-              <span>Allow cancelling a task that keeps drifting</span>
+              <span>{t("settings.queue.watchdog.allowCancelLabel")}</span>
               <label className="settings-toggle">
                 <input
                   type="checkbox"
-                  aria-label="Allow cancelling a task that keeps drifting"
+                  aria-label={t("settings.queue.watchdog.allowCancelLabel")}
                   checked={settings.allowCancel}
                   disabled={saving || !settings.enabled}
                   onChange={(event) => void save({ allowCancel: event.target.checked })}
@@ -102,10 +104,7 @@ export function WatchdogSettingsSection() {
                 <span className="toggle-slider" />
               </label>
             </div>
-            <p className="settings-hint">
-              Without this, the watchdog only nudges and pauses. With it, a task that drifts again
-              after being paused once is cancelled.
-            </p>
+            <p className="settings-hint">{t("settings.queue.watchdog.allowCancelHint")}</p>
           </div>
         </>
       )}

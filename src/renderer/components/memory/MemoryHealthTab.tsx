@@ -1,15 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MemoryHealthReport } from "../../../shared/memory-health-types";
+import { translate } from "../../i18n/catalog";
+import { getLanguage } from "../../i18n/index";
+import { renderRichTemplate } from "../../i18n/renderRichTemplate";
+import { useTranslation } from "../../i18n/useTranslation";
 import { hasHostMethod } from "../../host/browser-capabilities";
 import "./memory-knowledge.css";
 import "./memory-health.css";
-import { formatRelative } from "./memory-knowledge-model";
+import { formatMemoryRelative } from "./memory-settings-model";
 import {
-  HEALTH_STATUS_LABELS,
   MEMORY_HEALTH_METHODS,
   errorMessage,
   formatHealthThreshold,
   formatHealthValue,
+  healthStatusLabel,
   healthStatusTone,
   type MemoryHealthApi,
 } from "./memory-health-model";
@@ -24,12 +28,14 @@ export interface MemoryHealthViewProps {
 /** The Health tab's markup, without data loading (rendered directly in tests). */
 export function MemoryHealthView(props: MemoryHealthViewProps) {
   const { report } = props;
+  const { t, language } = useTranslation();
   const warnings = report?.checks.filter((check) => check.status === "warn").length ?? 0;
   return (
-    <div className="memory-knowledge memory-health">
+    <div className="memory-knowledge memory-health" lang={language}>
       <p className="settings-form-hint">
-        The same checks as <code>npm run qa:memory-health</code>, over this profile's whole memory
-        database (every workspace). Counts only; no memory content is read out.
+        {renderRichTemplate(t("settings.memory.health.intro"), {
+          command: <code>npm run qa:memory-health</code>,
+        })}
       </p>
       <div className="memory-health-toolbar">
         <button
@@ -38,14 +44,25 @@ export function MemoryHealthView(props: MemoryHealthViewProps) {
           disabled={props.loading}
           onClick={props.onRefresh}
         >
-          {props.loading ? "Checking..." : "Refresh"}
+          {props.loading
+            ? t("settings.memory.health.checking")
+            : t("settings.memory.common.refresh")}
         </button>
         {report && (
           <span className="memory-knowledge-count" role="status">
             {warnings === 0
-              ? "All checks pass."
-              : `${warnings} ${warnings === 1 ? "check needs" : "checks need"} attention.`}{" "}
-            Checked {formatRelative(report.generatedAt)}.
+              ? t("settings.memory.health.allPass")
+              : t(
+                  warnings === 1
+                    ? "settings.memory.health.needsAttention.one"
+                    : "settings.memory.health.needsAttention.many",
+                  {
+                    count: warnings,
+                  },
+                )}{" "}
+            {t("settings.memory.health.checkedAt", {
+              when: formatMemoryRelative(report.generatedAt, language),
+            })}
           </span>
         )}
       </div>
@@ -54,15 +71,17 @@ export function MemoryHealthView(props: MemoryHealthViewProps) {
           {props.error}
         </div>
       )}
-      {props.loading && !report ? <div className="settings-loading">Running checks...</div> : null}
+      {props.loading && !report ? (
+        <div className="settings-loading">{t("settings.memory.health.running")}</div>
+      ) : null}
       {report && (
         <table className="memory-health-table">
           <thead>
             <tr>
-              <th>Status</th>
-              <th>Check</th>
-              <th className="memory-health-num">Value</th>
-              <th>Threshold</th>
+              <th>{t("settings.memory.health.column.status")}</th>
+              <th>{t("settings.memory.health.column.check")}</th>
+              <th className="memory-health-num">{t("settings.memory.health.column.value")}</th>
+              <th>{t("settings.memory.health.column.threshold")}</th>
             </tr>
           </thead>
           <tbody>
@@ -72,15 +91,17 @@ export function MemoryHealthView(props: MemoryHealthViewProps) {
                   <span
                     className={`settings-badge settings-badge--${healthStatusTone(check.status)}`}
                   >
-                    {HEALTH_STATUS_LABELS[check.status]}
+                    {healthStatusLabel(check.status, language)}
                   </span>
                 </td>
                 <td>
                   <div className="memory-health-name">{check.label}</div>
                   {check.detail && <div className="memory-health-explain">{check.detail}</div>}
                 </td>
-                <td className="memory-health-num">{formatHealthValue(check)}</td>
-                <td className="memory-health-threshold">{formatHealthThreshold(check)}</td>
+                <td className="memory-health-num">{formatHealthValue(check, language)}</td>
+                <td className="memory-health-threshold">
+                  {formatHealthThreshold(check, language)}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -101,6 +122,7 @@ export function MemoryHealthTab({
   workspaceId: string;
   api?: () => MemoryHealthApi;
 }) {
+  const { t, language } = useTranslation();
   const [report, setReport] = useState<MemoryHealthReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -117,7 +139,9 @@ export function MemoryHealthTab({
       setError(null);
     } catch (loadError) {
       if (current !== generation.current) return;
-      setError(errorMessage(loadError, "Failed to run the memory health checks."));
+      setError(
+        errorMessage(loadError, translate(getLanguage(), "settings.memory.health.loadFailed")),
+      );
     } finally {
       if (current === generation.current) setLoading(false);
     }
@@ -130,7 +154,9 @@ export function MemoryHealthTab({
 
   if (!available) {
     return (
-      <p className="settings-form-hint">Memory health is not connected to this browser host yet.</p>
+      <p className="settings-form-hint" lang={language}>
+        {t("settings.memory.health.notConnected")}
+      </p>
     );
   }
   return (

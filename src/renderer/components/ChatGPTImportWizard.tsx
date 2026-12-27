@@ -1,4 +1,6 @@
 import { useState, useEffect, useRef } from "react";
+import { renderRichTemplate } from "../i18n/renderRichTemplate";
+import { useTranslation } from "../i18n/useTranslation";
 
 // Types inlined since preload types aren't directly importable in renderer
 interface ChatGPTImportProgress {
@@ -67,6 +69,7 @@ export function ChatGPTImportWizard({
   onClose,
   onImportComplete,
 }: ChatGPTImportWizardProps) {
+  const { t } = useTranslation();
   const [step, setStep] = useState<WizardStep>("tutorial");
   const [filePath, setFilePath] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string>("");
@@ -125,9 +128,7 @@ export function ChatGPTImportWizard({
       if (files && files.length > 0) {
         const file = files[0];
         if (!file.name.endsWith(".json")) {
-          setError(
-            "Please select a JSON file. The ChatGPT export contains a file called conversations.json.",
-          );
+          setError(t("settings.memory.chatgpt.selectJsonError"));
           return;
         }
         setFilePath(file.path);
@@ -137,7 +138,7 @@ export function ChatGPTImportWizard({
         setStep("options");
       }
     } catch {
-      setError("Failed to select file. Please try again.");
+      setError(t("settings.memory.chatgpt.selectFileFailed"));
     }
   };
 
@@ -183,7 +184,11 @@ export function ChatGPTImportWizard({
       }
     } catch (err) {
       if (activeImport.current === request) {
-        setError(err instanceof Error ? err.message : "Import failed unexpectedly.");
+        setError(
+          err instanceof Error
+            ? err.message
+            : t("settings.memory.chatgpt.importFailedUnexpectedly"),
+        );
         setStep("done");
       }
     } finally {
@@ -208,7 +213,7 @@ export function ChatGPTImportWizard({
       // The import remains active if the host does not accept the request.
     }
     if (activeImport.current === request && !accepted) {
-      setCancelError("Cancellation did not start. Try again.");
+      setCancelError(t("settings.memory.chatgpt.cancelNotStarted"));
       setCancelling(false);
     }
   };
@@ -223,29 +228,27 @@ export function ChatGPTImportWizard({
 
   return (
     <div className="settings-section">
-      <h3 className="settings-section-title">Import ChatGPT History</h3>
-      <p className="settings-section-description">
-        CoWork reads your ChatGPT export on this device and sends condensed conversation text to
-        your configured model. When the model runs remotely, that text leaves your device.
-      </p>
+      <h3 className="settings-section-title">{t("settings.memory.chatgpt.title")}</h3>
+      <p className="settings-section-description">{t("settings.memory.chatgpt.description")}</p>
 
       {/* Step 1: Tutorial */}
       {step === "tutorial" && (
         <div className="chatgpt-import-step">
           <div className="chatgpt-import-tutorial">
             <h4 style={{ margin: "0 0 12px 0", color: "var(--color-text-primary)" }}>
-              How to export your ChatGPT data
+              {t("settings.memory.chatgpt.howToExport")}
             </h4>
 
             <div className="chatgpt-import-steps">
               <div className="chatgpt-import-step-item">
                 <span className="chatgpt-import-step-number">1</span>
                 <div>
-                  <strong>Open ChatGPT Settings</strong>
+                  <strong>{t("settings.memory.chatgpt.step1Title")}</strong>
                   <p>
-                    Go to <span style={{ color: "var(--color-accent)" }}>chatgpt.com</span> and
-                    click your profile icon in the top-right corner, then select{" "}
-                    <strong>Settings</strong>.
+                    {renderRichTemplate(t("settings.memory.chatgpt.step1Body"), {
+                      site: <span style={{ color: "var(--color-accent)" }}>chatgpt.com</span>,
+                      settings: <strong>{t("settings.memory.chatgpt.settingsWord")}</strong>,
+                    })}
                   </p>
                 </div>
               </div>
@@ -253,10 +256,13 @@ export function ChatGPTImportWizard({
               <div className="chatgpt-import-step-item">
                 <span className="chatgpt-import-step-number">2</span>
                 <div>
-                  <strong>Request your data export</strong>
+                  <strong>{t("settings.memory.chatgpt.step2Title")}</strong>
                   <p>
-                    Navigate to <strong>Data Controls</strong> and click{" "}
-                    <strong>Export data</strong>. Click <strong>Confirm export</strong>.
+                    {renderRichTemplate(t("settings.memory.chatgpt.step2Body"), {
+                      dataControls: <strong>{t("settings.memory.chatgpt.dataControls")}</strong>,
+                      exportData: <strong>{t("settings.memory.chatgpt.exportData")}</strong>,
+                      confirmExport: <strong>{t("settings.memory.chatgpt.confirmExport")}</strong>,
+                    })}
                   </p>
                 </div>
               </div>
@@ -264,30 +270,29 @@ export function ChatGPTImportWizard({
               <div className="chatgpt-import-step-item">
                 <span className="chatgpt-import-step-number">3</span>
                 <div>
-                  <strong>Download the ZIP</strong>
-                  <p>
-                    OpenAI will email you a download link. This can vary from a few minutes to a
-                    couple of hours. Download and unzip the file.
-                  </p>
+                  <strong>{t("settings.memory.chatgpt.step3Title")}</strong>
+                  <p>{t("settings.memory.chatgpt.step3Body")}</p>
                 </div>
               </div>
 
               <div className="chatgpt-import-step-item">
                 <span className="chatgpt-import-step-number">4</span>
                 <div>
-                  <strong>Select conversations.json</strong>
+                  <strong>{t("settings.memory.chatgpt.step4Title")}</strong>
                   <p>
-                    Inside the unzipped folder, find the file called{" "}
-                    <code
-                      style={{
-                        background: "var(--color-bg-tertiary)",
-                        padding: "2px 6px",
-                        borderRadius: "4px",
-                      }}
-                    >
-                      conversations.json
-                    </code>
-                    . You will select this file in the next step.
+                    {renderRichTemplate(t("settings.memory.chatgpt.step4Body"), {
+                      file: (
+                        <code
+                          style={{
+                            background: "var(--color-bg-tertiary)",
+                            padding: "2px 6px",
+                            borderRadius: "4px",
+                          }}
+                        >
+                          conversations.json
+                        </code>
+                      ),
+                    })}
                   </p>
                 </div>
               </div>
@@ -306,11 +311,8 @@ export function ChatGPTImportWizard({
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
               </svg>
               <div>
-                <strong>How CoWork uses the export</strong>
-                <p style={{ margin: "4px 0 0" }}>
-                  The configured model extracts memories from your conversations. Marking those
-                  memories private controls how CoWork shares the saved memories.
-                </p>
+                <strong>{t("settings.memory.chatgpt.securityTitle")}</strong>
+                <p style={{ margin: "4px 0 0" }}>{t("settings.memory.chatgpt.securityBody")}</p>
               </div>
             </div>
           </div>
@@ -320,10 +322,10 @@ export function ChatGPTImportWizard({
               className="chatgpt-import-btn chatgpt-import-btn-primary"
               onClick={() => setStep("select")}
             >
-              I have my export ready
+              {t("settings.memory.chatgpt.ready")}
             </button>
             <button className="chatgpt-import-btn chatgpt-import-btn-secondary" onClick={onClose}>
-              Cancel
+              {t("settings.memory.common.cancel")}
             </button>
           </div>
         </div>
@@ -349,10 +351,10 @@ export function ChatGPTImportWizard({
             <span
               style={{ margin: "12px 0 4px", color: "var(--color-text-primary)", fontWeight: 500 }}
             >
-              Click to select conversations.json
+              {t("settings.memory.chatgpt.selectFile")}
             </span>
             <span style={{ margin: 0, fontSize: "13px", color: "var(--color-text-tertiary)" }}>
-              From your ChatGPT data export
+              {t("settings.memory.chatgpt.fromExport")}
             </span>
           </button>
 
@@ -366,7 +368,7 @@ export function ChatGPTImportWizard({
                 setError(null);
               }}
             >
-              Back
+              {t("settings.memory.common.back")}
             </button>
           </div>
         </div>
@@ -397,22 +399,23 @@ export function ChatGPTImportWizard({
           </div>
 
           <div className="settings-form-group" style={{ marginTop: "16px" }}>
-            <label className="settings-label">Max conversations to import</label>
+            <label className="settings-label">
+              {t("settings.memory.chatgpt.maxConversations")}
+            </label>
             <select
               value={maxConversations}
               onChange={(e) => setMaxConversations(parseInt(e.target.value))}
               className="settings-select"
             >
-              <option value="0">All conversations</option>
-              <option value="50">50 (quick test)</option>
+              <option value="0">{t("settings.memory.chatgpt.allConversations")}</option>
+              <option value="50">{t("settings.memory.chatgpt.quickTest")}</option>
               <option value="200">200</option>
               <option value="500">500</option>
               <option value="1000">1000</option>
               <option value="2000">2000</option>
             </select>
             <p className="settings-form-hint">
-              More conversations means better memory, but takes longer to process. Each conversation
-              requires an LLM call to distil key insights.
+              {t("settings.memory.chatgpt.maxConversationsHint")}
             </p>
           </div>
 
@@ -427,11 +430,10 @@ export function ChatGPTImportWizard({
             >
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontWeight: 500, color: "var(--color-text-primary)" }}>
-                  Mark all imported memories as private
+                  {t("settings.memory.chatgpt.markPrivate")}
                 </div>
                 <p className="settings-form-hint" style={{ marginTop: "4px", marginBottom: 0 }}>
-                  Recommended. Private memories are never exposed through gateway channels or shared
-                  contexts. Personal chat history should stay private.
+                  {t("settings.memory.chatgpt.markPrivateHint")}
                 </p>
               </div>
               <label className="settings-toggle" style={{ flexShrink: 0, marginTop: "2px" }}>
@@ -446,18 +448,26 @@ export function ChatGPTImportWizard({
           </div>
 
           <div className="settings-form-group">
-            <label className="settings-label">Distillation model</label>
+            <label className="settings-label">
+              {t("settings.memory.chatgpt.distillationModel")}
+            </label>
             <select
               value={distillPreset}
               onChange={(e) => setDistillPreset(e.target.value)}
               className="settings-select"
             >
               <option value="default">
-                Use current model{currentModelName ? ` (${currentModelName})` : ""}
+                {currentModelName
+                  ? t("settings.memory.chatgpt.useCurrentModelWith", { model: currentModelName })
+                  : t("settings.memory.chatgpt.useCurrentModel")}
               </option>
               {/* Show cached models from the user's provider (fetched via Refresh Models in settings) */}
               {availableModels.length > 0 && (
-                <optgroup label={`${PROVIDER_LABELS[currentProvider] || currentProvider} models`}>
+                <optgroup
+                  label={t("settings.memory.chatgpt.providerModels", {
+                    provider: PROVIDER_LABELS[currentProvider] || currentProvider,
+                  })}
+                >
                   {availableModels.map((m) => (
                     <option key={m.key} value={m.key}>
                       {m.displayName}
@@ -466,7 +476,7 @@ export function ChatGPTImportWizard({
                   ))}
                 </optgroup>
               )}
-              <option value="custom">Enter model ID manually...</option>
+              <option value="custom">{t("settings.memory.chatgpt.customModelOption")}</option>
             </select>
             {availableModels.length === 0 &&
               currentProvider &&
@@ -475,27 +485,23 @@ export function ChatGPTImportWizard({
                   className="settings-form-hint"
                   style={{ color: "var(--color-warning, #f59e0b)" }}
                 >
-                  No cached models found. Go to Settings → LLM Provider and click &quot;Refresh
-                  Models&quot; to load available models.
+                  {t("settings.memory.chatgpt.noCachedModels")}
                 </p>
               )}
-            <p className="settings-form-hint">
-              Each conversation requires an LLM call. For large imports, pick a cheaper/faster model
-              to reduce cost.
-            </p>
+            <p className="settings-form-hint">{t("settings.memory.chatgpt.distillHint")}</p>
           </div>
 
           {distillPreset === "custom" && (
             <div className="settings-form-group">
-              <label className="settings-label">Model ID</label>
+              <label className="settings-label">{t("settings.memory.chatgpt.modelId")}</label>
               <input
                 type="text"
                 value={customModel}
                 onChange={(e) => setCustomModel(e.target.value)}
                 placeholder={
                   currentProvider === "bedrock"
-                    ? "e.g. us.anthropic.claude-haiku-4-5-20251001-v1:0"
-                    : "e.g. claude-haiku-4-5"
+                    ? t("settings.memory.chatgpt.modelIdPlaceholderBedrock")
+                    : t("settings.memory.chatgpt.modelIdPlaceholder")
                 }
                 className="settings-input"
                 style={{
@@ -509,8 +515,9 @@ export function ChatGPTImportWizard({
                 }}
               />
               <p className="settings-form-hint">
-                Enter the exact model ID for your {PROVIDER_LABELS[currentProvider] || "LLM"}{" "}
-                provider.
+                {t("settings.memory.chatgpt.exactModelId", {
+                  provider: PROVIDER_LABELS[currentProvider] || "LLM",
+                })}
               </p>
             </div>
           )}
@@ -522,7 +529,7 @@ export function ChatGPTImportWizard({
               className="chatgpt-import-btn chatgpt-import-btn-primary"
               onClick={handleStartImport}
             >
-              Start Import
+              {t("settings.memory.chatgpt.startImport")}
             </button>
             <button
               className="chatgpt-import-btn chatgpt-import-btn-secondary"
@@ -532,7 +539,7 @@ export function ChatGPTImportWizard({
                 setError(null);
               }}
             >
-              Back
+              {t("settings.memory.common.back")}
             </button>
           </div>
         </div>
@@ -544,10 +551,10 @@ export function ChatGPTImportWizard({
           <div className="chatgpt-import-progress">
             <div className="chatgpt-import-progress-header">
               <span style={{ fontWeight: 500, color: "var(--color-text-primary)" }}>
-                {progress?.phase === "parsing" && "Parsing export file..."}
-                {progress?.phase === "distilling" && "Distilling conversations..."}
-                {progress?.phase === "storing" && "Storing memories..."}
-                {!progress && "Starting import..."}
+                {progress?.phase === "parsing" && t("settings.memory.chatgpt.parsing")}
+                {progress?.phase === "distilling" && t("settings.memory.chatgpt.distilling")}
+                {progress?.phase === "storing" && t("settings.memory.chatgpt.storing")}
+                {!progress && t("settings.memory.chatgpt.starting")}
               </span>
               {progress && progress.total > 0 && (
                 <span style={{ color: "var(--color-text-tertiary)", fontSize: "13px" }}>
@@ -569,7 +576,9 @@ export function ChatGPTImportWizard({
               <p
                 style={{ margin: "8px 0 0", fontSize: "13px", color: "var(--color-text-tertiary)" }}
               >
-                Processing: {progress.conversationTitle}
+                {t("settings.memory.chatgpt.processing", {
+                  title: progress.conversationTitle,
+                })}
               </p>
             )}
 
@@ -581,7 +590,7 @@ export function ChatGPTImportWizard({
                   {progress?.memoriesCreated ?? 0}
                 </div>
                 <div style={{ fontSize: "12px", color: "var(--color-text-tertiary)" }}>
-                  Memories created
+                  {t("settings.memory.chatgpt.memoriesCreated")}
                 </div>
               </div>
               <div>
@@ -591,7 +600,7 @@ export function ChatGPTImportWizard({
                   {progress?.current ?? 0}
                 </div>
                 <div style={{ fontSize: "12px", color: "var(--color-text-tertiary)" }}>
-                  Conversations processed
+                  {t("settings.memory.chatgpt.conversationsProcessed")}
                 </div>
               </div>
             </div>
@@ -604,7 +613,9 @@ export function ChatGPTImportWizard({
               disabled={cancelling}
               style={{ opacity: cancelling ? 0.5 : 1 }}
             >
-              {cancelling ? "Cancelling..." : "Cancel Import"}
+              {cancelling
+                ? t("settings.memory.chatgpt.cancelling")
+                : t("settings.memory.chatgpt.cancelImport")}
             </button>
           </div>
           {cancelError && (
@@ -621,7 +632,7 @@ export function ChatGPTImportWizard({
               margin: "12px 0 0",
             }}
           >
-            This may take a while depending on your export size and LLM provider speed.
+            {t("settings.memory.chatgpt.takeWhile")}
           </p>
         </div>
       )}
@@ -644,21 +655,21 @@ export function ChatGPTImportWizard({
                 <polyline points="22 4 12 14.01 9 11.01" />
               </svg>
               <h4 style={{ margin: "12px 0 8px", color: "var(--color-text-primary)" }}>
-                Import complete
+                {t("settings.memory.chatgpt.importComplete")}
               </h4>
               <div className="chatgpt-import-result-stats">
                 <div className="chatgpt-import-result-stat">
                   <strong>{result.memoriesCreated}</strong>
-                  <span>memories created</span>
+                  <span>{t("settings.memory.chatgpt.memoriesCreatedLower")}</span>
                 </div>
                 <div className="chatgpt-import-result-stat">
                   <strong>{result.conversationsProcessed}</strong>
-                  <span>conversations processed</span>
+                  <span>{t("settings.memory.chatgpt.conversationsProcessedLower")}</span>
                 </div>
                 {result.skipped > 0 && (
                   <div className="chatgpt-import-result-stat">
                     <strong>{result.skipped}</strong>
-                    <span>skipped (too short)</span>
+                    <span>{t("settings.memory.chatgpt.skippedTooShort")}</span>
                   </div>
                 )}
               </div>
@@ -676,11 +687,9 @@ export function ChatGPTImportWizard({
                   <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                 </svg>
                 <div>
-                  <strong>Security reminder</strong>
+                  <strong>{t("settings.memory.chatgpt.securityReminder")}</strong>
                   <p style={{ margin: "4px 0 0" }}>
-                    Please delete the conversations.json file and the ChatGPT export ZIP from your
-                    computer now. CoWork OS has extracted all useful information and no longer needs
-                    the source file.
+                    {t("settings.memory.chatgpt.deleteExportNow")}
                   </p>
                 </div>
               </div>
@@ -688,7 +697,9 @@ export function ChatGPTImportWizard({
               {result.errors.length > 0 && (
                 <details style={{ marginTop: "12px", fontSize: "13px" }}>
                   <summary style={{ cursor: "pointer", color: "var(--color-text-secondary)" }}>
-                    {result.errors.length} conversation(s) had issues
+                    {t("settings.memory.chatgpt.conversationsHadIssues", {
+                      count: result.errors.length,
+                    })}
                   </summary>
                   <ul
                     style={{
@@ -700,7 +711,13 @@ export function ChatGPTImportWizard({
                     {result.errors.slice(0, 10).map((err, i) => (
                       <li key={i}>{err}</li>
                     ))}
-                    {result.errors.length > 10 && <li>...and {result.errors.length - 10} more</li>}
+                    {result.errors.length > 10 && (
+                      <li>
+                        {t("settings.memory.chatgpt.andMore", {
+                          count: result.errors.length - 10,
+                        })}
+                      </li>
+                    )}
                   </ul>
                 </details>
               )}
@@ -725,11 +742,13 @@ export function ChatGPTImportWizard({
                 </svg>
               )}
               <h4 style={{ margin: "12px 0 8px", color: "var(--color-text-primary)" }}>
-                {result?.cancelled ? "Import cancelled" : "Import failed"}
+                {result?.cancelled
+                  ? t("settings.memory.chatgpt.importCancelled")
+                  : t("settings.memory.chatgpt.importFailed")}
               </h4>
               {!result?.cancelled && (
                 <p style={{ color: "var(--color-text-secondary)", margin: 0 }}>
-                  {error || result?.errors?.[0] || "An unexpected error occurred."}
+                  {error || result?.errors?.[0] || t("settings.memory.chatgpt.unexpectedError")}
                 </p>
               )}
               {result && result.memoriesCreated > 0 && (
@@ -741,8 +760,12 @@ export function ChatGPTImportWizard({
                   }}
                 >
                   {result.cancelled
-                    ? `${result.memoriesCreated} memories were created before cancellation.`
-                    : `${result.memoriesCreated} memories were created before the error occurred.`}
+                    ? t("settings.memory.chatgpt.createdBeforeCancel", {
+                        count: result.memoriesCreated,
+                      })
+                    : t("settings.memory.chatgpt.createdBeforeError", {
+                        count: result.memoriesCreated,
+                      })}
                 </p>
               )}
             </div>
@@ -750,7 +773,7 @@ export function ChatGPTImportWizard({
 
           <div className="chatgpt-import-actions">
             <button className="chatgpt-import-btn chatgpt-import-btn-primary" onClick={onClose}>
-              Done
+              {t("settings.memory.common.done")}
             </button>
             {!result?.success && (
               <button
@@ -762,7 +785,7 @@ export function ChatGPTImportWizard({
                   setProgress(null);
                 }}
               >
-                Try Again
+                {t("settings.memory.chatgpt.tryAgain")}
               </button>
             )}
           </div>

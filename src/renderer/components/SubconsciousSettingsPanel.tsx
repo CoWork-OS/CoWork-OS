@@ -2,6 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
+import type { SupportedLanguage } from "../i18n";
+import type { Translator } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import type {
   SubconsciousBrainSummary,
   SubconsciousRun,
@@ -14,33 +17,50 @@ import {
   SUBCONSCIOUS_TARGET_KINDS,
 } from "../../shared/subconscious";
 
-function formatTimestamp(value?: number): string {
-  if (!value) return "Never";
-  return new Date(value).toLocaleString();
+function formatTimestamp(
+  value: number | undefined,
+  t: Translator,
+  language: SupportedLanguage,
+): string {
+  if (!value) return t("settings.automationStudio.subconscious.never");
+  return new Date(value).toLocaleString(language);
 }
 
-function formatOutcome(value?: string): string {
-  return value ? value.replace(/_/g, " ") : "none";
+function formatOutcome(value: string | undefined, t: Translator): string {
+  return value ? value.replace(/_/g, " ") : t("settings.automationStudio.subconscious.none");
 }
 
 function isUsefulOutcome(value?: string): boolean {
   return value === "dispatch" || value === "notify" || value === "suggest";
 }
 
-function formatPercent(value?: number): string {
-  if (typeof value !== "number") return "n/a";
+function formatPercent(value: number | undefined, t: Translator): string {
+  if (typeof value !== "number") {
+    return t("settings.automationStudio.subconscious.notAvailable");
+  }
   return `${Math.round(value * 100)}%`;
 }
 
-function runImpactLabel(run?: SubconsciousRun): string {
-  if (!run) return "No runs yet";
-  if (run.dispatchStatus === "dispatched") return "Created follow-up work";
-  if (run.dispatchStatus === "completed") return "Delivered a visible outcome";
-  if (run.permissionDecision === "escalated") return "Waiting for your input";
-  if (run.outcome === "sleep") return "Correctly stayed quiet";
-  if (run.outcome === "failed") return "Needs attention";
-  if (isUsefulOutcome(run.outcome)) return "Produced a recommendation";
-  return "Recorded context only";
+export function runImpactLabel(t: Translator, run?: SubconsciousRun): string {
+  if (!run) return t("settings.automationStudio.subconscious.impact.noRuns");
+  if (run.dispatchStatus === "dispatched") {
+    return t("settings.automationStudio.subconscious.impact.createdFollowUp");
+  }
+  if (run.dispatchStatus === "completed") {
+    return t("settings.automationStudio.subconscious.impact.deliveredOutcome");
+  }
+  if (run.permissionDecision === "escalated") {
+    return t("settings.automationStudio.subconscious.impact.waitingInput");
+  }
+  if (run.outcome === "sleep")
+    return t("settings.automationStudio.subconscious.impact.stayedQuiet");
+  if (run.outcome === "failed") {
+    return t("settings.automationStudio.subconscious.impact.needsAttention");
+  }
+  if (isUsefulOutcome(run.outcome)) {
+    return t("settings.automationStudio.subconscious.impact.producedRecommendation");
+  }
+  return t("settings.automationStudio.subconscious.impact.recordedContext");
 }
 
 const mdPlugins = [remarkGfm, remarkBreaks];
@@ -60,6 +80,7 @@ export function SubconsciousSettingsPanel(props?: {
   initialWorkspaceId?: string;
   onOpenTask?: (taskId: string) => void;
 }) {
+  const { t, language } = useTranslation();
   const [settings, setSettings] = useState<SubconsciousSettings>(DEFAULT_SUBCONSCIOUS_SETTINGS);
   const [brain, setBrain] = useState<SubconsciousBrainSummary | null>(null);
   const [targets, setTargets] = useState<SubconsciousTargetSummary[]>([]);
@@ -109,11 +130,11 @@ export function SubconsciousSettingsPanel(props?: {
       latestRun,
       dispatch,
       topEvidence,
-      impact: runImpactLabel(latestRun),
-      confidence: formatPercent(latestRun?.confidence),
-      evidenceFreshness: formatPercent(latestRun?.evidenceFreshness),
+      impact: runImpactLabel(t, latestRun),
+      confidence: formatPercent(latestRun?.confidence, t),
+      evidenceFreshness: formatPercent(latestRun?.evidenceFreshness, t),
     };
-  }, [detail]);
+  }, [detail, t]);
 
   useEffect(() => {
     void load();
@@ -182,7 +203,7 @@ export function SubconsciousSettingsPanel(props?: {
       setBusy(true);
       const saved = await window.electronAPI.saveSubconsciousSettings(next);
       setSettings(saved);
-      setMessage("Workflow Intelligence settings saved.");
+      setMessage(t("settings.automationStudio.subconscious.settingsSavedMessage"));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
     } finally {
@@ -195,7 +216,12 @@ export function SubconsciousSettingsPanel(props?: {
       setBusy(true);
       const run = await window.electronAPI.runSubconsciousNow(targetKey);
       setMessage(
-        run ? `Run ${run.id} completed at stage ${run.stage}.` : "No eligible target was selected.",
+        run
+          ? t("settings.automationStudio.subconscious.runCompletedMessage", {
+              id: run.id,
+              stage: run.stage,
+            })
+          : t("settings.automationStudio.subconscious.noEligibleTargetMessage"),
       );
       await load();
     } catch (error) {
@@ -210,7 +236,12 @@ export function SubconsciousSettingsPanel(props?: {
       setBusy(true);
       const result = await window.electronAPI.refreshSubconsciousTargets();
       setMessage(
-        `Refreshed ${result.targetCount} targets from ${result.evidenceCount} evidence signal(s).`,
+        t(
+          result.targetCount === 1
+            ? "settings.automationStudio.subconscious.refreshMessage.one"
+            : "settings.automationStudio.subconscious.refreshMessage.many",
+          { targets: result.targetCount, evidence: result.evidenceCount },
+        ),
       );
       await load();
     } catch (error) {
@@ -225,7 +256,7 @@ export function SubconsciousSettingsPanel(props?: {
     try {
       setBusy(true);
       await window.electronAPI.dismissSubconsciousTarget(selectedTargetKey);
-      setMessage("Target dismissed from the active queue.");
+      setMessage(t("settings.automationStudio.subconscious.targetDismissedMessage"));
       await load();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
@@ -235,9 +266,7 @@ export function SubconsciousSettingsPanel(props?: {
   };
 
   const resetHistory = async () => {
-    const confirmed = window.confirm(
-      "Delete workflow intelligence history, hypotheses, critiques, decisions, backlog, and dispatch records?",
-    );
+    const confirmed = window.confirm(t("settings.automationStudio.subconscious.resetConfirm"));
     if (!confirmed) return;
     try {
       setBusy(true);
@@ -250,7 +279,14 @@ export function SubconsciousSettingsPanel(props?: {
         result.deleted.decisions +
         result.deleted.backlogItems +
         result.deleted.dispatchRecords;
-      setMessage(`Reset workflow intelligence history. Removed ${total} record(s).`);
+      setMessage(
+        t(
+          total === 1
+            ? "settings.automationStudio.subconscious.resetMessage.one"
+            : "settings.automationStudio.subconscious.resetMessage.many",
+          { count: total },
+        ),
+      );
       await load();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : String(error));
@@ -260,20 +296,21 @@ export function SubconsciousSettingsPanel(props?: {
   };
 
   if (loading) {
-    return <div className="sc-loading">Loading workflow intelligence settings...</div>;
+    return (
+      <div className="sc-loading" lang={language}>
+        {t("settings.automationStudio.subconscious.loading")}
+      </div>
+    );
   }
 
   return (
-    <div className="sc-panel">
+    <div className="sc-panel" lang={language}>
       {/* Header */}
       <div>
         <div className="sc-header">
-          <h2 className="sc-title">Workflow Intelligence</h2>
+          <h2 className="sc-title">{t("settings.automationStudio.subconscious.title")}</h2>
         </div>
-        <p className="sc-subtitle">
-          Memory, heartbeat, and reflection working together to surface useful next actions across
-          workflows.
-        </p>
+        <p className="sc-subtitle">{t("settings.automationStudio.subconscious.subtitle")}</p>
       </div>
 
       {message ? <div className="sc-message">{message}</div> : null}
@@ -281,52 +318,92 @@ export function SubconsciousSettingsPanel(props?: {
       {/* Status cards */}
       <div className="sc-status-row">
         <div className="sc-status-card">
-          <div className="sc-status-label">Workflow Intelligence</div>
+          <div className="sc-status-label">{t("settings.automationStudio.subconscious.title")}</div>
           <div className="sc-status-value">{brain?.status || "idle"}</div>
           <div className="sc-status-meta">
-            Triggered by heartbeat | {settings.autonomyMode.replace(/_/g, " ")}
+            {t("settings.automationStudio.subconscious.triggeredByHeartbeat", {
+              mode: settings.autonomyMode.replace(/_/g, " "),
+            })}
           </div>
         </div>
         <div className="sc-status-card">
-          <div className="sc-status-label">Targets</div>
+          <div className="sc-status-label">
+            {t("settings.automationStudio.subconscious.targetsLabel")}
+          </div>
           <div className="sc-status-value">{brain?.targetCount || targets.length}</div>
-          <div className="sc-status-meta">Active runs: {brain?.activeRunCount || 0}</div>
+          <div className="sc-status-meta">
+            {t("settings.automationStudio.subconscious.activeRunsCount", {
+              count: brain?.activeRunCount || 0,
+            })}
+          </div>
         </div>
         <div className="sc-status-card">
-          <div className="sc-status-label">Latest Run / Reflection</div>
-          <div className="sc-status-value" style={{ fontSize: 16 }}>
-            {formatTimestamp(brain?.lastRunAt)}
+          <div className="sc-status-label">
+            {t("settings.automationStudio.subconscious.latestRunLabel")}
           </div>
-          <div className="sc-status-meta">Reflection: {formatTimestamp(brain?.lastDreamAt)}</div>
+          <div className="sc-status-value" style={{ fontSize: 16 }}>
+            {formatTimestamp(brain?.lastRunAt, t, language)}
+          </div>
+          <div className="sc-status-meta">
+            {t("settings.automationStudio.subconscious.reflectionAt", {
+              time: formatTimestamp(brain?.lastDreamAt, t, language),
+            })}
+          </div>
         </div>
       </div>
 
       <div>
-        <div className="sc-card-title">What Changed This Week</div>
+        <div className="sc-card-title">
+          {t("settings.automationStudio.subconscious.whatChangedTitle")}
+        </div>
         <div className="sc-status-row">
           <div className="sc-status-card">
-            <div className="sc-status-label">Useful Outputs</div>
+            <div className="sc-status-label">
+              {t("settings.automationStudio.subconscious.usefulOutputsLabel")}
+            </div>
             <div className="sc-status-value">{valueLedger.useful}</div>
             <div className="sc-status-meta">
-              {valueLedger.dispatched} task(s), {valueLedger.suggested} suggestion(s)
+              {t(
+                valueLedger.dispatched === 1
+                  ? "settings.automationStudio.subconscious.weeklyTasks.one"
+                  : "settings.automationStudio.subconscious.weeklyTasks.many",
+                { count: valueLedger.dispatched },
+              )}
+              {", "}
+              {t(
+                valueLedger.suggested === 1
+                  ? "settings.automationStudio.subconscious.weeklySuggestions.one"
+                  : "settings.automationStudio.subconscious.weeklySuggestions.many",
+                { count: valueLedger.suggested },
+              )}
             </div>
           </div>
           <div className="sc-status-card">
-            <div className="sc-status-label">Noise Avoided</div>
+            <div className="sc-status-label">
+              {t("settings.automationStudio.subconscious.noiseAvoidedLabel")}
+            </div>
             <div className="sc-status-value">{valueLedger.quiet}</div>
-            <div className="sc-status-meta">targets intentionally slept</div>
+            <div className="sc-status-meta">
+              {t("settings.automationStudio.subconscious.noiseAvoidedMeta")}
+            </div>
           </div>
           <div className="sc-status-card">
-            <div className="sc-status-label">Needs Attention</div>
+            <div className="sc-status-label">
+              {t("settings.automationStudio.subconscious.needsAttentionLabel")}
+            </div>
             <div className="sc-status-value">{valueLedger.attention}</div>
-            <div className="sc-status-meta">blocked or waiting targets</div>
+            <div className="sc-status-meta">
+              {t("settings.automationStudio.subconscious.needsAttentionMeta")}
+            </div>
           </div>
         </div>
       </div>
 
       {/* Policy controls */}
       <div className="sc-card">
-        <div className="sc-card-title">Policy Controls</div>
+        <div className="sc-card-title">
+          {t("settings.automationStudio.subconscious.policyControlsTitle")}
+        </div>
         <div className="sc-controls-grid">
           <label className="sc-checkbox">
             <input
@@ -335,7 +412,7 @@ export function SubconsciousSettingsPanel(props?: {
               disabled={busy}
               onChange={(event) => void saveSettings({ enabled: event.target.checked })}
             />
-            <span>Enable Workflow Intelligence</span>
+            <span>{t("settings.automationStudio.subconscious.enableLabel")}</span>
           </label>
           <label className="sc-checkbox">
             <input
@@ -344,7 +421,7 @@ export function SubconsciousSettingsPanel(props?: {
               disabled={busy}
               onChange={(event) => void saveSettings({ autoRun: event.target.checked })}
             />
-            <span>Heartbeat-triggered reflection</span>
+            <span>{t("settings.automationStudio.subconscious.heartbeatReflectionLabel")}</span>
           </label>
           <label className="sc-checkbox">
             <input
@@ -360,7 +437,7 @@ export function SubconsciousSettingsPanel(props?: {
                 })
               }
             />
-            <span>Auto-create after trusted patterns</span>
+            <span>{t("settings.automationStudio.subconscious.autoCreateLabel")}</span>
           </label>
           <label className="sc-checkbox">
             <input
@@ -369,7 +446,7 @@ export function SubconsciousSettingsPanel(props?: {
               disabled={busy}
               onChange={(event) => void saveSettings({ journalingEnabled: event.target.checked })}
             />
-            <span>Daily journaling</span>
+            <span>{t("settings.automationStudio.subconscious.dailyJournalingLabel")}</span>
           </label>
           <label className="sc-checkbox">
             <input
@@ -378,7 +455,7 @@ export function SubconsciousSettingsPanel(props?: {
               disabled={busy}
               onChange={(event) => void saveSettings({ dreamsEnabled: event.target.checked })}
             />
-            <span>Reflection distillation</span>
+            <span>{t("settings.automationStudio.subconscious.reflectionDistillationLabel")}</span>
           </label>
           <label className="sc-checkbox">
             <input
@@ -387,10 +464,12 @@ export function SubconsciousSettingsPanel(props?: {
               disabled={busy}
               onChange={(event) => void saveSettings({ catchUpOnRestart: event.target.checked })}
             />
-            <span>Catch up on restart through heartbeat</span>
+            <span>{t("settings.automationStudio.subconscious.catchUpRestartLabel")}</span>
           </label>
           <label className="sc-input-group">
-            <span className="sc-input-label">Heartbeat review window (minutes)</span>
+            <span className="sc-input-label">
+              {t("settings.automationStudio.subconscious.heartbeatWindowLabel")}
+            </span>
             <input
               type="number"
               min={15}
@@ -406,7 +485,9 @@ export function SubconsciousSettingsPanel(props?: {
             />
           </label>
           <label className="sc-input-group">
-            <span className="sc-input-label">Synthesis cadence (hours)</span>
+            <span className="sc-input-label">
+              {t("settings.automationStudio.subconscious.synthesisCadenceLabel")}
+            </span>
             <input
               type="number"
               min={1}
@@ -422,7 +503,9 @@ export function SubconsciousSettingsPanel(props?: {
             />
           </label>
           <label className="sc-input-group">
-            <span className="sc-input-label">Hypotheses per run</span>
+            <span className="sc-input-label">
+              {t("settings.automationStudio.subconscious.hypothesesPerRunLabel")}
+            </span>
             <input
               type="number"
               min={3}
@@ -441,7 +524,9 @@ export function SubconsciousSettingsPanel(props?: {
             />
           </label>
           <label className="sc-input-group">
-            <span className="sc-input-label">Artifact retention (days)</span>
+            <span className="sc-input-label">
+              {t("settings.automationStudio.subconscious.artifactRetentionLabel")}
+            </span>
             <input
               type="number"
               min={1}
@@ -459,7 +544,9 @@ export function SubconsciousSettingsPanel(props?: {
             />
           </label>
           <label className="sc-input-group">
-            <span className="sc-input-label">Autonomy mode</span>
+            <span className="sc-input-label">
+              {t("settings.automationStudio.subconscious.autonomyModeLabel")}
+            </span>
             <select
               value={settings.autonomyMode}
               disabled={busy}
@@ -469,14 +556,22 @@ export function SubconsciousSettingsPanel(props?: {
                 })
               }
             >
-              <option value="recommendation_first">recommendation first</option>
-              <option value="balanced_autopilot">balanced autopilot</option>
-              <option value="strong_autonomy">strong autonomy</option>
+              <option value="recommendation_first">
+                {t("settings.automationStudio.subconscious.autonomyRecommendationFirst")}
+              </option>
+              <option value="balanced_autopilot">
+                {t("settings.automationStudio.subconscious.autonomyBalancedAutopilot")}
+              </option>
+              <option value="strong_autonomy">
+                {t("settings.automationStudio.subconscious.autonomyStrongAutonomy")}
+              </option>
             </select>
           </label>
         </div>
         <div className="sc-target-kinds">
-          <div className="sc-target-kinds-label">Enabled target kinds</div>
+          <div className="sc-target-kinds-label">
+            {t("settings.automationStudio.subconscious.enabledTargetKindsLabel")}
+          </div>
           <div className="sc-target-kinds-row">
             {SUBCONSCIOUS_TARGET_KINDS.map((kind) => {
               const isActive = settings.enabledTargetKinds.includes(kind);
@@ -502,7 +597,9 @@ export function SubconsciousSettingsPanel(props?: {
           </div>
         </div>
         <div className="sc-target-kinds">
-          <div className="sc-target-kinds-label">Durable target kinds</div>
+          <div className="sc-target-kinds-label">
+            {t("settings.automationStudio.subconscious.durableTargetKindsLabel")}
+          </div>
           <div className="sc-target-kinds-row">
             {SUBCONSCIOUS_TARGET_KINDS.map((kind) => {
               const isActive = settings.durableTargetKinds.includes(kind);
@@ -529,13 +626,23 @@ export function SubconsciousSettingsPanel(props?: {
           </div>
         </div>
         <div className="sc-target-kinds">
-          <div className="sc-target-kinds-label">Notification intents</div>
+          <div className="sc-target-kinds-label">
+            {t("settings.automationStudio.subconscious.notificationIntentsLabel")}
+          </div>
           <div className="sc-target-kinds-row">
-            {[
-              ["inputNeeded", "input needed"],
-              ["importantActionTaken", "important action"],
-              ["completedWhileAway", "completed while away"],
-            ].map(([key, label]) => (
+            {(
+              [
+                ["inputNeeded", t("settings.automationStudio.subconscious.intentInputNeeded")],
+                [
+                  "importantActionTaken",
+                  t("settings.automationStudio.subconscious.intentImportantAction"),
+                ],
+                [
+                  "completedWhileAway",
+                  t("settings.automationStudio.subconscious.intentCompletedWhileAway"),
+                ],
+              ] as const
+            ).map(([key, label]) => (
               <label key={key} className="sc-kind-chip active">
                 <input
                   type="checkbox"
@@ -564,27 +671,27 @@ export function SubconsciousSettingsPanel(props?: {
       {/* Action buttons */}
       <div className="sc-actions">
         <button className="sc-btn primary" disabled={busy} onClick={() => void refresh()}>
-          Refresh Evidence
+          {t("settings.automationStudio.subconscious.refreshEvidenceButton")}
         </button>
         <button className="sc-btn primary" disabled={busy} onClick={() => void runNow()}>
-          Run Global Reflection
+          {t("settings.automationStudio.subconscious.runGlobalButton")}
         </button>
         <button
           className="sc-btn"
           disabled={busy || !selectedTargetKey}
           onClick={() => void runNow(selectedTargetKey)}
         >
-          Run Selected Target
+          {t("settings.automationStudio.subconscious.runSelectedButton")}
         </button>
         <button
           className="sc-btn"
           disabled={busy || !selectedTargetKey}
           onClick={() => void dismissTarget()}
         >
-          Dismiss Target
+          {t("settings.automationStudio.subconscious.dismissTargetButton")}
         </button>
         <button className="sc-btn danger" disabled={busy} onClick={() => void resetHistory()}>
-          Reset History
+          {t("settings.automationStudio.subconscious.resetHistoryButton")}
         </button>
       </div>
 
@@ -592,7 +699,9 @@ export function SubconsciousSettingsPanel(props?: {
       <div className="sc-body">
         {/* Left: target list */}
         <div className="sc-card">
-          <div className="sc-card-title">Targets</div>
+          <div className="sc-card-title">
+            {t("settings.automationStudio.subconscious.targetsLabel")}
+          </div>
           <div className="sc-targets-list">
             {targets.map((target) => (
               <button
@@ -609,13 +718,19 @@ export function SubconsciousSettingsPanel(props?: {
                   </span>
                 </div>
                 <div className="sc-target-meta">
-                  {target.target.kind} | {target.persistence} | backlog {target.backlogCount} |
-                  outcome {formatOutcome(target.lastMeaningfulOutcome)}
+                  {t("settings.automationStudio.subconscious.targetMeta", {
+                    kind: target.target.kind,
+                    persistence: target.persistence,
+                    backlog: target.backlogCount,
+                    outcome: formatOutcome(target.lastMeaningfulOutcome, t),
+                  })}
                 </div>
               </button>
             ))}
             {targets.length === 0 ? (
-              <div className="sc-target-empty">No targets discovered yet.</div>
+              <div className="sc-target-empty">
+                {t("settings.automationStudio.subconscious.noTargetsYet")}
+              </div>
             ) : null}
           </div>
         </div>
@@ -623,15 +738,21 @@ export function SubconsciousSettingsPanel(props?: {
         {/* Right: detail pane */}
         <div className="sc-detail-stack">
           <div className="sc-card">
-            <div className="sc-card-title">Selected Target</div>
+            <div className="sc-card-title">
+              {t("settings.automationStudio.subconscious.selectedTargetTitle")}
+            </div>
             {detail ? (
               <div className="sc-detail-stack">
                 <div className="sc-detail-header">
                   <div className="sc-detail-name">{detail.target.target.label}</div>
                   <div className="sc-detail-meta">
-                    {detail.target.target.kind} | {detail.target.persistence} | health{" "}
-                    {detail.target.health} | last run {formatTimestamp(detail.target.lastRunAt)} |
-                    outcome {formatOutcome(detail.target.lastMeaningfulOutcome)}
+                    {t("settings.automationStudio.subconscious.detailMeta", {
+                      kind: detail.target.target.kind,
+                      persistence: detail.target.persistence,
+                      health: detail.target.health,
+                      lastRun: formatTimestamp(detail.target.lastRunAt, t, language),
+                      outcome: formatOutcome(detail.target.lastMeaningfulOutcome, t),
+                    })}
                   </div>
                 </div>
                 <label className="sc-checkbox">
@@ -646,18 +767,24 @@ export function SubconsciousSettingsPanel(props?: {
                       void saveSettings({ trustedTargetKeys: next });
                     }}
                   />
-                  <span>Trusted for auto-create</span>
+                  <span>{t("settings.automationStudio.subconscious.trustedLabel")}</span>
                 </label>
                 <div>
-                  <div className="sc-detail-section-title">Benefit summary</div>
+                  <div className="sc-detail-section-title">
+                    {t("settings.automationStudio.subconscious.benefitSummaryTitle")}
+                  </div>
                   <div className="sc-detail-winner">
                     <div className="sc-detail-winner-text">
                       <Md text={`**${selectedValue.impact}**`} />
                     </div>
                     <div className="sc-detail-winner-rec">
-                      Confidence {selectedValue.confidence} | Freshness{" "}
-                      {selectedValue.evidenceFreshness} | Dispatch{" "}
-                      {selectedValue.dispatch?.status || "none"}
+                      {t("settings.automationStudio.subconscious.confidenceLine", {
+                        confidence: selectedValue.confidence,
+                        freshness: selectedValue.evidenceFreshness,
+                        dispatch:
+                          selectedValue.dispatch?.status ||
+                          t("settings.automationStudio.subconscious.none"),
+                      })}
                     </div>
                     {selectedValue.topEvidence.length ? (
                       <ul className="sc-detail-list">
@@ -669,13 +796,15 @@ export function SubconsciousSettingsPanel(props?: {
                       </ul>
                     ) : (
                       <div className="sc-detail-empty">
-                        No actionable evidence currently selected.
+                        {t("settings.automationStudio.subconscious.noActionableEvidence")}
                       </div>
                     )}
                   </div>
                 </div>
                 <div>
-                  <div className="sc-detail-section-title">Latest evidence</div>
+                  <div className="sc-detail-section-title">
+                    {t("settings.automationStudio.subconscious.latestEvidenceTitle")}
+                  </div>
                   <ul className="sc-detail-list">
                     {detail.latestEvidence.slice(0, 5).map((item) => (
                       <li key={item.id}>
@@ -685,7 +814,9 @@ export function SubconsciousSettingsPanel(props?: {
                   </ul>
                 </div>
                 <div>
-                  <div className="sc-detail-section-title">Hypotheses</div>
+                  <div className="sc-detail-section-title">
+                    {t("settings.automationStudio.subconscious.hypothesesTitle")}
+                  </div>
                   <ul className="sc-detail-list">
                     {detail.latestHypotheses.map((item) => (
                       <li key={item.id}>
@@ -695,7 +826,9 @@ export function SubconsciousSettingsPanel(props?: {
                   </ul>
                 </div>
                 <div>
-                  <div className="sc-detail-section-title">Critique</div>
+                  <div className="sc-detail-section-title">
+                    {t("settings.automationStudio.subconscious.critiqueTitle")}
+                  </div>
                   <ul className="sc-detail-list">
                     {detail.latestCritiques.map((item) => (
                       <li key={item.id}>
@@ -705,7 +838,9 @@ export function SubconsciousSettingsPanel(props?: {
                   </ul>
                 </div>
                 <div>
-                  <div className="sc-detail-section-title">Winner</div>
+                  <div className="sc-detail-section-title">
+                    {t("settings.automationStudio.subconscious.winnerTitle")}
+                  </div>
                   {detail.latestDecision ? (
                     <div className="sc-detail-winner">
                       <div className="sc-detail-winner-text">
@@ -718,36 +853,44 @@ export function SubconsciousSettingsPanel(props?: {
                       ) : null}
                     </div>
                   ) : (
-                    <div className="sc-detail-empty">No winner yet.</div>
+                    <div className="sc-detail-empty">
+                      {t("settings.automationStudio.subconscious.noWinnerYet")}
+                    </div>
                   )}
                 </div>
                 <div>
-                  <div className="sc-detail-section-title">Operator Timeline</div>
+                  <div className="sc-detail-section-title">
+                    {t("settings.automationStudio.subconscious.operatorTimelineTitle")}
+                  </div>
                   {detail.journal.length ? (
                     <ul className="sc-detail-list">
                       {detail.journal.slice(0, 8).map((entry) => (
                         <li key={entry.id}>
                           <Md
-                            text={`**${entry.kind}** · ${formatTimestamp(entry.createdAt)} · ${entry.summary}${entry.details ? ` — ${entry.details}` : ""}`}
+                            text={`**${entry.kind}** · ${formatTimestamp(entry.createdAt, t, language)} · ${entry.summary}${entry.details ? ` — ${entry.details}` : ""}`}
                           />
                         </li>
                       ))}
                     </ul>
                   ) : (
-                    <div className="sc-detail-empty">No journal entries yet.</div>
+                    <div className="sc-detail-empty">
+                      {t("settings.automationStudio.subconscious.noJournalEntries")}
+                    </div>
                   )}
                 </div>
               </div>
             ) : (
               <div className="sc-detail-empty">
-                Select a target to inspect its reflective history.
+                {t("settings.automationStudio.subconscious.selectTargetHint")}
               </div>
             )}
           </div>
 
           <div className="sc-bottom-grid">
             <div className="sc-card">
-              <div className="sc-card-title">Namespaced Backlog</div>
+              <div className="sc-card-title">
+                {t("settings.automationStudio.subconscious.namespacedBacklogTitle")}
+              </div>
               {detail?.backlog.length ? (
                 <ul className="sc-detail-list">
                   {detail.backlog.slice(0, 8).map((item) => (
@@ -757,31 +900,39 @@ export function SubconsciousSettingsPanel(props?: {
                   ))}
                 </ul>
               ) : (
-                <div className="sc-detail-empty">No backlog items.</div>
+                <div className="sc-detail-empty">
+                  {t("settings.automationStudio.subconscious.noBacklogItems")}
+                </div>
               )}
             </div>
 
             <div className="sc-card">
-              <div className="sc-card-title">Learning Candidates</div>
+              <div className="sc-card-title">
+                {t("settings.automationStudio.subconscious.learningCandidatesTitle")}
+              </div>
               {detail?.memory.length ? (
                 <ul className="sc-detail-list">
                   {detail.memory.slice(0, 8).map((item) => (
                     <li key={item.id}>
                       <Md
-                        text={`**${item.bucket}**: ${item.summary}${item.stale ? " _(stale)_" : ""}`}
+                        text={`**${item.bucket}**: ${item.summary}${item.stale ? ` ${t("settings.automationStudio.subconscious.staleMarker")}` : ""}`}
                       />
                     </li>
                   ))}
                 </ul>
               ) : (
-                <div className="sc-detail-empty">No learning candidates yet.</div>
+                <div className="sc-detail-empty">
+                  {t("settings.automationStudio.subconscious.noLearningCandidates")}
+                </div>
               )}
             </div>
           </div>
 
           <div className="sc-bottom-grid">
             <div className="sc-card">
-              <div className="sc-card-title">Dispatch History</div>
+              <div className="sc-card-title">
+                {t("settings.automationStudio.subconscious.dispatchHistoryTitle")}
+              </div>
               {detail?.dispatchHistory.length ? (
                 <ul className="sc-detail-list">
                   {detail.dispatchHistory.slice(0, 8).map((item) => (
@@ -795,7 +946,7 @@ export function SubconsciousSettingsPanel(props?: {
                             onClick={() => props.onOpenTask?.(item.taskId!)}
                             className="sc-link-btn"
                           >
-                            Open task
+                            {t("settings.automationStudio.subconscious.openTaskButton")}
                           </button>
                         </>
                       ) : null}
@@ -803,30 +954,38 @@ export function SubconsciousSettingsPanel(props?: {
                   ))}
                 </ul>
               ) : (
-                <div className="sc-detail-empty">No dispatches yet.</div>
+                <div className="sc-detail-empty">
+                  {t("settings.automationStudio.subconscious.noDispatchesYet")}
+                </div>
               )}
             </div>
 
             <div className="sc-card">
-              <div className="sc-card-title">Reflections</div>
+              <div className="sc-card-title">
+                {t("settings.automationStudio.subconscious.reflectionsTitle")}
+              </div>
               {detail?.dreams.length ? (
                 <ul className="sc-detail-list">
                   {detail.dreams.slice(0, 5).map((dream) => (
                     <li key={dream.id}>
                       <Md
-                        text={`**${formatTimestamp(dream.createdAt)}**: ${dream.digest.join(" | ")}`}
+                        text={`**${formatTimestamp(dream.createdAt, t, language)}**: ${dream.digest.join(" | ")}`}
                       />
                     </li>
                   ))}
                 </ul>
               ) : (
-                <div className="sc-detail-empty">No reflection distillations yet.</div>
+                <div className="sc-detail-empty">
+                  {t("settings.automationStudio.subconscious.noReflectionsYet")}
+                </div>
               )}
             </div>
           </div>
 
           <div className="sc-card">
-            <div className="sc-card-title">Active Runs</div>
+            <div className="sc-card-title">
+              {t("settings.automationStudio.subconscious.activeRunsTitle")}
+            </div>
             {activeRuns.length ? (
               <ul className="sc-detail-list">
                 {activeRuns.map((run: SubconsciousRun) => (
@@ -836,7 +995,9 @@ export function SubconsciousSettingsPanel(props?: {
                 ))}
               </ul>
             ) : (
-              <div className="sc-detail-empty">No active runs for this target.</div>
+              <div className="sc-detail-empty">
+                {t("settings.automationStudio.subconscious.noActiveRuns")}
+              </div>
             )}
           </div>
         </div>

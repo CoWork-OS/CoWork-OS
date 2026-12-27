@@ -1,4 +1,6 @@
 import "../memory/memory-knowledge.css";
+import { renderRichTemplate } from "../../i18n/renderRichTemplate";
+import { useTranslation } from "../../i18n/useTranslation";
 
 interface PersonalityMemoryTabProps {
   /** Opens Settings > Memory on its "What CoWork knows" tab. */
@@ -11,20 +13,24 @@ interface PersonalityMemoryTabProps {
  * keeping a second editor over the legacy profile store.
  */
 export function PersonalityMemoryTab({ onOpenMemoryHub }: PersonalityMemoryTabProps) {
+  const { t, language } = useTranslation();
   return (
-    <div className="personality-memory-tab settings-section memory-personality-redirect">
-      <h3>View and manage memory</h3>
+    <div
+      className="personality-memory-tab settings-section memory-personality-redirect"
+      lang={language}
+    >
+      <h3>{t("settings.personality.memory.heading")}</h3>
       <p className="settings-description">
-        What CoWork remembers about you (your name, preferences, rules and commitments) now lives in{" "}
-        <strong>Settings &gt; Memory &gt; What CoWork knows</strong>. Each fact shows where it came
-        from, and you can edit, pin or forget it there.
+        {renderRichTemplate(t("settings.personality.memory.description"), {
+          path: <strong>{t("settings.personality.memory.path")}</strong>,
+        })}
       </p>
       {onOpenMemoryHub ? (
         <button type="button" className="button-primary" onClick={onOpenMemoryHub}>
-          Open What CoWork knows
+          {t("settings.personality.memory.openButton")}
         </button>
       ) : (
-        <p className="settings-form-hint">Open Settings &gt; Memory to manage these facts.</p>
+        <p className="settings-form-hint">{t("settings.personality.memory.fallbackHint")}</p>
       )}
     </div>
   );

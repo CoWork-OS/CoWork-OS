@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, CircleAlert } from "lucide-react";
 import type { DictationSetupStatus } from "../../shared/types";
 import { hasHostMethod } from "../host/browser-capabilities";
+import { translate } from "../i18n/catalog";
+import type { SupportedLanguage } from "../i18n";
+import { useTranslation } from "../i18n/useTranslation";
 import { MicrophonePicker } from "./MicrophonePicker/MicrophonePicker";
 
 interface ChecklistRow {
@@ -23,30 +26,39 @@ export function buildDictationChecklist(
     openSettings: (target: "microphone" | "accessibility") => void | Promise<void>;
   },
   kind: VoiceSetupKind = "dictation",
+  language: SupportedLanguage = "en",
 ): ChecklistRow[] {
   const rows: ChecklistRow[] = [
     {
       id: "transcription",
       ok: status.transcriptionReady,
-      label: "Speech-to-text provider",
-      detail: status.transcriptionReady ? undefined : "Set one up in Settings > Voice.",
+      label: translate(language, "settings.system.tray.dictation.speechToTextProvider"),
+      detail: status.transcriptionReady
+        ? undefined
+        : translate(language, "settings.system.tray.dictation.setUpInVoice"),
     },
   ];
   const microphoneOk = status.microphone === "granted";
   rows.push({
     id: "microphone",
     ok: microphoneOk,
-    label: "Microphone",
+    label: translate(language, "settings.system.tray.dictation.microphone"),
     detail: microphoneOk
       ? undefined
       : status.microphone === "not-determined"
-        ? "macOS hasn't asked yet."
-        : "Turned off for CoWork in System Settings.",
+        ? translate(language, "settings.system.tray.dictation.macosNotAsked")
+        : translate(language, "settings.system.tray.dictation.turnedOffInSettings"),
     action: microphoneOk
       ? undefined
       : status.microphone === "not-determined"
-        ? { label: "Allow", run: actions.allowMicrophone }
-        : { label: "Open System Settings", run: () => actions.openSettings("microphone") },
+        ? {
+            label: translate(language, "settings.system.tray.dictation.allow"),
+            run: actions.allowMicrophone,
+          }
+        : {
+            label: translate(language, "settings.system.tray.dictation.openSystemSettings"),
+            run: () => actions.openSettings("microphone"),
+          },
   });
   if (kind === "voice_task") {
     // Voice tasks never paste, so Accessibility isn't needed.
@@ -54,10 +66,10 @@ export function buildDictationChecklist(
       rows.push({
         id: "shortcut",
         ok: status.voiceTask.shortcutRegistered,
-        label: "⌃⇧Return shortcut",
+        label: translate(language, "settings.system.tray.dictation.returnShortcut"),
         detail: status.voiceTask.shortcutRegistered
           ? undefined
-          : "Another app is using it. Change that app's shortcut, then turn this off and on.",
+          : translate(language, "settings.system.tray.dictation.shortcutInUse"),
       });
     }
     return rows;
@@ -65,20 +77,25 @@ export function buildDictationChecklist(
   rows.push({
     id: "accessibility",
     ok: status.accessibility,
-    label: "Accessibility, to paste for you",
-    detail: status.accessibility ? undefined : "Without it, the text is copied for you to paste.",
+    label: translate(language, "settings.system.tray.dictation.accessibilityLabel"),
+    detail: status.accessibility
+      ? undefined
+      : translate(language, "settings.system.tray.dictation.accessibilityDetail"),
     action: status.accessibility
       ? undefined
-      : { label: "Open System Settings", run: () => actions.openSettings("accessibility") },
+      : {
+          label: translate(language, "settings.system.tray.dictation.openSystemSettings"),
+          run: () => actions.openSettings("accessibility"),
+        },
   });
   if (status.enabled) {
     rows.push({
       id: "shortcut",
       ok: status.shortcutRegistered,
-      label: "⌃⇧Space shortcut",
+      label: translate(language, "settings.system.tray.dictation.spaceShortcut"),
       detail: status.shortcutRegistered
         ? undefined
-        : "Another app is using it. Change that app's shortcut, then turn this off and on.",
+        : translate(language, "settings.system.tray.dictation.shortcutInUse"),
     });
   }
   return rows;
@@ -92,6 +109,7 @@ export function DictationSetupChecklist({
   enabled: boolean;
   kind?: VoiceSetupKind;
 }) {
+  const { t, language } = useTranslation();
   const [status, setStatus] = useState<DictationSetupStatus | null>(null);
   const available = hasHostMethod("getDictationStatus");
 
@@ -122,20 +140,29 @@ export function DictationSetupChecklist({
       },
     },
     kind,
+    language,
   );
 
   return (
     <div
       className="dictation-checklist"
-      aria-label={kind === "voice_task" ? "Voice task setup" : "Dictation setup"}
+      lang={language}
+      aria-label={
+        kind === "voice_task"
+          ? t("settings.system.tray.dictation.voiceTaskSetupAria")
+          : t("settings.system.tray.dictation.dictationSetupAria")
+      }
     >
       <ul>
         {rows.map((row) => (
           <li key={row.id} className={row.ok ? "is-ok" : "is-missing"}>
             {row.ok ? (
-              <Check size={14} aria-label="Ready" />
+              <Check size={14} aria-label={t("settings.system.tray.dictation.readyAria")} />
             ) : (
-              <CircleAlert size={14} aria-label="Needs attention" />
+              <CircleAlert
+                size={14}
+                aria-label={t("settings.system.tray.dictation.needsAttentionAria")}
+              />
             )}
             <span className="dictation-checklist-text">
               <span className="dictation-checklist-label">{row.label}</span>
@@ -151,7 +178,7 @@ export function DictationSetupChecklist({
       </ul>
       <MicrophonePicker compact />
       <button type="button" className="dictation-checklist-recheck" onClick={() => void refresh()}>
-        Check again
+        {t("settings.system.tray.dictation.checkAgain")}
       </button>
     </div>
   );

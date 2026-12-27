@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
 import type { AddToolsSelection } from "./AddToolsPanel";
+import { useTranslation } from "../i18n/useTranslation";
 import {
   CapabilitySecurityReport,
   CustomSkill,
@@ -131,6 +132,7 @@ export function SkillHubBrowser({
   onClose,
   initialSelection,
 }: SkillHubBrowserProps) {
+  const { language, t } = useTranslation();
   const [searchQuery, setSearchQuery] = useState("");
   const [clawHubQuery, setClawHubQuery] = useState("");
   const [searches, setSearches] = useState<Partial<Record<SkillCatalog, CatalogSearch>>>({});
@@ -204,7 +206,7 @@ export function SkillHubBrowser({
       setInstalledSkills(installed);
     } catch (err) {
       console.error("Failed to load skill status:", err);
-      setError("Failed to load skill status");
+      setError(t("settings.extensions.skillHub.error.loadStatus"));
     } finally {
       setIsLoadingStatus(false);
       setIsRefreshing(false);
@@ -225,9 +227,9 @@ export function SkillHubBrowser({
 
     switch (outcome.state) {
       case "installed_with_warning":
-        return outcome.summary || "Installed with security warning";
+        return outcome.summary || t("settings.extensions.skillHub.outcome.installedWithWarning");
       case "quarantined":
-        return outcome.summary || "Import quarantined";
+        return outcome.summary || t("settings.extensions.skillHub.outcome.importQuarantined");
       case "installed":
         return outcome.summary || fallback;
       default:
@@ -240,10 +242,18 @@ export function SkillHubBrowser({
       return null;
     }
     if (report.verdict === "quarantined") {
-      return <span className="settings-badge settings-badge--error">Quarantined</span>;
+      return (
+        <span className="settings-badge settings-badge--error">
+          {t("settings.extensions.common.quarantined")}
+        </span>
+      );
     }
     if (report.verdict === "warning") {
-      return <span className="settings-badge settings-badge--warning">Security Warning</span>;
+      return (
+        <span className="settings-badge settings-badge--warning">
+          {t("settings.extensions.common.securityWarning")}
+        </span>
+      );
     }
     return null;
   };
@@ -272,7 +282,10 @@ export function SkillHubBrowser({
         search = {
           query,
           status: "error",
-          message: error instanceof Error ? error.message : "Search failed",
+          message:
+            error instanceof Error
+              ? error.message
+              : t("settings.extensions.skillHub.error.searchFailed"),
         };
       }
 
@@ -287,7 +300,7 @@ export function SkillHubBrowser({
         );
       }
     },
-    [],
+    [t],
   );
 
   const trimmedClawHubQuery = clawHubQuery.trim();
@@ -335,9 +348,13 @@ export function SkillHubBrowser({
     const installsAllTime = formatCompactCount(skill.installsAllTime);
     const parts = [
       stars ? `⭐ ${stars}` : null,
-      downloads ? `${downloads} downloads` : null,
-      installsCurrent ? `${installsCurrent} current installs` : null,
-      installsAllTime ? `${installsAllTime} all-time installs` : null,
+      downloads ? t("settings.extensions.skillHub.stats.downloads", { count: downloads }) : null,
+      installsCurrent
+        ? t("settings.extensions.skillHub.stats.currentInstalls", { count: installsCurrent })
+        : null,
+      installsAllTime
+        ? t("settings.extensions.skillHub.stats.allTimeInstalls", { count: installsAllTime })
+        : null,
     ].filter((value): value is string => Boolean(value));
 
     if (parts.length === 0) {
@@ -363,11 +380,17 @@ export function SkillHubBrowser({
       if (result.success && result.skill) {
         await installSucceeded(result.skill);
       } else {
-        setError(installMessageForOutcome(result.security, result.error || "Installation failed"));
+        setError(
+          installMessageForOutcome(
+            result.security,
+            result.error || t("settings.extensions.skillHub.error.installFailed"),
+          ),
+        );
         await loadSkillStatus();
       }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Installation failed";
+      const message =
+        err instanceof Error ? err.message : t("settings.extensions.skillHub.error.installFailed");
       setError(message);
     } finally {
       setInstalling(null);
@@ -384,11 +407,17 @@ export function SkillHubBrowser({
       if (result.success && result.skill) {
         await installSucceeded(result.skill);
       } else {
-        setError(installMessageForOutcome(result.security, result.error || "Installation failed"));
+        setError(
+          installMessageForOutcome(
+            result.security,
+            result.error || t("settings.extensions.skillHub.error.installFailed"),
+          ),
+        );
         await loadSkillStatus();
       }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Installation failed";
+      const message =
+        err instanceof Error ? err.message : t("settings.extensions.skillHub.error.installFailed");
       setError(message);
     } finally {
       setInstalling(null);
@@ -397,12 +426,12 @@ export function SkillHubBrowser({
 
   const handleExternalInstall = async () => {
     if (!hasHostMethods("installSkillFromClawHub", "installSkillFromGit", "installSkillFromUrl")) {
-      setError("Import skills in the desktop app.");
+      setError(t("settings.extensions.skillHub.error.importSkillsDesktop"));
       return;
     }
     const source = externalSource.trim();
     if (!source) {
-      setError("Paste a Git repository, ClawHub URL, or raw skill URL first");
+      setError(t("settings.extensions.skillHub.error.pasteSourceFirst"));
       return;
     }
 
@@ -425,11 +454,17 @@ export function SkillHubBrowser({
           setError(result.error);
         }
       } else {
-        setError(installMessageForOutcome(result.security, result.error || "Import failed"));
+        setError(
+          installMessageForOutcome(
+            result.security,
+            result.error || t("settings.extensions.skillHub.error.importFailed"),
+          ),
+        );
         await loadSkillStatus();
       }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Import failed";
+      const message =
+        err instanceof Error ? err.message : t("settings.extensions.skillHub.error.importFailed");
       setError(message);
     } finally {
       setInstalling(null);
@@ -437,7 +472,7 @@ export function SkillHubBrowser({
   };
 
   const handleUninstall = async (skillId: string) => {
-    if (!confirm(`Are you sure you want to uninstall "${skillId}"?`)) {
+    if (!confirm(t("settings.extensions.skillHub.confirmUninstall", { skillId }))) {
       return;
     }
 
@@ -455,10 +490,13 @@ export function SkillHubBrowser({
         });
         await loadSkillStatus();
       } else {
-        setError(result.error || "Uninstall failed");
+        setError(result.error || t("settings.extensions.skillHub.error.uninstallFailed"));
       }
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Uninstall failed";
+      const message =
+        err instanceof Error
+          ? err.message
+          : t("settings.extensions.skillHub.error.uninstallFailed");
       setError(message);
     } finally {
       setInstalling(null);
@@ -475,11 +513,19 @@ export function SkillHubBrowser({
     try {
       const result = await window.electronAPI.retryQuarantinedImport(recordId);
       if (!result.success) {
-        setError(result.outcome.summary || result.error || "Retry scan failed");
+        setError(
+          result.outcome.summary ||
+            result.error ||
+            t("settings.extensions.skillHub.error.retryScanFailed"),
+        );
       }
       await loadSkillStatus();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Retry scan failed");
+      setError(
+        err instanceof Error
+          ? err.message
+          : t("settings.extensions.skillHub.error.retryScanFailed"),
+      );
     } finally {
       setInstalling(null);
     }
@@ -491,11 +537,15 @@ export function SkillHubBrowser({
     try {
       const result = await window.electronAPI.removeQuarantinedImport(recordId);
       if (!result.success) {
-        setError(result.error || "Failed to remove quarantined import");
+        setError(result.error || t("settings.extensions.skillHub.error.removeQuarantined"));
       }
       await loadSkillStatus();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to remove quarantined import");
+      setError(
+        err instanceof Error
+          ? err.message
+          : t("settings.extensions.skillHub.error.removeQuarantined"),
+      );
     } finally {
       setInstalling(null);
     }
@@ -503,15 +553,31 @@ export function SkillHubBrowser({
 
   const getStatusBadge = (entry: SkillStatusEntry) => {
     if (entry.eligible) {
-      return <span className="settings-badge settings-badge--success">Ready</span>;
+      return (
+        <span className="settings-badge settings-badge--success">
+          {t("settings.extensions.skillHub.badge.ready")}
+        </span>
+      );
     }
     if (entry.disabled) {
-      return <span className="settings-badge settings-badge--warning">Disabled</span>;
+      return (
+        <span className="settings-badge settings-badge--warning">
+          {t("settings.extensions.common.disabled")}
+        </span>
+      );
     }
     if (entry.blockedByAllowlist) {
-      return <span className="settings-badge settings-badge--error">Blocked</span>;
+      return (
+        <span className="settings-badge settings-badge--error">
+          {t("settings.extensions.skillHub.badge.blocked")}
+        </span>
+      );
     }
-    return <span className="settings-badge settings-badge--neutral">Missing Requirements</span>;
+    return (
+      <span className="settings-badge settings-badge--neutral">
+        {t("settings.extensions.skillHub.badge.missingRequirements")}
+      </span>
+    );
   };
 
   // Managed skills that override a built-in skill of the same id (the user's own copies).
@@ -525,9 +591,9 @@ export function SkillHubBrowser({
     entry.source === "managed" && overridesBuiltInIds.has(entry.id) ? (
       <span
         className="settings-badge settings-badge--outline"
-        title="This installed skill replaces the built-in skill with the same id."
+        title={t("settings.extensions.skillHub.badge.overridesBuiltInTitle")}
       >
-        Overrides built-in
+        {t("settings.extensions.skillHub.badge.overridesBuiltIn")}
       </span>
     ) : null;
 
@@ -563,7 +629,9 @@ export function SkillHubBrowser({
             </div>
             <div className="skillhub-card-actions">
               {installedSkills.has(skill.id) ? (
-                <span className="settings-badge settings-badge--success">Installed</span>
+                <span className="settings-badge settings-badge--success">
+                  {t("settings.extensions.skillHub.badge.installed")}
+                </span>
               ) : (
                 <button
                   className="button-primary button-small"
@@ -585,11 +653,13 @@ export function SkillHubBrowser({
                         ? "installSkillFromClawHub"
                         : "installSkillFromRegistry",
                     )
-                      ? "Install skills in the desktop app"
+                      ? t("settings.extensions.skillHub.actions.installSkillsDesktop")
                       : undefined
                   }
                 >
-                  {installing === skill.id ? "Installing..." : "Install"}
+                  {installing === skill.id
+                    ? t("settings.extensions.common.installing")
+                    : t("settings.extensions.common.install")}
                 </button>
               )}
             </div>
@@ -612,17 +682,18 @@ export function SkillHubBrowser({
     <div className="settings-card">
       <div className="settings-section-header">
         <div>
-          <h4>Import External Skill</h4>
+          <h4>{t("settings.extensions.skillHub.externalImport.heading")}</h4>
           <p className="settings-description">
-            Paste a Git repository, ClawHub skill page URL, raw skill JSON URL, or raw{" "}
-            <code>SKILL.md</code> URL to bring third-party skills into CoWork OS.
+            {t("settings.extensions.skillHub.externalImport.descriptionBefore")}{" "}
+            <code>SKILL.md</code>{" "}
+            {t("settings.extensions.skillHub.externalImport.descriptionAfter")}
           </p>
         </div>
       </div>
       <div className="input-with-button">
         <input
           type="text"
-          placeholder="https://clawhub.ai/owner/skill or https://github.com/org/skill-repo"
+          placeholder={t("settings.extensions.skillHub.externalImport.placeholder")}
           className="settings-input"
           value={externalSource}
           disabled={
@@ -640,11 +711,13 @@ export function SkillHubBrowser({
           }
           title={
             !hasHostMethods("installSkillFromClawHub", "installSkillFromGit", "installSkillFromUrl")
-              ? "Import skills in the desktop app"
+              ? t("settings.extensions.skillHub.actions.importSkillsDesktop")
               : undefined
           }
         >
-          {installing === "__external__" ? "Installing..." : "Import"}
+          {installing === "__external__"
+            ? t("settings.extensions.common.installing")
+            : t("settings.extensions.skillHub.actions.import")}
         </button>
       </div>
     </div>
@@ -663,8 +736,8 @@ export function SkillHubBrowser({
       >
         <input
           type="text"
-          placeholder="Search CoWork registry..."
-          aria-label="Search CoWork registry"
+          placeholder={t("settings.extensions.skillHub.browse.placeholder")}
+          aria-label={t("settings.extensions.skillHub.browse.aria")}
           className="settings-input"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
@@ -674,7 +747,9 @@ export function SkillHubBrowser({
           className="button-secondary button-small"
           disabled={!searchQuery.trim() || isSearching}
         >
-          {isSearching ? "Searching..." : "Search"}
+          {isSearching
+            ? t("settings.extensions.common.searching")
+            : t("settings.extensions.skillHub.actions.search")}
         </button>
       </form>
 
@@ -682,21 +757,16 @@ export function SkillHubBrowser({
         registrySearch.results.length > 0 ? (
           renderSearchResults(registrySearch.results, handleInstall)
         ) : (
-          <div className="settings-empty">
-            No results were returned. The registry may have no matches or its search may be
-            unavailable; try another term or refresh.
-          </div>
+          <div className="settings-empty">{t("settings.extensions.skillHub.browse.empty")}</div>
         )
       ) : registrySearch?.status === "error" ? (
         <div className="settings-alert settings-alert-error" role="alert">
           {registrySearch.message}
         </div>
       ) : isSearching ? (
-        <div className="settings-empty">Searching registry...</div>
+        <div className="settings-empty">{t("settings.extensions.skillHub.browse.searching")}</div>
       ) : (
-        <div className="settings-empty">
-          Search the CoWork registry to discover and install curated skills.
-        </div>
+        <div className="settings-empty">{t("settings.extensions.skillHub.browse.hint")}</div>
       )}
     </div>
   );
@@ -708,9 +778,9 @@ export function SkillHubBrowser({
       <div className="settings-card">
         <div className="settings-section-header">
           <div>
-            <h4>Browse ClawHub</h4>
+            <h4>{t("settings.extensions.skillHub.clawHub.heading")}</h4>
             <p className="settings-description">
-              Search live ClawHub skills and install them directly.
+              {t("settings.extensions.skillHub.clawHub.description")}
             </p>
           </div>
         </div>
@@ -725,8 +795,8 @@ export function SkillHubBrowser({
       >
         <input
           type="text"
-          placeholder="Search ClawHub skills..."
-          aria-label="Search ClawHub skills"
+          placeholder={t("settings.extensions.skillHub.clawHub.placeholder")}
+          aria-label={t("settings.extensions.skillHub.clawHub.aria")}
           className="settings-input"
           value={clawHubQuery}
           onChange={(e) => setClawHubQuery(e.target.value)}
@@ -736,7 +806,9 @@ export function SkillHubBrowser({
           className="button-secondary button-small"
           disabled={isSearchingClawHub}
         >
-          {isSearchingClawHub ? "Searching..." : "Search"}
+          {isSearchingClawHub
+            ? t("settings.extensions.common.searching")
+            : t("settings.extensions.skillHub.actions.search")}
         </button>
       </form>
 
@@ -745,9 +817,9 @@ export function SkillHubBrowser({
         clawHubSearch.results.length > 0 && (
           <div className="settings-section-header">
             <div>
-              <h4>Top Downloads</h4>
+              <h4>{t("settings.extensions.skillHub.clawHub.topDownloads")}</h4>
               <p className="settings-description">
-                The 10 most-downloaded public ClawHub skills right now.
+                {t("settings.extensions.skillHub.clawHub.topDownloadsDescription")}
               </p>
             </div>
           </div>
@@ -760,18 +832,15 @@ export function SkillHubBrowser({
           {clawHubSearch.message}
         </div>
       ) : clawHubSearch?.status === "done" && clawHubSearch.query ? (
-        <div className="settings-empty">
-          No results were returned. ClawHub may have no matches or its search may be unavailable;
-          try the exact slug or paste a ClawHub page URL above.
-        </div>
+        <div className="settings-empty">{t("settings.extensions.skillHub.clawHub.empty")}</div>
       ) : isSearchingClawHub ? (
         <div className="settings-empty">
-          {trimmedClawHubQuery ? "Searching ClawHub..." : "Loading popular ClawHub skills..."}
+          {trimmedClawHubQuery
+            ? t("settings.extensions.skillHub.clawHub.searching")
+            : t("settings.extensions.skillHub.clawHub.loadingPopular")}
         </div>
       ) : (
-        <div className="settings-empty">
-          Search ClawHub by name or slug, or paste a ClawHub page URL above.
-        </div>
+        <div className="settings-empty">{t("settings.extensions.skillHub.clawHub.hint")}</div>
       )}
     </div>
   );
@@ -782,7 +851,7 @@ export function SkillHubBrowser({
     return (
       <div className="skillhub-tab">
         <div className="settings-section-header">
-          <h3>Installed Skills</h3>
+          <h3>{t("settings.extensions.skillHub.installed.heading")}</h3>
           <div className="settings-section-actions">
             <button
               className="button-secondary button-small"
@@ -790,11 +859,11 @@ export function SkillHubBrowser({
               disabled={!hasHostMethod("openCustomSkillsFolder")}
               title={
                 !hasHostMethod("openCustomSkillsFolder")
-                  ? "Open the skills folder in the desktop app"
+                  ? t("settings.extensions.skillHub.installed.openFolderDesktop")
                   : undefined
               }
             >
-              Open Folder
+              {t("settings.extensions.common.openFolder")}
             </button>
           </div>
         </div>
@@ -803,9 +872,9 @@ export function SkillHubBrowser({
           <div className="settings-card skillhub-quarantine-card">
             <div className="settings-section-header">
               <div>
-                <h4>Quarantined Imports</h4>
+                <h4>{t("settings.extensions.common.quarantinedImports")}</h4>
                 <p className="settings-description">
-                  These skill imports were stored safely and blocked from activation.
+                  {t("settings.extensions.skillHub.installed.quarantineDescription")}
                 </p>
               </div>
             </div>
@@ -815,7 +884,9 @@ export function SkillHubBrowser({
                   <div>
                     <div className="skillhub-title-row">
                       <strong>{record.displayName || record.bundleId}</strong>
-                      <span className="settings-badge settings-badge--error">Quarantined</span>
+                      <span className="settings-badge settings-badge--error">
+                        {t("settings.extensions.common.quarantined")}
+                      </span>
                     </div>
                     <p className="settings-description skillhub-description">{record.summary}</p>
                   </div>
@@ -826,7 +897,9 @@ export function SkillHubBrowser({
                         setExpandedReportId((current) => (current === record.id ? null : record.id))
                       }
                     >
-                      {expandedReportId === record.id ? "Hide Report" : "View Report"}
+                      {expandedReportId === record.id
+                        ? t("settings.extensions.common.hideReport")
+                        : t("settings.extensions.common.viewReport")}
                     </button>
                     <button
                       className="button-secondary button-small"
@@ -836,11 +909,13 @@ export function SkillHubBrowser({
                       }
                       title={
                         !hasHostMethod("retryQuarantinedImport")
-                          ? "Retry skill scans in the desktop app"
+                          ? t("settings.extensions.skillHub.installed.retryDesktop")
                           : undefined
                       }
                     >
-                      {installing === record.id ? "Scanning..." : "Retry Scan"}
+                      {installing === record.id
+                        ? t("settings.extensions.common.scanning")
+                        : t("settings.extensions.common.retryScan")}
                     </button>
                     <button
                       className="button-danger button-small"
@@ -850,11 +925,11 @@ export function SkillHubBrowser({
                       }
                       title={
                         !hasHostMethod("removeQuarantinedImport")
-                          ? "Remove quarantined imports in the desktop app"
+                          ? t("settings.extensions.skillHub.installed.removeQuarantinedDesktop")
                           : undefined
                       }
                     >
-                      Remove
+                      {t("settings.extensions.common.remove")}
                     </button>
                   </div>
                   {expandedReportId === record.id && (
@@ -866,7 +941,7 @@ export function SkillHubBrowser({
                         </p>
                       ))}
                       {record.report.findings.length === 0 && (
-                        <p>No detailed findings available.</p>
+                        <p>{t("settings.extensions.skillHub.installed.noFindings")}</p>
                       )}
                     </div>
                   )}
@@ -907,21 +982,31 @@ export function SkillHubBrowser({
                     disabled={installing === skill.id || !hasHostMethod("uninstallSkill")}
                     title={
                       !hasHostMethod("uninstallSkill")
-                        ? "Remove skills in the desktop app"
+                        ? t("settings.extensions.skillHub.installed.uninstallDesktop")
                         : undefined
                     }
                   >
-                    {installing === skill.id ? "Uninstalling..." : "Uninstall"}
+                    {installing === skill.id
+                      ? t("settings.extensions.common.uninstalling")
+                      : t("settings.extensions.common.uninstall")}
                   </button>
                 </div>
 
                 {!skill.eligible && (
                   <div className="skillhub-warnings">
                     {skill.missing.bins.length > 0 && (
-                      <p>Missing binaries: {skill.missing.bins.join(", ")}</p>
+                      <p>
+                        {t("settings.extensions.skillHub.installed.missingBinaries", {
+                          items: skill.missing.bins.join(", "),
+                        })}
+                      </p>
                     )}
                     {skill.missing.env.length > 0 && (
-                      <p>Missing env vars: {skill.missing.env.join(", ")}</p>
+                      <p>
+                        {t("settings.extensions.skillHub.installed.missingEnv", {
+                          items: skill.missing.env.join(", "),
+                        })}
+                      </p>
                     )}
                   </div>
                 )}
@@ -935,9 +1020,9 @@ export function SkillHubBrowser({
           </div>
         ) : (
           <div className="settings-empty">
-            No managed skills installed yet.
+            {t("settings.extensions.skillHub.installed.emptyTitle")}
             <br />
-            Browse the registry, ClawHub, or import a bundle to add one.
+            {t("settings.extensions.skillHub.installed.emptyHint")}
           </div>
         )}
       </div>
@@ -946,7 +1031,9 @@ export function SkillHubBrowser({
 
   const renderStatusTab = () => {
     if (!skillStatus) {
-      return <div className="settings-empty">Loading skill status...</div>;
+      return (
+        <div className="settings-empty">{t("settings.extensions.skillHub.status.loading")}</div>
+      );
     }
     const staleCopies = (skillStatus.shadowedSkills || []).filter(
       (entry) => entry.reason === "stale_bundled_copy",
@@ -956,19 +1043,19 @@ export function SkillHubBrowser({
       <div className="skillhub-tab">
         <div className="stats-grid">
           <div className="stat-card">
-            <div className="stat-label">Total Skills</div>
+            <div className="stat-label">{t("settings.extensions.skillHub.status.totalSkills")}</div>
             <div className="stat-value">{skillStatus.summary.total}</div>
           </div>
           <div className="stat-card">
-            <div className="stat-label">Ready</div>
+            <div className="stat-label">{t("settings.extensions.skillHub.status.ready")}</div>
             <div className="stat-value stat-value--success">{skillStatus.summary.eligible}</div>
           </div>
           <div className="stat-card">
-            <div className="stat-label">Disabled</div>
+            <div className="stat-label">{t("settings.extensions.common.disabled")}</div>
             <div className="stat-value stat-value--warning">{skillStatus.summary.disabled}</div>
           </div>
           <div className="stat-card">
-            <div className="stat-label">Missing Deps</div>
+            <div className="stat-label">{t("settings.extensions.skillHub.status.missingDeps")}</div>
             <div className="stat-value stat-value--error">
               {skillStatus.summary.missingRequirements}
             </div>
@@ -979,11 +1066,13 @@ export function SkillHubBrowser({
           <div className="settings-card skillhub-shadowed">
             <p className="settings-description">
               {staleCopies.length === 1
-                ? "1 saved copy of a built-in skill matches an older built-in version"
-                : `${staleCopies.length} saved copies of built-in skills match an older built-in version`}
-              , so the current built-in {staleCopies.length === 1 ? "skill is" : "skills are"} used
-              instead: {staleCopies.map((entry) => entry.name).join(", ")}. The old files stay in
-              the skills folder and can be deleted there.
+                ? t("settings.extensions.skillHub.status.staleCopy.one", {
+                    names: staleCopies.map((entry) => entry.name).join(", "),
+                  })
+                : t("settings.extensions.skillHub.status.staleCopy.many", {
+                    count: staleCopies.length,
+                    names: staleCopies.map((entry) => entry.name).join(", "),
+                  })}
             </p>
           </div>
         )}
@@ -999,7 +1088,13 @@ export function SkillHubBrowser({
               open={source !== "bundled" || initialSelection?.source.toLowerCase().includes(source)}
             >
               <summary>
-                <span className="skillhub-group-title">{source} Skills</span>
+                <span className="skillhub-group-title">
+                  {source === "bundled"
+                    ? t("settings.extensions.skillHub.status.group.bundled")
+                    : source === "managed"
+                      ? t("settings.extensions.skillHub.status.group.managed")
+                      : t("settings.extensions.skillHub.status.group.workspace")}
+                </span>
                 <span className="settings-badge settings-badge--neutral">{skills.length}</span>
               </summary>
               <div className="skillhub-group-content">
@@ -1025,17 +1120,21 @@ export function SkillHubBrowser({
   };
 
   if (isLoadingStatus) {
-    return <div className="settings-loading">Loading skills...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.extensions.skills.loading")}
+      </div>
+    );
   }
 
   return (
-    <div className="skillhub-settings">
+    <div className="skillhub-settings" lang={language}>
       <div className="settings-section">
         <div className="settings-section-header">
           <div>
-            <h3>SkillHub</h3>
+            <h3>{t("settings.channels.panel.skillStore")}</h3>
             <p className="settings-description">
-              Manage curated skills, browse ClawHub, and import third-party skill bundles.
+              {t("settings.extensions.skillHub.header.description")}
             </p>
           </div>
           <div className="settings-section-actions">
@@ -1044,11 +1143,13 @@ export function SkillHubBrowser({
               onClick={handleRefresh}
               disabled={isRefreshing}
             >
-              {isRefreshing ? "Refreshing..." : "Refresh"}
+              {isRefreshing
+                ? t("settings.extensions.common.refreshing")
+                : t("settings.extensions.common.refresh")}
             </button>
             {onClose && (
               <button className="button-secondary button-small" onClick={onClose}>
-                Close
+                {t("settings.extensions.common.close")}
               </button>
             )}
           </div>
@@ -1057,8 +1158,7 @@ export function SkillHubBrowser({
 
       {!hasHostMethods("installSkillFromRegistry", "uninstallSkill") && (
         <p className="settings-description" role="status">
-          Browse skills and check their status here. Install, import, remove, or rescan skills in
-          the desktop app.
+          {t("settings.extensions.skillHub.header.browserNotice")}
         </p>
       )}
 
@@ -1066,7 +1166,7 @@ export function SkillHubBrowser({
         <div className="settings-alert settings-alert-error">
           <span>{error}</span>
           <button className="button-secondary button-small" onClick={() => setError(null)}>
-            Dismiss
+            {t("settings.extensions.skillHub.actions.dismiss")}
           </button>
         </div>
       )}
@@ -1086,13 +1186,13 @@ export function SkillHubBrowser({
           className={`settings-tab ${activeTab === "installed" ? "active" : ""}`}
           onClick={() => setActiveTab("installed")}
         >
-          Installed
+          {t("settings.extensions.skillHub.tabs.installed")}
         </button>
         <button
           className={`settings-tab ${activeTab === "browse" ? "active" : ""}`}
           onClick={() => setActiveTab("browse")}
         >
-          CoWork Registry
+          {t("settings.extensions.skillHub.tabs.registry")}
         </button>
         <button
           className={`settings-tab ${activeTab === "clawhub" ? "active" : ""}`}
@@ -1104,7 +1204,7 @@ export function SkillHubBrowser({
           className={`settings-tab ${activeTab === "status" ? "active" : ""}`}
           onClick={() => setActiveTab("status")}
         >
-          Status
+          {t("settings.extensions.skillHub.tabs.status")}
         </button>
       </div>
 

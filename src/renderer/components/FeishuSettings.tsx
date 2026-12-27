@@ -9,12 +9,15 @@ import {
 } from "../../shared/types";
 import { ContextPolicySettings } from "./ContextPolicySettings";
 import { PairingCodeDisplay } from "./PairingCodeDisplay";
+import { useTranslation } from "../i18n/useTranslation";
+import { channelStatusLabel } from "./channel-status-copy";
 
 interface FeishuSettingsProps {
   onStatusChange?: (connected: boolean) => void;
 }
 
 export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
+  const { t, language } = useTranslation();
   const [channel, setChannel] = useState<ChannelData | null>(null);
   const [users, setUsers] = useState<ChannelUserData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -153,7 +156,7 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
 
   const handleRemoveChannel = async () => {
     if (!channel) return;
-    if (!confirm("Are you sure you want to remove the Feishu / Lark channel?")) return;
+    if (!confirm(t("settings.channels.feishu.confirmRemove"))) return;
     try {
       setSaving(true);
       await window.electronAPI.removeGatewayChannel(channel.id);
@@ -219,21 +222,22 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading Feishu / Lark settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.channels.feishu.loadingSettings")}
+      </div>
+    );
   }
 
   if (!channel) {
     return (
-      <div className="googlechat-settings">
+      <div className="googlechat-settings" lang={language}>
         <div className="settings-section">
-          <h3>Connect Feishu / Lark Bot</h3>
-          <p className="settings-description">
-            Use a custom app with event subscriptions enabled. CoWork will host the callback webhook
-            locally and send replies through the IM API.
-          </p>
+          <h3>{t("settings.channels.feishu.connectHeading")}</h3>
+          <p className="settings-description">{t("settings.channels.feishu.description")}</p>
 
           <div className="settings-field">
-            <label>Bot Name</label>
+            <label>{t("settings.channels.common.botName")}</label>
             <input
               className="settings-input"
               value={channelName}
@@ -242,7 +246,7 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>App ID</label>
+            <label>{t("settings.channels.feishu.appId")}</label>
             <input
               className="settings-input"
               value={appId}
@@ -251,7 +255,7 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>App Secret</label>
+            <label>{t("settings.channels.feishu.appSecret")}</label>
             <input
               type="password"
               className="settings-input"
@@ -261,7 +265,7 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>Verification Token (Optional)</label>
+            <label>{t("settings.channels.feishu.verificationTokenLabel")}</label>
             <input
               className="settings-input"
               value={verificationToken}
@@ -270,20 +274,18 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>Encrypt Key (Optional)</label>
+            <label>{t("settings.channels.feishu.encryptKeyLabel")}</label>
             <input
               type="password"
               className="settings-input"
               value={encryptKey}
               onChange={(e) => setEncryptKey(e.target.value)}
             />
-            <p className="settings-hint">
-              If set, CoWork validates Feishu signatures and decrypts callback bodies.
-            </p>
+            <p className="settings-hint">{t("settings.channels.feishu.encryptKeyHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Webhook Port</label>
+            <label>{t("settings.channels.feishu.webhookPort")}</label>
             <input
               type="number"
               className="settings-input"
@@ -293,7 +295,7 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>Webhook Path</label>
+            <label>{t("settings.channels.feishu.webhookPath")}</label>
             <input
               className="settings-input"
               value={webhookPath}
@@ -302,15 +304,15 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>Security Mode</label>
+            <label>{t("settings.channels.common.securityMode")}</label>
             <select
               className="settings-select"
               value={securityMode}
               onChange={(e) => setSecurityMode(e.target.value as SecurityMode)}
             >
-              <option value="pairing">Pairing code required</option>
-              <option value="allowlist">Allowlist only</option>
-              <option value="open">Open access</option>
+              <option value="pairing">{t("settings.channels.feishu.pairingCodeRequired")}</option>
+              <option value="allowlist">{t("settings.channels.feishu.allowlistOnly")}</option>
+              <option value="open">{t("settings.channels.feishu.openAccess")}</option>
             </select>
           </div>
 
@@ -319,13 +321,17 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
             onClick={handleAddChannel}
             disabled={saving}
           >
-            {saving ? "Connecting..." : "Add Feishu / Lark Channel"}
+            {saving
+              ? t("settings.channels.feishu.connecting")
+              : t("settings.channels.feishu.addChannel")}
           </button>
 
           {testResult && (
             <div className={`settings-status ${testResult.success ? "success" : "error"}`}>
               {testResult.success
-                ? `Connected as ${testResult.botUsername || "bot"}`
+                ? t("settings.channels.feishu.connectedAs", {
+                    name: testResult.botUsername || t("settings.channels.feishu.botFallback"),
+                  })
                 : testResult.error}
             </div>
           )}
@@ -335,60 +341,70 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
   }
 
   return (
-    <div className="googlechat-settings">
+    <div className="googlechat-settings" lang={language}>
       <div className="settings-section">
-        <h3>Feishu / Lark Channel</h3>
+        <h3>{t("settings.channels.feishu.channelHeading")}</h3>
         <div className="settings-status-row">
-          <span className={`settings-badge status-${channel.status}`}>{channel.status}</span>
+          <span className={`settings-badge status-${channel.status}`}>
+            {channelStatusLabel(t, channel.status)}
+          </span>
           <span className="settings-muted">{channel.name}</span>
         </div>
         <div className="settings-actions">
           <button className="settings-button" onClick={handleTestConnection} disabled={testing}>
-            {testing ? "Testing..." : "Test connection"}
+            {testing
+              ? t("settings.channels.common.testing")
+              : t("settings.channels.feishu.testConnection")}
           </button>
           <button className="settings-button" onClick={handleToggleEnabled} disabled={saving}>
-            {channel.enabled ? "Disable" : "Enable"}
+            {channel.enabled
+              ? t("settings.channels.feishu.disable")
+              : t("settings.channels.feishu.enable")}
           </button>
           <button
             className="settings-button settings-button-danger"
             onClick={handleRemoveChannel}
             disabled={saving}
           >
-            Remove
+            {t("settings.channels.feishu.remove")}
           </button>
         </div>
         {testResult && (
           <div className={`settings-status ${testResult.success ? "success" : "error"}`}>
             {testResult.success
-              ? `Connected as ${testResult.botUsername || "bot"}`
+              ? t("settings.channels.feishu.connectedAs", {
+                  name: testResult.botUsername || t("settings.channels.feishu.botFallback"),
+                })
               : testResult.error}
           </div>
         )}
       </div>
 
       <div className="settings-section">
-        <h3>Access Control</h3>
+        <h3>{t("settings.channels.feishu.accessControl")}</h3>
         <div className="settings-field">
-          <label>Security Mode</label>
+          <label>{t("settings.channels.common.securityMode")}</label>
           <select
             className="settings-select"
             value={securityMode}
             onChange={(e) => handleUpdateSecurityMode(e.target.value as SecurityMode)}
           >
-            <option value="pairing">Pairing code required</option>
-            <option value="allowlist">Allowlist only</option>
-            <option value="open">Open access</option>
+            <option value="pairing">{t("settings.channels.feishu.pairingCodeRequired")}</option>
+            <option value="allowlist">{t("settings.channels.feishu.allowlistOnly")}</option>
+            <option value="open">{t("settings.channels.feishu.openAccess")}</option>
           </select>
         </div>
 
         {securityMode === "pairing" && (
-          <div className="settings-field">
+          <div className="settings-field" lang={language}>
             <button
               className="settings-button"
               onClick={handleGeneratePairingCode}
               disabled={generatingCode}
             >
-              {generatingCode ? "Generating..." : "Generate DM pairing code"}
+              {generatingCode
+                ? t("settings.channels.feishu.generating")
+                : t("settings.channels.feishu.generateDmPairingCode")}
             </button>
             {pairingCode && (
               <PairingCodeDisplay
@@ -403,7 +419,7 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
       </div>
 
       <div className="settings-section">
-        <h3>Context Policies</h3>
+        <h3>{t("settings.channels.common.contextPolicies")}</h3>
         <ContextPolicySettings
           channelId={channel.id}
           channelType="feishu"
@@ -423,9 +439,9 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
       />
 
       <div className="settings-section">
-        <h3>Authorized Users</h3>
+        <h3>{t("settings.channels.common.authorizedUsers")}</h3>
         {users.length === 0 ? (
-          <p className="settings-description">No paired users yet.</p>
+          <p className="settings-description">{t("settings.channels.feishu.noPairedUsers")}</p>
         ) : (
           <div className="settings-list">
             {users.map((user) => (
@@ -438,7 +454,7 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
                   className="settings-button settings-button-danger"
                   onClick={() => handleRevokeAccess(user.channelUserId)}
                 >
-                  Revoke All Access
+                  {t("settings.channels.feishu.revokeAllAccess")}
                 </button>
               </div>
             ))}

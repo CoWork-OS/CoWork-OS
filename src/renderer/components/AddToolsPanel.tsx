@@ -3,6 +3,9 @@ import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import type { SkillStatusEntry } from "../../shared/types";
 import { hasHostMethods } from "../host/browser-capabilities";
 import { invokeMcpApi } from "../host/browser-mcp-bridge";
+import { getCatalog, translate, type Translator } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
+import type { SupportedLanguage } from "../i18n";
 import { NATIVE_INTEGRATIONS } from "./native-integration-catalog";
 import { getAddToolsRouteAvailability } from "./add-tools-route-availability";
 import "./add-tools.css";
@@ -68,115 +71,107 @@ interface AddToolsPanelProps {
 
 const PATHS: Array<{
   route: AddToolsRoute;
-  name: string;
-  description: string;
-  setup: string;
+  nameKey:
+    | "settings.extensions.addTools.paths.featurePacks.name"
+    | "settings.extensions.addTools.paths.skillStore.name"
+    | "settings.extensions.addTools.paths.connectors.name"
+    | "settings.extensions.addTools.paths.mcp.name"
+    | "settings.extensions.addTools.paths.builtinTools.name";
+  descriptionKey:
+    | "settings.extensions.addTools.paths.featurePacks.description"
+    | "settings.extensions.addTools.paths.skillStore.description"
+    | "settings.extensions.addTools.paths.connectors.description"
+    | "settings.extensions.addTools.paths.mcp.description"
+    | "settings.extensions.addTools.paths.builtinTools.description";
+  setupKey:
+    | "settings.extensions.addTools.paths.featurePacks.setup"
+    | "settings.extensions.addTools.paths.skillStore.setup"
+    | "settings.extensions.addTools.paths.connectors.setup"
+    | "settings.extensions.addTools.paths.mcp.setup"
+    | "settings.extensions.addTools.paths.builtinTools.setup";
 }> = [
   {
     route: { tab: "customize" },
-    name: "Feature Packs & Plugins",
-    description: "Bundles of skills, commands, and agent roles.",
-    setup: "Review pack permissions and recommended connectors in Feature Packs.",
+    nameKey: "settings.extensions.addTools.paths.featurePacks.name",
+    descriptionKey: "settings.extensions.addTools.paths.featurePacks.description",
+    setupKey: "settings.extensions.addTools.paths.featurePacks.setup",
   },
   {
     route: { tab: "skills" },
-    name: "Skill Store",
-    description: "Browse skills and inspect their requirements before use.",
-    setup: "Install and resolve missing requirements in Skill Store.",
+    nameKey: "settings.extensions.addTools.paths.skillStore.name",
+    descriptionKey: "settings.extensions.addTools.paths.skillStore.description",
+    setupKey: "settings.extensions.addTools.paths.skillStore.setup",
   },
   {
     route: { tab: "integrations" },
-    name: "Connectors & native integrations",
-    description: "Connect accounts and services through their own setup flows.",
-    setup: "Open Connectors for credentials, account setup, and connection details.",
+    nameKey: "settings.extensions.addTools.paths.connectors.name",
+    descriptionKey: "settings.extensions.addTools.paths.connectors.description",
+    setupKey: "settings.extensions.addTools.paths.connectors.setup",
   },
   {
     route: { tab: "mcp" },
-    name: "MCP servers",
-    description: "Configure servers and inspect their live connection state.",
-    setup: "Open MCP Servers to install, configure, connect, or repair a server.",
+    nameKey: "settings.extensions.addTools.paths.mcp.name",
+    descriptionKey: "settings.extensions.addTools.paths.mcp.description",
+    setupKey: "settings.extensions.addTools.paths.mcp.setup",
   },
   {
     route: { tab: "tools" },
-    name: "Built-in tools",
-    description: "Manage tools included with CoWork, including computer use.",
-    setup: "Review tool controls and local prerequisites in Built-in Tools.",
+    nameKey: "settings.extensions.addTools.paths.builtinTools.name",
+    descriptionKey: "settings.extensions.addTools.paths.builtinTools.description",
+    setupKey: "settings.extensions.addTools.paths.builtinTools.setup",
   },
 ];
 
-const CHANNEL_ENTRIES: Array<{
-  id: string;
-  name: string;
-  description: string;
-  route: AddToolsRoute;
-}> = [
-  {
-    id: "slack",
-    name: "Slack",
-    description: "Configure Slack workspace access and message delivery.",
-    route: { tab: "slack" },
-  },
-  {
-    id: "telegram",
-    name: "Telegram",
-    description: "Configure the Telegram bot connection and message delivery.",
-    route: { tab: "telegram" },
-  },
-  {
-    id: "whatsapp",
-    name: "WhatsApp",
-    description: "Configure the WhatsApp channel connection and message delivery.",
-    route: { tab: "whatsapp" },
-  },
-  ...(
-    [
-      ["teams", "Microsoft Teams"],
-      ["discord", "Discord"],
-      ["imessage", "iMessage"],
-      ["signal", "Signal"],
-      ["line", "LINE"],
-      ["email", "Email"],
-      ["googlechat", "Google Chat"],
-      ["feishu", "Feishu / Lark"],
-      ["wecom", "WeCom"],
-      ["whatsapp_cloud", "WhatsApp Business"],
-      ["twilio_sms", "SMS (Twilio)"],
-      ["mattermost", "Mattermost"],
-      ["matrix", "Matrix"],
-      ["bluebubbles", "BlueBubbles"],
-    ] as const
-  ).map(([id, name]) => ({
-    id,
-    name,
-    description: `Configure ${name} channel settings and message delivery.`,
-    route: { tab: "morechannels" as const, secondaryChannel: id },
-  })),
-];
+const MORE_CHANNELS = [
+  ["teams", "Microsoft Teams"],
+  ["discord", "Discord"],
+  ["imessage", "iMessage"],
+  ["signal", "Signal"],
+  ["line", "LINE"],
+  ["email", "Email"],
+  ["googlechat", "Google Chat"],
+  ["feishu", "Feishu / Lark"],
+  ["wecom", "WeCom"],
+  ["whatsapp_cloud", "WhatsApp Business"],
+  ["twilio_sms", "SMS (Twilio)"],
+  ["mattermost", "Mattermost"],
+  ["matrix", "Matrix"],
+  ["bluebubbles", "BlueBubbles"],
+] as const;
 
-const LOCAL_DISCOVERY_ENTRIES: DiscoveryEntry[] = [
-  ...NATIVE_INTEGRATIONS.map((integration): DiscoveryEntry => ({
-    id: `native:${integration.key}`,
-    targetId: integration.key,
-    name: integration.name,
-    description: integration.description,
-    kind: "native",
-    source: "Native integration",
-    state: "Account and readiness unknown",
-    route: { tab: "integrations" },
-  })),
-  ...CHANNEL_ENTRIES.map((channel): DiscoveryEntry => ({
-    id: `channel:${channel.id}`,
-    targetId: channel.id,
-    name: channel.name,
-    description: channel.description,
-    kind: "channel",
-    source: "Channel settings",
-    state: "Configuration and message delivery readiness unknown",
-    route: channel.route,
-  })),
-];
+function getChannelEntries(t: Translator) {
+  return [
+    {
+      id: "slack",
+      name: "Slack",
+      description: t("settings.extensions.addTools.channels.slack.description"),
+      route: { tab: "slack" } as AddToolsRoute,
+    },
+    {
+      id: "telegram",
+      name: "Telegram",
+      description: t("settings.extensions.addTools.channels.telegram.description"),
+      route: { tab: "telegram" } as AddToolsRoute,
+    },
+    {
+      id: "whatsapp",
+      name: "WhatsApp",
+      description: t("settings.extensions.addTools.channels.whatsapp.description"),
+      route: { tab: "whatsapp" } as AddToolsRoute,
+    },
+    ...MORE_CHANNELS.map(([id, name]) => ({
+      id,
+      name,
+      description: t("settings.extensions.addTools.channels.defaultDescription", { name }),
+      route: { tab: "morechannels", secondaryChannel: id } as AddToolsRoute,
+    })),
+  ];
+}
 
-function missingSkillRequirements(skill: SkillStatusEntry): string | undefined {
+function missingSkillRequirements(
+  skill: SkillStatusEntry,
+  language: SupportedLanguage,
+): string | undefined {
   const missing = [
     ...skill.missing.bins,
     ...skill.missing.anyBins,
@@ -184,10 +179,15 @@ function missingSkillRequirements(skill: SkillStatusEntry): string | undefined {
     ...skill.missing.config,
     ...skill.missing.os,
   ];
-  return missing.length > 0 ? `Missing: ${missing.join(", ")}` : undefined;
+  return missing.length > 0
+    ? translate(language, "settings.extensions.addTools.missingRequirements", {
+        items: missing.join(", "),
+      })
+    : undefined;
 }
 
 export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
+  const { language, t } = useTranslation();
   const [query, setQuery] = useState("");
   const [installed, setInstalled] = useState<DiscoveryEntry[]>([]);
   const [catalogSearch, setCatalogSearch] = useState<DiscoverySearch | null>(null);
@@ -197,6 +197,36 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
   const term = query.trim();
   const currentSearch =
     catalogSearch?.term === term && catalogSearch.refreshKey === refreshKey ? catalogSearch : null;
+
+  const channelEntries = useMemo(() => getChannelEntries(t), [t]);
+  const localDiscoveryEntries = useMemo<DiscoveryEntry[]>(() => {
+    const catalog = getCatalog(language);
+    return [
+      ...NATIVE_INTEGRATIONS.map((integration): DiscoveryEntry => {
+        const prefix = `settings.storage.integration.${integration.key}`;
+        return {
+          id: `native:${integration.key}`,
+          targetId: integration.key,
+          name: catalog[`${prefix}.name`] || integration.name,
+          description: catalog[`${prefix}.description`] || integration.description,
+          kind: "native",
+          source: t("settings.extensions.addTools.source.nativeIntegration"),
+          state: t("settings.extensions.addTools.state.accountReadinessUnknown"),
+          route: { tab: "integrations" },
+        };
+      }),
+      ...channelEntries.map((channel): DiscoveryEntry => ({
+        id: `channel:${channel.id}`,
+        targetId: channel.id,
+        name: channel.name,
+        description: channel.description,
+        kind: "channel",
+        source: t("settings.extensions.addTools.source.channelSettings"),
+        state: t("settings.extensions.addTools.state.channelReadinessUnknown"),
+        route: channel.route,
+      })),
+    ];
+  }, [channelEntries, language, t]);
 
   useEffect(() => {
     let cancelled = false;
@@ -214,9 +244,21 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
       ]);
       if (cancelled) return;
       const nextErrors: string[] = [];
-      if (!packs) nextErrors.push("Feature Pack status is unavailable");
-      if (!skills) nextErrors.push("Skill status is unavailable");
-      if (!settings || !statuses) nextErrors.push("MCP connection status is unavailable");
+      if (!packs) {
+        nextErrors.push(
+          translate(language, "settings.extensions.addTools.error.packStatusUnavailable"),
+        );
+      }
+      if (!skills) {
+        nextErrors.push(
+          translate(language, "settings.extensions.addTools.error.skillStatusUnavailable"),
+        );
+      }
+      if (!settings || !statuses) {
+        nextErrors.push(
+          translate(language, "settings.extensions.addTools.error.mcpStatusUnavailable"),
+        );
+      }
       const entries: DiscoveryEntry[] = [];
       for (const pack of packs ?? []) {
         const attention = Boolean(pack.policyBlocked || pack.state === "error");
@@ -224,41 +266,45 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
           id: `pack:${pack.name}`,
           targetId: pack.name,
           name: pack.displayName || pack.name,
-          description: pack.description || "Feature Pack",
+          description: pack.description || t("settings.extensions.addTools.fallback.featurePack"),
           kind: "pack",
-          source: "Installed Feature Pack",
+          source: t("settings.extensions.addTools.source.installedPack"),
           state: pack.policyBlocked
-            ? "Blocked by policy"
+            ? t("settings.extensions.addTools.state.blockedByPolicy")
             : pack.state === "error"
-              ? "Error; workflow readiness unknown"
+              ? t("settings.extensions.addTools.state.errorWorkflowUnknown")
               : pack.enabled
-                ? "Enabled; workflow readiness unknown"
-                : "Disabled",
+                ? t("settings.extensions.addTools.state.enabledWorkflowUnknown")
+                : t("settings.extensions.addTools.state.disabled"),
           detail: pack.recommendedConnectors?.length
-            ? `Recommended connectors: ${pack.recommendedConnectors.join(", ")}`
+            ? t("settings.extensions.addTools.detail.recommendedConnectors", {
+                names: pack.recommendedConnectors.join(", "),
+              })
             : undefined,
           route: { tab: "customize" },
           attention,
         });
       }
       for (const skill of skills?.skills ?? []) {
-        const missing = missingSkillRequirements(skill);
+        const missing = missingSkillRequirements(skill, language);
         entries.push({
           id: `skill:${skill.id}`,
           targetId: skill.id,
           name: skill.name,
-          description: skill.description || "Skill",
+          description: skill.description || t("settings.extensions.addTools.fallback.skill"),
           kind: "skill",
-          source: `${skill.source || "Local"} skill`,
+          source: t("settings.extensions.addTools.source.skillSource", {
+            source: skill.source || t("settings.extensions.addTools.source.local"),
+          }),
           state: skill.blockedByAllowlist
-            ? "Blocked by policy"
+            ? t("settings.extensions.addTools.state.blockedByPolicy")
             : skill.disabled
-              ? "Disabled"
+              ? t("settings.extensions.addTools.state.disabled")
               : missing
-                ? "Missing requirements"
+                ? t("settings.extensions.addTools.state.missingRequirements")
                 : skill.eligible
-                  ? "Requirements met; task success unknown"
-                  : "Readiness unknown",
+                  ? t("settings.extensions.addTools.state.requirementsMet")
+                  : t("settings.extensions.addTools.state.readinessUnknown"),
           detail: missing,
           route: { tab: "skills" },
           attention: Boolean(skill.blockedByAllowlist || missing),
@@ -270,13 +316,18 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
           id: `mcp:${server.id}`,
           targetId: server.id,
           name: server.name,
-          description: server.description || "Configured MCP server",
+          description:
+            server.description || t("settings.extensions.addTools.fallback.configuredMcp"),
           kind: "mcp",
-          source: "Configured MCP server",
+          source: t("settings.extensions.addTools.source.configuredMcp"),
           state: status
-            ? `${status.status[0].toUpperCase()}${status.status.slice(1)}; workflow readiness unknown`
-            : "Connection status unknown",
-          detail: status?.error || (!server.enabled ? "Server is disabled" : undefined),
+            ? t("settings.extensions.addTools.state.mcpStatusWorkflowUnknown", {
+                status: `${status.status[0].toUpperCase()}${status.status.slice(1)}`,
+              })
+            : t("settings.extensions.addTools.state.connectionStatusUnknown"),
+          detail:
+            status?.error ||
+            (!server.enabled ? t("settings.extensions.addTools.detail.serverDisabled") : undefined),
           route: { tab: "mcp" },
           attention: status?.status === "error" || !server.enabled,
         });
@@ -289,7 +340,7 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
     return () => {
       cancelled = true;
     };
-  }, [refreshKey]);
+  }, [refreshKey, language, t]);
 
   useEffect(() => {
     let cancelled = false;
@@ -313,21 +364,39 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
       ]);
       if (cancelled) return;
       const nextErrors: string[] = [];
-      if (!packs) nextErrors.push("Feature Pack registry is unavailable");
-      if (term && !skills) nextErrors.push("Skill Store search is unavailable");
-      if (term && !clawHubSkills) nextErrors.push("ClawHub search is unavailable");
-      if (!registry) nextErrors.push("MCP registry is unavailable");
+      if (!packs) {
+        nextErrors.push(
+          translate(language, "settings.extensions.addTools.error.packRegistryUnavailable"),
+        );
+      }
+      if (term && !skills) {
+        nextErrors.push(
+          translate(language, "settings.extensions.addTools.error.skillStoreUnavailable"),
+        );
+      }
+      if (term && !clawHubSkills) {
+        nextErrors.push(
+          translate(language, "settings.extensions.addTools.error.clawHubUnavailable"),
+        );
+      }
+      if (!registry) {
+        nextErrors.push(
+          translate(language, "settings.extensions.addTools.error.mcpRegistryUnavailable"),
+        );
+      }
       const entries: DiscoveryEntry[] = [];
       for (const pack of packs?.results ?? []) {
         entries.push({
           id: `registry-pack:${pack.id}`,
           targetId: pack.id,
           name: pack.displayName || pack.name,
-          description: pack.description || "Feature Pack",
+          description: pack.description || t("settings.extensions.addTools.fallback.featurePack"),
           kind: "pack",
-          source: "Feature Pack registry",
-          state: "Setup and readiness unknown",
-          detail: pack.skillCount ? `${pack.skillCount} listed skills` : undefined,
+          source: t("settings.extensions.addTools.source.packRegistry"),
+          state: t("settings.extensions.addTools.state.setupReadinessUnknown"),
+          detail: pack.skillCount
+            ? t("settings.extensions.addTools.detail.listedSkills", { count: pack.skillCount })
+            : undefined,
           route: { tab: "customize" },
           matchedCatalogSearch: true,
         });
@@ -343,10 +412,13 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
           id: `registry-skill:${skill.source || "registry"}:${skill.id}`,
           targetId: skill.id,
           name: skill.name,
-          description: skill.description || "Skill",
+          description: skill.description || t("settings.extensions.addTools.fallback.skill"),
           kind: "skill",
-          source: skill.source === "clawhub" ? "ClawHub" : "Skill Store",
-          state: "Requirements and readiness unknown",
+          source:
+            skill.source === "clawhub"
+              ? "ClawHub"
+              : t("settings.extensions.addTools.source.skillStore"),
+          state: t("settings.extensions.addTools.state.requirementsReadinessUnknown"),
           route: { tab: "skills" },
           matchedCatalogSearch: true,
         });
@@ -356,11 +428,15 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
           id: `registry-mcp:${server.id}`,
           targetId: server.id,
           name: server.name,
-          description: server.description || "MCP server",
+          description: server.description || t("settings.extensions.addTools.fallback.mcpServer"),
           kind: "mcp",
-          source: "MCP registry",
-          state: "Connection and readiness unknown",
-          detail: server.installMethod ? `Install method: ${server.installMethod}` : undefined,
+          source: t("settings.extensions.addTools.source.mcpRegistry"),
+          state: t("settings.extensions.addTools.state.connectionReadinessUnknown"),
+          detail: server.installMethod
+            ? t("settings.extensions.addTools.detail.installMethod", {
+                method: server.installMethod,
+              })
+            : undefined,
           route: { tab: "mcp" },
         });
       }
@@ -370,14 +446,14 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [term, refreshKey]);
+  }, [term, refreshKey, language, t]);
 
   const results = useMemo(() => {
     const needle = term.toLowerCase();
     const installedKeys = new Set(
       installed.map((entry) => `${entry.kind}:${entry.name.toLowerCase()}`),
     );
-    const available = [...LOCAL_DISCOVERY_ENTRIES, ...(currentSearch?.entries ?? [])];
+    const available = [...localDiscoveryEntries, ...(currentSearch?.entries ?? [])];
     return [
       ...installed,
       ...available.filter(
@@ -398,25 +474,25 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
           Number(Boolean(b.attention)) - Number(Boolean(a.attention)) ||
           a.name.localeCompare(b.name),
       );
-  }, [currentSearch, installed, term]);
+  }, [currentSearch, installed, localDiscoveryEntries, term]);
 
   const notices = [...errors, ...(currentSearch?.errors ?? [])];
   const loading = loadingInstalled || !currentSearch;
 
   return (
-    <div className="add-tools-panel">
+    <div className="add-tools-panel" lang={language}>
       <div className="add-tools-header">
         <div>
-          <h2>Add tools</h2>
-          <p>Discover what CoWork can use, then finish setup in the right place.</p>
+          <h2>{t("settings.extensions.addTools.header.title")}</h2>
+          <p>{t("settings.extensions.addTools.header.subtitle")}</p>
         </div>
         <button
           type="button"
           className="add-tools-refresh"
           onClick={() => setRefreshKey((key) => key + 1)}
-          aria-label="Refresh tool status"
+          aria-label={t("settings.extensions.addTools.header.refreshAria")}
         >
-          <RefreshCw size={16} /> Refresh
+          <RefreshCw size={16} /> {t("settings.extensions.addTools.header.refresh")}
         </button>
       </div>
 
@@ -426,8 +502,8 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search packs, skills, connectors, channels, and MCP servers"
-          aria-label="Search tools"
+          placeholder={t("settings.extensions.addTools.search.placeholder")}
+          aria-label={t("settings.extensions.addTools.search.aria")}
         />
       </div>
 
@@ -437,6 +513,7 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
             path.route.tab,
             window.coworkBrowserHost === true,
             hasHostMethods,
+            language,
           );
           return (
             <button
@@ -447,9 +524,9 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
               disabled={availability.kind === "unavailable"}
               title={availability.kind === "unavailable" ? availability.message : undefined}
             >
-              <strong>{path.name}</strong>
-              <span>{path.description}</span>
-              <small>{availability.message || path.setup}</small>
+              <strong>{t(path.nameKey)}</strong>
+              <span>{t(path.descriptionKey)}</span>
+              <small>{availability.message || t(path.setupKey)}</small>
               {availability.kind !== "unavailable" && <ArrowRight size={16} aria-hidden="true" />}
             </button>
           );
@@ -458,23 +535,22 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
 
       {notices.length > 0 && (
         <div className="add-tools-notice" role="status">
-          {notices.join(". ")}. Open the relevant setup screen or refresh to check again.
+          {t("settings.extensions.addTools.noticesSuffix", { notices: notices.join(". ") })}
         </div>
       )}
       <div className="add-tools-results-heading">
         <div>
-          <h3>{term ? "Search results" : "Tools to explore"}</h3>
-          <p>
-            Labels reflect catalog or setup state. They do not confirm that an action will succeed.
-          </p>
+          <h3>
+            {term
+              ? t("settings.extensions.addTools.results.searchResults")
+              : t("settings.extensions.addTools.results.toolsToExplore")}
+          </h3>
+          <p>{t("settings.extensions.addTools.results.hint")}</p>
         </div>
-        {loading && <span role="status">Loading…</span>}
+        {loading && <span role="status">{t("settings.extensions.addTools.results.loading")}</span>}
       </div>
       {results.length === 0 && !loading ? (
-        <p className="add-tools-empty">
-          No results were returned. A catalog may have no matches or its search may be unavailable;
-          open the full catalog to verify.
-        </p>
+        <p className="add-tools-empty">{t("settings.extensions.addTools.results.empty")}</p>
       ) : (
         <div className="add-tools-results">
           {results.slice(0, 30).map((entry) => {
@@ -482,6 +558,7 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
               entry.route.tab,
               window.coworkBrowserHost === true,
               hasHostMethods,
+              language,
             );
             return (
               <button
@@ -517,15 +594,14 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
       )}
       {results.length > 30 && (
         <p className="add-tools-more">
-          Showing 30 of {results.length} matches. Refine your search or open the relevant catalog
-          above.
+          {t("settings.extensions.addTools.results.showingMatches", { count: results.length })}
         </p>
       )}
       <div className="add-tools-permissions">
         <span>
           {window.coworkBrowserHost === true
-            ? "Tool permissions and approvals are managed separately. System & Security settings are available in the desktop app."
-            : "Tool permissions and approvals are managed separately from installation."}
+            ? t("settings.extensions.addTools.permissions.browserHost")
+            : t("settings.extensions.addTools.permissions.desktop")}
         </span>
         <button
           type="button"
@@ -533,11 +609,11 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
           disabled={window.coworkBrowserHost === true}
           title={
             window.coworkBrowserHost === true
-              ? "System & Security settings are available in the desktop app"
+              ? t("settings.extensions.addTools.permissions.reviewUnavailableTitle")
               : undefined
           }
         >
-          Review System &amp; Security <ArrowRight size={14} />
+          {t("settings.extensions.addTools.permissions.review")} <ArrowRight size={14} />
         </button>
       </div>
     </div>

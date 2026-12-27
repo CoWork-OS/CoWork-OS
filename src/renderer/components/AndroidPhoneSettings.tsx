@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import type { AndroidPhoneStatus } from "../../shared/android-phone";
 import { hasHostMethods } from "../host/browser-capabilities";
+import { useTranslation } from "../i18n/useTranslation";
 
 export function AndroidPhoneSettings() {
+  const { t, language } = useTranslation();
   const [status, setStatus] = useState<AndroidPhoneStatus>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -31,26 +33,21 @@ export function AndroidPhoneSettings() {
     }
   };
   return (
-    <section className="settings-section" aria-label="Android phone control">
-      <h3>Android phone</h3>
-      <p className="settings-description">
-        Control a selected Android phone or emulator through phone-harness. Screen access and each
-        input ask for approval; input approval also covers its readback. Screenshots and visible
-        text are shared with the task’s model. Passwords, PINs and verification codes require your
-        input.
-      </p>
-      <p className="settings-description">
-        Connect by USB, enable USB debugging and approve this computer on the phone. An offline or
-        unauthorized device cannot be controlled. Select a device below; CoWork never substitutes
-        another phone.
-      </p>
+    <section
+      className="settings-section"
+      aria-label={t("settings.androidPhone.aria")}
+      lang={language}
+    >
+      <h3>{t("settings.androidPhone.title")}</h3>
+      <p className="settings-description">{t("settings.androidPhone.description")}</p>
+      <p className="settings-description">{t("settings.androidPhone.connectionDescription")}</p>
       {(error || status?.error) && (
         <div className="settings-error" role="alert">
           {error || status?.error}
         </div>
       )}
       <div className="settings-field">
-        <label htmlFor="android-phone-device">Selected device</label>
+        <label htmlFor="android-phone-device">{t("settings.androidPhone.selectedDevice")}</label>
         <select
           id="android-phone-device"
           disabled={busy || !status}
@@ -64,11 +61,11 @@ export function AndroidPhoneSettings() {
             )
           }
         >
-          <option value="">Choose an Android device</option>
+          <option value="">{t("settings.androidPhone.chooseDevice")}</option>
           {status?.settings.deviceId &&
             !status.devices.some((d) => d.id === status.settings.deviceId) && (
               <option value={status.settings.deviceId}>
-                {status.settings.deviceId} — disconnected
+                {status.settings.deviceId} — {t("settings.androidPhone.disconnected")}
               </option>
             )}
           {status?.devices.map((d) => (
@@ -92,11 +89,15 @@ export function AndroidPhoneSettings() {
             )
           }
         />{" "}
-        Enable control of this device
+        {t("settings.androidPhone.enableControl")}
       </label>
       <p className="settings-description">
-        Runtime: {status?.runtimeInstalled ? "phone-harness 0.3.2 installed" : "Not installed"}.
-        Installation uses uv and Python 3.12. Telemetry is disabled. No phone app is installed.
+        {t(
+          status?.runtimeInstalled
+            ? "settings.androidPhone.runtimeInstalled"
+            : "settings.androidPhone.runtimeNotInstalled",
+        )}{" "}
+        {t("settings.androidPhone.runtimeDetails")}
       </p>
       <div className="computer-use-active-actions">
         <button
@@ -105,7 +106,7 @@ export function AndroidPhoneSettings() {
           disabled={busy}
           onClick={() => void run(() => window.electronAPI.installAndroidPhoneRuntime())}
         >
-          {busy ? "Working…" : "Install / repair runtime"}
+          {busy ? t("settings.androidPhone.working") : t("settings.androidPhone.installRepair")}
         </button>
         <button
           type="button"
@@ -113,21 +114,17 @@ export function AndroidPhoneSettings() {
           disabled={busy}
           onClick={() => void refresh()}
         >
-          Refresh devices
+          {t("settings.androidPhone.refreshDevices")}
         </button>
         <button
           type="button"
           className="button-secondary"
           onClick={() => void run(() => window.electronAPI.stopAndroidPhone())}
         >
-          Stop phone activity
+          {t("settings.androidPhone.stopActivity")}
         </button>
       </div>
-      <p className="settings-description">
-        Stop disables phone control and interrupts local work; an action may already have reached
-        the phone. CoWork keeps uncertain actions for reconciliation and does not repeat them.
-        Enable control again to continue.
-      </p>
+      <p className="settings-description">{t("settings.androidPhone.stopNote")}</p>
     </section>
   );
 }

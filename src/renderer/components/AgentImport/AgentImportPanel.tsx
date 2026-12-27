@@ -7,16 +7,92 @@ import type {
   Workspace,
 } from "../../../shared/types";
 import { AGENT_IMPORT_SOURCE_NAMES, isTempWorkspaceId } from "../../../shared/types";
+import type { CatalogStringKey, Translator } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import "./agent-import.css";
 
 const SOURCE_NAMES = AGENT_IMPORT_SOURCE_NAMES;
 
-const STATUS_LABELS: Record<AgentImportItemResult["status"], string> = {
-  imported: "Imported",
-  ready: "",
-  skipped: "Skipped",
-  failed: "Failed",
+const STATUS_KEY: Record<AgentImportItemResult["status"], CatalogStringKey | null> = {
+  imported: "agentImport.status.imported",
+  ready: null,
+  skipped: "agentImport.status.skipped",
+  failed: "agentImport.status.failed",
 };
+
+/**
+ * Wire reasons emitted by src/electron/agent-import/apply.ts (plus plan.ts's secrets opt-in
+ * reason) stay English on the wire — the main-process tests pin them literally. The renderer
+ * maps the known ones to catalog keys and falls back to the literal text for OS errors and
+ * unknown messages.
+ */
+const REASON_KEY_BY_WIRE: Readonly<Record<string, CatalogStringKey>> = {
+  "CoWork already has a custom persona; replace it in Settings > Personality.":
+    "agentImport.reason.personaExists",
+  "Already imported.": "agentImport.reason.alreadyImported",
+  "The memory folder is off; turn it on in Settings > Memory.": "agentImport.reason.memoryOff",
+  "Nothing was written.": "agentImport.reason.nothingWritten",
+  "No value.": "agentImport.reason.noValue",
+  "CoWork already has a key for this provider.": "agentImport.reason.providerKeyExists",
+  "CoWork already has a working model; change it in Settings > Models.":
+    "agentImport.reason.modelExists",
+  "No model name; pick one in Settings > Models.": "agentImport.reason.noModelName",
+  "No bot token.": "agentImport.reason.noBotToken",
+  "Already allowed.": "agentImport.reason.alreadyAllowed",
+  "Choose a workspace to put scheduled tasks in.": "agentImport.reason.chooseWorkspaceTasks",
+  "Choose a workspace for these instructions.": "agentImport.reason.chooseWorkspaceInstructions",
+  "CoWork already has response guidance; add to it in Settings > Personality > Instructions.":
+    "agentImport.reason.guidanceExists",
+  "CoWork already has this server.": "agentImport.reason.serverExists",
+  "Nothing to import.": "agentImport.reason.nothingToImport",
+  "Left out.": "agentImport.reason.leftOut",
+  "Added switched off; turn it on in Settings > Channels.": "agentImport.reason.channelAddedNote",
+  "Credentials are left out unless you include them.": "agentImport.reason.secretsOptIn",
+};
+
+/** Localizes a known apply.ts wire reason; unknown or OS error text stays literal. */
+export function localizeImportReason(t: Translator, reason: string): string {
+  if (Object.hasOwn(REASON_KEY_BY_WIRE, reason)) {
+    return t(REASON_KEY_BY_WIRE[reason]);
+  }
+  const providerKey = /^No (.+) key; include credentials or add one in Settings > Models\.$/.exec(
+    reason,
+  );
+  if (providerKey) {
+    return t("agentImport.reason.noProviderKey", { provider: providerKey[1] });
+  }
+  const channel = /^A (.+) channel is already set up\.$/.exec(reason);
+  if (channel) {
+    return t("agentImport.reason.channelExists", { channel: channel[1] });
+  }
+  const written = /^(\d+) written$/.exec(reason);
+  if (written) {
+    return t("agentImport.reason.writtenCount", { count: Number(written[1]) });
+  }
+  const writtenOfTotal = /^(\d+) of (\d+) written; skipped: (.+)$/.exec(reason);
+  if (writtenOfTotal) {
+    return t("agentImport.reason.writtenOfTotal", {
+      written: Number(writtenOfTotal[1]),
+      total: Number(writtenOfTotal[2]),
+      skipped: writtenOfTotal[3],
+    });
+  }
+  const inboxNotes = /^(\d+) notes in the memory inbox to review$/.exec(reason);
+  if (inboxNotes) {
+    return t("agentImport.reason.inboxNotes", { count: Number(inboxNotes[1]) });
+  }
+  return reason;
+}
+
+/**
+ * Result rows shown after an import. Items the user left out are filtered against the wire
+ * value "Left out." (pinned by the main-process tests), never against a localized string.
+ */
+export function importResultItems(
+  items: readonly AgentImportItemResult[],
+): AgentImportItemResult[] {
+  return items.filter((item) => item.status !== "skipped" || item.reason !== "Left out.");
+}
 
 export interface AgentImportPanelProps {
   /** Preselected workspace for scheduled tasks, instructions and agent notes. */
@@ -40,8 +116,10 @@ function ItemRow({
   checked?: boolean;
   onToggle?: () => void;
 }) {
+  const { t } = useTranslation();
   const selectable = item.status === "ready" && onToggle;
-  const note = item.reason || item.detail;
+  const note = item.reason ? localizeImportReason(t, item.reason) : item.detail;
+  const statusKey = STATUS_KEY[item.status];
   return (
     <li className={`agent-import-item agent-import-item--${item.status}`}>
       {selectable ? (
@@ -50,10 +128,10 @@ function ItemRow({
           className="agent-import-check"
           checked={checked}
           onChange={onToggle}
-          aria-label={`Import ${item.label}`}
+          aria-label={t("agentImport.importAriaLabel", { label: item.label })}
         />
       ) : (
-        <span className="agent-import-status">{STATUS_LABELS[item.status]}</span>
+        <span className="agent-import-status">{statusKey ? t(statusKey) : ""}</span>
       )}
       <span className="agent-import-label">{item.label}</span>
       {note && <span className="agent-import-note">{note}</span>}
@@ -62,6 +140,7 @@ function ItemRow({
 }
 
 export function AgentImportPanel({ workspaceId, compact, onImported }: AgentImportPanelProps) {
+  const { t, language } = useTranslation();
   const [detections, setDetections] = useState<AgentImportDetection[] | null>(null);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [source, setSource] = useState<AgentImportSource | null>(null);
@@ -176,24 +255,20 @@ export function AgentImportPanel({ workspaceId, compact, onImported }: AgentImpo
   const listed = compact ? found : (detections ?? []);
 
   return (
-    <div className={`agent-import${compact ? " agent-import--compact" : ""}`}>
+    <div className={`agent-import${compact ? " agent-import--compact" : ""}`} lang={language}>
       {!compact && (
         <div className="settings-section">
-          <h3>Import</h3>
-          <p className="settings-description">
-            Bring your instructions, memory, skills, MCP servers and settings over from Hermes
-            Agent, OpenClaw, Claude Code or Cursor. You see everything first; nothing is written
-            until you import.
-          </p>
+          <h3>{t("agentImport.heading")}</h3>
+          <p className="settings-description">{t("agentImport.description")}</p>
         </div>
       )}
 
-      {detections === null && !error && <div className="settings-loading">Looking for agents…</div>}
+      {detections === null && !error && (
+        <div className="settings-loading">{t("agentImport.loading")}</div>
+      )}
 
       {detections !== null && listed.length === 0 && (
-        <p className="settings-description">
-          No Hermes Agent, OpenClaw, Claude Code or Cursor setup was found on this Mac.
-        </p>
+        <p className="settings-description">{t("agentImport.empty")}</p>
       )}
 
       {listed.length > 0 && !result && (
@@ -202,7 +277,7 @@ export function AgentImportPanel({ workspaceId, compact, onImported }: AgentImpo
             <li key={entry.source} className="agent-import-source">
               <span className="agent-import-source-name">{SOURCE_NAMES[entry.source]}</span>
               <span className="agent-import-source-home">
-                {entry.found ? shortHome(entry.home) : "Not found"}
+                {entry.found ? shortHome(entry.home) : t("agentImport.notFound")}
               </span>
               <button
                 type="button"
@@ -210,7 +285,7 @@ export function AgentImportPanel({ workspaceId, compact, onImported }: AgentImpo
                 disabled={!entry.found || busy}
                 onClick={() => choose(entry.source)}
               >
-                {source === entry.source ? "Previewing" : "Preview"}
+                {source === entry.source ? t("agentImport.previewing") : t("agentImport.preview")}
               </button>
             </li>
           ))}
@@ -227,16 +302,16 @@ export function AgentImportPanel({ workspaceId, compact, onImported }: AgentImpo
                 disabled={busy}
                 onChange={(event) => changeOptions({ withSecrets: event.target.checked })}
               />
-              <span>Include API keys, bot tokens and server credentials</span>
+              <span>{t("agentImport.includeSecrets")}</span>
             </label>
             <label className="agent-import-option">
-              <span>Workspace</span>
+              <span>{t("agentImport.workspaceLabel")}</span>
               <select
                 value={targetWorkspaceId}
                 disabled={busy}
                 onChange={(event) => changeOptions({ workspaceId: event.target.value })}
               >
-                <option value="">None</option>
+                <option value="">{t("agentImport.workspaceNone")}</option>
                 {workspaces.map((workspace) => (
                   <option key={workspace.id} value={workspace.id}>
                     {workspace.name}
@@ -245,10 +320,7 @@ export function AgentImportPanel({ workspaceId, compact, onImported }: AgentImpo
               </select>
             </label>
           </div>
-          <p className="agent-import-hint">
-            Keys are stored encrypted. Scheduled tasks, workspace instructions and project memory
-            need a workspace; imported tasks start paused and MCP servers start switched off.
-          </p>
+          <p className="agent-import-hint">{t("agentImport.hint")}</p>
 
           {ready.length > 0 ? (
             <ul className="agent-import-list agent-import-list--select">
@@ -262,12 +334,12 @@ export function AgentImportPanel({ workspaceId, compact, onImported }: AgentImpo
               ))}
             </ul>
           ) : (
-            <p className="settings-description">Nothing here can be imported yet.</p>
+            <p className="settings-description">{t("agentImport.nothingImportable")}</p>
           )}
 
           {notReady.length > 0 && (
             <details className="agent-import-skipped">
-              <summary>Not imported ({notReady.length})</summary>
+              <summary>{t("agentImport.notImportedSummary", { count: notReady.length })}</summary>
               <ul className="agent-import-list">
                 {notReady.map((item) => (
                   <ItemRow key={item.id} item={item} />
@@ -284,8 +356,13 @@ export function AgentImportPanel({ workspaceId, compact, onImported }: AgentImpo
               onClick={() => void runImport()}
             >
               {busy
-                ? "Working…"
-                : `Import ${selectedCount} ${selectedCount === 1 ? "item" : "items"}`}
+                ? t("agentImport.working")
+                : t(
+                    selectedCount === 1
+                      ? "agentImport.importButton.one"
+                      : "agentImport.importButton.many",
+                    { count: selectedCount },
+                  )}
             </button>
             <button
               type="button"
@@ -296,7 +373,7 @@ export function AgentImportPanel({ workspaceId, compact, onImported }: AgentImpo
                 setSource(null);
               }}
             >
-              Cancel
+              {t("agentImport.cancel")}
             </button>
           </div>
         </div>
@@ -305,15 +382,21 @@ export function AgentImportPanel({ workspaceId, compact, onImported }: AgentImpo
       {result && (
         <div className="agent-import-result">
           <p className="settings-description">
-            {result.imported} imported from {SOURCE_NAMES[result.source]}
-            {result.failed > 0 ? `, ${result.failed} failed` : ""}.
+            {result.failed > 0
+              ? t("agentImport.resultSummaryWithFailed", {
+                  imported: result.imported,
+                  source: SOURCE_NAMES[result.source],
+                  failed: result.failed,
+                })
+              : t("agentImport.resultSummary", {
+                  imported: result.imported,
+                  source: SOURCE_NAMES[result.source],
+                })}
           </p>
           <ul className="agent-import-list">
-            {result.items
-              .filter((item) => item.status !== "skipped" || item.reason !== "Left out.")
-              .map((item) => (
-                <ItemRow key={item.id} item={item} />
-              ))}
+            {importResultItems(result.items).map((item) => (
+              <ItemRow key={item.id} item={item} />
+            ))}
           </ul>
           {!compact && (
             <div className="update-actions">
@@ -325,7 +408,7 @@ export function AgentImportPanel({ workspaceId, compact, onImported }: AgentImpo
                   setSource(null);
                 }}
               >
-                Done
+                {t("agentImport.done")}
               </button>
             </div>
           )}

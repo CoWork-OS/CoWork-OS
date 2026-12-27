@@ -11,6 +11,9 @@ import {
   type GoogleWorkspaceConnectionMode,
 } from "../../shared/google-workspace";
 import { createRendererLogger } from "../utils/logger";
+import { useTranslation } from "../i18n/useTranslation";
+import { translate } from "../i18n/catalog";
+import { getLanguage } from "../i18n";
 
 const DEFAULT_TIMEOUT_MS = 20000;
 const logger = createRendererLogger("GoogleWorkspaceSettings");
@@ -25,6 +28,96 @@ const modeLabel = (mode: GoogleWorkspaceConnectionMode) =>
   mode === "workspace" ? "Google Workspace" : "Gmail";
 
 export function GoogleWorkspaceSettings() {
+  const { language, t } = useTranslation();
+  const emit = (key: string, params?: Record<string, string | number>) =>
+    (translate as (l: string, k: string, p?: Record<string, string | number>) => string)(
+      getLanguage(),
+      key,
+      params,
+    );
+  const copy = {
+    accessTokenPlaceholder: t("settings.storage.googleWorkspace.accessTokenPlaceholder"),
+    activeAccount: t("settings.storage.googleWorkspace.activeAccount"),
+    advancedDescriptionNoOfficial: t(
+      "settings.storage.googleWorkspace.advancedDescriptionNoOfficial",
+    ),
+    advancedDescriptionOfficial: t("settings.storage.googleWorkspace.advancedDescriptionOfficial"),
+    advancedOAuthSetup: t("settings.storage.googleWorkspace.advancedOAuthSetup"),
+    clientIdLabel: t("settings.storage.googleWorkspace.clientIdLabel"),
+    clientIdPlaceholder: t("settings.storage.googleWorkspace.clientIdPlaceholder"),
+    clientSecretLabel: t("settings.storage.googleWorkspace.clientSecretLabel"),
+    clientSecretPlaceholder: t("settings.storage.googleWorkspace.clientSecretPlaceholder"),
+    connectHeading: t("settings.storage.googleWorkspace.connectHeading"),
+    connectedAccount: t("settings.storage.googleWorkspace.connectedAccount"),
+    connecting: t("settings.storage.googleWorkspace.connecting"),
+    connectionTypeHintNoClient: t("settings.storage.googleWorkspace.connectionTypeHintNoClient"),
+    connectionTypeHintWithClient: t(
+      "settings.storage.googleWorkspace.connectionTypeHintWithClient",
+    ),
+    connectionTypeLabel: t("settings.storage.googleWorkspace.connectionTypeLabel"),
+    copyAuthLink: t("settings.storage.googleWorkspace.copyAuthLink"),
+    copyAuthLinkTitle: t("settings.storage.googleWorkspace.copyAuthLinkTitle"),
+    description: t("settings.storage.googleWorkspace.description"),
+    failedToGenerateOAuthLink: t("settings.storage.googleWorkspace.failedToGenerateOAuthLink"),
+    failedToTestConnection: t("settings.storage.googleWorkspace.failedToTestConnection"),
+    fullWorkspace: t("settings.storage.googleWorkspace.fullWorkspace"),
+    generating: t("settings.storage.googleWorkspace.generating"),
+    gmailAccountsLabel: t("settings.storage.googleWorkspace.gmailAccountsLabel"),
+    gmailNotConnected: t("settings.storage.googleWorkspace.gmailNotConnected"),
+    gmailOnly: t("settings.storage.googleWorkspace.gmailOnly"),
+    gmailOnlyRequiresOAuthClient: t(
+      "settings.storage.googleWorkspace.gmailOnlyRequiresOAuthClient",
+    ),
+    googleAccountEmailHint: t("settings.storage.googleWorkspace.googleAccountEmailHint"),
+    googleAccountEmailLabel: t("settings.storage.googleWorkspace.googleAccountEmailLabel"),
+    googleAccountEmailPlaceholder: t(
+      "settings.storage.googleWorkspace.googleAccountEmailPlaceholder",
+    ),
+    linkCopied: t("settings.storage.googleWorkspace.linkCopied"),
+    linkCopiedHint: t("settings.storage.googleWorkspace.linkCopiedHint"),
+    loadingSettings: t("settings.storage.googleWorkspace.loadingSettings"),
+    missingScopesPrefix: t("settings.storage.googleWorkspace.missingScopesPrefix"),
+    oauthCredentialsSavedNotConnected: t(
+      "settings.storage.googleWorkspace.oauthCredentialsSavedNotConnected",
+    ),
+    oauthErrorPrefix: t("settings.storage.googleWorkspace.oauthErrorPrefix"),
+    openGoogleCloudConsole: t("settings.storage.googleWorkspace.openGoogleCloudConsole"),
+    refreshTokenLabel: t("settings.storage.googleWorkspace.refreshTokenLabel"),
+    removeAccount: t("settings.storage.googleWorkspace.removeAccount"),
+    scopesHint: t("settings.storage.googleWorkspace.scopesHint"),
+    scopesLabel: t("settings.storage.googleWorkspace.scopesLabel"),
+    setupStep1: t("settings.storage.googleWorkspace.setupStep1"),
+    setupStep2After: t("settings.storage.googleWorkspace.setupStep2After"),
+    setupStep2Before: t("settings.storage.googleWorkspace.setupStep2Before"),
+    setupStep2Gmail: t("settings.storage.googleWorkspace.setupStep2Gmail"),
+    setupStep2Middle: t("settings.storage.googleWorkspace.setupStep2Middle"),
+    setupStep3: t("settings.storage.googleWorkspace.setupStep3"),
+    setupStep4Before: t("settings.storage.googleWorkspace.setupStep4Before"),
+    setupStep4Desktop: t("settings.storage.googleWorkspace.setupStep4Desktop"),
+    setupStep4Middle: t("settings.storage.googleWorkspace.setupStep4Middle"),
+    setupStep5: t("settings.storage.googleWorkspace.setupStep5"),
+    tokenExpiresAtLabel: t("settings.storage.googleWorkspace.tokenExpiresAtLabel"),
+    useAccount: t("settings.storage.googleWorkspace.useAccount"),
+  };
+  const storage = {
+    accessToken: t("settings.storage.common.accessToken"),
+    connectionFailedPrefix: t("settings.storage.common.connectionFailedPrefix"),
+    enableIntegration: t("settings.storage.common.enableIntegration"),
+    quickUsage: t("settings.storage.common.quickUsage"),
+    refreshStatus: t("settings.storage.common.refreshStatus"),
+    statusCheckPrefix: t("settings.storage.common.statusCheckPrefix"),
+    statusChecking: t("settings.storage.common.statusChecking"),
+    statusConfigured: t("settings.storage.common.statusConfigured"),
+    statusNotConnected: t("settings.storage.common.statusNotConnected"),
+    timeoutMs: t("settings.storage.common.timeoutMs"),
+  };
+  const common = {
+    connected: t("settings.storage.common.connected"),
+    testing: t("settings.mcp.actions.testing"),
+    testConnection: t("settings.mcp.actions.testConnection"),
+    saving: t("settings.mcp.actions.saving"),
+    saveSettings: t("settings.mcp.actions.saveSettings"),
+  };
   const [settings, setSettings] = useState<GoogleWorkspaceSettingsData | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -226,7 +319,10 @@ export function GoogleWorkspaceSettings() {
       setTestResult(result);
       await refreshStatus();
     } catch (error: Any) {
-      setTestResult({ success: false, error: error.message || "Failed to test connection" });
+      setTestResult({
+        success: false,
+        error: error.message || emit("settings.storage.googleWorkspace.failedToTestConnection"),
+      });
     } finally {
       setTesting(false);
     }
@@ -236,14 +332,18 @@ export function GoogleWorkspaceSettings() {
 
   const ensureOAuthClient = (action: string) => {
     if (hasOAuthClient()) return true;
-    setOauthError(
-      `${action} needs the official CoWork Google OAuth client or a custom Google OAuth client ID in Advanced setup.`,
-    );
+    setOauthError(emit("settings.storage.googleWorkspace.ensureOAuthClientMessage", { action }));
     return false;
   };
 
   const handleOAuthConnect = async () => {
-    if (!settings || !ensureOAuthClient(`Connect ${modeLabel(currentMode)}`)) return;
+    if (
+      !settings ||
+      !ensureOAuthClient(
+        emit("settings.storage.googleWorkspace.connectAction", { mode: modeLabel(currentMode) }),
+      )
+    )
+      return;
 
     setOauthBusy(true);
     setOauthError(null);
@@ -287,14 +387,25 @@ export function GoogleWorkspaceSettings() {
       setSettings(payload);
       await refreshStatus();
     } catch (error: Any) {
-      setOauthError(error.message || `${modeLabel(currentMode)} OAuth failed`);
+      setOauthError(
+        error.message ||
+          emit("settings.storage.googleWorkspace.oauthFailed", { mode: modeLabel(currentMode) }),
+      );
     } finally {
       setOauthBusy(false);
     }
   };
 
   const handleCopyLink = async () => {
-    if (!settings || !ensureOAuthClient(`Copy ${modeLabel(currentMode)} auth link`)) return;
+    if (
+      !settings ||
+      !ensureOAuthClient(
+        emit("settings.storage.googleWorkspace.copyAuthLinkAction", {
+          mode: modeLabel(currentMode),
+        }),
+      )
+    )
+      return;
 
     setLinkBusy(true);
     setLinkCopied(false);
@@ -335,18 +446,24 @@ export function GoogleWorkspaceSettings() {
         5 * 60 * 1000,
       );
     } catch (error: Any) {
-      setOauthError(error.message || "Failed to generate OAuth link");
+      setOauthError(
+        error.message || emit("settings.storage.googleWorkspace.failedToGenerateOAuthLink"),
+      );
     } finally {
       setLinkBusy(false);
     }
   };
 
   if (!settings) {
-    return <div className="settings-loading">Loading Google settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {copy.loadingSettings}
+      </div>
+    );
   }
 
   const connectedLabel = status?.connected
-    ? `Connected${status.name ? ` as ${status.name}` : ""}`
+    ? t("settings.storage.common.connectedAs", { name: status.name || "" })
     : "";
   const accounts = settings.accounts || [];
   const activeAccountEmail = normalizeGoogleAccountEmail(settings.activeAccountEmail);
@@ -354,10 +471,10 @@ export function GoogleWorkspaceSettings() {
   const hasConnectedAccount = accounts.length > 0 || Boolean(legacyConnectedEmail);
   const hasOfficialOAuthClient = Boolean(settings.builtinOAuthClientAvailable);
   const statusLabel = !status?.configured
-    ? "Not Connected"
+    ? storage.statusNotConnected
     : status.connected
-      ? "Connected"
-      : "Configured";
+      ? common.connected
+      : storage.statusConfigured;
 
   const statusClass = !status?.configured
     ? "missing"
@@ -366,49 +483,47 @@ export function GoogleWorkspaceSettings() {
       : "configured";
 
   return (
-    <div className="google-workspace-settings">
+    <div className="google-workspace-settings" lang={language}>
       <div className="settings-section">
         <div className="settings-section-header">
           <div className="settings-title-with-badge">
-            <h3>Connect Gmail</h3>
+            <h3>{copy.connectHeading}</h3>
             {status && (
               <span
                 className={`google-workspace-status-badge ${statusClass}`}
                 title={
                   !status.configured
-                    ? "Gmail is not connected"
+                    ? copy.gmailNotConnected
                     : status.connected
-                      ? connectedLabel || "Connected"
-                      : "OAuth credentials are saved but not connected"
+                      ? connectedLabel || common.connected
+                      : copy.oauthCredentialsSavedNotConnected
                 }
               >
                 {statusLabel}
               </span>
             )}
             {statusLoading && !status && (
-              <span className="google-workspace-status-badge configured">Checking...</span>
+              <span className="google-workspace-status-badge configured">
+                {storage.statusChecking}
+              </span>
             )}
           </div>
           <button className="btn-secondary btn-sm" onClick={refreshStatus} disabled={statusLoading}>
-            {statusLoading ? "Checking..." : "Refresh Status"}
+            {statusLoading ? storage.statusChecking : storage.refreshStatus}
           </button>
         </div>
 
-        <p className="settings-description">
-          Start with Gmail-only access for inbox search, thread reading, drafts, sending, labels,
-          and Inbox Agent workflows. This same connection can be upgraded to full Google Workspace
-          access for Drive, Calendar, Docs, Sheets, Slides, Tasks, and Chat.
-        </p>
+        <p className="settings-description">{copy.description}</p>
 
         {hasConnectedAccount && (
           <div className="settings-field">
-            <label>Gmail Accounts</label>
+            <label>{copy.gmailAccountsLabel}</label>
             <div className="google-workspace-account-list">
               {legacyConnectedEmail && (
                 <div className="google-workspace-account-row">
                   <div>
                     <strong>{legacyConnectedEmail}</strong>
-                    <p className="settings-hint">Active account</p>
+                    <p className="settings-hint">{copy.activeAccount}</p>
                   </div>
                 </div>
               )}
@@ -420,7 +535,7 @@ export function GoogleWorkspaceSettings() {
                     <div>
                       <strong>{account.email}</strong>
                       <p className="settings-hint">
-                        {isActive ? "Active account" : "Connected account"}
+                        {isActive ? copy.activeAccount : copy.connectedAccount}
                       </p>
                     </div>
                     <div className="settings-actions">
@@ -430,7 +545,7 @@ export function GoogleWorkspaceSettings() {
                           type="button"
                           onClick={() => handleSelectAccount(account.email)}
                         >
-                          Use
+                          {copy.useAccount}
                         </button>
                       )}
                       <button
@@ -438,7 +553,7 @@ export function GoogleWorkspaceSettings() {
                         type="button"
                         onClick={() => handleRemoveAccount(account.email)}
                       >
-                        Remove
+                        {copy.removeAccount}
                       </button>
                     </div>
                   </div>
@@ -449,7 +564,7 @@ export function GoogleWorkspaceSettings() {
         )}
 
         <div className="settings-field">
-          <label>Connection Type</label>
+          <label>{copy.connectionTypeLabel}</label>
           <div className="settings-actions">
             <button
               className={currentMode === "gmail" ? "btn-primary btn-sm" : "btn-secondary btn-sm"}
@@ -458,11 +573,11 @@ export function GoogleWorkspaceSettings() {
               disabled={!settings?.builtinOAuthClientAvailable && !settings?.clientId}
               title={
                 !settings?.builtinOAuthClientAvailable && !settings?.clientId
-                  ? "Gmail Only requires an OAuth client"
+                  ? copy.gmailOnlyRequiresOAuthClient
                   : undefined
               }
             >
-              Gmail Only
+              {copy.gmailOnly}
             </button>
             <button
               className={
@@ -471,35 +586,44 @@ export function GoogleWorkspaceSettings() {
               onClick={() => setConnectionMode("workspace")}
               type="button"
             >
-              Full Workspace
+              {copy.fullWorkspace}
             </button>
           </div>
           <p className="settings-hint">
             {!settings?.clientId
-              ? "Gmail Only is temporarily unavailable while OAuth verification is in progress. Use Full Workspace with a custom OAuth client, or set up your own client ID below."
-              : "Gmail Only requests Gmail scopes. Full Workspace also requests Drive, Calendar, Docs, Sheets, Slides, Tasks, and Chat scopes."}
+              ? copy.connectionTypeHintNoClient
+              : copy.connectionTypeHintWithClient}
           </p>
         </div>
 
-        {status?.error && <p className="settings-hint">Status check: {status.error}</p>}
-        {status?.missingScopes?.length ? (
-          <p className="settings-hint">Missing scopes: {status.missingScopes.join(", ")}</p>
-        ) : null}
-        {oauthError && <p className="settings-hint">OAuth error: {oauthError}</p>}
-        {linkCopied && (
+        {status?.error && (
           <p className="settings-hint">
-            Link copied. Paste it into your browser to authorize; this panel updates after sign-in.
+            {storage.statusCheckPrefix}
+            {status.error}
           </p>
         )}
+        {status?.missingScopes?.length ? (
+          <p className="settings-hint">
+            {copy.missingScopesPrefix}
+            {status.missingScopes.join(", ")}
+          </p>
+        ) : null}
+        {oauthError && (
+          <p className="settings-hint">
+            {copy.oauthErrorPrefix}
+            {oauthError}
+          </p>
+        )}
+        {linkCopied && <p className="settings-hint">{copy.linkCopiedHint}</p>}
 
         <div className="settings-actions">
           <button
             className="btn-secondary btn-sm"
             onClick={handleCopyLink}
             disabled={linkBusy || oauthBusy}
-            title="Generate an OAuth URL and copy it to clipboard"
+            title={copy.copyAuthLinkTitle}
           >
-            {linkBusy ? "Generating..." : linkCopied ? "Link Copied" : "Copy Auth Link"}
+            {linkBusy ? copy.generating : linkCopied ? copy.linkCopied : copy.copyAuthLink}
           </button>
           <button
             className="btn-primary btn-sm"
@@ -507,23 +631,25 @@ export function GoogleWorkspaceSettings() {
             disabled={oauthBusy || linkBusy}
           >
             {oauthBusy
-              ? "Connecting..."
+              ? copy.connecting
               : hasConnectedAccount
-                ? `Add ${modeLabel(currentMode)} Account`
-                : `Connect ${modeLabel(currentMode)}`}
+                ? t("settings.storage.googleWorkspace.addAccount", { mode: modeLabel(currentMode) })
+                : t("settings.storage.googleWorkspace.connectMode", {
+                    mode: modeLabel(currentMode),
+                  })}
           </button>
         </div>
       </div>
 
       <details className="settings-section" open={!hasOAuthClient()}>
         <summary>
-          <h4>Advanced OAuth Setup</h4>
+          <h4>{copy.advancedOAuthSetup}</h4>
         </summary>
 
         <p className="settings-description">
           {hasOfficialOAuthClient
-            ? "This build uses CoWork's official Google OAuth client automatically. Use this section only for self-hosted builds or a custom Google Cloud project."
-            : "This build does not include CoWork's official Google OAuth client. Add a custom Google OAuth client ID for development or self-hosted use."}
+            ? copy.advancedDescriptionOfficial
+            : copy.advancedDescriptionNoOfficial}
         </p>
 
         <div className="settings-actions">
@@ -533,34 +659,31 @@ export function GoogleWorkspaceSettings() {
               window.electronAPI.openExternal("https://console.cloud.google.com/apis/credentials")
             }
           >
-            Open Google Cloud Console
+            {copy.openGoogleCloudConsole}
           </button>
         </div>
 
         <ol className="settings-setup-steps">
-          <li>Create or select a Google Cloud project.</li>
+          <li>{copy.setupStep1}</li>
           <li>
-            Enable APIs: <strong>Gmail API</strong> for Gmail Only. For Full Workspace, also enable
-            Drive, Calendar, Docs, Sheets, Slides, Tasks, and Chat APIs.
+            {copy.setupStep2Before}
+            <strong>{copy.setupStep2Gmail}</strong>
+            {copy.setupStep2Middle}
+            {copy.setupStep2After}
           </li>
+          <li>{copy.setupStep3}</li>
           <li>
-            Configure the OAuth consent screen. If the app is in testing mode, add every Gmail
-            account you want to connect as a test user.
-          </li>
-          <li>
-            Create an OAuth client ID. For desktop builds, use <strong>Desktop app</strong>. If you
-            use a web client for local development, add this redirect URI:
+            {copy.setupStep4Before}
+            <strong>{copy.setupStep4Desktop}</strong>
+            {copy.setupStep4Middle}
             <br />
             <code>http://127.0.0.1:18766/oauth/callback</code>
           </li>
-          <li>
-            Paste the Client ID below. Client Secret is optional and should be left blank for
-            desktop clients.
-          </li>
+          <li>{copy.setupStep5}</li>
         </ol>
 
         <div className="settings-field">
-          <label>Enable Integration</label>
+          <label>{storage.enableIntegration}</label>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -572,76 +695,74 @@ export function GoogleWorkspaceSettings() {
         </div>
 
         <div className="settings-field">
-          <label>Client ID</label>
+          <label>{copy.clientIdLabel}</label>
           <input
             type="text"
             className="settings-input"
-            placeholder="Google OAuth client ID"
+            placeholder={copy.clientIdPlaceholder}
             value={settings.clientId || ""}
             onChange={(e) => updateSettings({ clientId: e.target.value || undefined })}
           />
         </div>
 
         <div className="settings-field">
-          <label>Client Secret (optional)</label>
+          <label>{copy.clientSecretLabel}</label>
           <input
             type="password"
             className="settings-input"
-            placeholder="Google OAuth client secret"
+            placeholder={copy.clientSecretPlaceholder}
             value={settings.clientSecret || ""}
             onChange={(e) => updateSettings({ clientSecret: e.target.value || undefined })}
           />
         </div>
 
         <div className="settings-field">
-          <label>Google Account Email</label>
+          <label>{copy.googleAccountEmailLabel}</label>
           <input
             type="email"
             className="settings-input"
-            placeholder="you@gmail.com"
+            placeholder={copy.googleAccountEmailPlaceholder}
             value={settings.loginHint || ""}
             onChange={(e) => updateSettings({ loginHint: e.target.value || undefined })}
           />
-          <p className="settings-hint">
-            Optional. Pre-selects this account on Google's sign-in page.
-          </p>
+          <p className="settings-hint">{copy.googleAccountEmailHint}</p>
         </div>
 
         <div className="settings-field">
-          <label>Scopes</label>
+          <label>{copy.scopesLabel}</label>
           <textarea
             className="settings-input"
             rows={4}
             value={effectiveScopes.join(" ")}
             onChange={(e) => updateSettings({ scopes: textToScopes(e.target.value) })}
           />
-          <p className="settings-hint">Space-separated scopes used during OAuth.</p>
+          <p className="settings-hint">{copy.scopesHint}</p>
         </div>
 
         <div className="settings-field">
-          <label>Access Token</label>
+          <label>{storage.accessToken}</label>
           <input
             type="password"
             className="settings-input"
-            placeholder="Filled automatically after OAuth"
+            placeholder={copy.accessTokenPlaceholder}
             value={settings.accessToken || ""}
             onChange={(e) => updateSettings({ accessToken: e.target.value || undefined })}
           />
         </div>
 
         <div className="settings-field">
-          <label>Refresh Token</label>
+          <label>{copy.refreshTokenLabel}</label>
           <input
             type="password"
             className="settings-input"
-            placeholder="Filled automatically after OAuth"
+            placeholder={copy.accessTokenPlaceholder}
             value={settings.refreshToken || ""}
             onChange={(e) => updateSettings({ refreshToken: e.target.value || undefined })}
           />
         </div>
 
         <div className="settings-field">
-          <label>Token Expires At (ms)</label>
+          <label>{copy.tokenExpiresAtLabel}</label>
           <input
             type="number"
             className="settings-input"
@@ -654,7 +775,7 @@ export function GoogleWorkspaceSettings() {
         </div>
 
         <div className="settings-field">
-          <label>Timeout (ms)</label>
+          <label>{storage.timeoutMs}</label>
           <input
             type="number"
             className="settings-input"
@@ -671,26 +792,31 @@ export function GoogleWorkspaceSettings() {
             onClick={handleTestConnection}
             disabled={testing}
           >
-            {testing ? "Testing..." : "Test Connection"}
+            {testing ? common.testing : common.testConnection}
           </button>
           <button className="btn-primary btn-sm" onClick={handleSave} disabled={saving}>
-            {saving ? "Saving..." : "Save Settings"}
+            {saving ? common.saving : common.saveSettings}
           </button>
         </div>
 
         {testResult && (
           <div className={`test-result ${testResult.success ? "success" : "error"}`}>
             {testResult.success ? (
-              <span>Connected{testResult.name ? ` as ${testResult.name}` : ""}</span>
+              <span>
+                {t("settings.storage.common.connectedAs", { name: testResult.name || "" })}
+              </span>
             ) : (
-              <span>Connection failed: {testResult.error}</span>
+              <span>
+                {storage.connectionFailedPrefix}
+                {testResult.error}
+              </span>
             )}
           </div>
         )}
       </details>
 
       <div className="settings-section">
-        <h4>Quick Usage</h4>
+        <h4>{storage.quickUsage}</h4>
         <pre className="settings-info-box">{`// Find the latest received Gmail message
 gmail_action({
   action: "list_messages",

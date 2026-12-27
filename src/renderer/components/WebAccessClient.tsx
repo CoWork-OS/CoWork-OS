@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "../i18n/useTranslation";
 
 interface WebWorkspace {
   id: string;
@@ -21,26 +22,6 @@ interface WebTaskEvent {
   payload?: unknown;
 }
 
-async function apiRequest<T>(path: string, token: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers || {});
-  headers.set("Content-Type", "application/json");
-  const trimmedToken = token.trim();
-  if (trimmedToken) {
-    headers.set("Authorization", `Bearer ${trimmedToken}`);
-  }
-  const response = await fetch(path, { ...init, headers });
-  const bodyText = await response.text();
-  const parsed = bodyText ? JSON.parse(bodyText) : null;
-  if (!response.ok) {
-    const msg =
-      typeof parsed?.error === "string"
-        ? parsed.error
-        : `Request failed (${response.status}) for ${path}`;
-    throw new Error(msg);
-  }
-  return parsed as T;
-}
-
 function formatDate(ts?: number): string {
   if (!ts) return "-";
   try {
@@ -51,6 +32,31 @@ function formatDate(ts?: number): string {
 }
 
 export function WebAccessClient() {
+  const { t, language } = useTranslation();
+
+  const apiRequest = async <T,>(path: string, token: string, init?: RequestInit): Promise<T> => {
+    const headers = new Headers(init?.headers || {});
+    headers.set("Content-Type", "application/json");
+    const trimmedToken = token.trim();
+    if (trimmedToken) {
+      headers.set("Authorization", `Bearer ${trimmedToken}`);
+    }
+    const response = await fetch(path, { ...init, headers });
+    const bodyText = await response.text();
+    const parsed = bodyText ? JSON.parse(bodyText) : null;
+    if (!response.ok) {
+      const msg =
+        typeof parsed?.error === "string"
+          ? parsed.error
+          : t("settings.webAccess.client.requestFailed", {
+              status: response.status,
+              path,
+            });
+      throw new Error(msg);
+    }
+    return parsed as T;
+  };
+
   const initialToken = useMemo(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -69,7 +75,7 @@ export function WebAccessClient() {
   const [title, setTitle] = useState("Web Access Task");
   const [prompt, setPrompt] = useState("");
   const [followupMessage, setFollowupMessage] = useState("");
-  const [statusMessage, setStatusMessage] = useState("Disconnected");
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [healthOk, setHealthOk] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -105,9 +111,11 @@ export function WebAccessClient() {
     setBusy(true);
     try {
       await refreshData();
-      setStatusMessage("Connected");
+      setStatusMessage(t("settings.webAccess.client.connected"));
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Connection failed");
+      setStatusMessage(
+        error instanceof Error ? error.message : t("settings.webAccess.client.connectionFailed"),
+      );
     } finally {
       setBusy(false);
     }
@@ -115,7 +123,7 @@ export function WebAccessClient() {
 
   const createTask = async () => {
     if (!prompt.trim()) {
-      setStatusMessage("Task prompt is required");
+      setStatusMessage(t("settings.webAccess.client.taskPromptRequired"));
       return;
     }
     setBusy(true);
@@ -132,10 +140,12 @@ export function WebAccessClient() {
         body: JSON.stringify(payload),
       });
       setPrompt("");
-      setStatusMessage("Task created");
+      setStatusMessage(t("settings.webAccess.client.taskCreated"));
       await refreshData();
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Task create failed");
+      setStatusMessage(
+        error instanceof Error ? error.message : t("settings.webAccess.client.taskCreateFailed"),
+      );
     } finally {
       setBusy(false);
     }
@@ -147,9 +157,11 @@ export function WebAccessClient() {
     try {
       const events = await apiRequest<WebTaskEvent[]>(`/api/tasks/${selectedTaskId}/events`, token);
       setTaskEvents(events || []);
-      setStatusMessage(`Loaded ${events?.length || 0} event(s)`);
+      setStatusMessage(t("settings.webAccess.client.loadedEvents", { count: events?.length || 0 }));
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Failed to load task events");
+      setStatusMessage(
+        error instanceof Error ? error.message : t("settings.webAccess.client.loadEventsFailed"),
+      );
     } finally {
       setBusy(false);
     }
@@ -164,10 +176,12 @@ export function WebAccessClient() {
         body: JSON.stringify({ message: followupMessage.trim() }),
       });
       setFollowupMessage("");
-      setStatusMessage("Message sent");
+      setStatusMessage(t("settings.webAccess.client.messageSent"));
       await loadTaskEvents();
     } catch (error) {
-      setStatusMessage(error instanceof Error ? error.message : "Failed to send message");
+      setStatusMessage(
+        error instanceof Error ? error.message : t("settings.webAccess.client.sendMessageFailed"),
+      );
     } finally {
       setBusy(false);
     }
@@ -175,6 +189,7 @@ export function WebAccessClient() {
 
   return (
     <div
+      lang={language}
       style={{
         minHeight: "100vh",
         padding: 20,
@@ -186,9 +201,9 @@ export function WebAccessClient() {
       }}
     >
       <div style={{ maxWidth: 1100, margin: "0 auto" }}>
-        <h1 style={{ marginBottom: 6, fontSize: 22 }}>CoWork OS Web Access</h1>
+        <h1 style={{ marginBottom: 6, fontSize: 22 }}>{t("settings.webAccess.client.heading")}</h1>
         <p style={{ margin: 0, color: "#9ca3af", fontSize: 13 }}>
-          Browser client for the Web Access REST API.
+          {t("settings.webAccess.client.subtitle")}
         </p>
 
         <div
@@ -203,13 +218,13 @@ export function WebAccessClient() {
           <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "end" }}>
             <div style={{ minWidth: 260, flex: "1 1 260px" }}>
               <label style={{ fontSize: 12, color: "#9ca3af", display: "block", marginBottom: 6 }}>
-                Access Token
+                {t("settings.webAccess.client.accessToken")}
               </label>
               <input
                 type="password"
                 value={token}
                 onChange={(event) => setToken(event.target.value)}
-                placeholder="Paste Access Token from Settings"
+                placeholder={t("settings.webAccess.client.tokenPlaceholder")}
                 style={{
                   width: "100%",
                   padding: "10px 12px",
@@ -233,7 +248,7 @@ export function WebAccessClient() {
                 cursor: "pointer",
               }}
             >
-              Connect
+              {t("settings.webAccess.client.connect")}
             </button>
             <button
               type="button"
@@ -248,19 +263,26 @@ export function WebAccessClient() {
                 cursor: "pointer",
               }}
             >
-              Refresh
+              {t("settings.webAccess.client.refresh")}
             </button>
           </div>
           <div style={{ marginTop: 10, fontSize: 12, color: "#9ca3af" }}>
-            Health:{" "}
+            {t("settings.webAccess.client.health")}{" "}
             <strong
               style={{
                 color: healthOk === true ? "#34d399" : healthOk === false ? "#f87171" : "#fbbf24",
               }}
             >
-              {healthOk === null ? "checking..." : healthOk ? "ok" : "down"}
+              {healthOk === null
+                ? t("settings.webAccess.client.healthChecking")
+                : healthOk
+                  ? t("settings.webAccess.client.healthOk")
+                  : t("settings.webAccess.client.healthDown")}
             </strong>{" "}
-            | Status: <strong style={{ color: "#e5e7eb" }}>{statusMessage}</strong>
+            | {t("settings.webAccess.client.status")}{" "}
+            <strong style={{ color: "#e5e7eb" }}>
+              {statusMessage ?? t("settings.webAccess.client.disconnected")}
+            </strong>
           </div>
         </div>
 
@@ -274,10 +296,10 @@ export function WebAccessClient() {
             }}
           >
             <h2 style={{ marginTop: 0, marginBottom: 10, fontSize: 14, color: "#9ca3af" }}>
-              Create Task
+              {t("settings.webAccess.client.createTask")}
             </h2>
             <label style={{ fontSize: 12, color: "#9ca3af", display: "block", marginBottom: 6 }}>
-              Workspace
+              {t("settings.webAccess.client.workspace")}
             </label>
             <select
               value={selectedWorkspaceId}
@@ -291,7 +313,7 @@ export function WebAccessClient() {
                 color: "#e5e7eb",
               }}
             >
-              <option value="">Default workspace</option>
+              <option value="">{t("settings.webAccess.client.defaultWorkspace")}</option>
               {workspaces.map((workspace) => (
                 <option key={workspace.id} value={workspace.id}>
                   {workspace.name}
@@ -308,7 +330,7 @@ export function WebAccessClient() {
                 marginBottom: 6,
               }}
             >
-              Title
+              {t("settings.webAccess.client.title")}
             </label>
             <input
               value={title}
@@ -332,12 +354,12 @@ export function WebAccessClient() {
                 marginBottom: 6,
               }}
             >
-              Prompt
+              {t("settings.webAccess.client.prompt")}
             </label>
             <textarea
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
-              placeholder="What should the agent do?"
+              placeholder={t("settings.webAccess.client.promptPlaceholder")}
               style={{
                 width: "100%",
                 minHeight: 120,
@@ -362,7 +384,7 @@ export function WebAccessClient() {
                 cursor: "pointer",
               }}
             >
-              Create Task
+              {t("settings.webAccess.client.createTask")}
             </button>
           </div>
 
@@ -375,10 +397,10 @@ export function WebAccessClient() {
             }}
           >
             <h2 style={{ marginTop: 0, marginBottom: 10, fontSize: 14, color: "#9ca3af" }}>
-              Task Control
+              {t("settings.webAccess.client.taskControl")}
             </h2>
             <label style={{ fontSize: 12, color: "#9ca3af", display: "block", marginBottom: 6 }}>
-              Task
+              {t("settings.webAccess.client.task")}
             </label>
             <select
               value={selectedTaskId}
@@ -392,10 +414,11 @@ export function WebAccessClient() {
                 color: "#e5e7eb",
               }}
             >
-              <option value="">Select task</option>
+              <option value="">{t("settings.webAccess.client.selectTask")}</option>
               {tasks.map((task) => (
                 <option key={task.id} value={task.id}>
-                  {(task.title || "Untitled").slice(0, 40)} [{task.status || "unknown"}]
+                  {(task.title || t("settings.webAccess.client.untitled")).slice(0, 40)} [
+                  {task.status || t("settings.webAccess.client.unknown")}]
                 </option>
               ))}
             </select>
@@ -414,7 +437,7 @@ export function WebAccessClient() {
                 cursor: "pointer",
               }}
             >
-              Load Events
+              {t("settings.webAccess.client.loadEvents")}
             </button>
 
             <label
@@ -426,12 +449,12 @@ export function WebAccessClient() {
                 marginBottom: 6,
               }}
             >
-              Follow-up Message
+              {t("settings.webAccess.client.followupMessage")}
             </label>
             <textarea
               value={followupMessage}
               onChange={(event) => setFollowupMessage(event.target.value)}
-              placeholder="Send message to selected task"
+              placeholder={t("settings.webAccess.client.followupPlaceholder")}
               style={{
                 width: "100%",
                 minHeight: 90,
@@ -456,7 +479,7 @@ export function WebAccessClient() {
                 cursor: "pointer",
               }}
             >
-              Send Message
+              {t("settings.webAccess.client.sendMessage")}
             </button>
           </div>
         </div>
@@ -471,11 +494,11 @@ export function WebAccessClient() {
           }}
         >
           <h2 style={{ marginTop: 0, marginBottom: 10, fontSize: 14, color: "#9ca3af" }}>
-            Tasks ({tasks.length})
+            {t("settings.webAccess.client.tasksHeading", { count: tasks.length })}
           </h2>
           <div style={{ maxHeight: 260, overflow: "auto", fontSize: 13 }}>
             {tasks.length === 0 ? (
-              <div style={{ color: "#9ca3af" }}>No tasks yet.</div>
+              <div style={{ color: "#9ca3af" }}>{t("settings.webAccess.client.noTasks")}</div>
             ) : (
               tasks.map((task) => (
                 <div
@@ -489,9 +512,11 @@ export function WebAccessClient() {
                   }}
                 >
                   <div>
-                    <div style={{ color: "#e5e7eb" }}>{task.title || "Untitled"}</div>
+                    <div style={{ color: "#e5e7eb" }}>
+                      {task.title || t("settings.webAccess.client.untitled")}
+                    </div>
                     <div style={{ color: "#9ca3af", fontSize: 12 }}>
-                      {task.id} · {task.status || "unknown"}
+                      {task.id} · {task.status || t("settings.webAccess.client.unknown")}
                     </div>
                   </div>
                   <div style={{ color: "#9ca3af", fontSize: 12 }}>{formatDate(task.createdAt)}</div>
@@ -511,7 +536,7 @@ export function WebAccessClient() {
           }}
         >
           <h2 style={{ marginTop: 0, marginBottom: 10, fontSize: 14, color: "#9ca3af" }}>
-            Task Events ({taskEvents.length})
+            {t("settings.webAccess.client.taskEventsHeading", { count: taskEvents.length })}
           </h2>
           <pre
             style={{

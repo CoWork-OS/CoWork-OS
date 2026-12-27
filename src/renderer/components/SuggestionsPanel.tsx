@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { CatalogStringKey, Translator } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import type { ProactiveSuggestion, Workspace } from "../../shared/types";
 
 interface SuggestionsPanelProps {
@@ -11,12 +13,12 @@ type SuggestionList = { workspaceId: string; suggestions: ProactiveSuggestion[] 
   | { status: "error"; message: string }
 );
 
-const TYPE_LABELS: Record<string, string> = {
-  follow_up: "Follow-up",
-  recurring_pattern: "Automation",
-  goal_aligned: "Goal",
-  insight: "Insight",
-  reverse_prompt: "Idea",
+const TYPE_LABEL_KEYS: Readonly<Record<string, CatalogStringKey>> = {
+  follow_up: "settings.automationStudio.suggestions.type.follow_up",
+  recurring_pattern: "settings.automationStudio.suggestions.type.recurring_pattern",
+  goal_aligned: "settings.automationStudio.suggestions.type.goal_aligned",
+  insight: "settings.automationStudio.suggestions.type.insight",
+  reverse_prompt: "settings.automationStudio.suggestions.type.reverse_prompt",
 };
 
 const TYPE_COLORS: Record<string, string> = {
@@ -29,14 +31,23 @@ const TYPE_COLORS: Record<string, string> = {
 
 const ALL_WORKSPACES_ID = "__all__";
 
-function timeAgo(ts: number): string {
+/** Localizes a known suggestion type label; unknown types stay literal. */
+export function suggestionTypeLabel(t: Translator, type: string): string {
+  return Object.hasOwn(TYPE_LABEL_KEYS, type) ? t(TYPE_LABEL_KEYS[type]) : type;
+}
+
+export function timeAgo(t: Translator, ts: number): string {
   const diff = Date.now() - ts;
   const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `${mins}m ago`;
+  if (mins < 60) {
+    return t("settings.automationStudio.suggestions.time.minutesAgo", { count: mins });
+  }
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) {
+    return t("settings.automationStudio.suggestions.time.hoursAgo", { count: hours });
+  }
   const days = Math.floor(hours / 24);
-  return `${days}d ago`;
+  return t("settings.automationStudio.suggestions.time.daysAgo", { count: days });
 }
 
 function isValidWorkspaceId(id: string | undefined): id is string {
@@ -47,6 +58,7 @@ export function SuggestionsPanel({
   workspaceId: _initialWorkspaceId,
   onCreateTask,
 }: SuggestionsPanelProps) {
+  const { t, language } = useTranslation();
   const [list, setList] = useState<SuggestionList | null>(null);
   const requestId = useRef(0);
   const workspaceFieldId = useId();
@@ -133,13 +145,16 @@ export function SuggestionsPanel({
           setList((current) => ({
             workspaceId,
             status: "error",
-            message: err instanceof Error ? err.message : "Failed to load suggestions",
+            message:
+              err instanceof Error
+                ? err.message
+                : t("settings.automationStudio.suggestions.loadError"),
             suggestions: current?.workspaceId === workspaceId ? current.suggestions : [],
           }));
         }
       }
     },
-    [isAllWorkspacesSelected, workspaceId, workspaces],
+    [isAllWorkspacesSelected, workspaceId, workspaces, t],
   );
 
   useEffect(() => {
@@ -203,10 +218,10 @@ export function SuggestionsPanel({
   };
 
   return (
-    <div>
+    <div lang={language}>
       <div style={{ marginBottom: 16 }}>
         <h3 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: "var(--color-text)" }}>
-          Workflow Intelligence Suggestions
+          {t("settings.automationStudio.suggestions.heading")}
         </h3>
         <p
           style={{
@@ -216,18 +231,17 @@ export function SuggestionsPanel({
             lineHeight: 1.4,
           }}
         >
-          Reviewable next actions based on memory, heartbeat signals, and recent workflow patterns.
-          Acting, editing, snoozing, or dismissing them tunes what appears next.
+          {t("settings.automationStudio.suggestions.description")}
         </p>
       </div>
 
       {workspacesLoading ? (
         <div style={{ padding: 24, textAlign: "center", color: "var(--color-text-secondary)" }}>
-          Loading workspaces...
+          {t("settings.automationStudio.suggestions.loadingWorkspaces")}
         </div>
       ) : workspaces.length === 0 ? (
         <div style={{ padding: 24, color: "var(--color-text-secondary)" }}>
-          No workspaces found. Create a workspace first.
+          {t("settings.automationStudio.suggestions.noWorkspaces")}
         </div>
       ) : (
         <>
@@ -242,7 +256,7 @@ export function SuggestionsPanel({
           >
             <div className="settings-form-group" style={{ marginBottom: 0, maxWidth: 260 }}>
               <label className="settings-label" htmlFor={workspaceFieldId}>
-                Workspace
+                {t("settings.automationStudio.suggestions.workspaceLabel")}
               </label>
               <select
                 id={workspaceFieldId}
@@ -250,7 +264,9 @@ export function SuggestionsPanel({
                 onChange={(e) => setSelectedWorkspaceId(e.target.value)}
                 className="settings-select"
               >
-                <option value={ALL_WORKSPACES_ID}>All Workspaces</option>
+                <option value={ALL_WORKSPACES_ID}>
+                  {t("settings.automationStudio.suggestions.allWorkspaces")}
+                </option>
                 {workspaces.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.name}
@@ -275,13 +291,15 @@ export function SuggestionsPanel({
                 opacity: loading || refreshing ? 0.65 : 1,
               }}
             >
-              {refreshing ? "Refreshing..." : "Refresh"}
+              {refreshing
+                ? t("settings.automationStudio.suggestions.refreshing")
+                : t("settings.automationStudio.suggestions.refresh")}
             </button>
           </div>
 
           {loading && (
             <div style={{ padding: 24, textAlign: "center", color: "var(--color-text-secondary)" }}>
-              Loading suggestions...
+              {t("settings.automationStudio.suggestions.loadingSuggestions")}
             </div>
           )}
 
@@ -312,10 +330,10 @@ export function SuggestionsPanel({
               }}
             >
               <div style={{ fontWeight: 600, color: "var(--color-text)", marginBottom: 8 }}>
-                No active suggestions
+                {t("settings.automationStudio.suggestions.emptyTitle")}
               </div>
               <div style={{ lineHeight: 1.6 }}>
-                Nothing is queued for this workspace scope right now.
+                {t("settings.automationStudio.suggestions.emptyBody")}
               </div>
             </div>
           )}
@@ -323,7 +341,7 @@ export function SuggestionsPanel({
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
             {suggestions.map((s) => {
               const color = TYPE_COLORS[s.type] || "#6b7280";
-              const label = TYPE_LABELS[s.type] || s.type;
+              const label = suggestionTypeLabel(t, s.type);
 
               return (
                 <div
@@ -364,7 +382,8 @@ export function SuggestionsPanel({
                             color: "var(--color-text-muted)",
                           }}
                         >
-                          {workspaceNameById.get(s.workspaceId) || "Workspace"}
+                          {workspaceNameById.get(s.workspaceId) ||
+                            t("settings.automationStudio.suggestions.workspaceLabel")}
                         </span>
                       )}
                       <span
@@ -373,7 +392,7 @@ export function SuggestionsPanel({
                           color: "var(--color-text-muted)",
                         }}
                       >
-                        {timeAgo(s.createdAt)}
+                        {timeAgo(t, s.createdAt)}
                       </span>
                     </div>
                     <span
@@ -382,7 +401,9 @@ export function SuggestionsPanel({
                         color: "var(--color-text-muted)",
                       }}
                     >
-                      {Math.round(s.confidence * 100)}% confidence
+                      {t("settings.automationStudio.suggestions.confidence", {
+                        pct: Math.round(s.confidence * 100),
+                      })}
                     </span>
                   </div>
 
@@ -423,7 +444,7 @@ export function SuggestionsPanel({
                           cursor: "pointer",
                         }}
                       >
-                        Do it
+                        {t("settings.automationStudio.suggestions.doIt")}
                       </button>
                     )}
                     <button
@@ -438,7 +459,7 @@ export function SuggestionsPanel({
                         cursor: "pointer",
                       }}
                     >
-                      Snooze
+                      {t("settings.automationStudio.suggestions.snooze")}
                     </button>
                     <button
                       onClick={() => handleDismiss(s.id)}
@@ -452,7 +473,7 @@ export function SuggestionsPanel({
                         cursor: "pointer",
                       }}
                     >
-                      Dismiss
+                      {t("settings.automationStudio.suggestions.dismiss")}
                     </button>
                   </div>
                 </div>
@@ -469,7 +490,7 @@ export function SuggestionsPanel({
                 textAlign: "center",
               }}
             >
-              Suggestions expire after 7 days. Snooze or dismiss suggestions you do not need now.
+              {t("settings.automationStudio.suggestions.expireNotice")}
             </div>
           )}
         </>

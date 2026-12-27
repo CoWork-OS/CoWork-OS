@@ -19,6 +19,7 @@ import type {
   TaskTraceRow,
   TaskTraceRowActor,
   TaskTraceTab,
+  TaskStatus,
   Workspace,
 } from "../../shared/types";
 import {
@@ -33,7 +34,13 @@ import {
 import { markdownTableComponents } from "./MarkdownTable";
 import { remarkOrdinalSentences } from "../utils/remark-ordinal-sentences";
 import { createRendererLogger } from "../utils/logger";
-import { formatCount } from "../utils/plural";
+import {
+  resolveRef,
+  type CatalogRef,
+  type CatalogStringKey,
+  type Translator,
+} from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 
 interface TaskTraceDebuggerPanelProps {
   workspaceId?: string;
@@ -50,15 +57,85 @@ const STATUS_OPTIONS = [
   "failed",
   "cancelled",
 ] as const;
-const ACTOR_FILTERS: Array<{ value: TaskTraceRowActor | "all"; label: string }> = [
-  { value: "all", label: "All events" },
-  { value: "user", label: "User" },
-  { value: "agent", label: "Agent" },
-  { value: "tool", label: "Tool" },
-  { value: "model", label: "Model" },
-  { value: "result", label: "Result" },
-  { value: "system", label: "System" },
+const STATUS_LABEL_KEYS = {
+  all: "settings.traces.statusAll",
+  pending: "settings.traces.statusPending",
+  queued: "settings.traces.statusQueued",
+  planning: "settings.traces.statusPlanning",
+  executing: "settings.traces.statusExecuting",
+  paused: "settings.traces.statusPaused",
+  blocked: "settings.traces.statusBlocked",
+  interrupted: "settings.traces.statusInterrupted",
+  completed: "settings.traces.statusCompleted",
+  failed: "settings.traces.statusFailed",
+  cancelled: "settings.traces.statusCancelled",
+} as const satisfies Record<TaskStatus | "all", CatalogStringKey>;
+
+const ACTOR_LABEL_KEYS: Record<TaskTraceRowActor, CatalogStringKey> = {
+  user: "settings.traces.actorUser",
+  agent: "settings.traces.actorAgent",
+  tool: "settings.traces.actorTool",
+  model: "settings.traces.actorModel",
+  result: "settings.traces.actorResult",
+  system: "settings.traces.actorSystem",
+};
+
+const ACTOR_FILTERS: Array<{
+  value: TaskTraceRowActor | "all";
+  labelKey: CatalogStringKey;
+}> = [
+  { value: "all", labelKey: "settings.traces.allEvents" },
+  { value: "user", labelKey: "settings.traces.actorUser" },
+  { value: "agent", labelKey: "settings.traces.actorAgent" },
+  { value: "tool", labelKey: "settings.traces.actorTool" },
+  { value: "model", labelKey: "settings.traces.actorModel" },
+  { value: "result", labelKey: "settings.traces.actorResult" },
+  { value: "system", labelKey: "settings.traces.actorSystem" },
 ];
+const INSPECTOR_FIELD_LABEL_KEYS: Record<string, CatalogStringKey> = {
+  Phase: "settings.traces.fieldPhase",
+  Status: "settings.traces.fieldStatus",
+  Action: "settings.traces.fieldAction",
+  Duration: "settings.traces.fieldDuration",
+  Evidence: "settings.traces.fieldEvidence",
+  Type: "settings.traces.fieldType",
+  "Legacy type": "settings.traces.fieldLegacyType",
+  Actor: "settings.traces.fieldActor",
+  Timestamp: "settings.traces.fieldTimestamp",
+  Sequence: "settings.traces.fieldSequence",
+  "Event ID": "settings.traces.fieldEventId",
+  "Step ID": "settings.traces.fieldStepId",
+  "Group ID": "settings.traces.fieldGroupId",
+  Badges: "settings.traces.fieldBadges",
+};
+
+/** Unknown statuses remain literal identifiers instead of being guessed or translated. */
+export function taskTraceStatusLabel(status: string, t: Translator): string {
+  if (!Object.hasOwn(STATUS_LABEL_KEYS, status)) return status;
+  return t(STATUS_LABEL_KEYS[status as keyof typeof STATUS_LABEL_KEYS]);
+}
+
+export function taskTraceActorLabel(actor: string, t: Translator): string {
+  if (!Object.hasOwn(ACTOR_LABEL_KEYS, actor)) return actor;
+  return t(ACTOR_LABEL_KEYS[actor as TaskTraceRowActor]);
+}
+
+export function taskTraceSessionCount(count: number, t: Translator): string {
+  return count === 1
+    ? t("settings.traces.sessions.one")
+    : t("settings.traces.sessions.many", { count });
+}
+
+export function taskTraceRunCount(count: number, t: Translator): string {
+  return count === 1
+    ? t("settings.traces.runCount.one")
+    : t("settings.traces.runCount.many", { count });
+}
+
+export function taskTraceInspectorFieldLabel(label: string, t: Translator): string {
+  if (!Object.hasOwn(INSPECTOR_FIELD_LABEL_KEYS, label)) return label;
+  return t(INSPECTOR_FIELD_LABEL_KEYS[label]);
+}
 const markdownPlugins = [remarkGfm, remarkBreaks, remarkOrdinalSentences];
 const logger = createRendererLogger("TaskTraceDebugger");
 const inlineMarkdownComponents: Components = {
@@ -85,15 +162,15 @@ function MarkdownBlock({ text }: { text: string }) {
   );
 }
 
-function formatRelativeTime(timestamp: number): string {
+function formatRelativeTime(timestamp: number, t: Translator): string {
   const diffMs = Date.now() - timestamp;
   const diffMinutes = Math.floor(diffMs / 60_000);
-  if (diffMinutes < 1) return "just now";
-  if (diffMinutes < 60) return `${diffMinutes}m ago`;
+  if (diffMinutes < 1) return t("settings.traces.justNow");
+  if (diffMinutes < 60) return t("settings.traces.minutesAgo", { count: diffMinutes });
   const diffHours = Math.floor(diffMinutes / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
+  if (diffHours < 24) return t("settings.traces.hoursAgo", { count: diffHours });
   const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays}d ago`;
+  return t("settings.traces.daysAgo", { count: diffDays });
 }
 
 function formatMetricNumber(value: number): string {
@@ -102,12 +179,15 @@ function formatMetricNumber(value: number): string {
   return String(value);
 }
 
-function formatRuntime(ms: number): string {
+function formatRuntime(ms: number, t: Translator): string {
   const seconds = Math.max(0, Math.round(ms / 1000));
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
-  if (minutes <= 0) return `${seconds}s`;
-  return `${minutes}m ${String(remainder).padStart(2, "0")}s`;
+  if (minutes <= 0) return t("settings.traces.runtimeSeconds", { count: seconds });
+  return t("settings.traces.runtimeMinutes", {
+    minutes,
+    seconds: String(remainder).padStart(2, "0"),
+  });
 }
 
 function shortenSessionId(sessionId: string): string {
@@ -131,6 +211,7 @@ export function TaskTraceDebuggerPanel({
   workspaceId: initialWorkspaceId,
   onOpenTask,
 }: TaskTraceDebuggerPanelProps) {
+  const { t, language } = useTranslation();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string>(() =>
     resolveTaskTraceWorkspaceFilter(initialWorkspaceId, null),
@@ -145,7 +226,7 @@ export function TaskTraceDebuggerPanel({
   const [detail, setDetail] = useState<TaskTraceRunDetail | null>(null);
   const [listLoading, setListLoading] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | CatalogRef | null>(null);
   const [selectedRowIds, setSelectedRowIds] = useState<Partial<Record<TaskTraceTab, string>>>({});
   const [copied, setCopied] = useState(false);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
@@ -193,7 +274,9 @@ export function TaskTraceDebuggerPanel({
         });
       } catch (loadError) {
         logger.error("Failed to load task trace runs:", loadError);
-        setError(loadError instanceof Error ? loadError.message : "Failed to load trace runs.");
+        setError(
+          loadError instanceof Error ? loadError.message : { key: "settings.traces.errorRuns" },
+        );
         setRuns([]);
         setSelectedTaskId(null);
       } finally {
@@ -218,7 +301,9 @@ export function TaskTraceDebuggerPanel({
       });
     } catch (loadError) {
       logger.error("Failed to load task trace detail:", loadError);
-      setError(loadError instanceof Error ? loadError.message : "Failed to load trace detail.");
+      setError(
+        loadError instanceof Error ? loadError.message : { key: "settings.traces.errorDetail" },
+      );
       setDetail(null);
     } finally {
       setDetailLoading(false);
@@ -304,19 +389,25 @@ export function TaskTraceDebuggerPanel({
       window.setTimeout(() => setCopied(false), 1200);
     } catch (copyError) {
       logger.error("Failed to copy trace rows:", copyError);
-      setError("Clipboard access failed while copying trace output.");
+      setError({ key: "settings.traces.clipboardError" });
     }
   }, [activeTab, visibleRows]);
 
+  const errorText = error
+    ? typeof error === "string"
+      ? error
+      : resolveRef(language, error)
+    : null;
+
   return (
-    <div className="task-trace-debugger">
+    <div className="task-trace-debugger" lang={language}>
       <div className="task-trace-debugger-toolbar">
         <div className="task-trace-debugger-toolbar-group task-trace-debugger-toolbar-group-wide">
           <label className="task-trace-debugger-search">
             <Search size={14} />
             <input
               type="search"
-              placeholder="Search sessions, task titles, session ids"
+              placeholder={t("settings.traces.searchRunsPlaceholder")}
               value={runSearch}
               onChange={(event) => setRunSearch(event.target.value)}
             />
@@ -325,7 +416,7 @@ export function TaskTraceDebuggerPanel({
             value={selectedWorkspaceId}
             onChange={(event) => setSelectedWorkspaceId(event.target.value)}
           >
-            <option value={ALL_WORKSPACES}>All workspaces</option>
+            <option value={ALL_WORKSPACES}>{t("settings.traces.allWorkspaces")}</option>
             {workspaces.map((workspace) => (
               <option key={workspace.id} value={workspace.id}>
                 {workspace.name}
@@ -340,7 +431,7 @@ export function TaskTraceDebuggerPanel({
           >
             {STATUS_OPTIONS.map((status) => (
               <option key={status} value={status}>
-                {status === "all" ? "All statuses" : status.replace(/_/g, " ")}
+                {taskTraceStatusLabel(status, t)}
               </option>
             ))}
           </select>
@@ -352,7 +443,7 @@ export function TaskTraceDebuggerPanel({
             onClick={() => void loadRuns(selectedTaskId)}
           >
             <RefreshCw size={14} />
-            Refresh
+            {t("settings.traces.refresh")}
           </button>
         </div>
       </div>
@@ -360,8 +451,10 @@ export function TaskTraceDebuggerPanel({
       <div className="task-trace-debugger-body">
         <aside className="task-trace-debugger-runs">
           <div className="task-trace-pane-header">
-            <h3>Runs</h3>
-            <span>{listLoading ? "Loading…" : formatCount(runs.length, "session")}</span>
+            <h3>{t("settings.traces.runs")}</h3>
+            <span>
+              {listLoading ? t("settings.traces.loading") : taskTraceSessionCount(runs.length, t)}
+            </span>
           </div>
           <div className="task-trace-run-list">
             {runs.map((run) => {
@@ -376,25 +469,25 @@ export function TaskTraceDebuggerPanel({
                 >
                   <div className="task-trace-run-card-top">
                     <span className={`task-trace-run-status status-${run.status}`}>
-                      {run.status.replace(/_/g, " ")}
+                      {taskTraceStatusLabel(run.status, t)}
                     </span>
                     <span className="task-trace-run-updated">
-                      {formatRelativeTime(run.updatedAt)}
+                      {formatRelativeTime(run.updatedAt, t)}
                     </span>
                   </div>
                   <div className="task-trace-run-title">{run.title}</div>
                   <div className="task-trace-run-meta">
                     <span>{shortenSessionId(run.sessionId)}</span>
-                    <span>
-                      {run.runCount} run{run.runCount === 1 ? "" : "s"}
-                    </span>
+                    <span>{taskTraceRunCount(run.runCount, t)}</span>
                     {workspace && <span>{workspace.name}</span>}
                   </div>
                 </button>
               );
             })}
             {!listLoading && runs.length === 0 && (
-              <div className="task-trace-empty">No task traces match the current filters.</div>
+              <div className="task-trace-empty" lang={language}>
+                {t("settings.traces.noRuns")}
+              </div>
             )}
           </div>
         </aside>
@@ -405,14 +498,14 @@ export function TaskTraceDebuggerPanel({
               <div className="task-trace-session-header">
                 <div className="task-trace-session-header-top">
                   <div className="task-trace-breadcrumb">
-                    <span>Sessions</span>
+                    <span>{t("settings.traces.sessions")}</span>
                     <span>/</span>
                     <span>{shortenSessionId(detail.sessionId)}</span>
                   </div>
                   <div className="task-trace-session-actions">
                     <button type="button" className="task-trace-action-btn" onClick={handleCopyAll}>
                       <Copy size={14} />
-                      {copied ? "Copied" : "Copy all"}
+                      {copied ? t("settings.traces.copied") : t("settings.traces.copyAll")}
                     </button>
                     <button
                       type="button"
@@ -420,14 +513,14 @@ export function TaskTraceDebuggerPanel({
                       onClick={() => onOpenTask?.(detail.task.id)}
                     >
                       <ExternalLink size={14} />
-                      Open task
+                      {t("settings.traces.openTask")}
                     </button>
                   </div>
                 </div>
                 <div className="task-trace-session-title-row">
                   <h2>{detail.task.title}</h2>
                   <span className={`task-trace-run-status status-${detail.task.status}`}>
-                    {detail.task.status.replace(/_/g, " ")}
+                    {taskTraceStatusLabel(detail.task.status, t)}
                   </span>
                 </div>
                 <div className="task-trace-run-switcher">
@@ -439,7 +532,9 @@ export function TaskTraceDebuggerPanel({
                       onClick={() => setSelectedTaskId(run.taskId)}
                     >
                       <span>
-                        {run.continuationWindow ? `Run ${run.continuationWindow}` : "Run"}
+                        {run.continuationWindow
+                          ? t("settings.traces.runNumber", { number: run.continuationWindow })
+                          : t("settings.traces.run")}
                       </span>
                       {run.branchLabel && <span>{run.branchLabel}</span>}
                     </button>
@@ -447,31 +542,31 @@ export function TaskTraceDebuggerPanel({
                 </div>
                 <div className="task-trace-metrics">
                   <div className="task-trace-metric-chip">
-                    <span>Runtime</span>
-                    <strong>{formatRuntime(detail.metrics.runtimeMs)}</strong>
+                    <span>{t("settings.traces.runtime")}</span>
+                    <strong>{formatRuntime(detail.metrics.runtimeMs, t)}</strong>
                   </div>
                   <div className="task-trace-metric-chip">
-                    <span>Tokens</span>
+                    <span>{t("settings.traces.tokens")}</span>
                     <strong>
                       {formatMetricNumber(detail.metrics.inputTokens)} /{" "}
                       {formatMetricNumber(detail.metrics.outputTokens)}
                     </strong>
                   </div>
                   <div className="task-trace-metric-chip">
-                    <span>Cached</span>
+                    <span>{t("settings.traces.cached")}</span>
                     <strong>{formatMetricNumber(detail.metrics.cachedTokens)}</strong>
                   </div>
                   <div className="task-trace-metric-chip">
-                    <span>Tool calls</span>
+                    <span>{t("settings.traces.toolCalls")}</span>
                     <strong>{detail.metrics.toolCallCount}</strong>
                   </div>
                   <div className="task-trace-metric-chip">
-                    <span>Events</span>
+                    <span>{t("settings.traces.events")}</span>
                     <strong>{detail.metrics.eventCount}</strong>
                   </div>
                   <div className="task-trace-metric-chip">
-                    <span>Started</span>
-                    <strong>{formatRelativeTime(detail.metrics.startedAt)}</strong>
+                    <span>{t("settings.traces.started")}</span>
+                    <strong>{formatRelativeTime(detail.metrics.startedAt, t)}</strong>
                   </div>
                 </div>
               </div>
@@ -483,14 +578,14 @@ export function TaskTraceDebuggerPanel({
                     className={activeTab === "transcript" ? "active" : ""}
                     onClick={() => setActiveTab("transcript")}
                   >
-                    Transcript
+                    {t("settings.traces.transcript")}
                   </button>
                   <button
                     type="button"
                     className={activeTab === "debug" ? "active" : ""}
                     onClick={() => setActiveTab("debug")}
                   >
-                    Debug
+                    {t("settings.traces.debug")}
                   </button>
                 </div>
                 <div className="task-trace-tab-controls">
@@ -502,7 +597,7 @@ export function TaskTraceDebuggerPanel({
                   >
                     {ACTOR_FILTERS.map((filter) => (
                       <option key={filter.value} value={filter.value}>
-                        {filter.label}
+                        {t(filter.labelKey)}
                       </option>
                     ))}
                   </select>
@@ -510,7 +605,7 @@ export function TaskTraceDebuggerPanel({
                     <Search size={14} />
                     <input
                       type="search"
-                      placeholder="Search visible rows"
+                      placeholder={t("settings.traces.searchRowsPlaceholder")}
                       value={rowSearch}
                       onChange={(event) => setRowSearch(event.target.value)}
                     />
@@ -518,7 +613,7 @@ export function TaskTraceDebuggerPanel({
                 </div>
               </div>
 
-              <div className="task-trace-strip" aria-label="Trace scrubber">
+              <div className="task-trace-strip" aria-label={t("settings.traces.traceScrubberAria")}>
                 {visibleRows.map((row) => (
                   <button
                     key={row.id}
@@ -527,7 +622,7 @@ export function TaskTraceDebuggerPanel({
                     onClick={() =>
                       setSelectedRowIds((previous) => ({ ...previous, [activeTab]: row.id }))
                     }
-                    title={`${row.label}: ${row.title}`}
+                    title={`${taskTraceActorLabel(row.actor, t)}: ${row.title}`}
                   />
                 ))}
               </div>
@@ -535,9 +630,13 @@ export function TaskTraceDebuggerPanel({
               <div className="task-trace-content">
                 <div className="task-trace-feed">
                   {detailLoading ? (
-                    <div className="task-trace-empty">Loading trace detail…</div>
+                    <div className="task-trace-empty" lang={language}>
+                      {t("settings.traces.loadingDetail")}
+                    </div>
                   ) : visibleRows.length === 0 ? (
-                    <div className="task-trace-empty">No rows match the current view filters.</div>
+                    <div className="task-trace-empty" lang={language}>
+                      {t("settings.traces.noRows")}
+                    </div>
                   ) : (
                     visibleRows.map((row) => (
                       <button
@@ -556,7 +655,7 @@ export function TaskTraceDebuggerPanel({
                         }
                       >
                         <div className={`task-trace-feed-label tone-${rowToneClass(row)}`}>
-                          {row.label}
+                          {taskTraceActorLabel(row.actor, t)}
                         </div>
                         <div className="task-trace-feed-body">
                           <div className="task-trace-feed-title">
@@ -568,7 +667,7 @@ export function TaskTraceDebuggerPanel({
                             </div>
                           )}
                           <div className="task-trace-feed-meta">
-                            <span>{new Date(row.timestamp).toLocaleTimeString()}</span>
+                            <span>{new Date(row.timestamp).toLocaleTimeString(language)}</span>
                             {row.badges.map((badge) => (
                               <span
                                 key={`${row.id}:${badge.label}`}
@@ -587,9 +686,13 @@ export function TaskTraceDebuggerPanel({
                 <aside className="task-trace-inspector">
                   {selectedRow ? (
                     <>
-                      <div className="task-trace-pane-header">
-                        <h3>{selectedRow.label} Message</h3>
-                        <span>{new Date(selectedRow.timestamp).toLocaleString()}</span>
+                      <div className="task-trace-pane-header" lang={language}>
+                        <h3>
+                          {t("settings.traces.messageFrom", {
+                            actor: taskTraceActorLabel(selectedRow.actor, t),
+                          })}
+                        </h3>
+                        <span>{new Date(selectedRow.timestamp).toLocaleString(language)}</span>
                       </div>
                       <div className="task-trace-inspector-content">
                         <div className="task-trace-inspector-title">
@@ -602,7 +705,9 @@ export function TaskTraceDebuggerPanel({
                         )}
                         {selectedRow.inspector.content && (
                           <div className="task-trace-inspector-block">
-                            <div className="task-trace-inspector-block-title">Content</div>
+                            <div className="task-trace-inspector-block-title">
+                              {t("settings.traces.content")}
+                            </div>
                             <MarkdownBlock text={selectedRow.inspector.content} />
                           </div>
                         )}
@@ -613,36 +718,42 @@ export function TaskTraceDebuggerPanel({
                                 key={`${selectedRow.id}:${field.label}`}
                                 className="task-trace-inspector-field"
                               >
-                                <span>{field.label}</span>
+                                <span>{taskTraceInspectorFieldLabel(field.label, t)}</span>
                                 <strong>{field.value}</strong>
                               </div>
                             ))}
                           </div>
                         )}
                         <div className="task-trace-inspector-block">
-                          <div className="task-trace-inspector-block-title">Raw event ids</div>
+                          <div className="task-trace-inspector-block-title">
+                            {t("settings.traces.rawEventIds")}
+                          </div>
                           <pre>{selectedRow.inspector.rawEventIds.join("\n")}</pre>
                         </div>
                         {typeof selectedRow.inspector.json !== "undefined" && (
                           <div className="task-trace-inspector-block">
-                            <div className="task-trace-inspector-block-title">Payload</div>
+                            <div className="task-trace-inspector-block-title">
+                              {t("settings.traces.payload")}
+                            </div>
                             <pre>{JSON.stringify(selectedRow.inspector.json, null, 2)}</pre>
                           </div>
                         )}
                       </div>
                     </>
                   ) : (
-                    <div className="task-trace-empty">Select a trace row to inspect it.</div>
+                    <div className="task-trace-empty" lang={language}>
+                      {t("settings.traces.selectRow")}
+                    </div>
                   )}
                 </aside>
               </div>
             </>
           ) : (
-            <div className="task-trace-empty task-trace-empty-large">
-              {error ||
+            <div className="task-trace-empty task-trace-empty-large" lang={language}>
+              {errorText ||
                 (listLoading
-                  ? "Loading trace debugger…"
-                  : "Select a task session to inspect its trace.")}
+                  ? t("settings.traces.loadingDebugger")
+                  : t("settings.traces.selectTask"))}
             </div>
           )}
         </section>

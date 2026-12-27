@@ -4,21 +4,22 @@ import type {
   TeamsMeetingSettingsView,
   TeamsMeetingStatus,
 } from "../../shared/types";
-
-const STATE_LABELS: Record<TeamsMeetingStatus["state"], string> = {
-  disconnected: "Not connected",
-  idle: "Connected",
-  syncing: "Syncing",
-  error: "Last sync failed",
-  auth_expired: "Sign-in expired",
-  blocked: "Blocked by tenant policy",
-};
-
-function formatTime(value?: string): string {
-  return value ? new Date(value).toLocaleString() : "never";
-}
+import { useTranslation } from "../i18n/useTranslation";
+import { getLanguage } from "../i18n";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
 
 export function TeamsMeetingSettings() {
+  const { t, language } = useTranslation();
+  const STATE_LABELS: Record<TeamsMeetingStatus["state"], string> = {
+    disconnected: t("settings.channels.teamsMeeting.stateDisconnected"),
+    idle: t("settings.channels.common.connected"),
+    syncing: t("settings.channels.teamsMeeting.stateSyncing"),
+    error: t("settings.channels.teamsMeeting.stateError"),
+    auth_expired: t("settings.channels.teamsMeeting.stateAuthExpired"),
+    blocked: t("settings.channels.teamsMeeting.stateBlocked"),
+  };
+  const formatTime = (value?: string): string =>
+    value ? new Date(value).toLocaleString() : t("settings.channels.teamsMeeting.never");
   const [settings, setSettings] = useState<TeamsMeetingSettingsView | null>(null);
   const [status, setStatus] = useState<TeamsMeetingStatus | null>(null);
   const [artifacts, setArtifacts] = useState<MeetingArtifactSummary[]>([]);
@@ -53,13 +54,13 @@ export function TeamsMeetingSettings() {
     return window.electronAPI.onMeetingArtifactsChanged(() => void load().catch(() => undefined));
   }, [load]);
 
-  const run = async (label: string, action: () => Promise<unknown>, success?: string) => {
+  const run = async (label: string, action: () => Promise<unknown>, success?: CatalogStringKey) => {
     setBusy(label);
     setMessage(null);
     try {
       await action();
       await load();
-      if (success) setMessage({ ok: true, text: success });
+      if (success) setMessage({ ok: true, text: translate(getLanguage(), success) });
     } catch (error: Any) {
       setMessage({ ok: false, text: error?.message || String(error) });
     } finally {
@@ -68,22 +69,27 @@ export function TeamsMeetingSettings() {
   };
 
   if (!settings || !status) {
-    return <div className="settings-loading">Loading Teams meeting settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.channels.teamsMeeting.loadingSettings")}
+      </div>
+    );
   }
 
   const connected = settings.connected;
 
   return (
-    <div className="googlechat-settings">
+    <div className="googlechat-settings" lang={language}>
       <div className="settings-section">
-        <h3>Teams meeting transcripts</h3>
+        <h3>{t("settings.channels.teamsMeeting.heading")}</h3>
         <p className="settings-description">
-          Saves transcripts of Teams meetings you organize as local Markdown notes that the agent
-          can read. Recordings are listed but only downloaded when you ask. Requires an Azure app
-          registration with delegated <code>Calendars.Read</code>, <code>OnlineMeetings.Read</code>,{" "}
-          <code>OnlineMeetingTranscript.Read.All</code> and{" "}
-          <code>OnlineMeetingRecording.Read.All</code> (admin consent), a redirect URI of{" "}
-          <code>http://localhost:18767</code>, and tenant transcript API access enabled.
+          {t("settings.channels.teamsMeeting.descriptionIntro")} <code>Calendars.Read</code>,{" "}
+          <code>OnlineMeetings.Read</code>, <code>OnlineMeetingTranscript.Read.All</code>{" "}
+          {t("settings.channels.teamsMeeting.descriptionAnd")}{" "}
+          <code>OnlineMeetingRecording.Read.All</code>{" "}
+          {t("settings.channels.teamsMeeting.descriptionPermissions")}{" "}
+          <code>http://localhost:18767</code>
+          {t("settings.channels.teamsMeeting.descriptionSuffix")}
         </p>
 
         <div className="settings-status-row">
@@ -101,7 +107,7 @@ export function TeamsMeetingSettings() {
         {!connected ? (
           <>
             <div className="settings-field">
-              <label>Application (client) ID</label>
+              <label>{t("settings.channels.teamsMeeting.applicationClientId")}</label>
               <input
                 className="settings-input"
                 value={clientId}
@@ -110,11 +116,11 @@ export function TeamsMeetingSettings() {
               />
             </div>
             <div className="settings-field">
-              <label>Tenant (Optional)</label>
+              <label>{t("settings.channels.teamsMeeting.tenant")}</label>
               <input
                 className="settings-input"
                 value={tenant}
-                placeholder="organizations or your tenant ID"
+                placeholder={t("settings.channels.teamsMeeting.tenantPlaceholder")}
                 onChange={(e) => setTenant(e.target.value)}
               />
             </div>
@@ -129,25 +135,35 @@ export function TeamsMeetingSettings() {
                       clientId: clientId.trim(),
                       tenant: tenant.trim() || undefined,
                     }),
-                  "Connected. Recent meetings are being checked for transcripts.",
+                  "settings.channels.teamsMeeting.connectSuccess",
                 )
               }
             >
               {busy === "connect"
-                ? "Waiting for Microsoft sign-in..."
-                : "Connect Microsoft account"}
+                ? t("settings.channels.teamsMeeting.waitingForSignIn")
+                : t("settings.channels.teamsMeeting.connectMicrosoftAccount")}
             </button>
           </>
         ) : (
           <>
             <div className="settings-hint">
-              Last sync: {formatTime(status.lastSyncAt)} · Next: {formatTime(status.nextSyncAt)} ·{" "}
-              {status.artifactCount} transcript(s) saved
-              {status.pendingJobs > 0 ? ` · ${status.pendingJobs} waiting` : ""}
+              {t("settings.channels.teamsMeeting.lastSyncLine", {
+                lastSync: formatTime(status.lastSyncAt),
+                nextSync: formatTime(status.nextSyncAt),
+                saved: status.artifactCount,
+              })}
+              {status.pendingJobs > 0
+                ? t("settings.channels.teamsMeeting.pendingJobs", { waiting: status.pendingJobs })
+                : ""}
             </div>
             {status.failedJobs.length > 0 && (
               <div className="settings-status error">
-                {status.failedJobs.length} transcript(s) could not be fetched:{" "}
+                {t(
+                  status.failedJobs.length === 1
+                    ? "settings.channels.teamsMeeting.failedJobs.one"
+                    : "settings.channels.teamsMeeting.failedJobs.many",
+                  { count: status.failedJobs.length },
+                )}{" "}
                 {status.failedJobs[0].lastError}
               </div>
             )}
@@ -157,7 +173,9 @@ export function TeamsMeetingSettings() {
                 disabled={busy !== null}
                 onClick={() => run("sync", () => window.electronAPI.syncTeamsMeetingsNow())}
               >
-                {busy === "sync" ? "Syncing..." : "Sync now"}
+                {busy === "sync"
+                  ? t("settings.channels.teamsMeeting.syncingNow")
+                  : t("settings.channels.teamsMeeting.syncNow")}
               </button>
               {status.failedJobs.length > 0 && (
                 <button
@@ -165,7 +183,7 @@ export function TeamsMeetingSettings() {
                   disabled={busy !== null}
                   onClick={() => run("retry", () => window.electronAPI.retryFailedTeamsMeetings())}
                 >
-                  Retry failed
+                  {t("settings.channels.teamsMeeting.retryFailed")}
                 </button>
               )}
               {(status.state === "auth_expired" || status.state === "blocked") && (
@@ -181,19 +199,18 @@ export function TeamsMeetingSettings() {
                     )
                   }
                 >
-                  Reconnect
+                  {t("settings.channels.common.reconnect")}
                 </button>
               )}
               <button
                 className="settings-button settings-button-danger"
                 disabled={busy !== null}
                 onClick={() => {
-                  if (!confirm("Disconnect Teams meeting capture? Saved transcripts stay on disk."))
-                    return;
+                  if (!confirm(t("settings.channels.teamsMeeting.confirmDisconnect"))) return;
                   void run("disconnect", () => window.electronAPI.disconnectTeamsMeetings());
                 }}
               >
-                Disconnect
+                {t("settings.channels.common.disconnect")}
               </button>
             </div>
           </>
@@ -207,9 +224,9 @@ export function TeamsMeetingSettings() {
 
       {connected && (
         <div className="settings-section">
-          <h3>Sync options</h3>
+          <h3>{t("settings.channels.teamsMeeting.syncOptionsHeading")}</h3>
           <div className="settings-field">
-            <label>Check for new transcripts every (minutes)</label>
+            <label>{t("settings.channels.teamsMeeting.pollIntervalLabel")}</label>
             <input
               type="number"
               className="settings-input"
@@ -218,7 +235,7 @@ export function TeamsMeetingSettings() {
             />
           </div>
           <div className="settings-field">
-            <label>Look back over (hours)</label>
+            <label>{t("settings.channels.teamsMeeting.lookbackLabel")}</label>
             <input
               type="number"
               className="settings-input"
@@ -227,7 +244,7 @@ export function TeamsMeetingSettings() {
             />
           </div>
           <div className="settings-field">
-            <label>Public notification URL (Optional)</label>
+            <label>{t("settings.channels.teamsMeeting.notificationUrlLabel")}</label>
             <input
               className="settings-input"
               value={notificationUrl}
@@ -235,14 +252,14 @@ export function TeamsMeetingSettings() {
               onChange={(e) => setNotificationUrl(e.target.value)}
             />
             <p className="settings-hint">
-              Optional. When set, CoWork subscribes to Graph change notifications on port{" "}
-              {notificationPort} so new transcripts arrive sooner. The subscription is renewed
-              automatically; polling keeps running either way.
+              {t("settings.channels.teamsMeeting.notificationUrlHint", { port: notificationPort })}
             </p>
             {status.subscription && (
               <p className="settings-hint">
-                Subscription active until {formatTime(status.subscription.expiresAt)}; last
-                notification {formatTime(status.subscription.lastNotificationAt)}.
+                {t("settings.channels.teamsMeeting.subscriptionActive", {
+                  expiresAt: formatTime(status.subscription.expiresAt),
+                  lastNotification: formatTime(status.subscription.lastNotificationAt),
+                })}
               </p>
             )}
             {status.subscriptionError && (
@@ -250,7 +267,7 @@ export function TeamsMeetingSettings() {
             )}
           </div>
           <div className="settings-field">
-            <label>Notification port</label>
+            <label>{t("settings.channels.teamsMeeting.notificationPortLabel")}</label>
             <input
               type="number"
               className="settings-input"
@@ -271,25 +288,31 @@ export function TeamsMeetingSettings() {
                     notificationPublicUrl: notificationUrl.trim(),
                     notificationPort: Number.parseInt(notificationPort, 10) || 3984,
                   }),
-                "Saved.",
+                "settings.channels.teamsMeeting.savedMessage",
               )
             }
           >
-            Save options
+            {t("settings.channels.teamsMeeting.saveOptions")}
           </button>
         </div>
       )}
 
       {artifacts.length > 0 && (
         <div className="settings-section">
-          <h3>Saved transcripts</h3>
+          <h3>{t("settings.channels.teamsMeeting.savedTranscriptsHeading")}</h3>
           <div className="settings-list">
             {artifacts.map((artifact) => (
               <div key={artifact.id} className="settings-list-item">
                 <div>
                   <strong>{artifact.title}</strong>
                   <div className="settings-hint">
-                    {formatTime(artifact.startTime)} · {artifact.cueCount} turn(s)
+                    {formatTime(artifact.startTime)} ·{" "}
+                    {t(
+                      artifact.cueCount === 1
+                        ? "settings.channels.teamsMeeting.artifactTurns.one"
+                        : "settings.channels.teamsMeeting.artifactTurns.many",
+                      { turns: artifact.cueCount },
+                    )}
                     {artifact.organizer ? ` · ${artifact.organizer}` : ""}
                   </div>
                 </div>
@@ -298,7 +321,7 @@ export function TeamsMeetingSettings() {
                     className="settings-button"
                     onClick={() => void window.electronAPI.revealMeetingArtifact(artifact.id)}
                   >
-                    Show file
+                    {t("settings.channels.teamsMeeting.showFile")}
                   </button>
                   {artifact.recordings.map((recording, index) => (
                     <button
@@ -310,15 +333,17 @@ export function TeamsMeetingSettings() {
                           `recording-${recording.id}`,
                           () =>
                             window.electronAPI.downloadMeetingRecording(artifact.id, recording.id),
-                          "Recording downloaded.",
+                          "settings.channels.teamsMeeting.recordingDownloaded",
                         )
                       }
                     >
                       {recording.localPath
-                        ? `Recording ${index + 1} saved`
+                        ? t("settings.channels.teamsMeeting.recordingSaved", { index: index + 1 })
                         : busy === `recording-${recording.id}`
-                          ? "Downloading..."
-                          : `Download recording ${index + 1}`}
+                          ? t("settings.channels.teamsMeeting.downloading")
+                          : t("settings.channels.teamsMeeting.downloadRecording", {
+                              index: index + 1,
+                            })}
                     </button>
                   ))}
                 </div>

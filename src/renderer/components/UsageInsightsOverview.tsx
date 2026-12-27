@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatCount } from "../utils/plural";
+import { translate } from "../i18n/catalog";
+import type { SupportedLanguage } from "../i18n";
+import { useTranslation } from "../i18n/useTranslation";
 import { pickBookComparison } from "./usageInsightsFormatting";
 
 interface RequestDayRow {
@@ -19,12 +22,6 @@ interface OverviewProps {
 }
 
 type HeatmapMode = "daily" | "weekly" | "cumulative";
-
-const HEATMAP_MODES: Array<{ value: HeatmapMode; label: string }> = [
-  { value: "daily", label: "Daily" },
-  { value: "weekly", label: "Weekly" },
-  { value: "cumulative", label: "Cumulative" },
-];
 
 const MIN_HEATMAP_MONTHS = 12;
 
@@ -80,6 +77,7 @@ function tokenCount(row: RequestDayRow): number {
 function buildHeatmap(
   requestsByDay: RequestDayRow[],
   mode: HeatmapMode,
+  language: SupportedLanguage,
 ): { weeks: HeatmapCell[][]; max: number; months: MonthLabel[] } {
   if (requestsByDay.length === 0) return { weeks: [], max: 0, months: [] };
   const byDate = new Map<string, number>();
@@ -159,18 +157,18 @@ function buildHeatmap(
     }
   }
 
-  const months = buildMonthLabels(weeks);
+  const months = buildMonthLabels(weeks, language);
   return { weeks, max, months };
 }
 
-function buildMonthLabels(weeks: HeatmapCell[][]): MonthLabel[] {
+function buildMonthLabels(weeks: HeatmapCell[][], language: SupportedLanguage): MonthLabel[] {
   const labels: MonthLabel[] = [];
   for (let i = 0; i < weeks.length; i++) {
     const visibleCell = weeks[i].find((cell) => cell.inRange);
     if (!visibleCell) continue;
     const date = parseDateKey(visibleCell.dateKey);
     if (!date) continue;
-    const label = date.toLocaleDateString(undefined, { month: "short" });
+    const label = date.toLocaleDateString(language, { month: "short" });
     const current = labels[labels.length - 1];
     if (current?.label === label) {
       current.span += 1;
@@ -223,22 +221,39 @@ function computeStreaks(requestsByDay: RequestDayRow[]): {
   return { activeDays, currentStreak, longestStreak };
 }
 
-function heatmapTitle(cell: HeatmapCell, mode: HeatmapMode): string {
+function heatmapTitle(cell: HeatmapCell, mode: HeatmapMode, language: SupportedLanguage): string {
   const value = formatBigNumber(cell.count);
   const raw = formatBigNumber(cell.rawCount);
   if (mode === "weekly") {
-    return `${cell.dateKey}: ${raw} tokens, ${value} for the week`;
+    return translate(language, "settings.usageInsights.overview.heatmapTitleWeekly", {
+      dateKey: cell.dateKey,
+      raw,
+      value,
+    });
   }
   if (mode === "cumulative") {
-    return `${cell.dateKey}: ${value} cumulative tokens`;
+    return translate(language, "settings.usageInsights.overview.heatmapTitleCumulative", {
+      dateKey: cell.dateKey,
+      value,
+    });
   }
-  return `${cell.dateKey}: ${value} tokens`;
+  return translate(language, "settings.usageInsights.overview.heatmapTitleDaily", {
+    dateKey: cell.dateKey,
+    value,
+  });
 }
 
 export function UsageInsightsOverview(props: OverviewProps) {
+  const { t, language } = useTranslation();
   const { totalTokens, avgTaskTimeMs, requestsByDay, periodLabel } = props;
   const [heatmapMode, setHeatmapMode] = useState<HeatmapMode>("cumulative");
   const heatmapScrollRef = useRef<HTMLDivElement>(null);
+
+  const HEATMAP_MODES: Array<{ value: HeatmapMode; label: string }> = [
+    { value: "daily", label: t("settings.usageInsights.overview.heatmapDaily") },
+    { value: "weekly", label: t("settings.usageInsights.overview.heatmapWeekly") },
+    { value: "cumulative", label: t("settings.usageInsights.overview.heatmapCumulative") },
+  ];
 
   const { currentStreak, longestStreak } = useMemo(
     () => computeStreaks(requestsByDay),
@@ -246,8 +261,8 @@ export function UsageInsightsOverview(props: OverviewProps) {
   );
 
   const { weeks, months } = useMemo(
-    () => buildHeatmap(requestsByDay, heatmapMode),
-    [heatmapMode, requestsByDay],
+    () => buildHeatmap(requestsByDay, heatmapMode, language),
+    [heatmapMode, requestsByDay, language],
   );
 
   useEffect(() => {
@@ -256,7 +271,10 @@ export function UsageInsightsOverview(props: OverviewProps) {
     scrollEl.scrollLeft = scrollEl.scrollWidth;
   }, [heatmapMode, weeks.length]);
 
-  const comparison = useMemo(() => pickBookComparison(totalTokens), [totalTokens]);
+  const comparison = useMemo(
+    () => pickBookComparison(totalTokens, language),
+    [totalTokens, language],
+  );
 
   const peakTokens = useMemo(
     () => requestsByDay.reduce((peak, row) => Math.max(peak, tokenCount(row)), 0),
@@ -264,26 +282,52 @@ export function UsageInsightsOverview(props: OverviewProps) {
   );
 
   return (
-    <div className="insights-overview">
+    <div className="insights-overview" lang={language}>
       <div className="insights-overview-stats">
-        <StatCard label="Total tokens" value={formatBigNumber(totalTokens)} />
-        <StatCard label="Peak tokens" value={formatBigNumber(peakTokens)} />
-        <StatCard label="Avg task" value={formatShortDuration(avgTaskTimeMs)} />
-        <StatCard label="Current streak" value={formatCount(currentStreak, "day")} />
-        <StatCard label="Longest streak" value={formatCount(longestStreak, "day")} />
+        <StatCard
+          label={t("settings.usageInsights.overview.totalTokens")}
+          value={formatBigNumber(totalTokens)}
+        />
+        <StatCard
+          label={t("settings.usageInsights.overview.peakTokens")}
+          value={formatBigNumber(peakTokens)}
+        />
+        <StatCard
+          label={t("settings.usageInsights.overview.avgTask")}
+          value={formatShortDuration(avgTaskTimeMs)}
+        />
+        <StatCard
+          label={t("settings.usageInsights.overview.currentStreak")}
+          value={formatCount(
+            currentStreak,
+            t("settings.usageInsights.overview.day"),
+            t("settings.usageInsights.overview.days"),
+          )}
+        />
+        <StatCard
+          label={t("settings.usageInsights.overview.longestStreak")}
+          value={formatCount(
+            longestStreak,
+            t("settings.usageInsights.overview.day"),
+            t("settings.usageInsights.overview.days"),
+          )}
+        />
       </div>
 
       {weeks.length > 0 && (
-        <div className="insights-token-activity" aria-label="Token activity heatmap">
+        <div
+          className="insights-token-activity"
+          aria-label={t("settings.usageInsights.overview.tokenActivityHeatmapAria")}
+        >
           <div className="insights-token-activity-header">
             <div className="insights-token-activity-title">
-              <h3>Token activity</h3>
+              <h3>{t("settings.usageInsights.overview.tokenActivity")}</h3>
               <span className="insights-token-activity-range">{periodLabel}</span>
             </div>
             <div
               className="insights-token-activity-tabs"
               role="tablist"
-              aria-label="Token activity view"
+              aria-label={t("settings.usageInsights.overview.tokenActivityViewAria")}
             >
               {HEATMAP_MODES.map((mode) => (
                 <button
@@ -307,7 +351,7 @@ export function UsageInsightsOverview(props: OverviewProps) {
                     <div
                       key={cell.dateKey}
                       className={`insights-overview-heatmap-cell insights-overview-heatmap-cell-l${cell.intensity}${cell.inRange ? "" : " out-of-range"}`}
-                      title={heatmapTitle(cell, heatmapMode)}
+                      title={heatmapTitle(cell, heatmapMode, language)}
                     />
                   ))}
                 </div>

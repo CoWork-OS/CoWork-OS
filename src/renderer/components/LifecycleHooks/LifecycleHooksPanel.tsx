@@ -2,8 +2,13 @@ import { useCallback, useEffect, useState } from "react";
 import {
   LIFECYCLE_HOOK_EVENT_LABEL,
   type LifecycleHookEntry,
+  type LifecycleHookEvent,
   type LifecycleHooksStatus,
 } from "../../../shared/lifecycle-hooks";
+import { renderRichTemplate } from "../../i18n/renderRichTemplate";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
+import { getLanguage } from "../../i18n";
+import { useTranslation } from "../../i18n/useTranslation";
 import "./lifecycle-hooks.css";
 
 interface WorkspaceOption {
@@ -19,6 +24,14 @@ const EXAMPLE = `{
   ]
 }`;
 
+/** Maps each localized hook event id to its catalog label key; newer events fall back to shared labels. */
+const HOOK_EVENT_LABEL_KEY: Partial<Record<LifecycleHookEvent, CatalogStringKey>> = {
+  before_tool: "settings.lifecycleHooks.event.beforeTool",
+  after_tool: "settings.lifecycleHooks.event.afterTool",
+  after_file_edit: "settings.lifecycleHooks.event.afterFileEdit",
+  session_end: "settings.lifecycleHooks.event.sessionEnd",
+};
+
 function HookRow({
   hook,
   busy,
@@ -28,26 +41,38 @@ function HookRow({
   busy: boolean;
   onApprove: (approved: boolean) => void;
 }) {
+  const { t } = useTranslation();
+  const eventLabelKey = Object.hasOwn(HOOK_EVENT_LABEL_KEY, hook.event)
+    ? HOOK_EVENT_LABEL_KEY[hook.event]
+    : undefined;
   return (
     <li className={`lifecycle-hook${hook.approved ? " approved" : ""}`}>
       <div className="lifecycle-hook-head">
-        <span className="lifecycle-hook-event">{LIFECYCLE_HOOK_EVENT_LABEL[hook.event]}</span>
+        <span className="lifecycle-hook-event">
+          {eventLabelKey ? t(eventLabelKey) : LIFECYCLE_HOOK_EVENT_LABEL[hook.event]}
+        </span>
         {hook.match && <span className="lifecycle-hook-match">{hook.match}</span>}
         <span className={`lifecycle-hook-state${hook.approved ? " on" : ""}`}>
-          {hook.approved ? "Approved" : "Not approved"}
+          {hook.approved
+            ? t("settings.lifecycleHooks.approved")
+            : t("settings.lifecycleHooks.notApproved")}
         </span>
       </div>
       {hook.description && <div className="lifecycle-hook-description">{hook.description}</div>}
       <code className="lifecycle-hook-command">{hook.command}</code>
       <div className="lifecycle-hook-foot">
-        <span className="lifecycle-hook-timeout">Stops after {hook.timeoutSeconds} s</span>
+        <span className="lifecycle-hook-timeout">
+          {t("settings.lifecycleHooks.stopsAfter", { seconds: hook.timeoutSeconds })}
+        </span>
         <button
           type="button"
           className={`button-small ${hook.approved ? "button-secondary" : "button-primary"}`}
           disabled={busy}
           onClick={() => onApprove(!hook.approved)}
         >
-          {hook.approved ? "Revoke" : "Approve"}
+          {hook.approved
+            ? t("settings.lifecycleHooks.revoke")
+            : t("settings.lifecycleHooks.approve")}
         </button>
       </div>
     </li>
@@ -60,6 +85,7 @@ function HookRow({
  * entry changes needs approval again.
  */
 export function LifecycleHooksPanel() {
+  const { t, language } = useTranslation();
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
   const [workspaceId, setWorkspaceId] = useState("");
   const [status, setStatus] = useState<LifecycleHooksStatus | null>(null);
@@ -87,15 +113,24 @@ export function LifecycleHooksPanel() {
       setStatus(await window.electronAPI.getLifecycleHooks(workspaceId));
     } catch (loadError) {
       setStatus(null);
-      setError(loadError instanceof Error ? loadError.message : "Couldn't read the hooks.");
+      setError(
+        loadError instanceof Error
+          ? loadError.message
+          : translate(getLanguage(), "settings.lifecycleHooks.couldNotRead"),
+      );
     }
-  }, [workspaceId, available]);
+  }, [workspaceId, available, t]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  if (!available) return <p className="settings-description">Not available in this app.</p>;
+  if (!available)
+    return (
+      <p className="settings-description" lang={language}>
+        {t("settings.lifecycleHooks.notAvailable")}
+      </p>
+    );
 
   const approve = async (hook: LifecycleHookEntry, approved: boolean) => {
     setBusy(true);
@@ -105,7 +140,11 @@ export function LifecycleHooksPanel() {
         await window.electronAPI.setLifecycleHookApproval(workspaceId, hook.fingerprint, approved),
       );
     } catch (approveError) {
-      setError(approveError instanceof Error ? approveError.message : "Couldn't change that hook.");
+      setError(
+        approveError instanceof Error
+          ? approveError.message
+          : translate(getLanguage(), "settings.lifecycleHooks.couldNotChange"),
+      );
       await load();
     } finally {
       setBusy(false);
@@ -113,7 +152,7 @@ export function LifecycleHooksPanel() {
   };
 
   return (
-    <div className="lifecycle-hooks">
+    <div className="lifecycle-hooks" lang={language}>
       <p className="settings-description">
         Commands a workspace runs before or after the agent's tools, after it edits a file, and
         before or after a session finishes. They come from <code>.cowork/policy/hooks.json</code> in
@@ -126,7 +165,7 @@ export function LifecycleHooksPanel() {
         <div className="lifecycle-hooks-toolbar">
           <select
             className="settings-select"
-            aria-label="Workspace"
+            aria-label={t("settings.lifecycleHooks.workspaceAria")}
             value={workspaceId}
             onChange={(event) => setWorkspaceId(event.target.value)}
           >
@@ -141,7 +180,7 @@ export function LifecycleHooksPanel() {
             className="button-small button-secondary"
             onClick={() => void load()}
           >
-            Read the file again
+            {t("settings.lifecycleHooks.readAgain")}
           </button>
         </div>
       )}
@@ -153,14 +192,12 @@ export function LifecycleHooksPanel() {
       {status && !status.exists && (
         <div className="lifecycle-hooks-empty">
           <p className="settings-description">
-            This workspace has no hooks file. To add hooks, create <code>{status.file}</code>, for
-            example:
+            {renderRichTemplate(t("settings.lifecycleHooks.noHooksFile"), {
+              file: <code>{status.file}</code>,
+            })}
           </p>
           <pre className="lifecycle-hooks-example">{EXAMPLE}</pre>
-          <p className="settings-description">
-            In a command, $1 is the event, $2 the tool, $3 the edited file and $4 the command a
-            run_command call would run or the path a file tool works on.
-          </p>
+          <p className="settings-description">{t("settings.lifecycleHooks.commandArgsHint")}</p>
         </div>
       )}
       {status?.exists && status.error && <p className="settings-description">{status.error}</p>}

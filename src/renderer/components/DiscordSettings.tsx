@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
+import { useTranslation } from "../i18n/useTranslation";
+import { renderRichTemplate } from "../i18n/renderRichTemplate";
 import { ChannelOwnerSettings } from "./ChannelOwnerSettings";
 import { ChannelData, ChannelUserData, SecurityMode } from "../../shared/types";
 import { ChannelSpecializationSettings } from "./ChannelSpecializationSettings";
@@ -8,6 +10,7 @@ interface DiscordSettingsProps {
 }
 
 export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
+  const { t, language } = useTranslation();
   const [channel, setChannel] = useState<ChannelData | null>(null);
   const [users, setUsers] = useState<ChannelUserData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -138,7 +141,7 @@ export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
   const handleRemoveChannel = async () => {
     if (!channel) return;
 
-    if (!confirm("Are you sure you want to remove the Discord channel?")) {
+    if (!confirm(t("settings.channels.discord.confirmRemove"))) {
       return;
     }
 
@@ -193,32 +196,34 @@ export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading Discord settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.channels.discord.loadingSettings")}
+      </div>
+    );
   }
 
   // No channel configured yet
   if (!channel) {
     return (
-      <div className="discord-settings">
+      <div className="discord-settings" lang={language}>
         <div className="settings-section">
-          <h3>Connect Discord Bot</h3>
-          <p className="settings-description">
-            Create a bot in the Discord Developer Portal, then enter the credentials here.
-          </p>
+          <h3>{t("settings.channels.discord.connectHeading")}</h3>
+          <p className="settings-description">{t("settings.channels.discord.description")}</p>
 
           <div className="settings-field">
-            <label>Bot Name</label>
+            <label>{t("settings.channels.discord.botName")}</label>
             <input
               type="text"
               className="settings-input"
-              placeholder="My CoWork Bot"
+              placeholder={t("settings.channels.discord.botNamePlaceholder")}
               value={channelName}
               onChange={(e) => setChannelName(e.target.value)}
             />
           </div>
 
           <div className="settings-field">
-            <label>Application ID</label>
+            <label>{t("settings.channels.discord.applicationId")}</label>
             <input
               type="text"
               className="settings-input"
@@ -226,27 +231,23 @@ export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
               value={applicationId}
               onChange={(e) => setApplicationId(e.target.value)}
             />
-            <p className="settings-hint">
-              Found in Discord Developer Portal under your application's General Information
-            </p>
+            <p className="settings-hint">{t("settings.channels.discord.applicationIdHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Bot Token</label>
+            <label>{t("settings.channels.discord.botToken")}</label>
             <input
               type="password"
               className="settings-input"
-              placeholder="MTIz..."
+              placeholder={t("settings.channels.discord.botTokenPlaceholder")}
               value={botToken}
               onChange={(e) => setBotToken(e.target.value)}
             />
-            <p className="settings-hint">
-              Found in Discord Developer Portal under your application's Bot section
-            </p>
+            <p className="settings-hint">{t("settings.channels.discord.tokenHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Guild IDs (Optional)</label>
+            <label>{t("settings.channels.discord.guildIds")}</label>
             <input
               type="text"
               className="settings-input"
@@ -254,36 +255,39 @@ export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
               value={guildIds}
               onChange={(e) => setGuildIds(e.target.value)}
             />
-            <p className="settings-hint">
-              Comma-separated server IDs for instant slash command registration. Leave empty for
-              global commands (takes up to 1 hour to propagate).
-            </p>
+            <p className="settings-hint">{t("settings.channels.discord.guildIdsHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Security Mode</label>
+            <label>{t("settings.channels.discord.securityMode")}</label>
             <select
               className="settings-select"
               value={securityMode}
               onChange={(e) => setSecurityMode(e.target.value as SecurityMode)}
             >
-              <option value="pairing">Pairing Code (Recommended)</option>
-              <option value="allowlist">Allowlist Only</option>
-              <option value="open">Open (Anyone can use)</option>
+              <option value="pairing">
+                {t("settings.channels.common.securityPairingRecommended")}
+              </option>
+              <option value="allowlist">
+                {t("settings.channels.common.securityAllowlistOnly")}
+              </option>
+              <option value="open">{t("settings.channels.common.securityOpenAnyone")}</option>
             </select>
             <p className="settings-hint">
-              {securityMode === "pairing" &&
-                "Users must enter a code generated in this app to use the bot"}
-              {securityMode === "allowlist" && "Only pre-approved Discord user IDs can use the bot"}
-              {securityMode === "open" &&
-                "Anyone who messages the bot can use it (not recommended)"}
+              {securityMode === "pairing" && t("settings.channels.common.pairingModeHint")}
+              {securityMode === "allowlist" && t("settings.channels.discord.allowlistHint")}
+              {securityMode === "open" && t("settings.channels.common.openModeHint")}
             </p>
           </div>
 
           {testResult && (
             <div className={`test-result ${testResult.success ? "success" : "error"}`}>
               {testResult.success ? (
-                <>Connected as {testResult.botUsername}</>
+                <>
+                  {t("settings.channels.common.connectedAs", {
+                    username: testResult.botUsername ?? "",
+                  })}
+                </>
               ) : (
                 <>{testResult.error}</>
               )}
@@ -295,31 +299,34 @@ export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
             onClick={handleAddChannel}
             disabled={saving || !botToken.trim() || !applicationId.trim()}
           >
-            {saving ? "Adding..." : "Add Discord Bot"}
+            {saving ? t("settings.channels.common.adding") : t("settings.channels.discord.addBot")}
           </button>
         </div>
 
         <div className="settings-section">
-          <h4>Setup Instructions</h4>
+          <h4>{t("settings.channels.discord.setupInstructions")}</h4>
           <ol className="setup-instructions">
             <li>
-              Go to{" "}
-              <a
-                href="https://discord.com/developers/applications"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                Discord Developer Portal
-              </a>
+              {renderRichTemplate(t("settings.channels.common.goToPortal"), {
+                portal: (
+                  <a
+                    href="https://discord.com/developers/applications"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Discord Developer Portal
+                  </a>
+                ),
+              })}
             </li>
-            <li>Click "New Application" and give it a name</li>
-            <li>Copy the Application ID from General Information</li>
-            <li>Go to the Bot section and click "Add Bot"</li>
-            <li>Click "Reset Token" and copy the bot token</li>
-            <li>Under Privileged Gateway Intents, enable "Message Content Intent"</li>
-            <li>Go to OAuth2 &gt; URL Generator, select "bot" and "applications.commands"</li>
-            <li>Select permissions: Send Messages, Read Message History, Use Slash Commands</li>
-            <li>Copy the generated URL and open it to add the bot to your server</li>
+            <li>{t("settings.channels.discord.stepNewApp")}</li>
+            <li>{t("settings.channels.discord.stepAppId")}</li>
+            <li>{t("settings.channels.discord.stepAddBot")}</li>
+            <li>{t("settings.channels.discord.stepResetToken")}</li>
+            <li>{t("settings.channels.discord.stepEnableIntent")}</li>
+            <li>{t("settings.channels.discord.stepOAuth")}</li>
+            <li>{t("settings.channels.discord.stepPermissions")}</li>
+            <li>{t("settings.channels.discord.stepOpenUrl")}</li>
           </ol>
         </div>
       </div>
@@ -328,7 +335,7 @@ export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
 
   // Channel is configured
   return (
-    <div className="discord-settings">
+    <div className="discord-settings" lang={language}>
       <div className="settings-section">
         <div className="channel-header">
           <div className="channel-info">
@@ -337,10 +344,10 @@ export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
               {channel.botUsername && <span className="bot-username">{channel.botUsername}</span>}
             </h3>
             <div className={`channel-status ${channel.status}`}>
-              {channel.status === "connected" && "Connected"}
-              {channel.status === "connecting" && "Connecting..."}
-              {channel.status === "disconnected" && "Disconnected"}
-              {channel.status === "error" && "Error"}
+              {channel.status === "connected" && t("settings.channels.common.connected")}
+              {channel.status === "connecting" && t("settings.channels.common.connecting")}
+              {channel.status === "disconnected" && t("settings.channels.common.disconnected")}
+              {channel.status === "error" && t("settings.channels.common.error")}
             </div>
           </div>
           <div className="channel-actions">
@@ -349,56 +356,60 @@ export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
               onClick={handleToggleEnabled}
               disabled={saving}
             >
-              {channel.enabled ? "Disable" : "Enable"}
+              {channel.enabled
+                ? t("settings.channels.common.disable")
+                : t("settings.channels.common.enable")}
             </button>
             <button
               className="button-secondary"
               onClick={handleTestConnection}
               disabled={testing || !channel.enabled}
             >
-              {testing ? "Testing..." : "Test"}
+              {testing ? t("settings.channels.common.testing") : t("settings.channels.common.test")}
             </button>
             <button className="button-danger" onClick={handleRemoveChannel} disabled={saving}>
-              Remove
+              {t("settings.channels.common.remove")}
             </button>
           </div>
         </div>
 
         {testResult && (
           <div className={`test-result ${testResult.success ? "success" : "error"}`}>
-            {testResult.success ? <>Connection successful</> : <>{testResult.error}</>}
+            {testResult.success ? (
+              <>{t("settings.channels.common.connectionSuccessful")}</>
+            ) : (
+              <>{testResult.error}</>
+            )}
           </div>
         )}
       </div>
 
       <div className="settings-section">
-        <h4>Security Mode</h4>
+        <h4>{t("settings.channels.discord.securityModeHeading")}</h4>
         <select
           className="settings-select"
           value={securityMode}
           onChange={(e) => handleUpdateSecurityMode(e.target.value as SecurityMode)}
         >
-          <option value="pairing">Pairing Code</option>
-          <option value="allowlist">Allowlist Only</option>
-          <option value="open">Open</option>
+          <option value="pairing">{t("settings.channels.common.dmPairingDefault")}</option>
+          <option value="allowlist">{t("settings.channels.common.securityAllowlistOnly")}</option>
+          <option value="open">{t("settings.channels.common.dmOpen")}</option>
         </select>
       </div>
 
       {securityMode === "pairing" && (
         <div className="settings-section">
-          <h4>Generate DM Pairing Code</h4>
+          <h4>{t("settings.channels.discord.generatePairingCode")}</h4>
           <p className="settings-description">
-            Generate a one-time code for a user to enter in Discord to gain access.
+            {t("settings.channels.discord.pairingDescription")}
           </p>
           <button className="button-secondary" onClick={handleGeneratePairingCode}>
-            Generate DM Code
+            {t("settings.channels.common.generateDmCode")}
           </button>
           {pairingCode && (
             <div className="pairing-code-display">
               <span className="pairing-code">{pairingCode}</span>
-              <p className="settings-hint">
-                User should use /pair command with this code within 5 minutes
-              </p>
+              <p className="settings-hint">{t("settings.channels.discord.pairingHint")}</p>
             </div>
           )}
         </div>
@@ -413,9 +424,9 @@ export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
       />
 
       <div className="settings-section">
-        <h4>Authorized Users</h4>
+        <h4>{t("settings.channels.discord.authorizedUsers")}</h4>
         {users.length === 0 ? (
-          <p className="settings-description">No users have connected yet.</p>
+          <p className="settings-description">{t("settings.channels.discord.noUsersConnected")}</p>
         ) : (
           <div className="users-list">
             {users.map((user) => (
@@ -424,7 +435,9 @@ export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
                   <span className="user-name">{user.displayName}</span>
                   {user.username && <span className="user-username">@{user.username}</span>}
                   <span className={`user-status ${user.allowed ? "allowed" : "pending"}`}>
-                    {user.allowed ? "Allowed" : "Pending"}
+                    {user.allowed
+                      ? t("settings.channels.common.allowed")
+                      : t("settings.channels.common.pending")}
                   </span>
                 </div>
                 {user.allowed && (
@@ -432,7 +445,7 @@ export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
                     className="button-small button-danger"
                     onClick={() => handleRevokeAccess(user.channelUserId)}
                   >
-                    Revoke All Access
+                    {t("settings.channels.common.revokeAllAccess")}
                   </button>
                 )}
               </div>
@@ -442,46 +455,46 @@ export function DiscordSettings({ onStatusChange }: DiscordSettingsProps) {
       </div>
 
       <div className="settings-section">
-        <h4>Available Commands</h4>
+        <h4>{t("settings.channels.discord.availableCommands")}</h4>
         <div className="commands-list">
           <div className="command-item">
-            <code>/start</code> - Start the bot and get help
+            <code>/start</code> {t("settings.channels.common.commandStart")}
           </div>
           <div className="command-item">
-            <code>/help</code> - Show available commands
+            <code>/help</code> {t("settings.channels.common.commandHelp")}
           </div>
           <div className="command-item">
-            <code>/workspaces</code> - List available workspaces
+            <code>/workspaces</code> {t("settings.channels.common.commandWorkspaces")}
           </div>
           <div className="command-item">
-            <code>/workspace</code> - Select or show current workspace
+            <code>/workspace</code> {t("settings.channels.common.commandWorkspace")}
           </div>
           <div className="command-item">
-            <code>/addworkspace</code> - Add a new workspace by path
+            <code>/addworkspace</code> {t("settings.channels.common.commandAddWorkspace")}
           </div>
           <div className="command-item">
-            <code>/newtask</code> - Start a fresh task/conversation
+            <code>/newtask</code> {t("settings.channels.common.commandNewTask")}
           </div>
           <div className="command-item">
-            <code>/provider</code> - Change or show current LLM provider
+            <code>/provider</code> {t("settings.channels.common.commandProvider")}
           </div>
           <div className="command-item">
-            <code>/models</code> - List available AI models
+            <code>/models</code> {t("settings.channels.common.commandModels")}
           </div>
           <div className="command-item">
-            <code>/model</code> - Change or show current model
+            <code>/model</code> {t("settings.channels.common.commandModel")}
           </div>
           <div className="command-item">
-            <code>/status</code> - Check bot status
+            <code>/status</code> {t("settings.channels.common.commandStatus")}
           </div>
           <div className="command-item">
-            <code>/cancel</code> - Cancel current task
+            <code>/cancel</code> {t("settings.channels.common.commandCancel")}
           </div>
           <div className="command-item">
-            <code>/task</code> - Run a task directly
+            <code>/task</code> {t("settings.channels.common.commandTask")}
           </div>
           <div className="command-item">
-            <code>/pair</code> - Pair with a pairing code
+            <code>/pair</code> {t("settings.channels.common.commandPair")}
           </div>
         </div>
       </div>

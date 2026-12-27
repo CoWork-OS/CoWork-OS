@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { hasHostMethod } from "../../host/browser-capabilities";
+import { getLanguage } from "../../i18n";
+import { translate } from "../../i18n/catalog";
 import { describePurgeCounts } from "./memory-knowledge-model";
 import type { MemoryClearSummary, WorkspaceMemorySettings } from "./memory-settings-model";
 
@@ -21,9 +23,6 @@ export interface WorkspaceMemorySettingsState {
   save: (updates: Partial<WorkspaceMemorySettings>) => Promise<void>;
   clear: (taskId?: string) => Promise<void>;
 }
-
-const CLEAR_CONFIRM =
-  "Are you sure you want to clear all memories for this workspace? This cannot be undone.";
 
 function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
@@ -76,7 +75,10 @@ export function useWorkspaceMemorySettings(
       setSessions(scope?.tasks || []);
       setStats(loadedStats);
     } catch (error) {
-      if (isCurrent()) setLoadError(errorText(error, "Failed to load memory settings."));
+      if (isCurrent())
+        setLoadError(
+          errorText(error, translate(getLanguage(), "settings.memory.workspace.loadFailed")),
+        );
     } finally {
       if (isCurrent()) setLoading(false);
     }
@@ -105,7 +107,9 @@ export function useWorkspaceMemorySettings(
       callbacks.current.onSettingsChanged?.();
     } catch (error) {
       if (active.current === workspaceId)
-        callbacks.current.onError(errorText(error, "Failed to save memory settings."));
+        callbacks.current.onError(
+          errorText(error, translate(getLanguage(), "settings.memory.workspace.saveFailed")),
+        );
     } finally {
       if (active.current === workspaceId) setSaving(false);
     }
@@ -114,20 +118,26 @@ export function useWorkspaceMemorySettings(
   const clear = async (taskId?: string) => {
     if (!workspaceId) return;
     const confirm = callbacks.current.confirm ?? ((message: string) => window.confirm(message));
+    const language = getLanguage();
     try {
       setClearing(true);
       if (!hasHostMethod("getMemoryClearScope"))
-        throw new Error(
-          "Update the app runtime to preview the affected sessions before clearing memory.",
-        );
+        throw new Error(translate(language, "settings.memory.workspace.updateRuntimeToPreview"));
       const scope = await window.electronAPI.getMemoryClearScope(workspaceId);
       if (active.current !== workspaceId) return;
       const session = taskId ? scope.tasks.find((task) => task.id === taskId) : undefined;
       if (taskId && !session)
-        throw new Error("This session is no longer in the selected workspace.");
+        throw new Error(translate(language, "settings.memory.workspace.sessionNotInWorkspace"));
       const message = session
-        ? `Permanently clear memory attributed to “${session.title}” and its agents? Task history and deliverables stay available. Future messages in this session will stay out of memory.`
-        : `${CLEAR_CONFIRM}\n\nAffected sessions (${scope.tasks.length}, including agents):\n${scope.tasks.map((task) => `• ${task.title} (${task.id.slice(0, 8)})`).join("\n")}\n\nTask history and deliverables stay available. Use the session selector to clear only one workflow.`;
+        ? translate(language, "settings.memory.workspace.clearSessionConfirm", {
+            title: session.title,
+          })
+        : translate(language, "settings.memory.workspace.clearWorkspaceConfirm", {
+            count: scope.tasks.length,
+            sessions: scope.tasks
+              .map((task) => `• ${task.title} (${task.id.slice(0, 8)})`)
+              .join("\n"),
+          });
       if (!confirm(message) || active.current !== workspaceId) return;
       setClearSummary(null);
       const result = taskId
@@ -137,9 +147,12 @@ export function useWorkspaceMemorySettings(
             scope.tasks.map((task) => task.id),
           );
       if (active.current !== workspaceId) return;
-      const lines = describePurgeCounts(result?.counts);
+      const lines = describePurgeCounts(result?.counts, language);
       setClearSummary({
-        lines: lines.length > 0 ? lines : ["Nothing was stored for this workspace."],
+        lines:
+          lines.length > 0
+            ? lines
+            : [translate(language, "settings.memory.workspace.nothingStored")],
         notes: Array.isArray(result?.notes) ? result.notes : [],
         errors: Object.entries(result?.errors ?? {}).map(
           ([store, message]) => `${store}: ${String(message)}`,
@@ -148,7 +161,9 @@ export function useWorkspaceMemorySettings(
       await load();
     } catch (error) {
       if (active.current === workspaceId)
-        callbacks.current.onError(errorText(error, "Failed to clear memory."));
+        callbacks.current.onError(
+          errorText(error, translate(getLanguage(), "settings.memory.workspace.clearFailed")),
+        );
     } finally {
       if (active.current === workspaceId) setClearing(false);
     }

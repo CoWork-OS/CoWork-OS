@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentMailStatus } from "../../../shared/types";
+import { translate } from "../../i18n/catalog";
 import {
   agentMailApiKeyConfigured,
   agentMailErrorMessage,
@@ -110,7 +111,8 @@ describe("AgentMail settings without an API key", () => {
     expect(componentSource).not.toContain("window.electronAPI.listAgentMailInboxApiKeys(");
     expect(componentSource).not.toContain("window.electronAPI.listAgentMailPods(");
     expect(componentSource).not.toContain("Error: {error}");
-    expect(componentSource).toContain(
+    expect(componentSource).toContain('t("settings.channels.agentmail.addApiKeyHint")');
+    expect(translate("en", "settings.channels.agentmail.addApiKeyHint")).toBe(
       "Add your org API key and save to load pods, lists, and inbox keys.",
     );
     expect(componentSource).not.toMatch(/style=\{\{/);

@@ -13,6 +13,9 @@ import { useBrowserSettings } from "../hooks/useBrowserSettings";
 import { BrowserImportPanel } from "./BrowserImportPanel";
 import { CamofoxSettingsGroup } from "./CamofoxSettings";
 import { DeclaredAgentSettingsGroup } from "./DeclaredAgentSettings";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
+import { getLanguage, type SupportedLanguage } from "../i18n";
+import { useTranslation } from "../i18n/useTranslation";
 
 type HistoryEntry = {
   id: string;
@@ -30,23 +33,28 @@ const SEARCH_ENGINE_LABELS: Record<BrowserSearchEngine, string> = {
   kagi: "Kagi",
 };
 
-const PERMISSION_LABELS: Record<string, string> = {
-  camera: "Camera",
-  microphone: "Microphone",
-  geolocation: "Location",
-  notifications: "Notifications",
-  "clipboard-read": "Clipboard",
-  midi: "MIDI devices",
-  midiSysex: "MIDI device control",
-  hid: "HID devices",
-  serial: "Serial ports",
-  usb: "USB devices",
-  pointerLock: "Pointer lock",
-  keyboardLock: "Keyboard lock",
-  fileSystem: "File editing",
-  openExternal: "Opening apps",
-  "display-capture": "Screen sharing",
-};
+const PERMISSION_LABEL_KEYS = new Map<string, CatalogStringKey>([
+  ["camera", "settings.browser.permissions.camera"],
+  ["microphone", "settings.browser.permissions.microphone"],
+  ["geolocation", "settings.browser.permissions.geolocation"],
+  ["notifications", "settings.browser.permissions.notifications"],
+  ["clipboard-read", "settings.browser.permissions.clipboardRead"],
+  ["midi", "settings.browser.permissions.midi"],
+  ["midiSysex", "settings.browser.permissions.midiSysex"],
+  ["hid", "settings.browser.permissions.hid"],
+  ["serial", "settings.browser.permissions.serial"],
+  ["usb", "settings.browser.permissions.usb"],
+  ["pointerLock", "settings.browser.permissions.pointerLock"],
+  ["keyboardLock", "settings.browser.permissions.keyboardLock"],
+  ["fileSystem", "settings.browser.permissions.fileSystem"],
+  ["openExternal", "settings.browser.permissions.openExternal"],
+  ["display-capture", "settings.browser.permissions.displayCapture"],
+]);
+
+export function permissionLabel(permission: string, language: SupportedLanguage): string {
+  const key = PERMISSION_LABEL_KEYS.get(permission);
+  return key ? translate(language, key) : permission;
+}
 
 function Toggle({
   label,
@@ -119,19 +127,20 @@ function SelectField<T extends string>({
   );
 }
 
-const AGENT_OPTIONS: Array<{ value: BrowserAgentPermission; label: string }> = [
-  { value: "ask", label: "Ask each time" },
-  { value: "allow", label: "Allow" },
-  { value: "block", label: "Block" },
+const AGENT_OPTIONS: Array<{ value: BrowserAgentPermission; labelKey: CatalogStringKey }> = [
+  { value: "ask", labelKey: "settings.browser.agentOptions.ask" },
+  { value: "allow", labelKey: "settings.browser.agentOptions.allow" },
+  { value: "block", labelKey: "settings.browser.agentOptions.block" },
 ];
 
-const ENGINE_OPTIONS: Array<{ value: BrowserEngine; label: string }> = [
-  { value: "native", label: "Native tabs" },
-  { value: "webview", label: "Standard (webview)" },
+const ENGINE_OPTIONS: Array<{ value: BrowserEngine; labelKey: CatalogStringKey }> = [
+  { value: "native", labelKey: "settings.browser.engineOptions.native" },
+  { value: "webview", labelKey: "settings.browser.engineOptions.webview" },
 ];
 
 /** Settings > Browser: preferences, history, site permissions and developer mode. */
 export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) {
+  const { t, language } = useTranslation();
   const { settings, policy, save } = useBrowserSettings();
   const [workspaces, setWorkspaces] = useState<Array<{ id: string; name: string }>>([]);
   const [profileId, setProfileId] = useState(workspaceId || "");
@@ -202,23 +211,30 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
     setNotice(message);
     window.setTimeout(() => setNotice(""), 2500);
   };
+  const showNoticeKey = (key: CatalogStringKey) => showNotice(translate(getLanguage(), key));
+
+  const agentOptions = AGENT_OPTIONS.map((option) => ({
+    value: option.value,
+    label: t(option.labelKey),
+  }));
+  const engineOptions = ENGINE_OPTIONS.map((option) => ({
+    value: option.value,
+    label: t(option.labelKey),
+  }));
 
   return (
-    <div className="settings-section browser-settings">
+    <div className="settings-section browser-settings" lang={language}>
       <h2 className="settings-title browser-settings-title">
         <Globe2 size={18} />
-        Browser
+        {t("settings.browser.heading")}
       </h2>
-      <p className="settings-description">
-        The in-app browser CoWork OS uses with you. Each workspace has its own browser profile:
-        sign-ins, history and site permissions.
-      </p>
+      <p className="settings-description">{t("settings.browser.description")}</p>
 
       <div className="settings-group">
-        <h3 className="settings-label">General</h3>
+        <h3 className="settings-label">{t("settings.browser.general")}</h3>
         <SelectField<BrowserSearchEngine>
-          label="Search engine"
-          description="Used when you type words instead of an address."
+          label={t("settings.browser.searchEngineLabel")}
+          description={t("settings.browser.searchEngineDescription")}
           value={settings.searchEngine}
           options={(Object.keys(SEARCH_ENGINE_LABELS) as BrowserSearchEngine[]).map((value) => ({
             value,
@@ -227,20 +243,20 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
           onChange={(searchEngine) => update({ searchEngine })}
         />
         <Toggle
-          label="Restore tabs"
-          description="Reopen a task's tabs when you open its browser again."
+          label={t("settings.browser.restoreTabs")}
+          description={t("settings.browser.restoreTabsDescription")}
           checked={settings.restoreTabs}
           onChange={(restoreTabs) => update({ restoreTabs })}
         />
         <Toggle
-          label="Open links from conversations in the in-app browser"
-          description="Off opens them in your system browser."
+          label={t("settings.browser.openChatLinks")}
+          description={t("settings.browser.openChatLinksDescription")}
           checked={settings.openChatLinksInBrowser}
           onChange={(openChatLinksInBrowser) => update({ openChatLinksInBrowser })}
         />
         <Toggle
-          label="Use a Chrome-compatible user agent"
-          description="Lets sites that refuse embedded browsers (such as Google sign-in) work. Takes effect after restarting CoWork OS."
+          label={t("settings.browser.chromeUserAgent")}
+          description={t("settings.browser.chromeUserAgentDescription")}
           checked={settings.chromeCompatibleUserAgent}
           onChange={(chromeCompatibleUserAgent) => update({ chromeCompatibleUserAgent })}
         />
@@ -252,36 +268,33 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
       />
 
       <div className="settings-group">
-        <h3 className="settings-label">Downloads</h3>
+        <h3 className="settings-label">{t("settings.browser.downloads")}</h3>
         <SelectField<BrowserDownloadLocation>
-          label="Save your downloads to"
-          description="Files CoWork downloads always go to the workspace's downloads folder."
+          label={t("settings.browser.downloadLocationLabel")}
+          description={t("settings.browser.downloadLocationDescription")}
           value={settings.downloadLocation}
           options={[
-            { value: "system", label: "Downloads folder" },
-            { value: "workspace", label: "Workspace downloads folder" },
-            { value: "ask", label: "Ask where to save each file" },
+            { value: "system", label: t("settings.browser.downloadSystem") },
+            { value: "workspace", label: t("settings.browser.downloadWorkspace") },
+            { value: "ask", label: t("settings.browser.downloadAsk") },
           ]}
           onChange={(downloadLocation) => update({ downloadLocation })}
         />
       </div>
 
       <div className="settings-group">
-        <h3 className="settings-label">CoWork in the browser</h3>
-        <p className="settings-description">
-          Access profiles and admin policies still decide which sites CoWork can reach; these
-          settings cannot widen them.
-        </p>
+        <h3 className="settings-label">{t("settings.browser.coworkInBrowser")}</h3>
+        <p className="settings-description">{t("settings.browser.coworkInBrowserDescription")}</p>
         <SelectField<BrowserAgentPermission>
-          label="Downloads by CoWork"
+          label={t("settings.browser.agentDownloads")}
           value={settings.agentDownloads}
-          options={AGENT_OPTIONS}
+          options={agentOptions}
           onChange={(agentDownloads) => update({ agentDownloads })}
         />
         <SelectField<BrowserAgentPermission>
-          label="File uploads by CoWork"
+          label={t("settings.browser.agentUploads")}
           value={settings.agentUploads}
-          options={AGENT_OPTIONS}
+          options={agentOptions}
           onChange={(agentUploads) => update({ agentUploads })}
         />
         <AgentSiteRulesEditor
@@ -289,28 +302,32 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
           onChange={(agentSites) => update({ agentSites })}
         />
         <Toggle
-          label="Developer mode"
+          label={t("settings.browser.developerMode")}
           description={
             policy?.developerModeLocked
-              ? `Set by your organization's policy (${settings.developerMode ? "on" : "off"}).`
-              : "Adds Inspect Element and lets CoWork run page scripts and read storage and traces (full DevTools access)."
+              ? t("settings.browser.developerModeLocked", {
+                  state: settings.developerMode
+                    ? t("settings.browser.developerModeOn")
+                    : t("settings.browser.developerModeOff"),
+                })
+              : t("settings.browser.developerModeDescription")
           }
           checked={settings.developerMode}
           disabled={policy?.developerModeLocked}
           onChange={(developerMode) => update({ developerMode })}
         />
         <SelectField<BrowserEngine>
-          label="Browser engine"
-          description="Native tabs run each page as its own view in the app window, so pages stay loaded when you close the browser or switch tasks. Menus and overlays show a still image of the page while open. Applies the next time the browser opens."
+          label={t("settings.browser.browserEngine")}
+          description={t("settings.browser.browserEngineDescription")}
           value={settings.browserEngine}
-          options={ENGINE_OPTIONS}
+          options={engineOptions}
           onChange={(browserEngine) => update({ browserEngine })}
         />
         {policy && policy.blockedSitePermissions.length > 0 && (
           <p className="settings-description">
-            Your organization blocks these site permissions in the browser:{" "}
+            {t("settings.browser.blockedPermissionsPrefix")}{" "}
             {policy.blockedSitePermissions
-              .map((permission) => PERMISSION_LABELS[permission] || permission)
+              .map((permission) => permissionLabel(permission, language))
               .join(", ")}
             .
           </p>
@@ -321,10 +338,10 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
 
       <div className="settings-group">
         <div className="settings-section-header">
-          <h3 className="settings-label">Browser profile</h3>
+          <h3 className="settings-label">{t("settings.browser.browserProfile")}</h3>
           {workspaces.length > 0 && (
             <select
-              aria-label="Workspace"
+              aria-label={t("settings.browser.workspaceAria")}
               value={profileId}
               onChange={(event) => setProfileId(event.target.value)}
             >
@@ -339,17 +356,17 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
         {notice && <p className="settings-description">{notice}</p>}
 
         <Toggle
-          label="Record browsing history"
+          label={t("settings.browser.recordHistory")}
           checked={settings.historyEnabled}
           onChange={(historyEnabled) => update({ historyEnabled })}
         />
         <div className="settings-field">
-          <label>History</label>
+          <label>{t("settings.browser.history")}</label>
           <div className="browser-settings-row">
             <input
               value={historyQuery}
-              placeholder="Search history"
-              aria-label="Search history"
+              placeholder={t("settings.browser.searchHistory")}
+              aria-label={t("settings.browser.searchHistory")}
               onChange={(event) => setHistoryQuery(event.target.value)}
             />
             <button
@@ -357,18 +374,22 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
               className="settings-button small"
               disabled={!profileId}
               onClick={() => {
-                if (!window.confirm("Clear all browsing history for this workspace?")) return;
+                if (!window.confirm(t("settings.browser.clearHistoryConfirm"))) return;
                 void window.electronAPI
                   .clearBrowserHistory?.({ workspaceId: profileId })
                   .then(({ success }) => {
-                    if (!success) throw new Error("Browsing history was not cleared.");
-                    showNotice("History cleared");
+                    if (!success) {
+                      throw new Error(
+                        translate(getLanguage(), "settings.browser.clearHistoryFailed"),
+                      );
+                    }
+                    showNoticeKey("settings.browser.historyCleared");
                     setHistoryRevision((revision) => revision + 1);
                   })
-                  .catch(() => showNotice("Could not clear browsing history."));
+                  .catch(() => showNoticeKey("settings.browser.clearHistoryError"));
               }}
             >
-              Clear history
+              {t("settings.browser.clearHistory")}
             </button>
           </div>
           <ul
@@ -378,12 +399,12 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
             {!history?.length && (
               <li className="browser-settings-empty">
                 {history === null
-                  ? "Could not load browsing history."
+                  ? t("settings.browser.historyLoadError")
                   : history === undefined && profileId
-                    ? "Loading browsing history…"
+                    ? t("settings.browser.historyLoading")
                     : query
-                      ? "No matching pages."
-                      : "No pages yet."}
+                      ? t("settings.browser.historyNoMatches")
+                      : t("settings.browser.historyEmpty")}
               </li>
             )}
             {history?.map((entry) => (
@@ -397,15 +418,19 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
                 </span>
                 <button
                   type="button"
-                  aria-label="Remove from history"
+                  aria-label={t("settings.browser.removeFromHistory")}
                   onClick={() =>
                     void window.electronAPI
                       .removeBrowserHistory?.({ workspaceId: profileId, ids: [entry.id] })
                       .then(({ success }) => {
-                        if (!success) throw new Error("Browsing history entry was not removed.");
+                        if (!success) {
+                          throw new Error(
+                            translate(getLanguage(), "settings.browser.removeHistoryFailed"),
+                          );
+                        }
                         setHistoryRevision((revision) => revision + 1);
                       })
-                      .catch(() => showNotice("Could not remove the page from browsing history."))
+                      .catch(() => showNoticeKey("settings.browser.removeHistoryError"))
                   }
                 >
                   <Trash2 size={13} aria-hidden="true" />
@@ -416,27 +441,26 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
         </div>
 
         <div className="settings-field">
-          <label>Site permissions</label>
-          <p className="settings-description">
-            Choices you made with "Always allow" or "Never allow". Removing one asks again next
-            time.
-          </p>
+          <label>{t("settings.browser.sitePermissions")}</label>
+          <p className="settings-description">{t("settings.browser.sitePermissionsDescription")}</p>
           <ul className="browser-settings-list">
             {permissions.length === 0 && (
-              <li className="browser-settings-empty">No remembered site permissions.</li>
+              <li className="browser-settings-empty">{t("settings.browser.noSitePermissions")}</li>
             )}
             {permissions.map((entry) => (
               <li key={`${entry.origin}|${entry.permission}`}>
                 <span className="browser-settings-list-main">
                   <strong>{entry.origin}</strong>
                   <span>
-                    {PERMISSION_LABELS[entry.permission] || entry.permission}:{" "}
-                    {entry.decision === "allow" ? "Allowed" : "Blocked"}
+                    {permissionLabel(entry.permission, language)}:{" "}
+                    {entry.decision === "allow"
+                      ? t("settings.browser.permissionAllowed")
+                      : t("settings.browser.permissionBlocked")}
                   </span>
                 </span>
                 <button
                   type="button"
-                  aria-label="Reset permission"
+                  aria-label={t("settings.browser.resetPermission")}
                   onClick={() =>
                     void window.electronAPI
                       .resetBrowserSitePermission?.({
@@ -457,35 +481,35 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
         {profileId && <BrowserImportPanel workspaceId={profileId} onNotice={showNotice} />}
 
         <div className="settings-field">
-          <label>Browsing data</label>
+          <label>{t("settings.browser.browsingData")}</label>
           <div className="browser-settings-row">
             <button
               type="button"
               className="settings-button small"
               disabled={!profileId}
               onClick={() => {
-                if (!window.confirm("Clear cached files and site storage for this workspace?")) {
+                if (!window.confirm(t("settings.browser.clearCacheConfirm"))) {
                   return;
                 }
                 void window.electronAPI
                   .clearBrowserData?.({ workspaceId: profileId, types: ["cache", "storage"] })
-                  .then(() => showNotice("Cache and site storage cleared"));
+                  .then(() => showNoticeKey("settings.browser.cacheCleared"));
               }}
             >
-              Clear cache and storage
+              {t("settings.browser.clearCache")}
             </button>
             <button
               type="button"
               className="settings-button small"
               disabled={!profileId}
               onClick={() => {
-                if (!window.confirm("Sign out of all sites in this workspace's browser?")) return;
+                if (!window.confirm(t("settings.browser.signOutConfirm"))) return;
                 void window.electronAPI
                   .clearBrowserData?.({ workspaceId: profileId, types: ["cookies", "storage"] })
-                  .then(() => showNotice("Signed out of all sites"));
+                  .then(() => showNoticeKey("settings.browser.signedOut"));
               }}
             >
-              Sign out of all sites
+              {t("settings.browser.signOutAll")}
             </button>
           </div>
         </div>

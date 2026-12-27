@@ -5,8 +5,14 @@ import {
   DEFAULT_TRUSTED_COMMAND_PATTERNS,
 } from "../../shared/types";
 import { DEFAULT_GUARDRAIL_SETTINGS as DEFAULTS } from "../../shared/guardrail-defaults";
+import { settingsCommonCopy } from "../i18n/settings/common";
+import { settingsGuardrailCopy } from "../i18n/settings/guardrail";
+import { useLanguage } from "../i18n/useLanguage";
 
 export function GuardrailSettings() {
+  const language = useLanguage();
+  const copy = settingsGuardrailCopy[language];
+  const common = settingsCommonCopy[language];
   const [settings, setSettings] = useState<GuardrailSettingsType | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -150,7 +156,7 @@ export function GuardrailSettings() {
   };
 
   if (loading || !settings) {
-    return <div className="settings-loading">Loading guardrail settings...</div>;
+    return <div className="settings-loading">{copy.loading}</div>;
   }
 
   return (
@@ -158,7 +164,7 @@ export function GuardrailSettings() {
       {/* Token Budget Section */}
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Token Budget</h3>
+          <h3>{copy.tokenBudgetHeading}</h3>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -168,13 +174,9 @@ export function GuardrailSettings() {
             <span className="toggle-slider"></span>
           </label>
         </div>
-        <p className="settings-description">
-          Limit the tokens (input + output) a task can use for each message you send. Automatic
-          continuations within that turn share the same budget; the cost budget below caps spend
-          across the whole task.
-        </p>
+        <p className="settings-description">{copy.tokenBudgetDescription}</p>
         <div className="settings-inline-input">
-          <label>Max tokens per turn:</label>
+          <label>{copy.maxTokensPerTurn}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -192,16 +194,14 @@ export function GuardrailSettings() {
           />
         </div>
         <p className="settings-hint">
-          Models without prompt caching (most local models) count the whole prompt on every call, so
-          long coding turns can use over a million tokens. Default:{" "}
-          {DEFAULTS.maxTokensPerTask.toLocaleString()}
+          {copy.tokenBudgetHint(DEFAULTS.maxTokensPerTask.toLocaleString())}
         </p>
       </div>
 
       {/* Cost Budget Section */}
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Cost Budget</h3>
+          <h3>{copy.costBudgetHeading}</h3>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -211,13 +211,9 @@ export function GuardrailSettings() {
             <span className="toggle-slider"></span>
           </label>
         </div>
-        <p className="settings-description">
-          Stop a task when its estimated cost (USD) reaches this limit. A budget set on the task
-          itself always applies. Subscription routes (ChatGPT sign-in, Copilot, coding plans) are
-          not stopped by this limit, because their cost is only an API-price estimate.
-        </p>
+        <p className="settings-description">{copy.costBudgetDescription}</p>
         <div className="settings-inline-input">
-          <label>Max cost per task: $</label>
+          <label>{copy.maxCostPerTask}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -234,16 +230,13 @@ export function GuardrailSettings() {
             disabled={!settings.costBudgetEnabled}
           />
         </div>
-        <p className="settings-hint">
-          Cost is estimated from the model price list. Models without a known price are not counted.
-          Default: on, $10.00
-        </p>
+        <p className="settings-hint">{copy.costBudgetHint}</p>
       </div>
 
       {/* Iteration Limit Section */}
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Iteration Limit</h3>
+          <h3>{copy.iterationLimitHeading}</h3>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -255,13 +248,9 @@ export function GuardrailSettings() {
             <span className="toggle-slider"></span>
           </label>
         </div>
-        <p className="settings-description">
-          Limit the LLM calls in each continuation window to prevent infinite loops. When the limit
-          is reached, the task continues automatically if Execution Continuation allows it;
-          otherwise it stops.
-        </p>
+        <p className="settings-description">{copy.iterationLimitDescription}</p>
         <div className="settings-inline-input">
-          <label>Max iterations per window:</label>
+          <label>{copy.maxIterationsPerWindow}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -279,15 +268,14 @@ export function GuardrailSettings() {
           />
         </div>
         <p className="settings-hint">
-          Each tool call and follow-up message counts as an iteration. Default:{" "}
-          {DEFAULTS.maxIterationsPerTask}
+          {copy.iterationLimitHint(String(DEFAULTS.maxIterationsPerTask))}
         </p>
       </div>
 
       {/* Execution Continuation Section */}
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Execution Continuation</h3>
+          <h3>{copy.executionContinuationHeading}</h3>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -299,12 +287,9 @@ export function GuardrailSettings() {
             <span className="toggle-slider"></span>
           </label>
         </div>
-        <p className="settings-description">
-          Automatically continue a task after turn-window exhaustion when recent progress is strong
-          and loop risk is low.
-        </p>
+        <p className="settings-description">{copy.executionContinuationDescription}</p>
         <div className="settings-inline-input">
-          <label>Max auto continuations:</label>
+          <label>{copy.maxAutoContinuations}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -322,7 +307,7 @@ export function GuardrailSettings() {
           />
         </div>
         <div className="settings-inline-input">
-          <label>Min progress score:</label>
+          <label>{copy.minProgressScore}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -340,7 +325,7 @@ export function GuardrailSettings() {
           />
         </div>
         <div className="settings-section-header">
-          <h4>Continuation Compaction</h4>
+          <h4>{copy.continuationCompaction}</h4>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -354,7 +339,7 @@ export function GuardrailSettings() {
           </label>
         </div>
         <div className="settings-inline-input">
-          <label>Compaction threshold ratio:</label>
+          <label>{copy.compactionThresholdRatio}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -372,7 +357,7 @@ export function GuardrailSettings() {
           />
         </div>
         <div className="settings-inline-input">
-          <label>Loop warning threshold:</label>
+          <label>{copy.loopWarningThreshold}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -390,7 +375,7 @@ export function GuardrailSettings() {
           />
         </div>
         <div className="settings-inline-input">
-          <label>Loop critical threshold:</label>
+          <label>{copy.loopCriticalThreshold}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -409,7 +394,7 @@ export function GuardrailSettings() {
           />
         </div>
         <div className="settings-inline-input">
-          <label>No-progress breaker:</label>
+          <label>{copy.noProgressBreaker}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -428,7 +413,7 @@ export function GuardrailSettings() {
           />
         </div>
         <div className="settings-inline-input">
-          <label>Side-channel during execution:</label>
+          <label>{copy.sideChannelDuringExecution}</label>
           <select
             className="settings-input"
             value={settings.sideChannelDuringExecution}
@@ -439,13 +424,13 @@ export function GuardrailSettings() {
               })
             }
           >
-            <option value="paused">Paused</option>
-            <option value="limited">Limited</option>
-            <option value="enabled">Enabled</option>
+            <option value="paused">{copy.sideChannelPaused}</option>
+            <option value="limited">{copy.sideChannelLimited}</option>
+            <option value="enabled">{copy.sideChannelEnabled}</option>
           </select>
         </div>
         <div className="settings-inline-input">
-          <label>Side-channel max calls/window:</label>
+          <label>{copy.sideChannelMaxCalls}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -463,7 +448,7 @@ export function GuardrailSettings() {
           />
         </div>
         <div className="settings-section-header">
-          <h4>Lifetime Turn Cap</h4>
+          <h4>{copy.lifetimeTurnCap}</h4>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -476,7 +461,7 @@ export function GuardrailSettings() {
           </label>
         </div>
         <div className="settings-inline-input">
-          <label>Default lifetime turn cap:</label>
+          <label>{copy.defaultLifetimeTurnCap}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -494,16 +479,18 @@ export function GuardrailSettings() {
           />
         </div>
         <p className="settings-hint">
-          Defaults: auto continuation on, max {DEFAULTS.defaultMaxAutoContinuations} windows, min
-          score {DEFAULTS.defaultMinProgressScore}, lifetime cap {DEFAULTS.defaultLifetimeTurnCap}{" "}
-          turns.
+          {copy.continuationDefaults(
+            String(DEFAULTS.defaultMaxAutoContinuations),
+            String(DEFAULTS.defaultMinProgressScore),
+            String(DEFAULTS.defaultLifetimeTurnCap),
+          )}
         </p>
       </div>
 
       {/* Dangerous Commands Section */}
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Dangerous Command Blocking</h3>
+          <h3>{copy.dangerousCommandsHeading}</h3>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -515,12 +502,10 @@ export function GuardrailSettings() {
             <span className="toggle-slider"></span>
           </label>
         </div>
-        <p className="settings-description">
-          Block shell commands that match dangerous patterns (e.g., rm -rf /, sudo, fork bombs).
-        </p>
+        <p className="settings-description">{copy.dangerousCommandsDescription}</p>
 
         <div className="settings-subsection">
-          <h4>Built-in Blocked Patterns</h4>
+          <h4>{copy.builtInBlockedPatterns}</h4>
           <div className="pattern-list">
             {DEFAULT_BLOCKED_COMMAND_RULES.map((rule, index) => (
               <span key={index} className="pattern-tag builtin" title={rule.pattern}>
@@ -531,15 +516,13 @@ export function GuardrailSettings() {
         </div>
 
         <div className="settings-subsection">
-          <h4>Custom Blocked Patterns</h4>
-          <p className="settings-description">
-            Add your own regex patterns to block specific commands.
-          </p>
+          <h4>{copy.customBlockedPatterns}</h4>
+          <p className="settings-description">{copy.customBlockedPatternsDescription}</p>
           <div className="settings-input-group">
             <input
               type="text"
               className="settings-input"
-              placeholder="e.g., npm publish|yarn publish"
+              placeholder={copy.customBlockedPatternsPlaceholder}
               value={newPattern}
               onChange={(e) => setNewPattern(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && addCustomPattern()}
@@ -550,7 +533,7 @@ export function GuardrailSettings() {
               onClick={addCustomPattern}
               disabled={!settings.blockDangerousCommands || !newPattern.trim()}
             >
-              Add
+              {copy.add}
             </button>
           </div>
           {settings.customBlockedPatterns.length > 0 ? (
@@ -561,7 +544,7 @@ export function GuardrailSettings() {
                   <button
                     className="pattern-remove"
                     onClick={() => removeCustomPattern(pattern)}
-                    title="Remove pattern"
+                    title={copy.removePattern}
                   >
                     x
                   </button>
@@ -569,7 +552,7 @@ export function GuardrailSettings() {
               ))}
             </div>
           ) : (
-            <p className="settings-hint">No custom patterns added.</p>
+            <p className="settings-hint">{copy.noCustomBlockedPatterns}</p>
           )}
         </div>
       </div>
@@ -577,7 +560,7 @@ export function GuardrailSettings() {
       {/* Auto-Approve Trusted Commands Section */}
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Auto-Approve Trusted Commands</h3>
+          <h3>{copy.autoApproveTrustedHeading}</h3>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -589,19 +572,13 @@ export function GuardrailSettings() {
             <span className="toggle-slider"></span>
           </label>
         </div>
-        <p className="settings-description">
-          Automatically approve shell commands that match trusted patterns without asking for
-          confirmation. This enables more autonomous operation while keeping dangerous commands
-          blocked.
-        </p>
+        <p className="settings-description">{copy.autoApproveTrustedDescription}</p>
 
         {settings.autoApproveTrustedCommands && (
           <>
             <div className="settings-subsection">
-              <h4>Built-in Trusted Patterns</h4>
-              <p className="settings-description">
-                Common safe commands that are auto-approved by default.
-              </p>
+              <h4>{copy.builtInTrustedPatterns}</h4>
+              <p className="settings-description">{copy.builtInTrustedPatternsDescription}</p>
               <div className="pattern-list">
                 {DEFAULT_TRUSTED_COMMAND_PATTERNS.slice(0, 15).map((pattern, index) => (
                   <span key={index} className="pattern-tag builtin trusted" title={pattern}>
@@ -610,22 +587,20 @@ export function GuardrailSettings() {
                 ))}
                 {DEFAULT_TRUSTED_COMMAND_PATTERNS.length > 15 && (
                   <span className="pattern-tag builtin trusted">
-                    +{DEFAULT_TRUSTED_COMMAND_PATTERNS.length - 15} more
+                    {copy.morePatterns(DEFAULT_TRUSTED_COMMAND_PATTERNS.length - 15)}
                   </span>
                 )}
               </div>
             </div>
 
             <div className="settings-subsection">
-              <h4>Custom Trusted Patterns</h4>
-              <p className="settings-description">
-                Add your own glob patterns for commands to auto-approve. Use * as wildcard.
-              </p>
+              <h4>{copy.customTrustedPatterns}</h4>
+              <p className="settings-description">{copy.customTrustedPatternsDescription}</p>
               <div className="settings-input-group">
                 <input
                   type="text"
                   className="settings-input"
-                  placeholder="e.g., cargo build* or make *"
+                  placeholder={copy.customTrustedPatternsPlaceholder}
                   value={newTrustedPattern}
                   onChange={(e) => setNewTrustedPattern(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && addTrustedPattern()}
@@ -635,7 +610,7 @@ export function GuardrailSettings() {
                   onClick={addTrustedPattern}
                   disabled={!newTrustedPattern.trim()}
                 >
-                  Add
+                  {copy.add}
                 </button>
               </div>
               {settings.trustedCommandPatterns.length > 0 ? (
@@ -646,7 +621,7 @@ export function GuardrailSettings() {
                       <button
                         className="pattern-remove"
                         onClick={() => removeTrustedPattern(pattern)}
-                        title="Remove pattern"
+                        title={copy.removePattern}
                       >
                         x
                       </button>
@@ -654,21 +629,19 @@ export function GuardrailSettings() {
                   ))}
                 </div>
               ) : (
-                <p className="settings-hint">No custom trusted patterns added.</p>
+                <p className="settings-hint">{copy.noCustomTrustedPatterns}</p>
               )}
             </div>
           </>
         )}
 
-        <p className="settings-hint warning">
-          Blocked patterns always take priority over trusted patterns for safety.
-        </p>
+        <p className="settings-hint warning">{copy.blockedPriorityHint}</p>
       </div>
 
       {/* File Size Limit Section */}
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>File Size Limit</h3>
+          <h3>{copy.fileSizeLimitHeading}</h3>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -678,11 +651,9 @@ export function GuardrailSettings() {
             <span className="toggle-slider"></span>
           </label>
         </div>
-        <p className="settings-description">
-          Limit the size of files the agent can write to prevent disk space abuse.
-        </p>
+        <p className="settings-description">{copy.fileSizeLimitDescription}</p>
         <div className="settings-inline-input">
-          <label>Max file size (MB):</label>
+          <label>{copy.maxFileSize}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -699,21 +670,17 @@ export function GuardrailSettings() {
             disabled={!settings.fileSizeLimitEnabled}
           />
         </div>
-        <p className="settings-hint">
-          Default: 50MB. Increase for projects that generate large assets.
-        </p>
+        <p className="settings-hint">{copy.fileSizeLimitHint}</p>
       </div>
 
       {/* Web Search Policy Section */}
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Web Search Policy</h3>
+          <h3>{copy.webSearchPolicyHeading}</h3>
         </div>
-        <p className="settings-description">
-          Control web_search mode, usage caps, and domain filtering for search results.
-        </p>
+        <p className="settings-description">{copy.webSearchPolicyDescription}</p>
         <div className="settings-inline-input">
-          <label>Mode:</label>
+          <label>{copy.mode}</label>
           <select
             className="settings-input"
             value={settings.webSearchMode}
@@ -724,13 +691,13 @@ export function GuardrailSettings() {
               })
             }
           >
-            <option value="disabled">Disabled</option>
-            <option value="cached">Cached</option>
-            <option value="live">Live</option>
+            <option value="disabled">{copy.modeDisabled}</option>
+            <option value="cached">{copy.modeCached}</option>
+            <option value="live">{copy.modeLive}</option>
           </select>
         </div>
         <div className="settings-inline-input">
-          <label>Max uses per task:</label>
+          <label>{copy.maxUsesPerTask}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -747,7 +714,7 @@ export function GuardrailSettings() {
           />
         </div>
         <div className="settings-inline-input">
-          <label>Max uses per step:</label>
+          <label>{copy.maxUsesPerStep}</label>
           <input
             type="number"
             className="settings-input settings-input-number"
@@ -764,21 +731,19 @@ export function GuardrailSettings() {
           />
         </div>
         <p className="settings-hint">
-          Defaults: {DEFAULTS.webSearchMaxUsesPerTask} per task, {DEFAULTS.webSearchMaxUsesPerStep}{" "}
-          per step. Left at its default, the per-task cap scales with the task's budget profile
-          (lower for strict tasks, higher for long-running ones).
+          {copy.webSearchDefaultsHint(
+            String(DEFAULTS.webSearchMaxUsesPerTask),
+            String(DEFAULTS.webSearchMaxUsesPerStep),
+          )}
         </p>
         <div className="settings-subsection">
-          <h4>Allowed Domains (optional)</h4>
-          <p className="settings-description">
-            If set, only search results from these domains are returned after blocked-domain
-            filtering.
-          </p>
+          <h4>{copy.allowedDomains}</h4>
+          <p className="settings-description">{copy.allowedDomainsDescription}</p>
           <div className="settings-input-group">
             <input
               type="text"
               className="settings-input"
-              placeholder="e.g., reuters.com or *.openai.com"
+              placeholder={copy.allowedDomainsPlaceholder}
               value={newWebSearchAllowedDomain}
               onChange={(e) => setNewWebSearchAllowedDomain(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && addWebSearchAllowedDomain()}
@@ -788,7 +753,7 @@ export function GuardrailSettings() {
               onClick={addWebSearchAllowedDomain}
               disabled={!newWebSearchAllowedDomain.trim()}
             >
-              Add
+              {copy.add}
             </button>
           </div>
           {settings.webSearchAllowedDomains.length > 0 ? (
@@ -799,7 +764,7 @@ export function GuardrailSettings() {
                   <button
                     className="pattern-remove"
                     onClick={() => removeWebSearchAllowedDomain(domain)}
-                    title="Remove domain"
+                    title={copy.removeDomain}
                   >
                     x
                   </button>
@@ -807,21 +772,17 @@ export function GuardrailSettings() {
               ))}
             </div>
           ) : (
-            <p className="settings-hint">
-              No allowlist configured. All domains are eligible unless blocked.
-            </p>
+            <p className="settings-hint">{copy.noAllowlist}</p>
           )}
         </div>
         <div className="settings-subsection">
-          <h4>Blocked Domains</h4>
-          <p className="settings-description">
-            Results from blocked domains are always removed first.
-          </p>
+          <h4>{copy.blockedDomains}</h4>
+          <p className="settings-description">{copy.blockedDomainsDescription}</p>
           <div className="settings-input-group">
             <input
               type="text"
               className="settings-input"
-              placeholder="e.g., example.com or *.spam.com"
+              placeholder={copy.blockedDomainsPlaceholder}
               value={newWebSearchBlockedDomain}
               onChange={(e) => setNewWebSearchBlockedDomain(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && addWebSearchBlockedDomain()}
@@ -831,7 +792,7 @@ export function GuardrailSettings() {
               onClick={addWebSearchBlockedDomain}
               disabled={!newWebSearchBlockedDomain.trim()}
             >
-              Add
+              {copy.add}
             </button>
           </div>
           {settings.webSearchBlockedDomains.length > 0 ? (
@@ -842,7 +803,7 @@ export function GuardrailSettings() {
                   <button
                     className="pattern-remove"
                     onClick={() => removeWebSearchBlockedDomain(domain)}
-                    title="Remove domain"
+                    title={copy.removeDomain}
                   >
                     x
                   </button>
@@ -850,18 +811,16 @@ export function GuardrailSettings() {
               ))}
             </div>
           ) : (
-            <p className="settings-hint">No blocked domains configured.</p>
+            <p className="settings-hint">{copy.noBlockedDomains}</p>
           )}
         </div>
-        <p className="settings-hint">
-          Domain precedence: blocked domains are applied first, then allowed-domain allowlist.
-        </p>
+        <p className="settings-hint">{copy.domainPrecedenceHint}</p>
       </div>
 
       {/* Network Domain Allowlist Section */}
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Network Domain Allowlist</h3>
+          <h3>{copy.networkAllowlistHeading}</h3>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -873,9 +832,7 @@ export function GuardrailSettings() {
             <span className="toggle-slider"></span>
           </label>
         </div>
-        <p className="settings-description">
-          When enabled, browser automation will only navigate to allowed domains.
-        </p>
+        <p className="settings-description">{copy.networkAllowlistDescription}</p>
 
         {settings.enforceAllowedDomains && (
           <div className="settings-subsection">
@@ -883,17 +840,18 @@ export function GuardrailSettings() {
               <input
                 type="text"
                 className="settings-input"
-                placeholder="e.g., github.com or *.google.com"
+                placeholder={copy.networkAllowlistPlaceholder}
                 value={newDomain}
                 onChange={(e) => setNewDomain(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && addDomain()}
               />
               <button
                 className="button-small button-secondary"
+                lang={language}
                 onClick={addDomain}
                 disabled={!newDomain.trim()}
               >
-                Add
+                {copy.add}
               </button>
             </div>
             {settings.allowedDomains.length > 0 ? (
@@ -904,7 +862,7 @@ export function GuardrailSettings() {
                     <button
                       className="pattern-remove"
                       onClick={() => removeDomain(domain)}
-                      title="Remove domain"
+                      title={copy.removeDomain}
                     >
                       x
                     </button>
@@ -912,13 +870,12 @@ export function GuardrailSettings() {
                 ))}
               </div>
             ) : (
-              <p className="settings-hint warning">
-                No domains configured. All browser navigation will be blocked!
+              <p className="settings-hint warning" lang={language}>
+                {copy.noDomainsWarning}
               </p>
             )}
-            <p className="settings-hint">
-              Use *.example.com to allow all subdomains. Without any domains, all navigation is
-              blocked.
+            <p className="settings-hint" lang={language}>
+              {copy.networkAllowlistHint}
             </p>
           </div>
         )}
@@ -927,15 +884,13 @@ export function GuardrailSettings() {
       {/* Behavior Adaptation */}
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Behavior Adaptation</h3>
+          <h3>{copy.behaviorAdaptationHeading}</h3>
         </div>
-        <p className="settings-description">
-          Control whether the assistant adapts style over time and adjusts delivery per channel.
-        </p>
+        <p className="settings-description">{copy.behaviorAdaptationDescription}</p>
 
         <div className="settings-form-group">
           <div className="settings-section-header">
-            <label>Adaptive Style</label>
+            <label>{copy.adaptiveStyle}</label>
             <label className="settings-toggle">
               <input
                 type="checkbox"
@@ -947,12 +902,10 @@ export function GuardrailSettings() {
               <span className="toggle-slider" />
             </label>
           </div>
-          <p className="settings-hint">
-            Lets the assistant gradually learn communication preferences from messages and feedback.
-          </p>
+          <p className="settings-hint">{copy.adaptiveStyleHint}</p>
 
           <div className="settings-inline-input">
-            <label>Max style drift per week:</label>
+            <label>{copy.maxStyleDrift}</label>
             <input
               type="number"
               className="settings-input settings-input-number"
@@ -982,14 +935,14 @@ export function GuardrailSettings() {
               }}
               disabled={!settings.adaptiveStyleEnabled}
             >
-              Reset learned style
+              {copy.resetLearnedStyle}
             </button>
           </div>
         </div>
 
         <div className="settings-form-group">
           <div className="settings-section-header">
-            <label>Channel Persona</label>
+            <label>{copy.channelPersona}</label>
             <label className="settings-toggle">
               <input
                 type="checkbox"
@@ -1001,20 +954,17 @@ export function GuardrailSettings() {
               <span className="toggle-slider" />
             </label>
           </div>
-          <p className="settings-hint">
-            Keeps the same core persona while adapting response delivery to Slack, Telegram,
-            WhatsApp, desktop, and other channels.
-          </p>
+          <p className="settings-hint">{copy.channelPersonaHint}</p>
         </div>
       </div>
 
       {/* Actions */}
       <div className="settings-actions">
         <button className="button-secondary" onClick={handleReset} disabled={saving}>
-          Reset to Defaults
+          {copy.resetToDefaults}
         </button>
         <button className="button-primary" onClick={handleSave} disabled={saving}>
-          {saving ? "Saving..." : "Save Settings"}
+          {saving ? common.saving : common.saveSettings}
         </button>
       </div>
     </>

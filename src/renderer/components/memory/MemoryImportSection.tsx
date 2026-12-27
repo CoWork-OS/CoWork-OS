@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { hasHostMethod } from "../../host/browser-capabilities";
+import { useTranslation } from "../../i18n/useTranslation";
 import { ChatGPTImportWizard } from "../ChatGPTImportWizard";
 import { PromptMemoryImportWizard } from "../PromptMemoryImportWizard";
 import type { MemoryRepoController } from "./MemoryRepoCard";
@@ -22,20 +23,24 @@ export interface MemoryImportButtonsProps {
   onFolder: () => void;
 }
 
-const MEMORY_OFF = "Turn on Use memory for this workspace to import.";
-
 /** The row of import buttons (secondary, one per source). */
 export function MemoryImportButtons(props: MemoryImportButtonsProps) {
+  const { t } = useTranslation();
+  const memoryOff = t("settings.memory.import.memoryOff");
   return (
-    <div className="memory-settings-button-row" role="group" aria-label="Import memory">
+    <div
+      className="memory-settings-button-row"
+      role="group"
+      aria-label={t("settings.memory.import.groupAria")}
+    >
       <button
         type="button"
         className="settings-button"
         disabled={!props.memoryInUse}
-        title={!props.memoryInUse ? MEMORY_OFF : "Paste what another assistant remembers about you"}
+        title={!props.memoryInUse ? memoryOff : t("settings.memory.import.fromAssistantTitle")}
         onClick={props.onFromAssistant}
       >
-        From another assistant
+        {t("settings.memory.import.fromAssistant")}
       </button>
       <button
         type="button"
@@ -45,14 +50,14 @@ export function MemoryImportButtons(props: MemoryImportButtonsProps) {
         disabled={!props.memoryInUse || !props.canImportChatGPT}
         title={
           !props.canImportChatGPT
-            ? "File-based conversation import is not connected to this browser host yet. Use From another assistant."
+            ? t("settings.memory.import.chatgptUnavailableTitle")
             : !props.memoryInUse
-              ? MEMORY_OFF
-              : "Import the conversations of a ChatGPT data export"
+              ? memoryOff
+              : t("settings.memory.import.chatgptTitle")
         }
         onClick={props.onChatGPT}
       >
-        ChatGPT export
+        {t("settings.memory.import.chatgptExport")}
       </button>
       {props.canImportFolder && (
         <button
@@ -61,12 +66,14 @@ export function MemoryImportButtons(props: MemoryImportButtonsProps) {
           disabled={!props.folderReady || props.folderBusy}
           title={
             props.folderReady
-              ? "Bring markdown notes (another agent's memory folder, any notes folder) into the memory folder inbox"
-              : "Turn on the memory folder to import notes into it."
+              ? t("settings.memory.import.folderTitleReady")
+              : t("settings.memory.import.folderTitleOff")
           }
           onClick={props.onFolder}
         >
-          {props.importingFolder ? "Importing..." : "Folder of notes"}
+          {props.importingFolder
+            ? t("settings.memory.import.importing")
+            : t("settings.memory.import.folderOfNotes")}
         </button>
       )}
     </div>
@@ -88,20 +95,19 @@ export function MemoryImportSection({
   /** The memory folder, where the host has it. */
   repo: MemoryRepoController | null;
 }) {
+  const { t } = useTranslation();
   const [panel, setPanel] = useState<"assistant" | "chatgpt" | null>(null);
   const [notice, setNotice] = useState<{ tone: "success"; text: string } | null>(null);
   const imported = () =>
     setNotice({
       tone: "success",
-      text: "Import finished. Imported memories are listed in the Sources tab.",
+      text: t("settings.memory.import.finished"),
     });
   const canImportFolder = Boolean(repo?.canImport) && hasHostMethod("importMemoryRepoFolder");
 
   return (
     <>
-      <p className="settings-form-hint">
-        Bring in what other assistants know about you, a ChatGPT export, or a folder of notes.
-      </p>
+      <p className="settings-form-hint">{t("settings.memory.import.hint")}</p>
       <MemoryImportButtons
         memoryInUse={memoryInUse}
         canImportChatGPT={hasHostMethod("importChatGPT")}

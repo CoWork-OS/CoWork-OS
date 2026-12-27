@@ -1,6 +1,9 @@
 import { ModalDialog } from "./ModalDialog";
 import { useState } from "react";
 import { invokeMcpApi } from "../host/browser-mcp-bridge";
+import { useTranslation } from "../i18n/useTranslation";
+import { translate } from "../i18n/catalog";
+import { getLanguage } from "../i18n";
 
 export interface ConnectorEnvField {
   key: string;
@@ -33,6 +36,8 @@ export function ConnectorEnvModal({
     });
     return seeded;
   });
+  const { language, t } = useTranslation();
+  const emit = (key: string) => (translate as (l: string, k: string) => string)(getLanguage(), key);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,23 +71,25 @@ export function ConnectorEnvModal({
       onSaved();
       onClose();
     } catch (err: Any) {
-      setError(err.message || "Failed to save credentials");
+      setError(err.message || emit("settings.connectors.components.modal.failedToSaveCredentials"));
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="mcp-modal-overlay" onClick={onClose}>
+    <div className="mcp-modal-overlay" onClick={onClose} lang={language}>
       <ModalDialog
         onClose={onClose}
-        aria-label={`${serverName} configuration`}
+        aria-label={t("settings.connectors.components.modal.configurationAria", { serverName })}
         className="mcp-modal connector-setup-modal"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mcp-modal-header">
           <div className="registry-details-title">
-            <h3>{serverName} Configuration</h3>
+            <h3>
+              {t("settings.connectors.components.modal.configurationHeading", { serverName })}
+            </h3>
           </div>
           <button className="mcp-modal-close" onClick={onClose}>
             <svg
@@ -113,7 +120,9 @@ export function ConnectorEnvModal({
 
           <div className="connector-setup-actions">
             <button className="button-primary" onClick={handleSave} disabled={saving}>
-              {saving ? "Saving..." : "Save Credentials"}
+              {saving
+                ? t("settings.connectors.components.modal.saving")
+                : t("settings.connectors.components.modal.saveCredentials")}
             </button>
           </div>
 

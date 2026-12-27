@@ -9,12 +9,14 @@ import {
 } from "../../shared/types";
 import { PairingCodeDisplay } from "./PairingCodeDisplay";
 import { ContextPolicySettings } from "./ContextPolicySettings";
+import { useTranslation } from "../i18n/useTranslation";
 
 interface MattermostSettingsProps {
   onStatusChange?: (connected: boolean) => void;
 }
 
 export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) {
+  const { t, language } = useTranslation();
   const [channel, setChannel] = useState<ChannelData | null>(null);
   const [users, setUsers] = useState<ChannelUserData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -102,7 +104,10 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
 
   const handleAddChannel = async () => {
     if (!serverUrl.trim() || !token.trim()) {
-      setTestResult({ success: false, error: "Server URL and access token are required" });
+      setTestResult({
+        success: false,
+        error: t("settings.channels.mattermost.credentialsRequired"),
+      });
       return;
     }
 
@@ -164,7 +169,7 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
   const handleRemoveChannel = async () => {
     if (!channel) return;
 
-    if (!confirm("Are you sure you want to remove the Mattermost channel?")) {
+    if (!confirm(t("settings.channels.mattermost.confirmRemove"))) {
       return;
     }
 
@@ -244,33 +249,34 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading Mattermost settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.channels.mattermost.loadingSettings")}
+      </div>
+    );
   }
 
   // No channel configured yet
   if (!channel) {
     return (
-      <div className="mattermost-settings">
+      <div className="mattermost-settings" lang={language}>
         <div className="settings-section">
-          <h3>Connect Mattermost</h3>
-          <p className="settings-description">
-            Connect to your Mattermost server to receive and send messages. Supports both
-            self-hosted and cloud instances.
-          </p>
+          <h3>{t("settings.channels.mattermost.connectHeading")}</h3>
+          <p className="settings-description">{t("settings.channels.mattermost.description")}</p>
 
           <div className="settings-field">
-            <label>Channel Name</label>
+            <label>{t("settings.channels.common.channelName")}</label>
             <input
               type="text"
               className="settings-input"
-              placeholder="My Mattermost"
+              placeholder={t("settings.channels.mattermost.channelNamePlaceholder")}
               value={channelName}
               onChange={(e) => setChannelName(e.target.value)}
             />
           </div>
 
           <div className="settings-field">
-            <label>Server URL</label>
+            <label>{t("settings.channels.mattermost.serverUrl")}</label>
             <input
               type="text"
               className="settings-input"
@@ -278,60 +284,62 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
               value={serverUrl}
               onChange={(e) => setServerUrl(e.target.value)}
             />
-            <p className="settings-hint">Your Mattermost server URL (include https://)</p>
+            <p className="settings-hint">{t("settings.channels.mattermost.serverUrlHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Personal Access Token</label>
+            <label>{t("settings.channels.mattermost.personalAccessToken")}</label>
             <input
               type="password"
               className="settings-input"
-              placeholder="Enter your access token"
+              placeholder={t("settings.channels.mattermost.tokenPlaceholder")}
               value={token}
               onChange={(e) => setToken(e.target.value)}
             />
-            <p className="settings-hint">
-              Generate a token in Account Settings &gt; Security &gt; Personal Access Tokens
-            </p>
+            <p className="settings-hint">{t("settings.channels.mattermost.tokenHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Team ID (Optional)</label>
+            <label>{t("settings.channels.mattermost.teamIdLabel")}</label>
             <input
               type="text"
               className="settings-input"
-              placeholder="Leave empty to use default team"
+              placeholder={t("settings.channels.mattermost.teamIdPlaceholder")}
               value={teamId}
               onChange={(e) => setTeamId(e.target.value)}
             />
-            <p className="settings-hint">Specific team to operate in (optional)</p>
+            <p className="settings-hint">{t("settings.channels.mattermost.teamIdHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Security Mode</label>
+            <label>{t("settings.channels.common.securityMode")}</label>
             <select
               className="settings-select"
               value={securityMode}
               onChange={(e) => setSecurityMode(e.target.value as SecurityMode)}
             >
-              <option value="pairing">Pairing Code (Recommended)</option>
-              <option value="allowlist">Allowlist Only</option>
-              <option value="open">Open (Anyone can use)</option>
+              <option value="pairing">
+                {t("settings.channels.common.securityPairingRecommended")}
+              </option>
+              <option value="allowlist">
+                {t("settings.channels.common.securityAllowlistOnly")}
+              </option>
+              <option value="open">{t("settings.channels.common.securityOpenAnyone")}</option>
             </select>
             <p className="settings-hint">
-              {securityMode === "pairing" &&
-                "Users must enter a code generated in this app to use the bot"}
+              {securityMode === "pairing" && t("settings.channels.mattermost.securityPairingHint")}
               {securityMode === "allowlist" &&
-                "Only pre-approved Mattermost user IDs can use the bot"}
-              {securityMode === "open" &&
-                "Anyone who messages the bot can use it (not recommended)"}
+                t("settings.channels.mattermost.securityAllowlistHint")}
+              {securityMode === "open" && t("settings.channels.mattermost.securityOpenHint")}
             </p>
           </div>
 
           {testResult && (
             <div className={`test-result ${testResult.success ? "success" : "error"}`}>
               {testResult.success ? (
-                <>✓ Connected as {testResult.botUsername}</>
+                <>
+                  ✓ {t("settings.channels.mattermost.connectedAs")} {testResult.botUsername}
+                </>
               ) : (
                 <>✗ {testResult.error}</>
               )}
@@ -343,18 +351,20 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
             onClick={handleAddChannel}
             disabled={saving || !serverUrl.trim() || !token.trim()}
           >
-            {saving ? "Adding..." : "Add Mattermost"}
+            {saving
+              ? t("settings.channels.mattermost.adding")
+              : t("settings.channels.mattermost.addMattermost")}
           </button>
         </div>
 
         <div className="settings-section">
-          <h4>Setup Instructions</h4>
+          <h4>{t("settings.channels.common.setupInstructions")}</h4>
           <ol className="setup-instructions">
-            <li>Go to your Mattermost server</li>
-            <li>Click on your profile picture &gt; Account Settings</li>
-            <li>Go to Security &gt; Personal Access Tokens</li>
-            <li>Click "Create Token" and copy the token</li>
-            <li>Enter the server URL and token above</li>
+            <li>{t("settings.channels.mattermost.setupStep1")}</li>
+            <li>{t("settings.channels.mattermost.setupStep2")}</li>
+            <li>{t("settings.channels.mattermost.setupStep3")}</li>
+            <li>{t("settings.channels.mattermost.setupStep4")}</li>
+            <li>{t("settings.channels.mattermost.setupStep5")}</li>
           </ol>
         </div>
       </div>
@@ -363,7 +373,7 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
 
   // Channel is configured
   return (
-    <div className="mattermost-settings">
+    <div className="mattermost-settings" lang={language}>
       <div className="settings-section">
         <div className="channel-header">
           <div className="channel-info">
@@ -372,10 +382,12 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
               {channel.botUsername && <span className="bot-username">@{channel.botUsername}</span>}
             </h3>
             <div className={`channel-status ${channel.status}`}>
-              {channel.status === "connected" && "● Connected"}
-              {channel.status === "connecting" && "○ Connecting..."}
-              {channel.status === "disconnected" && "○ Disconnected"}
-              {channel.status === "error" && "● Error"}
+              {channel.status === "connected" && `● ${t("settings.channels.common.connected")}`}
+              {channel.status === "connecting" &&
+                `○ ${t("settings.channels.mattermost.statusConnecting")}`}
+              {channel.status === "disconnected" &&
+                `○ ${t("settings.channels.common.disconnected")}`}
+              {channel.status === "error" && `● ${t("settings.channels.mattermost.statusError")}`}
             </div>
           </div>
           <div className="channel-actions">
@@ -384,46 +396,54 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
               onClick={handleToggleEnabled}
               disabled={saving}
             >
-              {channel.enabled ? "Disable" : "Enable"}
+              {channel.enabled
+                ? t("settings.channels.mattermost.disable")
+                : t("settings.channels.mattermost.enable")}
             </button>
             <button
               className="button-secondary"
               onClick={handleTestConnection}
               disabled={testing || !channel.enabled}
             >
-              {testing ? "Testing..." : "Test"}
+              {testing
+                ? t("settings.channels.common.testing")
+                : t("settings.channels.mattermost.test")}
             </button>
             <button className="button-danger" onClick={handleRemoveChannel} disabled={saving}>
-              Remove
+              {t("settings.channels.mattermost.remove")}
             </button>
           </div>
         </div>
 
         {testResult && (
           <div className={`test-result ${testResult.success ? "success" : "error"}`}>
-            {testResult.success ? <>✓ Connection successful</> : <>✗ {testResult.error}</>}
+            {testResult.success ? (
+              <>✓ {t("settings.channels.common.connectionSuccessful")}</>
+            ) : (
+              <>✗ {testResult.error}</>
+            )}
           </div>
         )}
       </div>
 
       <div className="settings-section">
-        <h4>Security Mode</h4>
+        <h4>{t("settings.channels.common.securityMode")}</h4>
         <select
           className="settings-select"
           value={securityMode}
           onChange={(e) => handleUpdateSecurityMode(e.target.value as SecurityMode)}
         >
-          <option value="pairing">Pairing Code</option>
-          <option value="allowlist">Allowlist Only</option>
-          <option value="open">Open</option>
+          <option value="pairing">{t("settings.channels.common.pairingCode")}</option>
+          <option value="allowlist">{t("settings.channels.common.securityAllowlistOnly")}</option>
+          <option value="open">{t("settings.channels.common.dmOpen")}</option>
         </select>
       </div>
 
       {securityMode === "pairing" && (
-        <div className="settings-section">
-          <h4>Generate DM Pairing Code</h4>
+        <div className="settings-section" lang={language}>
+          <h4>{t("settings.channels.common.generatePairingCode")}</h4>
           <p className="settings-description">
-            Generate a one-time code for a user to enter in Mattermost to gain access.
+            {t("settings.channels.mattermost.generatePairingDescription")}
           </p>
           {pairingCode && pairingExpiresAt > 0 ? (
             <PairingCodeDisplay
@@ -438,7 +458,9 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
               onClick={handleGeneratePairingCode}
               disabled={generatingCode}
             >
-              {generatingCode ? "Generating..." : "Generate DM Code"}
+              {generatingCode
+                ? t("settings.channels.mattermost.generating")
+                : t("settings.channels.mattermost.generateDmCode")}
             </button>
           )}
         </div>
@@ -446,9 +468,9 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
 
       {/* Per-Context Security Policies (DM vs Group) */}
       <div className="settings-section">
-        <h4>Context Policies</h4>
+        <h4>{t("settings.channels.common.contextPolicies")}</h4>
         <p className="settings-description">
-          Configure different security settings for direct messages vs group chats.
+          {t("settings.channels.mattermost.contextPoliciesDescription")}
         </p>
         <ContextPolicySettings
           channelId={channel.id}
@@ -466,9 +488,9 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
       />
 
       <div className="settings-section">
-        <h4>Authorized Users</h4>
+        <h4>{t("settings.channels.common.authorizedUsers")}</h4>
         {users.length === 0 ? (
-          <p className="settings-description">No users have connected yet.</p>
+          <p className="settings-description">{t("settings.channels.common.noUsersConnected")}</p>
         ) : (
           <div className="users-list">
             {users.map((user) => (
@@ -477,7 +499,9 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
                   <span className="user-name">{user.displayName}</span>
                   {user.username && <span className="user-username">@{user.username}</span>}
                   <span className={`user-status ${user.allowed ? "allowed" : "pending"}`}>
-                    {user.allowed ? "✓ Allowed" : "○ Pending"}
+                    {user.allowed
+                      ? `✓ ${t("settings.channels.mattermost.userAllowed")}`
+                      : `○ ${t("settings.channels.mattermost.userPending")}`}
                   </span>
                 </div>
                 {user.allowed && (
@@ -485,7 +509,7 @@ export function MattermostSettings({ onStatusChange }: MattermostSettingsProps) 
                     className="button-small button-danger"
                     onClick={() => handleRevokeAccess(user.channelUserId)}
                   >
-                    Revoke All Access
+                    {t("settings.channels.mattermost.revokeAllAccess")}
                   </button>
                 )}
               </div>

@@ -5,53 +5,70 @@ import type {
   PulsePublicSettings,
   PulseSendOutcome,
 } from "../../shared/pulse";
+import { translate } from "../i18n/catalog";
+import { getLanguage, type SupportedLanguage } from "../i18n";
+import { useTranslation } from "../i18n/useTranslation";
 
-function formatDate(value: number | null): string {
-  return value ? new Date(value).toLocaleString() : "Never";
+function formatDate(value: number | null, language: SupportedLanguage): string {
+  return value ? new Date(value).toLocaleString() : translate(language, "settings.pulse.never");
 }
 
 function formatDay(iso: string): string {
   return iso.slice(0, 10);
 }
 
-const SEND_OUTCOME_MESSAGES: Record<PulseSendOutcome, string | null> = {
-  sent: "Sent. The collector acknowledged this day's record.",
-  already_sent: "This day was already acknowledged; it was not sent again.",
-  no_eligible_day: "Nothing to send yet: no fully consented UTC day is waiting.",
-  cancelled_by_state_change: "Not sent: Pulse settings changed while sending.",
-  error: null,
-};
+function sendOutcomeMessages(language: SupportedLanguage): Record<PulseSendOutcome, string | null> {
+  return {
+    sent: translate(language, "settings.pulse.outcomeSent"),
+    already_sent: translate(language, "settings.pulse.outcomeAlreadySent"),
+    no_eligible_day: translate(language, "settings.pulse.outcomeNoEligibleDay"),
+    cancelled_by_state_change: translate(language, "settings.pulse.outcomeCancelledByStateChange"),
+    error: null,
+  };
+}
 
-function previewHeading(preview: PulsePreviewState): string {
+function previewHeading(preview: PulsePreviewState, language: SupportedLanguage): string {
   switch (preview.state) {
     case "queued":
-      return `Queued for ${formatDay(preview.package.period.start)}: this exact payload is attempted next, provided Pulse stays on.`;
+      return translate(language, "settings.pulse.previewQueued", {
+        day: formatDay(preview.package.period.start),
+      });
     case "candidate":
-      return `Estimate for ${formatDay(preview.package.period.start)}. Nothing has been queued yet; the final record is built when it is sent.`;
+      return translate(language, "settings.pulse.previewCandidate", {
+        day: formatDay(preview.package.period.start),
+      });
     case "already_sent":
-      return `The record for ${formatDay(preview.periodStart)} was acknowledged at ${formatDate(preview.acknowledgedAt)}. Send now will not resend it.`;
+      return translate(language, "settings.pulse.previewAlreadySent", {
+        day: formatDay(preview.periodStart),
+        acknowledgedAt: formatDate(preview.acknowledgedAt, language),
+      });
     case "ineligible":
       if (preview.reason === "deletion_pending") {
-        return "Nothing can be sent: reporting is off and remote deletion is pending.";
+        return translate(language, "settings.pulse.previewIneligibleDeletionPending");
       }
-      if (preview.reason === "disabled") return "Nothing. Pulse is off.";
+      if (preview.reason === "disabled") {
+        return translate(language, "settings.pulse.previewIneligibleDisabled");
+      }
       return preview.eligibleFrom
-        ? `Nothing yet. Only fully consented UTC days are sent; the first one is ${formatDay(preview.eligibleFrom)}.`
-        : "Nothing yet. Only fully consented UTC days are sent.";
+        ? translate(language, "settings.pulse.previewIneligibleFrom", {
+            eligibleFrom: formatDay(preview.eligibleFrom),
+          })
+        : translate(language, "settings.pulse.previewIneligibleGeneric");
   }
 }
 
-function describeError(code: string | undefined): string {
+function describeError(code: string | undefined, language: SupportedLanguage): string {
   if (code === "deletion_pending") {
-    return "Remote deletion is still pending. Retry deletion before opting in or rotating the ID.";
+    return translate(language, "settings.pulse.errorDeletionPending");
   }
   if (code === "settings_write_refused") {
-    return "CoWork can't save settings right now because the system keychain key changed. Nothing was changed; resolve the keychain warning and try again.";
+    return translate(language, "settings.pulse.errorSettingsWriteRefused");
   }
-  return code || "Pulse operation failed";
+  return code || translate(language, "settings.pulse.errorOperationFailed");
 }
 
 export function PulseSettingsPanel() {
+  const { t, language } = useTranslation();
   const [settings, setSettings] = useState<PulsePublicSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +91,7 @@ export function PulseSettingsPanel() {
     try {
       const result = await operation();
       setSettings(result.settings);
-      if (!result.success) setError(describeError(result.error));
+      if (!result.success) setError(describeError(result.error, getLanguage()));
     } catch (value) {
       setError(value instanceof Error ? value.message : String(value));
     } finally {
@@ -89,9 +106,16 @@ export function PulseSettingsPanel() {
     try {
       const result = await window.electronAPI.flushPulse();
       setSettings(result.settings);
-      if (result.outcome === "error")
-        setError(`Send failed (${result.error || "unknown error"}); it will be retried.`);
-      else setNotice(SEND_OUTCOME_MESSAGES[result.outcome]);
+      const currentLanguage = getLanguage();
+      if (result.outcome === "error") {
+        setError(
+          translate(currentLanguage, "settings.pulse.sendFailed", {
+            error: result.error || translate(currentLanguage, "settings.pulse.unknownError"),
+          }),
+        );
+      } else {
+        setNotice(sendOutcomeMessages(currentLanguage)[result.outcome]);
+      }
     } catch (value) {
       setError(value instanceof Error ? value.message : String(value));
     } finally {
@@ -99,7 +123,12 @@ export function PulseSettingsPanel() {
     }
   };
 
-  if (!settings) return <div className="settings-loading">Loading CoWork Pulse…</div>;
+  if (!settings)
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.pulse.loading")}
+      </div>
+    );
 
   const deletionPending = settings.deletion.state === "pending";
   const preview = settings.preview;
@@ -108,24 +137,12 @@ export function PulseSettingsPanel() {
   const canSend = settings.enabled && (preview.state === "queued" || preview.state === "candidate");
 
   return (
-    <div className="pulse-settings">
+    <div className="pulse-settings" lang={language}>
       <div className="settings-section">
-        <h3>CoWork Pulse</h3>
-        <p className="settings-description">
-          Help us understand whether installations reach value and return to useful work. Pulse is
-          off by default and keeps one content-free daily aggregate record per fully consented UTC
-          day; failed or unconfirmed requests may be retried with the same record.
-        </p>
-        <p className="settings-description">
-          It never sends prompts, responses, file names or contents, commands, URLs, workspace or
-          task IDs, custom tool names, model/provider routes, account data, hostnames, or raw
-          errors.
-        </p>
-        <p className="settings-description">
-          Separately, automatic update checks may ask CoWork's update endpoint first, sending only
-          your version, operating-system family, CPU family, and app surface, with no Pulse ID.
-          Checking manually goes directly to GitHub.
-        </p>
+        <h3>{t("settings.pulse.heading")}</h3>
+        <p className="settings-description">{t("settings.pulse.description1")}</p>
+        <p className="settings-description">{t("settings.pulse.description2")}</p>
+        <p className="settings-description">{t("settings.pulse.description3")}</p>
         <div className="update-actions">
           {deletionPending ? (
             <button
@@ -133,7 +150,7 @@ export function PulseSettingsPanel() {
               disabled={busy}
               onClick={() => void mutate(() => window.electronAPI.deletePulseRemoteData())}
             >
-              Retry remote deletion
+              {t("settings.pulse.retryRemoteDeletion")}
             </button>
           ) : (
             <button
@@ -143,25 +160,29 @@ export function PulseSettingsPanel() {
                 void mutate(() => window.electronAPI.setPulseEnabled(!settings.enabled))
               }
             >
-              {settings.enabled ? "Turn off Pulse" : "Opt in to Pulse"}
+              {settings.enabled
+                ? t("settings.pulse.turnOffPulse")
+                : t("settings.pulse.optInToPulse")}
             </button>
           )}
           {settings.enabled && (
             <button
               className="button-secondary"
               disabled={busy || !canSend}
-              title={canSend ? undefined : "No eligible day is waiting to be sent"}
+              title={canSend ? undefined : t("settings.pulse.noEligibleDayTitle")}
               onClick={() => void sendNow()}
             >
-              Send now
+              {t("settings.pulse.sendNow")}
             </button>
           )}
         </div>
         {deletionPending && (
           <div className="settings-error">
-            Reporting off; deletion pending. The collector has not confirmed deletion
-            {settings.deletion.lastErrorCode ? ` (${settings.deletion.lastErrorCode})` : ""}. Retry
-            when you are online; opting in again is blocked until deletion is confirmed.
+            {settings.deletion.lastErrorCode
+              ? t("settings.pulse.deletionPendingMessageWithCode", {
+                  errorCode: settings.deletion.lastErrorCode,
+                })
+              : t("settings.pulse.deletionPendingMessage")}
           </div>
         )}
         {error && <div className="settings-error">{error}</div>}
@@ -169,10 +190,9 @@ export function PulseSettingsPanel() {
       </div>
 
       <div className="settings-section">
-        <h3>What would be sent</h3>
+        <h3>{t("settings.pulse.whatWouldBeSentHeading")}</h3>
         <p className="settings-description">
-          {previewHeading(preview)} The deletion credential is encrypted locally and is never
-          displayed here.
+          {previewHeading(preview, language)} {t("settings.pulse.deletionCredentialHint")}
         </p>
         {previewPackage && (
           <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", fontSize: 12 }}>
@@ -182,45 +202,41 @@ export function PulseSettingsPanel() {
       </div>
 
       <div className="settings-section">
-        <h3>Status and control</h3>
+        <h3>{t("settings.pulse.statusHeading")}</h3>
         <p className="settings-description">
-          Consent: {settings.consentState} · Last sent: {formatDate(settings.lastSentAt)} · Last
-          error: {settings.lastErrorCode || "None"}
+          {t("settings.pulse.consent")} {settings.consentState} · {t("settings.pulse.lastSent")}{" "}
+          {formatDate(settings.lastSentAt, language)} · {t("settings.pulse.lastError")}{" "}
+          {settings.lastErrorCode || t("settings.pulse.none")}
         </p>
         <p className="settings-description">
-          Installation ID: {settings.installationId || "Created only after opt-in"}
+          {t("settings.pulse.installationId")}{" "}
+          {settings.installationId || t("settings.pulse.createdOnlyAfterOptIn")}
         </p>
-        <p className="settings-description">Collector: {settings.endpoint}</p>
+        <p className="settings-description">
+          {t("settings.pulse.collector")} {settings.endpoint}
+        </p>
         <div className="update-actions">
           <button
             className="button-secondary"
             disabled={busy || !settings.installationId || deletionPending}
             onClick={() => {
-              if (
-                window.confirm(
-                  "Rotate this installation ID? Existing server data will not be deleted.",
-                )
-              ) {
+              if (window.confirm(t("settings.pulse.rotateIdConfirm"))) {
                 void mutate(() => window.electronAPI.resetPulseIdentity());
               }
             }}
           >
-            Rotate installation ID
+            {t("settings.pulse.rotateId")}
           </button>
           <button
             className="button-secondary"
             disabled={busy || !settings.installationId || deletionPending}
             onClick={() => {
-              if (
-                window.confirm(
-                  "Turn off Pulse and ask the server to delete this installation's Pulse data? Reporting stops immediately; deletion is confirmed only when the server acknowledges it.",
-                )
-              ) {
+              if (window.confirm(t("settings.pulse.deleteRemoteDataConfirm"))) {
                 void mutate(() => window.electronAPI.deletePulseRemoteData());
               }
             }}
           >
-            Delete remote Pulse data
+            {t("settings.pulse.deleteRemoteData")}
           </button>
         </div>
       </div>

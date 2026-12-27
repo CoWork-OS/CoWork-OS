@@ -10,6 +10,7 @@ import { MemorySettingsTab, type MemorySettingsLinkTab } from "./memory/MemorySe
 import type { MemoryHubSource } from "../../shared/memory-hub-types";
 import "./memory/memory-knowledge.css";
 import { hasHostMethod } from "../host/browser-capabilities";
+import { useTranslation } from "../i18n/useTranslation";
 
 const DEFAULT_FEATURES: MemoryFeaturesSettings = {
   contextPackInjectionEnabled: true,
@@ -36,6 +37,23 @@ export function MemoryHubSettings(props?: {
   /** Switch the app Settings to another tab (Chronicle lives in Tools). */
   onOpenSettingsTab?: (tab: MemorySettingsLinkTab) => void;
 }) {
+  const { language, t } = useTranslation();
+  const copy = {
+    botWorkspaceUnavailable: t("settings.storage.memoryHub.botWorkspaceUnavailable"),
+    dismiss: t("settings.storage.memoryHub.dismiss"),
+    heading: t("settings.storage.memoryHub.heading"),
+    loadError: t("settings.storage.memoryHub.loadError"),
+    loadingSettings: t("settings.storage.memoryHub.loadingSettings"),
+    memoryViewsAriaLabel: t("settings.storage.memoryHub.memoryViewsAriaLabel"),
+    noWorkspaces: t("settings.storage.memoryHub.noWorkspaces"),
+    retry: t("settings.storage.memoryHub.retry"),
+    tabHealth: t("settings.storage.memoryHub.tabHealth"),
+    tabKnowledge: t("settings.storage.memoryHub.tabKnowledge"),
+    tabReview: t("settings.storage.memoryHub.tabReview"),
+    tabSettings: t("settings.storage.memoryHub.tabSettings"),
+    tabSources: t("settings.storage.memoryHub.tabSources"),
+    workspaceLabel: t("settings.storage.memoryHub.workspaceLabel"),
+  };
   const [botOrigin] = useState(() => peekBotMemoryContext());
   const [features, setFeatures] = useState<MemoryFeaturesSettings | null>(null);
   const [saving, setSaving] = useState(false);
@@ -100,9 +118,7 @@ export function MemoryHubSettings(props?: {
       setFeatures(loadedFeatures);
       setWorkspaces(combined);
       if (botOrigin && !combined.some((w) => w.id === botOrigin.workspaceId))
-        setHubNotice(
-          "The workspace opened from this bot is no longer available. Select a workspace to continue.",
-        );
+        setHubNotice(copy.botWorkspaceUnavailable);
       // "Open in Memory Hub" from a task reply shows the task's workspace.
       const focusWorkspaceId = peekMemoryHubFocusWorkspace();
       if (focusWorkspaceId && combined.some((w) => w.id === focusWorkspaceId)) {
@@ -119,7 +135,7 @@ export function MemoryHubSettings(props?: {
         return combined[0]?.id || "";
       });
     } catch (error) {
-      setLoadError(error instanceof Error ? error.message : "Failed to load memory settings.");
+      setLoadError(error instanceof Error ? error.message : copy.loadError);
     } finally {
       setLoading(false);
     }
@@ -147,18 +163,18 @@ export function MemoryHubSettings(props?: {
 
   if (loadError) {
     return (
-      <div className="settings-section">
+      <div className="settings-section" lang={language}>
         <p role="alert">{loadError}</p>
         <button className="settings-button" onClick={() => void loadAll()}>
-          Retry
+          {copy.retry}
         </button>
       </div>
     );
   }
   if (loading || !features) {
     return (
-      <div className="settings-section">
-        <div className="settings-loading">Loading memory settings...</div>
+      <div className="settings-section" lang={language}>
+        <div className="settings-loading">{copy.loadingSettings}</div>
       </div>
     );
   }
@@ -171,13 +187,13 @@ export function MemoryHubSettings(props?: {
   // Workspace picker first (it scopes every view below), then the view tabs.
   const hubHeader = (
     <>
-      <h2 className="settings-section-title">Memory</h2>
+      <h2 className="settings-section-title">{copy.heading}</h2>
       {workspaces.length === 0 ? (
-        <p className="settings-form-hint">No workspaces found.</p>
+        <p className="settings-form-hint">{copy.noWorkspaces}</p>
       ) : (
         <div className="memory-hub-workspace-bar">
           <label className="settings-label" htmlFor="memory-workspace">
-            Workspace
+            {copy.workspaceLabel}
           </label>
           <select
             id="memory-workspace"
@@ -198,7 +214,7 @@ export function MemoryHubSettings(props?: {
           )}
         </div>
       )}
-      <div className="settings-tabs" role="tablist" aria-label="Memory views">
+      <div className="settings-tabs" role="tablist" aria-label={copy.memoryViewsAriaLabel}>
         <button
           type="button"
           role="tab"
@@ -209,7 +225,7 @@ export function MemoryHubSettings(props?: {
             setHubTab("knowledge");
           }}
         >
-          What CoWork knows
+          {copy.tabKnowledge}
         </button>
         <button
           type="button"
@@ -218,9 +234,14 @@ export function MemoryHubSettings(props?: {
           className={`settings-tab ${hubTab === "review" ? "active" : ""}`}
           onClick={() => setHubTab("review")}
         >
-          Review
+          {copy.tabReview}
           {reviewBadgeCount > 0 && (
-            <span className="memory-review-badge" aria-label={`${reviewBadgeCount} pending`}>
+            <span
+              className="memory-review-badge"
+              aria-label={t("settings.storage.memoryHub.pendingBadgeAriaLabel", {
+                count: reviewBadgeCount,
+              })}
+            >
               {reviewBadgeCount}
             </span>
           )}
@@ -232,7 +253,7 @@ export function MemoryHubSettings(props?: {
           className={`settings-tab ${hubTab === "sources" ? "active" : ""}`}
           onClick={() => setHubTab("sources")}
         >
-          Sources
+          {copy.tabSources}
         </button>
         <button
           type="button"
@@ -241,7 +262,7 @@ export function MemoryHubSettings(props?: {
           className={`settings-tab ${hubTab === "health" ? "active" : ""}`}
           onClick={() => setHubTab("health")}
         >
-          Health
+          {copy.tabHealth}
         </button>
         <button
           type="button"
@@ -250,14 +271,14 @@ export function MemoryHubSettings(props?: {
           className={`settings-tab ${hubTab === "settings" ? "active" : ""}`}
           onClick={() => setHubTab("settings")}
         >
-          Settings
+          {copy.tabSettings}
         </button>
       </div>
       {hubNotice && (
         <div role="alert" className="memory-hub-notice">
           {hubNotice}
           <button className="settings-button small" onClick={() => setHubNotice(null)}>
-            Dismiss
+            {copy.dismiss}
           </button>
         </div>
       )}
@@ -266,7 +287,7 @@ export function MemoryHubSettings(props?: {
 
   if (hubTab === "review") {
     return (
-      <div className="settings-section">
+      <div className="settings-section" lang={language}>
         {hubHeader}
         {selectedWorkspaceId ? (
           <MemoryReviewTab
@@ -282,7 +303,7 @@ export function MemoryHubSettings(props?: {
 
   if (hubTab === "sources") {
     return (
-      <div className="settings-section">
+      <div className="settings-section" lang={language}>
         {hubHeader}
         {selectedWorkspaceId ? (
           <MemorySourcesTab
@@ -301,7 +322,7 @@ export function MemoryHubSettings(props?: {
 
   if (hubTab === "health") {
     return (
-      <div className="settings-section">
+      <div className="settings-section" lang={language}>
         {hubHeader}
         {selectedWorkspaceId ? (
           <MemoryHealthTab key={selectedWorkspaceId} workspaceId={selectedWorkspaceId} />
@@ -312,19 +333,16 @@ export function MemoryHubSettings(props?: {
 
   if (hubTab === "knowledge") {
     return (
-      <div className="settings-section">
+      <div className="settings-section" lang={language}>
         {hubHeader}
         {botOrigin?.workspaceId === selectedWorkspaceId &&
           (botOrigin.botId && memoryRepoOn ? (
             <p className="settings-form-hint">
-              {botOrigin.botName}'s own memory is under Bots below. Everything else here is your
-              personal and workspace memory, shared by every conversation in this workspace.
+              {t("settings.storage.memoryHub.botOwnMemoryHint", { botName: botOrigin.botName })}
             </p>
           ) : (
             <p className="settings-form-hint">
-              Workspace context opened from {botOrigin.botName}. This Hub also includes private
-              context visible to you. Workspace records without a recorded bot source are shared
-              workspace context.
+              {t("settings.storage.memoryHub.botContextHint", { botName: botOrigin.botName })}
             </p>
           ))}
         {selectedWorkspaceId ? (
@@ -345,7 +363,7 @@ export function MemoryHubSettings(props?: {
   }
 
   return (
-    <div className="settings-section">
+    <div className="settings-section" lang={language}>
       {hubHeader}
       <MemorySettingsTab
         workspace={selectedWorkspace}

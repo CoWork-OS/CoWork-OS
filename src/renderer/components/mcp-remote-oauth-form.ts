@@ -141,10 +141,22 @@ export function remoteOAuthRequest(form: RemoteOAuthForm): RemoteOAuthServerRequ
  * The message of an error from main, without Electron's "Error invoking remote
  * method" prefix, for the server card.
  */
-export function mcpErrorMessage(error: unknown, fallback: string): string {
+export function mcpErrorMessage(
+  error: unknown,
+  fallback: string,
+  translations?: {
+    rateLimitedRetrySeconds: (seconds: number) => string;
+    serverNotConnected: string;
+  },
+): string {
   const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   const cleaned = raw
     .replace(/^Error invoking remote method '[^']+':\s*(?:\w*Error:\s*)?/, "")
     .trim();
+  if (translations) {
+    const rateLimit = /^Rate limit exceeded\. Try again in (\d+) seconds\.$/.exec(cleaned);
+    if (rateLimit) return translations.rateLimitedRetrySeconds(Number(rateLimit[1]));
+    if (cleaned === "That server isn't connected.") return translations.serverNotConnected;
+  }
   return cleaned || fallback;
 }

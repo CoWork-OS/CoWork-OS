@@ -9,12 +9,14 @@ import {
 } from "../../shared/types";
 import { PairingCodeDisplay } from "./PairingCodeDisplay";
 import { ContextPolicySettings } from "./ContextPolicySettings";
+import { useTranslation } from "../i18n/useTranslation";
 
 interface BlueBubblesSettingsProps {
   onStatusChange?: (connected: boolean) => void;
 }
 
 export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps) {
+  const { t, language } = useTranslation();
   const [channel, setChannel] = useState<ChannelData | null>(null);
   const [users, setUsers] = useState<ChannelUserData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -113,7 +115,10 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
 
   const handleAddChannel = async () => {
     if (!serverUrl.trim() || !password.trim()) {
-      setTestResult({ success: false, error: "Server URL and password are required" });
+      setTestResult({
+        success: false,
+        error: t("settings.channels.bluebubbles.serverUrlPasswordRequired"),
+      });
       return;
     }
 
@@ -185,7 +190,7 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
   const handleRemoveChannel = async () => {
     if (!channel) return;
 
-    if (!confirm("Are you sure you want to remove the BlueBubbles channel?")) {
+    if (!confirm(t("settings.channels.bluebubbles.confirmRemove"))) {
       return;
     }
 
@@ -285,33 +290,34 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading BlueBubbles settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.channels.bluebubbles.loadingSettings")}
+      </div>
+    );
   }
 
   // No channel configured yet
   if (!channel) {
     return (
-      <div className="bluebubbles-settings">
+      <div className="bluebubbles-settings" lang={language}>
         <div className="settings-section">
-          <h3>Connect BlueBubbles</h3>
-          <p className="settings-description">
-            Connect to iMessage via BlueBubbles server. Enables iMessage integration on any
-            platform.
-          </p>
+          <h3>{t("settings.channels.common.connectHeading", { channel: "BlueBubbles" })}</h3>
+          <p className="settings-description">{t("settings.channels.bluebubbles.description")}</p>
 
           <div className="settings-field">
-            <label>Channel Name</label>
+            <label>{t("settings.channels.common.channelName")}</label>
             <input
               type="text"
               className="settings-input"
-              placeholder="iMessage via BlueBubbles"
+              placeholder={t("settings.channels.bluebubbles.channelNamePlaceholder")}
               value={channelName}
               onChange={(e) => setChannelName(e.target.value)}
             />
           </div>
 
           <div className="settings-field">
-            <label>Server URL</label>
+            <label>{t("settings.channels.bluebubbles.serverUrl")}</label>
             <input
               type="text"
               className="settings-input"
@@ -319,25 +325,23 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
               value={serverUrl}
               onChange={(e) => setServerUrl(e.target.value)}
             />
-            <p className="settings-hint">
-              URL of your BlueBubbles server (found in server settings)
-            </p>
+            <p className="settings-hint">{t("settings.channels.bluebubbles.serverUrlHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Server Password</label>
+            <label>{t("settings.channels.bluebubbles.serverPassword")}</label>
             <input
               type="password"
               className="settings-input"
-              placeholder="Your BlueBubbles server password"
+              placeholder={t("settings.channels.bluebubbles.serverPasswordPlaceholder")}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
-            <p className="settings-hint">The password configured in BlueBubbles server</p>
+            <p className="settings-hint">{t("settings.channels.bluebubbles.serverPasswordHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Webhook Port</label>
+            <label>{t("settings.channels.bluebubbles.webhookPort")}</label>
             <input
               type="number"
               className="settings-input"
@@ -345,25 +349,29 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
               value={webhookPort}
               onChange={(e) => setWebhookPort(parseInt(e.target.value) || 3101)}
             />
-            <p className="settings-hint">Port for receiving notifications (default: 3101)</p>
+            <p className="settings-hint">{t("settings.channels.bluebubbles.webhookPortHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Webhook Secret (Optional)</label>
+            <label>
+              {t("settings.channels.bluebubbles.webhookSecret")}{" "}
+              {t("settings.channels.common.optional")}
+            </label>
             <input
               type="password"
               className="settings-input"
-              placeholder="Defaults to server password"
+              placeholder={t("settings.channels.bluebubbles.webhookSecretPlaceholder")}
               value={webhookSecret}
               onChange={(e) => setWebhookSecret(e.target.value)}
             />
-            <p className="settings-hint">
-              Incoming webhook requests must include this secret or the server password
-            </p>
+            <p className="settings-hint">{t("settings.channels.bluebubbles.webhookSecretHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Allowed Contacts (Optional)</label>
+            <label>
+              {t("settings.channels.bluebubbles.allowedContacts")}{" "}
+              {t("settings.channels.common.optional")}
+            </label>
             <input
               type="text"
               className="settings-input"
@@ -371,14 +379,12 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
               value={allowedContacts}
               onChange={(e) => setAllowedContacts(e.target.value)}
             />
-            <p className="settings-hint">
-              Comma-separated phone numbers or emails (leave empty for all)
-            </p>
+            <p className="settings-hint">{t("settings.channels.bluebubbles.contactsHint")}</p>
           </div>
 
           <div className="settings-field">
             <div className="settings-checkbox-label">
-              <span>Ambient Mode (Log-Only)</span>
+              <span>{t("settings.channels.bluebubbles.ambientMode")}</span>
               <label className="settings-toggle">
                 <input
                   type="checkbox"
@@ -388,15 +394,12 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
                 <span className="toggle-slider" />
               </label>
             </div>
-            <p className="settings-hint">
-              When enabled, messages are ingested into the local log but only commands (messages
-              starting with "/") are processed.
-            </p>
+            <p className="settings-hint">{t("settings.channels.bluebubbles.ambientHint")}</p>
           </div>
 
           <div className="settings-field">
             <div className="settings-checkbox-label">
-              <span>Capture Self Messages</span>
+              <span>{t("settings.channels.bluebubbles.captureSelfMessages")}</span>
               <label className="settings-toggle">
                 <input
                   type="checkbox"
@@ -406,15 +409,12 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
                 <span className="toggle-slider" />
               </label>
             </div>
-            <p className="settings-hint">
-              Ingest messages sent by your iMessage account into the log (as outgoing_user) for
-              better follow-up extraction.
-            </p>
+            <p className="settings-hint">{t("settings.channels.bluebubbles.outgoingHint")}</p>
           </div>
 
           <div className="settings-field">
             <div className="settings-checkbox-label">
-              <span>Silent Unauthorized</span>
+              <span>{t("settings.channels.bluebubbles.silentUnauthorized")}</span>
               <label className="settings-toggle">
                 <input
                   type="checkbox"
@@ -424,36 +424,39 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
                 <span className="toggle-slider" />
               </label>
             </div>
-            <p className="settings-hint">
-              Do not send "pairing required" or "unauthorized" replies (useful for ambient
-              ingestion).
-            </p>
+            <p className="settings-hint">{t("settings.channels.common.ambientSilentHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Security Mode</label>
+            <label>{t("settings.channels.common.securityMode")}</label>
             <select
               className="settings-select"
               value={securityMode}
               onChange={(e) => setSecurityMode(e.target.value as SecurityMode)}
             >
-              <option value="pairing">Pairing Code (Recommended)</option>
-              <option value="allowlist">Allowlist Only</option>
-              <option value="open">Open (Anyone can use)</option>
+              <option value="pairing">
+                {t("settings.channels.common.securityPairingRecommended")}
+              </option>
+              <option value="allowlist">
+                {t("settings.channels.common.securityAllowlistOnly")}
+              </option>
+              <option value="open">{t("settings.channels.common.securityOpenAnyone")}</option>
             </select>
             <p className="settings-hint">
-              {securityMode === "pairing" &&
-                "Users must enter a code generated in this app to use the bot"}
-              {securityMode === "allowlist" && "Only pre-approved contacts can use the bot"}
-              {securityMode === "open" &&
-                "Anyone who messages the bot can use it (not recommended)"}
+              {securityMode === "pairing" && t("settings.channels.bluebubbles.securityHintPairing")}
+              {securityMode === "allowlist" && t("settings.channels.bluebubbles.allowlistHint")}
+              {securityMode === "open" && t("settings.channels.bluebubbles.securityHintOpen")}
             </p>
           </div>
 
           {testResult && (
             <div className={`test-result ${testResult.success ? "success" : "error"}`}>
               {testResult.success ? (
-                <>✓ Connected to {testResult.botUsername}</>
+                <>
+                  {t("settings.channels.bluebubbles.connectedToChecked", {
+                    username: testResult.botUsername ?? "",
+                  })}
+                </>
               ) : (
                 <>✗ {testResult.error}</>
               )}
@@ -465,33 +468,35 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
             onClick={handleAddChannel}
             disabled={saving || !serverUrl.trim() || !password.trim()}
           >
-            {saving ? "Adding..." : "Add BlueBubbles"}
+            {saving
+              ? t("settings.channels.bluebubbles.adding")
+              : t("settings.channels.bluebubbles.addBlueBubbles")}
           </button>
         </div>
 
         <div className="settings-section">
-          <h4>Prerequisites</h4>
+          <h4>{t("settings.channels.bluebubbles.prerequisites")}</h4>
           <ol className="setup-instructions">
             <li>
-              Download and install{" "}
+              {t("settings.channels.bluebubbles.prerequisiteDownload")}{" "}
               <a href="https://bluebubbles.app/" target="_blank" rel="noopener noreferrer">
-                BlueBubbles Server
+                {t("settings.channels.bluebubbles.serverFallback")}
               </a>{" "}
-              on a Mac with iMessage
+              {t("settings.channels.bluebubbles.prerequisiteOnMac")}
             </li>
-            <li>Configure the server and note the URL and password</li>
-            <li>Ensure the BlueBubbles server is accessible from this machine</li>
+            <li>{t("settings.channels.bluebubbles.prerequisiteConfigure")}</li>
+            <li>{t("settings.channels.bluebubbles.prerequisiteAccessible")}</li>
           </ol>
         </div>
 
         <div className="settings-section">
-          <h4>BlueBubbles Features</h4>
+          <h4>{t("settings.channels.bluebubbles.features")}</h4>
           <ul className="setup-instructions">
-            <li>Full iMessage integration via REST API</li>
-            <li>Send and receive iMessage/SMS</li>
-            <li>Supports webhooks for real-time notifications</li>
-            <li>Works from any platform (not just Mac)</li>
-            <li>Group chat support</li>
+            <li>{t("settings.channels.bluebubbles.featureFullIntegration")}</li>
+            <li>{t("settings.channels.bluebubbles.featureSendReceive")}</li>
+            <li>{t("settings.channels.bluebubbles.featureWebhooks")}</li>
+            <li>{t("settings.channels.bluebubbles.featureAnyPlatform")}</li>
+            <li>{t("settings.channels.bluebubbles.featureGroupChat")}</li>
           </ul>
         </div>
       </div>
@@ -500,7 +505,7 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
 
   // Channel is configured
   return (
-    <div className="bluebubbles-settings">
+    <div className="bluebubbles-settings" lang={language}>
       <div className="settings-section">
         <div className="channel-header">
           <div className="channel-info">
@@ -509,10 +514,11 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
               {channel.botUsername && <span className="bot-username">{channel.botUsername}</span>}
             </h3>
             <div className={`channel-status ${channel.status}`}>
-              {channel.status === "connected" && "● Connected"}
-              {channel.status === "connecting" && "○ Connecting..."}
-              {channel.status === "disconnected" && "○ Disconnected"}
-              {channel.status === "error" && "● Error"}
+              {channel.status === "connected" && t("settings.channels.common.connected")}
+              {channel.status === "connecting" &&
+                t("settings.channels.bluebubbles.statusConnecting")}
+              {channel.status === "disconnected" && t("settings.channels.common.disconnected")}
+              {channel.status === "error" && t("settings.channels.bluebubbles.statusError")}
             </div>
           </div>
           <div className="channel-actions">
@@ -521,46 +527,54 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
               onClick={handleToggleEnabled}
               disabled={saving}
             >
-              {channel.enabled ? "Disable" : "Enable"}
+              {channel.enabled
+                ? t("settings.channels.bluebubbles.disable")
+                : t("settings.channels.bluebubbles.enable")}
             </button>
             <button
               className="button-secondary"
               onClick={handleTestConnection}
               disabled={testing || !channel.enabled}
             >
-              {testing ? "Testing..." : "Test"}
+              {testing
+                ? t("settings.channels.common.testing")
+                : t("settings.channels.bluebubbles.test")}
             </button>
             <button className="button-danger" onClick={handleRemoveChannel} disabled={saving}>
-              Remove
+              {t("settings.channels.common.remove")}
             </button>
           </div>
         </div>
 
         {testResult && (
           <div className={`test-result ${testResult.success ? "success" : "error"}`}>
-            {testResult.success ? <>✓ Connection successful</> : <>✗ {testResult.error}</>}
+            {testResult.success ? (
+              <>✓ {t("settings.channels.common.connectionSuccessful")}</>
+            ) : (
+              <>✗ {testResult.error}</>
+            )}
           </div>
         )}
       </div>
 
       <div className="settings-section">
-        <h4>Security Mode</h4>
+        <h4>{t("settings.channels.common.securityMode")}</h4>
         <select
           className="settings-select"
           value={securityMode}
           onChange={(e) => handleUpdateSecurityMode(e.target.value as SecurityMode)}
         >
-          <option value="pairing">Pairing Code</option>
-          <option value="allowlist">Allowlist Only</option>
-          <option value="open">Open</option>
+          <option value="pairing">{t("settings.channels.common.pairingCode")}</option>
+          <option value="allowlist">{t("settings.channels.common.securityAllowlistOnly")}</option>
+          <option value="open">{t("settings.channels.common.dmOpen")}</option>
         </select>
       </div>
 
       <div className="settings-section">
-        <h4>Ambient Inbox</h4>
+        <h4>{t("settings.channels.bluebubbles.ambientInbox")}</h4>
         <div className="settings-field">
           <div className="settings-checkbox-label">
-            <span>Ambient Mode (Log-Only)</span>
+            <span>{t("settings.channels.bluebubbles.ambientMode")}</span>
             <label className="settings-toggle">
               <input
                 type="checkbox"
@@ -575,15 +589,12 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
               <span className="toggle-slider" />
             </label>
           </div>
-          <p className="settings-hint">
-            When enabled, messages are ingested into the local log but only commands (messages
-            starting with "/") are processed.
-          </p>
+          <p className="settings-hint">{t("settings.channels.bluebubbles.ambientHint")}</p>
         </div>
 
         <div className="settings-field">
           <div className="settings-checkbox-label">
-            <span>Capture Self Messages</span>
+            <span>{t("settings.channels.bluebubbles.captureSelfMessages")}</span>
             <label className="settings-toggle">
               <input
                 type="checkbox"
@@ -598,15 +609,12 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
               <span className="toggle-slider" />
             </label>
           </div>
-          <p className="settings-hint">
-            Ingest messages sent by your iMessage account into the log (as outgoing_user) for better
-            follow-up extraction.
-          </p>
+          <p className="settings-hint">{t("settings.channels.bluebubbles.outgoingHint")}</p>
         </div>
 
         <div className="settings-field">
           <div className="settings-checkbox-label">
-            <span>Silent Unauthorized</span>
+            <span>{t("settings.channels.bluebubbles.silentUnauthorized")}</span>
             <label className="settings-toggle">
               <input
                 type="checkbox"
@@ -621,17 +629,15 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
               <span className="toggle-slider" />
             </label>
           </div>
-          <p className="settings-hint">
-            Do not send "pairing required" or "unauthorized" replies (useful for ambient ingestion).
-          </p>
+          <p className="settings-hint">{t("settings.channels.common.ambientSilentHint")}</p>
         </div>
       </div>
 
       {securityMode === "pairing" && (
-        <div className="settings-section">
-          <h4>Generate DM Pairing Code</h4>
+        <div className="settings-section" lang={language}>
+          <h4>{t("settings.channels.common.generatePairingCode")}</h4>
           <p className="settings-description">
-            Generate a one-time code for a user to enter in iMessage to gain access.
+            {t("settings.channels.bluebubbles.pairingDescription")}
           </p>
           {pairingCode && pairingExpiresAt > 0 ? (
             <PairingCodeDisplay
@@ -646,7 +652,9 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
               onClick={handleGeneratePairingCode}
               disabled={generatingCode}
             >
-              {generatingCode ? "Generating..." : "Generate DM Code"}
+              {generatingCode
+                ? t("settings.channels.bluebubbles.generating")
+                : t("settings.channels.bluebubbles.generateDmCode")}
             </button>
           )}
         </div>
@@ -654,10 +662,8 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
 
       {/* Per-Context Security Policies (DM vs Group) */}
       <div className="settings-section">
-        <h4>Context Policies</h4>
-        <p className="settings-description">
-          Configure different security settings for direct messages vs group chats.
-        </p>
+        <h4>{t("settings.channels.common.contextPolicies")}</h4>
+        <p className="settings-description">{t("settings.channels.common.restrictedSecurity")}</p>
         <ContextPolicySettings
           channelId={channel.id}
           channelType="bluebubbles"
@@ -674,9 +680,9 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
       />
 
       <div className="settings-section">
-        <h4>Authorized Users</h4>
+        <h4>{t("settings.channels.common.authorizedUsers")}</h4>
         {users.length === 0 ? (
-          <p className="settings-description">No users have connected yet.</p>
+          <p className="settings-description">{t("settings.channels.common.noUsersConnected")}</p>
         ) : (
           <div className="users-list">
             {users.map((user) => (
@@ -685,7 +691,9 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
                   <span className="user-name">{user.displayName}</span>
                   {user.username && <span className="user-username">{user.username}</span>}
                   <span className={`user-status ${user.allowed ? "allowed" : "pending"}`}>
-                    {user.allowed ? "✓ Allowed" : "○ Pending"}
+                    {user.allowed
+                      ? "✓ " + t("settings.channels.bluebubbles.userAllowed")
+                      : "○ " + t("settings.channels.bluebubbles.userPending")}
                   </span>
                 </div>
                 {user.allowed && (
@@ -693,7 +701,7 @@ export function BlueBubblesSettings({ onStatusChange }: BlueBubblesSettingsProps
                     className="button-small button-danger"
                     onClick={() => handleRevokeAccess(user.channelUserId)}
                   >
-                    Revoke All Access
+                    {t("settings.channels.bluebubbles.revokeAllAccess")}
                   </button>
                 )}
               </div>

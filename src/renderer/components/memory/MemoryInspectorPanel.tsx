@@ -6,13 +6,19 @@ import type {
   MemoryObservationSearchResult,
   MemoryObservationTimelineEntry,
 } from "../../../shared/types";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
+import { getLanguage, type SupportedLanguage } from "../../i18n/index";
+import { useTranslation } from "../../i18n/useTranslation";
 import { hasHostMethod } from "../../host/browser-capabilities";
 import { SettingsBadge, SettingsRow } from "./SettingsRow";
 
-function formatTimestamp(timestamp?: number): string | null {
+function formatTimestamp(
+  timestamp: number | undefined,
+  language: SupportedLanguage,
+): string | null {
   if (!timestamp) return null;
   try {
-    return new Date(timestamp).toLocaleString();
+    return new Date(timestamp).toLocaleString(language);
   } catch {
     return null;
   }
@@ -22,10 +28,34 @@ function errorText(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
 }
 
+const PRIVACY_KEYS: Record<MemoryObservationPrivacyState | "all", CatalogStringKey> = {
+  all: "settings.memory.inspector.privacy.all",
+  normal: "settings.memory.inspector.privacy.normal",
+  private: "settings.memory.inspector.privacy.private",
+  redacted: "settings.memory.inspector.privacy.redacted",
+  suppressed: "settings.memory.inspector.privacy.suppressed",
+};
+
+function privacyLabel(
+  state: MemoryObservationPrivacyState | "all",
+  language: SupportedLanguage,
+): string {
+  const key = PRIVACY_KEYS[state];
+  return key ? translate(language, key) : state;
+}
+
 /** The observation metadata status: processed, failed and pending counts. */
-export function backfillStatusLine(status: MemoryObservationBackfillStatus | null): string {
-  if (!status) return "Metadata status unavailable.";
-  return `${status.processed}/${status.total} processed • ${status.failed} failed • ${status.pending} pending`;
+export function backfillStatusLine(
+  status: MemoryObservationBackfillStatus | null,
+  language: SupportedLanguage = "en",
+): string {
+  if (!status) return translate(language, "settings.memory.inspector.metadataUnavailable");
+  return translate(language, "settings.memory.inspector.backfillStatus", {
+    processed: status.processed,
+    total: status.total,
+    failed: status.failed,
+    pending: status.pending,
+  });
 }
 
 /**
@@ -46,6 +76,7 @@ export function MemoryInspectorPanel({
   /** A memory was promoted to workspace knowledge (the prompt preview changed). */
   onPromoted?: () => void;
 }) {
+  const { t, language } = useTranslation();
   const [query, setQuery] = useState("");
   const [privacy, setPrivacy] = useState<"all" | MemoryObservationPrivacyState>("all");
   const [results, setResults] = useState<MemoryObservationSearchResult[]>([]);
@@ -73,8 +104,10 @@ export function MemoryInspectorPanel({
     };
   }, []);
 
-  const fail = useCallback((error: unknown, fallback: string) => {
-    if (alive.current) callbacks.current.onError(errorText(error, fallback));
+  const fail = useCallback((error: unknown, fallbackKey: CatalogStringKey) => {
+    if (alive.current) {
+      callbacks.current.onError(errorText(error, translate(getLanguage(), fallbackKey)));
+    }
   }, []);
 
   const refreshBackfill = useCallback(async () => {
@@ -103,7 +136,7 @@ export function MemoryInspectorPanel({
         setEditNarrative(details[0]?.narrative || "");
         setTimeline(entries);
       } catch (error) {
-        if (isCurrent()) fail(error, "Failed to load memory observation.");
+        if (isCurrent()) fail(error, "settings.memory.inspector.loadObservationFailed");
       }
     },
     [workspaceId, fail],
@@ -133,7 +166,7 @@ export function MemoryInspectorPanel({
           setTimeline([]);
         }
       } catch (error) {
-        if (isCurrent()) fail(error, "Failed to search memory observations.");
+        if (isCurrent()) fail(error, "settings.memory.inspector.searchFailed");
       } finally {
         if (isCurrent()) setLoading(false);
       }
@@ -147,12 +180,12 @@ export function MemoryInspectorPanel({
     void search("", "all");
   }, [refreshBackfill, search]);
 
-  const runBusy = async (action: () => Promise<void>, fallback: string) => {
+  const runBusy = async (action: () => Promise<void>, fallbackKey: CatalogStringKey) => {
     try {
       setBusy(true);
       await action();
     } catch (error) {
-      fail(error, fallback);
+      fail(error, fallbackKey);
     } finally {
       if (alive.current) setBusy(false);
     }
@@ -172,7 +205,7 @@ export function MemoryInspectorPanel({
         patch: { privacyState },
       });
       await reloadSelected(selected.memoryId);
-    }, "Failed to update memory observation.");
+    }, "settings.memory.inspector.updateFailed");
   };
 
   const saveMetadata = () => {
@@ -187,7 +220,7 @@ export function MemoryInspectorPanel({
         },
       });
       await reloadSelected(selected.memoryId);
-    }, "Failed to save memory observation metadata.");
+    }, "settings.memory.inspector.saveMetadataFailed");
   };
 
   const redact = () => {
@@ -198,17 +231,12 @@ export function MemoryInspectorPanel({
         memoryId: selected.memoryId,
       });
       await reloadSelected(selected.memoryId);
-    }, "Failed to redact memory observation.");
+    }, "settings.memory.inspector.redactFailed");
   };
 
   const remove = () => {
     if (!selected) return;
-    if (
-      !window.confirm(
-        "Hide this memory from recall? The record will be kept as suppressed metadata.",
-      )
-    )
-      return;
+    if (!window.confirm(translate(getLanguage(), "settings.memory.inspector.hideConfirm"))) return;
     void runBusy(async () => {
       await window.electronAPI.deleteMemoryObservation({
         workspaceId,
@@ -219,7 +247,7 @@ export function MemoryInspectorPanel({
       setSelected(null);
       setTimeline([]);
       await search(query, privacy);
-    }, "Failed to delete memory observation.");
+    }, "settings.memory.inspector.deleteFailed");
   };
 
   const promote = () => {
@@ -232,15 +260,17 @@ export function MemoryInspectorPanel({
         kind: "project_fact",
       });
       if (!result.success)
-        throw new Error(result.error || "Memory promotion could not be applied.");
+        throw new Error(
+          result.error || translate(getLanguage(), "settings.memory.inspector.promoteNoApply"),
+        );
       if (!alive.current) return;
       callbacks.current.onNotice(
         result.staged
-          ? "Memory promotion was staged for review."
-          : "Memory promoted to workspace knowledge.",
+          ? translate(getLanguage(), "settings.memory.inspector.promoteStaged")
+          : translate(getLanguage(), "settings.memory.inspector.promoteDone"),
       );
       callbacks.current.onPromoted?.();
-    }, "Failed to promote memory observation.");
+    }, "settings.memory.inspector.promoteFailed");
   };
 
   const rebuild = () =>
@@ -248,20 +278,22 @@ export function MemoryInspectorPanel({
       const status = await window.electronAPI.rebuildMemoryObservationMetadata({ force: true });
       if (alive.current) setBackfill(status);
       await search(query, privacy);
-    }, "Failed to rebuild memory observation metadata.");
+    }, "settings.memory.inspector.rebuildFailed");
 
   return (
-    <div className="memory-inspector-panel">
+    <div className="memory-inspector-panel" lang={language}>
       <SettingsRow
         label={
           <>
-            Observation metadata{" "}
+            {t("settings.memory.inspector.observationMetadata")}{" "}
             <SettingsBadge tone={backfill?.running ? "warning" : "success"}>
-              {backfill?.running ? "Backfilling" : "Ready"}
+              {backfill?.running
+                ? t("settings.memory.inspector.backfilling")
+                : t("settings.memory.common.ready")}
             </SettingsBadge>
           </>
         }
-        hint={backfillStatusLine(backfill)}
+        hint={backfillStatusLine(backfill, language)}
       >
         <button
           type="button"
@@ -269,10 +301,10 @@ export function MemoryInspectorPanel({
           disabled={busy}
           onClick={() => void refreshBackfill()}
         >
-          Refresh status
+          {t("settings.memory.inspector.refreshStatus")}
         </button>
         <button type="button" className="settings-button" disabled={busy} onClick={rebuild}>
-          Rebuild metadata (all workspaces)
+          {t("settings.memory.inspector.rebuildAll")}
         </button>
       </SettingsRow>
 
@@ -280,27 +312,27 @@ export function MemoryInspectorPanel({
         <div className="memory-inspector-search">
           <input
             className="settings-input"
-            aria-label="Search observations"
+            aria-label={t("settings.memory.inspector.searchAria")}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") void search(query, privacy);
             }}
-            placeholder="Search memories, files, tools, concepts"
+            placeholder={t("settings.memory.inspector.searchPlaceholder")}
           />
           <select
             className="settings-select"
-            aria-label="Privacy"
+            aria-label={t("settings.memory.inspector.privacyAria")}
             value={privacy}
             onChange={(event) =>
               setPrivacy(event.target.value as "all" | MemoryObservationPrivacyState)
             }
           >
-            <option value="all">All privacy</option>
-            <option value="normal">Normal</option>
-            <option value="private">Private</option>
-            <option value="redacted">Redacted</option>
-            <option value="suppressed">Suppressed</option>
+            <option value="all">{privacyLabel("all", language)}</option>
+            <option value="normal">{privacyLabel("normal", language)}</option>
+            <option value="private">{privacyLabel("private", language)}</option>
+            <option value="redacted">{privacyLabel("redacted", language)}</option>
+            <option value="suppressed">{privacyLabel("suppressed", language)}</option>
           </select>
           <button
             type="button"
@@ -308,14 +340,16 @@ export function MemoryInspectorPanel({
             disabled={loading}
             onClick={() => void search(query, privacy)}
           >
-            {loading ? "Searching..." : "Search"}
+            {loading
+              ? t("settings.memory.inspector.searching")
+              : t("settings.memory.inspector.search")}
           </button>
         </div>
 
         <div className="memory-inspector-layout">
           <div className="memory-hub-column memory-inspector-results">
             {results.length === 0 ? (
-              <div className="settings-empty">No memory observations found.</div>
+              <div className="settings-empty">{t("settings.memory.inspector.noResults")}</div>
             ) : (
               results.map((result) => (
                 <button
@@ -331,13 +365,18 @@ export function MemoryInspectorPanel({
                       {result.title}
                     </div>
                     <SettingsBadge tone={result.privacyState === "normal" ? "neutral" : "warning"}>
-                      {result.privacyState}
+                      {privacyLabel(result.privacyState, language)}
                     </SettingsBadge>
                   </div>
                   <div className="memory-hub-caption">
-                    {result.sourceLabel} • {result.observationType} •{" "}
-                    {formatTimestamp(result.createdAt) || "unknown date"} •{" "}
-                    {result.estimatedDetailTokens} tokens
+                    {t("settings.memory.inspector.resultMeta", {
+                      source: result.sourceLabel,
+                      type: result.observationType,
+                      date:
+                        formatTimestamp(result.createdAt, language) ||
+                        t("settings.memory.common.unknownDate"),
+                      tokens: result.estimatedDetailTokens,
+                    })}
                   </div>
                   <div className="memory-hub-text-block-primary memory-inspector-snippet">
                     {result.snippet}
@@ -365,29 +404,34 @@ export function MemoryInspectorPanel({
                       {selected.title}
                     </div>
                     <div className="memory-hub-caption">
-                      {selected.origin} • {selected.observationType} •{" "}
-                      {formatTimestamp(selected.memoryCreatedAt) || "unknown date"}
+                      {t("settings.memory.inspector.detailMeta", {
+                        origin: selected.origin,
+                        type: selected.observationType,
+                        date:
+                          formatTimestamp(selected.memoryCreatedAt, language) ||
+                          t("settings.memory.common.unknownDate"),
+                      })}
                     </div>
                   </div>
                   <SettingsBadge tone={selected.privacyState === "normal" ? "success" : "warning"}>
-                    {selected.privacyState}
+                    {privacyLabel(selected.privacyState, language)}
                   </SettingsBadge>
                 </div>
                 <div className="memory-hub-top-gap">
                   <input
                     className="settings-input"
-                    aria-label="Observation title"
+                    aria-label={t("settings.memory.inspector.observationTitle")}
                     value={editTitle}
                     onChange={(event) => setEditTitle(event.target.value)}
-                    placeholder="Observation title"
+                    placeholder={t("settings.memory.inspector.observationTitle")}
                   />
                   <textarea
                     className="settings-textarea memory-hub-top-gap memory-inspector-textarea"
-                    aria-label="Observation narrative"
+                    aria-label={t("settings.memory.inspector.observationNarrative")}
                     rows={4}
                     value={editNarrative}
                     onChange={(event) => setEditNarrative(event.target.value)}
-                    placeholder="Observation narrative"
+                    placeholder={t("settings.memory.inspector.observationNarrative")}
                   />
                   <div className="memory-hub-chip-row">
                     <button
@@ -396,13 +440,15 @@ export function MemoryInspectorPanel({
                       disabled={busy}
                       onClick={saveMetadata}
                     >
-                      Save metadata
+                      {t("settings.memory.inspector.saveMetadata")}
                     </button>
                   </div>
                 </div>
                 {selected.facts.length > 0 && (
                   <div className="memory-hub-top-gap">
-                    <div className="memory-hub-primary-label">Facts</div>
+                    <div className="memory-hub-primary-label">
+                      {t("settings.memory.inspector.facts")}
+                    </div>
                     <ul className="memory-hub-text-block-primary memory-inspector-facts">
                       {selected.facts.map((fact) => (
                         <li key={fact}>{fact}</li>
@@ -416,13 +462,11 @@ export function MemoryInspectorPanel({
                     className="settings-button"
                     disabled={busy || !canPromote}
                     title={
-                      !canPromote
-                        ? "Memory promotion is not connected to this browser host yet."
-                        : undefined
+                      !canPromote ? t("settings.memory.inspector.promoteUnavailable") : undefined
                     }
                     onClick={promote}
                   >
-                    Promote
+                    {t("settings.memory.inspector.promote")}
                   </button>
                   <button
                     type="button"
@@ -430,7 +474,7 @@ export function MemoryInspectorPanel({
                     disabled={busy}
                     onClick={() => updatePrivacy("private")}
                   >
-                    Mark private
+                    {t("settings.memory.inspector.markPrivate")}
                   </button>
                   <button
                     type="button"
@@ -438,7 +482,7 @@ export function MemoryInspectorPanel({
                     disabled={busy}
                     onClick={() => updatePrivacy("suppressed")}
                   >
-                    Suppress recall
+                    {t("settings.memory.inspector.suppressRecall")}
                   </button>
                   <button
                     type="button"
@@ -446,32 +490,41 @@ export function MemoryInspectorPanel({
                     disabled={busy}
                     onClick={redact}
                   >
-                    Redact
+                    {t("settings.memory.inspector.redact")}
                   </button>
                   <button
                     type="button"
                     className="settings-button settings-button-danger"
                     disabled={busy || !canDelete}
-                    title={
-                      !canDelete ? "This workspace does not permit memory deletion." : undefined
-                    }
+                    title={!canDelete ? t("settings.memory.common.deleteNotPermitted") : undefined}
                     onClick={remove}
                   >
-                    Delete
+                    {t("settings.memory.common.delete")}
                   </button>
                 </div>
 
                 <div className="memory-hub-top-gap">
-                  <div className="memory-hub-primary-label">Timeline</div>
+                  <div className="memory-hub-primary-label">
+                    {t("settings.memory.inspector.timeline")}
+                  </div>
                   <div className="memory-hub-column">
                     {timeline.map((entry) => (
                       <div key={entry.memoryId} className="memory-inspector-timeline-card">
                         <div className="memory-hub-row memory-inspector-item-header">
                           <span className="memory-inspector-title">{entry.title}</span>
-                          {entry.isAnchor && <SettingsBadge tone="success">Anchor</SettingsBadge>}
+                          {entry.isAnchor && (
+                            <SettingsBadge tone="success">
+                              {t("settings.memory.inspector.anchor")}
+                            </SettingsBadge>
+                          )}
                         </div>
                         <div className="memory-hub-caption">
-                          {formatTimestamp(entry.createdAt) || "unknown date"} • {entry.sourceLabel}
+                          {t("settings.memory.inspector.timelineMeta", {
+                            date:
+                              formatTimestamp(entry.createdAt, language) ||
+                              t("settings.memory.common.unknownDate"),
+                            source: entry.sourceLabel,
+                          })}
                         </div>
                         <div className="memory-hub-text-block-primary memory-inspector-snippet">
                           {entry.snippet}
@@ -482,7 +535,9 @@ export function MemoryInspectorPanel({
                 </div>
               </>
             ) : (
-              <div className="settings-empty">Select a memory observation to inspect.</div>
+              <div className="settings-empty">
+                {t("settings.memory.inspector.selectObservation")}
+              </div>
             )}
           </div>
         </div>

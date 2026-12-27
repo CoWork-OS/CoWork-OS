@@ -1,7 +1,11 @@
 import { useEffect, useState } from "react";
 import type { AppProfileSummary } from "../../shared/types";
+import { translate } from "../i18n/catalog";
+import { getLanguage } from "../i18n";
+import { useTranslation } from "../i18n/useTranslation";
 
 export function ProfileSettings() {
+  const { t, language } = useTranslation();
   const [profiles, setProfiles] = useState<AppProfileSummary[]>([]);
   const [newProfileName, setNewProfileName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -15,7 +19,7 @@ export function ProfileSettings() {
       const nextProfiles = await window.electronAPI.listProfiles();
       setProfiles(nextProfiles);
     } catch (loadError: Any) {
-      setError(loadError?.message || "Failed to load profiles.");
+      setError(loadError?.message || translate(getLanguage(), "settings.profile.failedToLoad"));
     }
   };
 
@@ -32,10 +36,14 @@ export function ProfileSettings() {
     try {
       const created = await window.electronAPI.createProfile(trimmed);
       setNewProfileName("");
-      setStatus(`Created profile "${created.label}".`);
+      setStatus(
+        translate(getLanguage(), "settings.profile.createdProfile", {
+          label: created.label,
+        }),
+      );
       await loadProfiles();
     } catch (createError: Any) {
-      setError(createError?.message || "Failed to create profile.");
+      setError(createError?.message || translate(getLanguage(), "settings.profile.failedToCreate"));
     } finally {
       setBusy(false);
     }
@@ -45,11 +53,11 @@ export function ProfileSettings() {
     if (!window.electronAPI?.switchProfile) return;
     setBusy(true);
     setError(null);
-    setStatus(`Switching to profile "${profileId}" and restarting...`);
+    setStatus(translate(getLanguage(), "settings.profile.switchingTo", { profileId }));
     try {
       await window.electronAPI.switchProfile(profileId);
     } catch (switchError: Any) {
-      setError(switchError?.message || "Failed to switch profile.");
+      setError(switchError?.message || translate(getLanguage(), "settings.profile.failedToSwitch"));
       setStatus(null);
       setBusy(false);
     }
@@ -67,9 +75,14 @@ export function ProfileSettings() {
         return;
       }
       const result = await window.electronAPI.exportProfile(profileId, destinationRoot);
-      setStatus(`Exported "${result.profile.label}" to ${result.bundlePath}.`);
+      setStatus(
+        translate(getLanguage(), "settings.profile.exportedProfile", {
+          label: result.profile.label,
+          path: result.bundlePath,
+        }),
+      );
     } catch (exportError: Any) {
-      setError(exportError?.message || "Failed to export profile.");
+      setError(exportError?.message || translate(getLanguage(), "settings.profile.failedToExport"));
     } finally {
       setBusy(false);
     }
@@ -91,10 +104,14 @@ export function ProfileSettings() {
         importProfileName.trim() || undefined,
       );
       setImportProfileName("");
-      setStatus(`Imported profile "${imported.label}".`);
+      setStatus(
+        translate(getLanguage(), "settings.profile.importedProfile", {
+          label: imported.label,
+        }),
+      );
       await loadProfiles();
     } catch (importError: Any) {
-      setError(importError?.message || "Failed to import profile.");
+      setError(importError?.message || translate(getLanguage(), "settings.profile.failedToImport"));
     } finally {
       setBusy(false);
     }
@@ -103,23 +120,23 @@ export function ProfileSettings() {
   const activeProfile = profiles.find((profile) => profile.isActive) ?? null;
 
   return (
-    <div className="settings-section profile-settings">
-      <p className="settings-description">
-        Profiles keep CoWork data isolated by user data directory. Switching restarts the app into
-        the selected profile.
-      </p>
+    <div className="settings-section profile-settings" lang={language}>
+      <p className="settings-description">{t("settings.profile.description")}</p>
 
       <div className="settings-card profile-settings-group">
         <div className="profile-settings-row">
           <div>
             <div className="profile-settings-title">
-              Active profile: {activeProfile?.label || "default"}
+              {t("settings.profile.activeProfile")}{" "}
+              {activeProfile?.label || t("settings.profile.defaultProfile")}
             </div>
             <div className="settings-description profile-settings-path">
-              {activeProfile?.userDataDir || "Using the default data directory."}
+              {activeProfile?.userDataDir || t("settings.profile.defaultDataDir")}
             </div>
           </div>
-          <span className="settings-badge">{activeProfile?.id || "default"}</span>
+          <span className="settings-badge">
+            {activeProfile?.id || t("settings.profile.defaultProfile")}
+          </span>
         </div>
       </div>
 
@@ -136,7 +153,9 @@ export function ProfileSettings() {
                   {profile.userDataDir}
                 </div>
               </div>
-              <span className="settings-badge">{profile.isDefault ? "Default" : profile.id}</span>
+              <span className="settings-badge">
+                {profile.isDefault ? t("settings.profile.defaultBadge") : profile.id}
+              </span>
             </div>
             <div className="profile-settings-actions">
               <button
@@ -145,7 +164,9 @@ export function ProfileSettings() {
                 onClick={() => void handleSwitch(profile.id)}
                 disabled={busy || profile.isActive}
               >
-                {profile.isActive ? "Current Profile" : "Switch Profile"}
+                {profile.isActive
+                  ? t("settings.profile.currentProfile")
+                  : t("settings.profile.switchProfile")}
               </button>
               <button
                 type="button"
@@ -153,7 +174,7 @@ export function ProfileSettings() {
                 onClick={() => void handleExport(profile.id)}
                 disabled={busy}
               >
-                Export
+                {t("settings.profile.export")}
               </button>
             </div>
           </div>
@@ -161,18 +182,15 @@ export function ProfileSettings() {
       </div>
 
       <div className="settings-card profile-settings-group">
-        <div className="profile-settings-title">Create profile</div>
-        <p className="settings-description">
-          Enter a label like `work`, `personal`, or a project/team name. The storage path is created
-          automatically.
-        </p>
+        <div className="profile-settings-title">{t("settings.profile.createHeading")}</div>
+        <p className="settings-description">{t("settings.profile.createDescription")}</p>
         <div className="profile-settings-form">
           <input
             type="text"
             className="settings-input"
             value={newProfileName}
             onChange={(event) => setNewProfileName(event.target.value)}
-            placeholder="New profile name"
+            placeholder={t("settings.profile.newProfilePlaceholder")}
             disabled={busy}
           />
           <button
@@ -181,7 +199,7 @@ export function ProfileSettings() {
             onClick={() => void handleCreate()}
             disabled={busy || newProfileName.trim().length === 0}
           >
-            Create
+            {t("settings.profile.create")}
           </button>
         </div>
         {status ? <p className="settings-description profile-settings-status">{status}</p> : null}
@@ -193,18 +211,15 @@ export function ProfileSettings() {
       </div>
 
       <div className="settings-card profile-settings-group">
-        <div className="profile-settings-title">Import profile</div>
-        <p className="settings-description">
-          Pick a previously exported profile folder. Leave the name blank to reuse the imported
-          profile label.
-        </p>
+        <div className="profile-settings-title">{t("settings.profile.importHeading")}</div>
+        <p className="settings-description">{t("settings.profile.importDescription")}</p>
         <div className="profile-settings-form">
           <input
             type="text"
             className="settings-input"
             value={importProfileName}
             onChange={(event) => setImportProfileName(event.target.value)}
-            placeholder="Optional profile name override"
+            placeholder={t("settings.profile.importPlaceholder")}
             disabled={busy}
           />
           <button
@@ -213,7 +228,7 @@ export function ProfileSettings() {
             onClick={() => void handleImport()}
             disabled={busy}
           >
-            Import
+            {t("settings.profile.import")}
           </button>
         </div>
       </div>

@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import type { AgentRoleData } from "../../electron/preload";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { AgentRoleEditor } from "./AgentRoleEditor";
 import "./agent-role-editor-dialog.css";
 
@@ -38,6 +41,7 @@ interface AgentRoleEditorDialogProps {
  * current view. Team and the Bots page open it; the access limit stays in Team.
  */
 export function AgentRoleEditorDialog({ roleId, onClose, onSaved }: AgentRoleEditorDialogProps) {
+  const { t, language } = useTranslation();
   const [role, setRole] = useState<AgentRoleData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -47,11 +51,17 @@ export function AgentRoleEditorDialog({ roleId, onClose, onSaved }: AgentRoleEdi
       try {
         const loaded = await window.electronAPI.getAgentRole(roleId);
         if (cancelled) return;
-        if (!loaded) throw new Error("This agent could not be found.");
+        if (!loaded) {
+          throw new Error(translate(getLanguage(), "bots.roleEditor.dialog.notFound"));
+        }
         setRole(loaded);
       } catch (cause) {
         if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : "This agent could not be loaded.");
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : translate(getLanguage(), "bots.roleEditor.dialog.loadFailed"),
+          );
         }
       }
     })();
@@ -72,16 +82,27 @@ export function AgentRoleEditorDialog({ roleId, onClose, onSaved }: AgentRoleEdi
     setError(null);
     try {
       const updated = await window.electronAPI.updateAgentRole(agentRoleUpdate(agent));
-      if (!updated) throw new Error("This agent could not be saved.");
+      if (!updated) {
+        throw new Error(translate(getLanguage(), "bots.roleEditor.dialog.saveFailed"));
+      }
       await onSaved?.(updated);
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "This agent could not be saved.");
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : translate(getLanguage(), "bots.roleEditor.dialog.saveFailed"),
+      );
     }
   };
 
   return (
-    <div className="agent-role-editor-dialog-overlay" role="dialog" aria-modal="true">
+    <div
+      className="agent-role-editor-dialog-overlay"
+      role="dialog"
+      aria-modal="true"
+      lang={language}
+    >
       <div className="agent-role-editor-dialog">
         {role ? (
           <AgentRoleEditor
@@ -93,9 +114,9 @@ export function AgentRoleEditorDialog({ roleId, onClose, onSaved }: AgentRoleEdi
           />
         ) : (
           <div className="agent-role-editor-dialog-status">
-            <p role={error ? "alert" : undefined}>{error ?? "Loading…"}</p>
+            <p role={error ? "alert" : undefined}>{error ?? t("bots.roleEditor.dialog.loading")}</p>
             <button type="button" className="btn-secondary" onClick={onClose}>
-              Close
+              {t("bots.common.close")}
             </button>
           </div>
         )}

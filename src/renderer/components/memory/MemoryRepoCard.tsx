@@ -8,14 +8,18 @@ import type {
   MemoryRepoSyncNowResult,
 } from "../../../shared/memory-repo-types";
 import type { MemoryFeaturesSettings, MemoryRepoTeamRepoSetting } from "../../../shared/types";
+import { translate } from "../../i18n/catalog";
+import { getLanguage, type SupportedLanguage } from "../../i18n/index";
+import { renderRichTemplate } from "../../i18n/renderRichTemplate";
+import { useTranslation } from "../../i18n/useTranslation";
 import { hasHostMethod } from "../../host/browser-capabilities";
-import { formatRelative } from "./memory-knowledge-model";
 import {
   dreamLastLine,
   dreamNowMessage,
   dreamScheduleHint,
   dreamUpkeepHint,
 } from "./memory-repo-dreams-model";
+import { formatMemoryRelative } from "./memory-settings-model";
 import {
   MemoryRepoSyncView,
   MemoryRepoTeamView,
@@ -53,36 +57,67 @@ export type MemoryRepoApi = {
 /** The host methods without which the memory folder settings are not shown. */
 export const MEMORY_REPO_METHODS = ["getMemoryRepoStatus", "compactMemoryRepoHistory"] as const;
 
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
 /** The result line of "Folder of notes"; null when the picker was closed. */
 export function importResultMessage(
   result: MemoryRepoImportResult,
+  language: SupportedLanguage = "en",
 ): { tone: "success" | "error"; text: string } | null {
   if (result.cancelled) return null;
   if (result.error) return { tone: "error", text: result.error };
-  const from = result.folderName ? ` from "${result.folderName}"` : "";
   if (result.imported === 0) {
     const why =
       result.files === 0
-        ? "no markdown notes were found"
+        ? translate(language, "settings.memory.repo.import.reason.noFiles")
         : result.duplicates > 0
-          ? "your memory already has them"
-          : "none of them could be kept";
-    return { tone: "success", text: `Nothing imported${from}: ${why}.` };
+          ? translate(language, "settings.memory.repo.import.reason.duplicates")
+          : translate(language, "settings.memory.repo.import.reason.unkept");
+    const text = result.folderName
+      ? translate(language, "settings.memory.repo.import.nothing.withFolder", {
+          folder: result.folderName,
+          reason: why,
+        })
+      : translate(language, "settings.memory.repo.import.nothing.withoutFolder", { reason: why });
+    return { tone: "success", text };
   }
   const extra = [
-    result.duplicates > 0 ? `${plural(result.duplicates, "duplicate", "duplicates")} left out` : "",
-    result.skipped > 0 ? `${result.skipped} skipped` : "",
-    result.truncated ? "a size limit was reached, so some notes were not read" : "",
+    result.duplicates > 0
+      ? result.duplicates === 1
+        ? translate(language, "settings.memory.repo.import.duplicateLeftOut.one")
+        : translate(language, "settings.memory.repo.import.duplicateLeftOut.many", {
+            count: result.duplicates,
+          })
+      : "",
+    result.skipped > 0
+      ? translate(language, "settings.memory.repo.import.skipped", { count: result.skipped })
+      : "",
+    result.truncated ? translate(language, "settings.memory.repo.import.truncated") : "",
   ].filter(Boolean);
+  const extraText = extra.length ? ` (${extra.join("; ")})` : "";
+  if (result.imported === 1) {
+    return {
+      tone: "success",
+      text: result.folderName
+        ? translate(language, "settings.memory.repo.import.done.one.withFolder", {
+            folder: result.folderName,
+            extra: extraText,
+          })
+        : translate(language, "settings.memory.repo.import.done.one.withoutFolder", {
+            extra: extraText,
+          }),
+    };
+  }
   return {
     tone: "success",
-    text: `Imported ${plural(result.imported, "note", "notes")}${from} into the inbox${
-      extra.length ? ` (${extra.join("; ")})` : ""
-    }. Keep the ones you want in What CoWork knows.`,
+    text: result.folderName
+      ? translate(language, "settings.memory.repo.import.done.many.withFolder", {
+          count: result.imported,
+          folder: result.folderName,
+          extra: extraText,
+        })
+      : translate(language, "settings.memory.repo.import.done.many.withoutFolder", {
+          count: result.imported,
+          extra: extraText,
+        }),
   };
 }
 
@@ -90,59 +125,114 @@ export const COMPACT_HISTORY_CONFIRM =
   "Compact the memory folder's history?\n\nRemoves old versions so deleted memories are really gone. This can't be undone.";
 
 /** The compact confirmation; with sync on the remote's history is replaced too. */
-export function compactHistoryConfirm(syncConfigured: boolean): string {
-  return syncConfigured
-    ? `${COMPACT_HISTORY_CONFIRM} It also replaces the history of your synced repository.`
-    : COMPACT_HISTORY_CONFIRM;
+export function compactHistoryConfirm(
+  syncConfigured: boolean,
+  language: SupportedLanguage = "en",
+): string {
+  const base =
+    language === "en"
+      ? COMPACT_HISTORY_CONFIRM
+      : translate(language, "settings.memory.repo.compactConfirm");
+  if (!syncConfigured) return base;
+  const suffix =
+    language === "en"
+      ? "It also replaces the history of your synced repository."
+      : translate(language, "settings.memory.repo.compactConfirmSyncSuffix");
+  return `${base} ${suffix}`;
 }
 
 /** The message of an error from main, without Electron's "Error invoking remote method" prefix. */
-export function memoryRepoErrorMessage(error: unknown, fallback: string): string {
+export function memoryRepoErrorMessage(
+  error: unknown,
+  fallback: string,
+  language: SupportedLanguage = "en",
+): string {
+  void language;
   const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   const cleaned = raw.replace(/^Error invoking remote method '[^']+':\s*(Error:\s*)?/, "").trim();
   return cleaned || fallback;
 }
 
 /** One line describing the folder's state. */
-export function memoryRepoStatusLine(status: MemoryRepoStatusReport | null): {
+export function memoryRepoStatusLine(
+  status: MemoryRepoStatusReport | null,
+  language: SupportedLanguage = "en",
+): {
   tone: "success" | "warning" | "neutral";
   text: string;
 } {
-  if (!status) return { tone: "neutral", text: "Checking the memory folder..." };
+  if (!status)
+    return {
+      tone: "neutral",
+      text: translate(language, "settings.memory.repo.status.checking"),
+    };
   if (!status.enabled)
-    return { tone: "neutral", text: "Off. Memory is kept in CoWork's database." };
+    return {
+      tone: "neutral",
+      text: translate(language, "settings.memory.repo.status.disabled"),
+    };
   if (!status.ready) {
     return {
       tone: "warning",
-      text: status.problem ? `Not ready: ${status.problem}.` : "Not ready yet.",
+      text: status.problem
+        ? translate(language, "settings.memory.repo.status.notReadyWithProblem", {
+            problem: status.problem,
+          })
+        : translate(language, "settings.memory.repo.status.notReady"),
     };
   }
-  const parts: string[] = ["Ready"];
-  if (!status.gitAvailable) parts.push("git not found, so memory has no history");
-  else if (status.lastCommitAt) parts.push(`last change ${formatRelative(status.lastCommitAt)}`);
-  if (status.clean === false) parts.push("has edits not yet committed");
-  if (status.lastWriteError) parts.push(`last write failed: ${status.lastWriteError}`);
+  const parts: string[] = [translate(language, "settings.memory.repo.status.ready")];
+  if (!status.gitAvailable) parts.push(translate(language, "settings.memory.repo.status.noGit"));
+  else if (status.lastCommitAt)
+    parts.push(
+      translate(language, "settings.memory.repo.status.lastChange", {
+        when: formatMemoryRelative(status.lastCommitAt, language),
+      }),
+    );
+  if (status.clean === false)
+    parts.push(translate(language, "settings.memory.repo.status.uncommitted"));
+  if (status.lastWriteError)
+    parts.push(
+      translate(language, "settings.memory.repo.status.lastWriteFailed", {
+        error: status.lastWriteError,
+      }),
+    );
   const warn = !status.gitAvailable || Boolean(status.lastWriteError);
   return { tone: warn ? "warning" : "success", text: `${parts.join("; ")}.` };
 }
 
 /** The badge next to "Memory folder". */
-export function memoryRepoBadge(status: MemoryRepoStatusReport | null): {
+export function memoryRepoBadge(
+  status: MemoryRepoStatusReport | null,
+  language: SupportedLanguage = "en",
+): {
   tone: "success" | "warning" | "neutral";
   label: string;
 } {
   if (!status) return { tone: "neutral", label: "..." };
-  if (!status.enabled) return { tone: "neutral", label: "Off" };
-  const line = memoryRepoStatusLine(status);
+  if (!status.enabled) {
+    return { tone: "neutral", label: translate(language, "settings.memory.common.off") };
+  }
+  const line = memoryRepoStatusLine(status, language);
   return line.tone === "warning"
-    ? { tone: "warning", label: "Check" }
-    : { tone: "success", label: "Ready" };
+    ? { tone: "warning", label: translate(language, "settings.memory.common.check") }
+    : { tone: "success", label: translate(language, "settings.memory.common.ready") };
 }
 
 /** The Team memory row's summary: none, or how many repos and their names. */
-export function teamMemorySummary(repos: readonly MemoryRepoTeamRepoSetting[]): string {
-  if (repos.length === 0) return "None. Read-only memory a team shares, read next to yours.";
-  return `${plural(repos.length, "team repo", "team repos")}: ${repos.map((repo) => repo.name).join(", ")}.`;
+export function teamMemorySummary(
+  repos: readonly MemoryRepoTeamRepoSetting[],
+  language: SupportedLanguage = "en",
+): string {
+  if (repos.length === 0) return translate(language, "settings.memory.repo.teamNone");
+  const names = repos.map((repo) => repo.name).join(", ");
+  if (repos.length === 1) {
+    return translate(language, "settings.memory.repo.teamSummary.one", { names });
+  }
+  return translate(language, "settings.memory.repo.teamSummary.many", {
+    count: repos.length,
+    names,
+  });
 }
 
 function defaultApi(): MemoryRepoApi {
@@ -262,7 +352,10 @@ export function useMemoryRepoController({
       if (current !== generation.current) return;
       setMessage({
         tone: "error",
-        text: memoryRepoErrorMessage(error, "Failed to read the memory folder status."),
+        text: memoryRepoErrorMessage(
+          error,
+          translate(getLanguage(), "settings.memory.repo.controller.statusReadFailed"),
+        ),
       });
     }
   }, [api, available, loadDreams]);
@@ -308,7 +401,10 @@ export function useMemoryRepoController({
     } catch (error) {
       setFeedback({
         tone: "error",
-        text: memoryRepoErrorMessage(error, "Failed to save the memory folder settings."),
+        text: memoryRepoErrorMessage(
+          error,
+          translate(getLanguage(), "settings.memory.repo.controller.saveFailed"),
+        ),
       });
       return false;
     } finally {
@@ -322,9 +418,15 @@ export function useMemoryRepoController({
     setSyncing(true);
     setSyncMessage(null);
     try {
-      setSyncMessage(syncNowMessage(await run()));
+      setSyncMessage(syncNowMessage(await run(), getLanguage()));
     } catch (error) {
-      setSyncMessage({ tone: "error", text: memoryRepoErrorMessage(error, "Sync failed.") });
+      setSyncMessage({
+        tone: "error",
+        text: memoryRepoErrorMessage(
+          error,
+          translate(getLanguage(), "settings.memory.repo.controller.syncFailed"),
+        ),
+      });
     } finally {
       setSyncing(false);
       await loadStatus();
@@ -341,7 +443,10 @@ export function useMemoryRepoController({
     } catch (error) {
       setMessage({
         tone: "error",
-        text: memoryRepoErrorMessage(error, "Failed to open the memory folder."),
+        text: memoryRepoErrorMessage(
+          error,
+          translate(getLanguage(), "settings.memory.repo.controller.openFailed"),
+        ),
       });
     } finally {
       setBusy(null);
@@ -354,12 +459,15 @@ export function useMemoryRepoController({
     setBusy("import");
     setImportMessage(null);
     try {
-      setImportMessage(importResultMessage(await run()));
+      setImportMessage(importResultMessage(await run(), getLanguage()));
       await loadStatus();
     } catch (error) {
       setImportMessage({
         tone: "error",
-        text: memoryRepoErrorMessage(error, "Failed to import the notes."),
+        text: memoryRepoErrorMessage(
+          error,
+          translate(getLanguage(), "settings.memory.repo.controller.importFailed"),
+        ),
       });
     } finally {
       setBusy(null);
@@ -367,21 +475,32 @@ export function useMemoryRepoController({
   };
 
   const compact = async () => {
-    if (!confirm(compactHistoryConfirm(Boolean(status?.sync)))) return;
+    if (!confirm(compactHistoryConfirm(Boolean(status?.sync), getLanguage()))) return;
     setBusy("compact");
     setLocationMessage(null);
     try {
       const result = await api().compactMemoryRepoHistory();
       setLocationMessage(
         result.compacted
-          ? { tone: "success", text: "History compacted. Only the current notes remain." }
-          : { tone: "error", text: result.error || "Failed to compact the history." },
+          ? {
+              tone: "success",
+              text: translate(getLanguage(), "settings.memory.repo.controller.compacted"),
+            }
+          : {
+              tone: "error",
+              text:
+                result.error ||
+                translate(getLanguage(), "settings.memory.repo.controller.compactFailed"),
+            },
       );
       await loadStatus();
     } catch (error) {
       setLocationMessage({
         tone: "error",
-        text: memoryRepoErrorMessage(error, "Failed to compact the history."),
+        text: memoryRepoErrorMessage(
+          error,
+          translate(getLanguage(), "settings.memory.repo.controller.compactFailed"),
+        ),
       });
     } finally {
       setBusy(null);
@@ -394,9 +513,15 @@ export function useMemoryRepoController({
     setDreaming(true);
     setDreamMessage(null);
     try {
-      setDreamMessage(dreamNowMessage(await run()));
+      setDreamMessage(dreamNowMessage(await run(), getLanguage()));
     } catch (error) {
-      setDreamMessage({ tone: "error", text: memoryRepoErrorMessage(error, "The dream failed.") });
+      setDreamMessage({
+        tone: "error",
+        text: memoryRepoErrorMessage(
+          error,
+          translate(getLanguage(), "settings.memory.repo.controller.dreamFailed"),
+        ),
+      });
     } finally {
       setDreaming(false);
       await loadDreams();
@@ -426,16 +551,51 @@ export function useMemoryRepoController({
     pathDraft,
     setPathDraft,
     setEnabled: (on) =>
-      void save({ memoryRepoEnabled: on }, on ? "Memory folder on." : "Memory folder off."),
+      void save(
+        { memoryRepoEnabled: on },
+        translate(
+          getLanguage(),
+          on
+            ? "settings.memory.repo.controller.memoryFolderOn"
+            : "settings.memory.repo.controller.memoryFolderOff",
+        ),
+      ),
     setDreamingEnabled: (on) =>
-      void save({ memoryRepoDreamingEnabled: on }, on ? "Dreaming on." : "Dreaming off."),
-    savePath: () => void save({ memoryRepoPath: pathDraft.trim() }, "Folder saved.", "location"),
+      void save(
+        { memoryRepoDreamingEnabled: on },
+        translate(
+          getLanguage(),
+          on
+            ? "settings.memory.repo.controller.dreamingOn"
+            : "settings.memory.repo.controller.dreamingOff",
+        ),
+      ),
+    savePath: () =>
+      void save(
+        { memoryRepoPath: pathDraft.trim() },
+        translate(getLanguage(), "settings.memory.repo.controller.folderSaved"),
+        "location",
+      ),
     saveRemoteUrl: (url) =>
-      void save({ memoryRepoRemoteUrl: url }, url ? "Repository saved." : "Sync off.", "sync"),
+      void save(
+        { memoryRepoRemoteUrl: url },
+        translate(
+          getLanguage(),
+          url
+            ? "settings.memory.repo.controller.repositorySaved"
+            : "settings.memory.repo.controller.syncOff",
+        ),
+        "sync",
+      ),
     setConfirmedPrivate: (confirmed) =>
       void save(
         { memoryRepoRemoteConfirmedPrivate: confirmed },
-        confirmed ? "Confirmed." : "Sync off.",
+        translate(
+          getLanguage(),
+          confirmed
+            ? "settings.memory.repo.controller.confirmed"
+            : "settings.memory.repo.controller.syncOff",
+        ),
         "sync",
       ),
     saveTeamRepos: (repos, done) => save({ memoryRepoTeamRepos: repos }, done, "team"),
@@ -466,28 +626,30 @@ export interface MemoryRepoDreamingViewProps {
 
 /** The "Dreaming" row (docs/memory-repo-phase2-design.md §6-§7). */
 export function MemoryRepoDreamingView(props: MemoryRepoDreamingViewProps) {
+  const { t, language } = useTranslation();
   return (
     <SettingsRow
       testId="memory-repo-dreaming"
+      lang={language}
       label={
         <>
-          Dreaming{" "}
+          {t("settings.memory.repo.dreaming")}{" "}
           {!props.backgroundUpkeepOn && props.dreamingEnabled && (
-            <SettingsBadge tone="warning">Paused</SettingsBadge>
+            <SettingsBadge tone="warning">{t("settings.memory.repo.paused")}</SettingsBadge>
           )}
         </>
       }
       hint={
         <>
-          {dreamScheduleHint(props.dailyBudget, props.report)}{" "}
-          {dreamUpkeepHint(props.backgroundUpkeepOn)}
+          {dreamScheduleHint(props.dailyBudget, props.report, language)}{" "}
+          {dreamUpkeepHint(props.backgroundUpkeepOn, language)}
         </>
       }
       below={
         <>
           {props.ready && props.report && props.report.dreams.length > 0 && (
             <p className="settings-form-hint" role="status">
-              {dreamLastLine(props.report)} Review it in the Review tab.
+              {dreamLastLine(props.report, language)} {t("settings.memory.repo.reviewInReviewTab")}
             </p>
           )}
           <SettingsFeedback message={props.message} />
@@ -501,11 +663,13 @@ export function MemoryRepoDreamingView(props: MemoryRepoDreamingViewProps) {
           disabled={props.disabled || props.dreaming || !props.dreamingEnabled}
           onClick={props.onDreamNow}
         >
-          {props.dreaming ? "Dreaming..." : "Dream now"}
+          {props.dreaming
+            ? t("settings.memory.repo.dreamingNow")
+            : t("settings.memory.repo.dreamNow")}
         </button>
       )}
       <SettingsSwitch
-        label="Dreaming"
+        label={t("settings.memory.repo.dreaming")}
         checked={props.dreamingEnabled}
         onChange={props.onToggle}
         disabled={props.disabled || props.dreaming}
@@ -528,52 +692,56 @@ export function MemoryRepoCard({
   /** The workspace the Memory Hub shows (team repos can be limited to it). */
   workspaceId?: string | null;
 }) {
+  const { t, language } = useTranslation();
   const [syncOpen, setSyncOpen] = useState(false);
   const [teamOpen, setTeamOpen] = useState(false);
   const { features, status } = repo;
   const disabled = repo.busy !== null;
-  const badge = memoryRepoBadge(status);
-  const line = memoryRepoStatusLine(status);
+  const badge = memoryRepoBadge(status, language);
+  const line = memoryRepoStatusLine(status, language);
   const folder = status?.root || features.memoryRepoPath || "~/CoWork Memory";
   const inbox = repo.ready ? (status?.inboxEntries ?? 0) : 0;
   const remoteUrl = features.memoryRepoRemoteUrl ?? "";
   const confirmed = features.memoryRepoRemoteConfirmedPrivate === true;
-  const syncLine = memoryRepoSyncLine({
-    remoteUrl,
-    confirmed,
-    folderReady: repo.ready,
-    sync: status?.sync,
-  });
+  const syncLine = memoryRepoSyncLine(
+    {
+      remoteUrl,
+      confirmed,
+      folderReady: repo.ready,
+      sync: status?.sync,
+    },
+    language,
+  );
   const syncActive = repo.ready && Boolean(status?.sync);
   const teamRepos = features.memoryRepoTeamRepos ?? [];
   const teamWarning = teamRepos.some(
     (teamRepo) =>
-      teamRepoStatusLine(teamRepoStatusFor(teamRepo, status?.team)).tone === "warning" &&
+      teamRepoStatusLine(teamRepoStatusFor(teamRepo, status?.team), language).tone === "warning" &&
       Boolean(status?.team),
   );
 
   return (
-    <div data-testid="memory-repo-card">
+    <div data-testid="memory-repo-card" lang={language}>
       <SettingsRow
         testId="memory-repo-folder"
         label={
           <>
-            Memory folder <SettingsBadge tone={badge.tone}>{badge.label}</SettingsBadge>
+            {t("settings.memory.repo.folderLabel")}{" "}
+            <SettingsBadge tone={badge.tone}>{badge.label}</SettingsBadge>
           </>
         }
-        hint={
-          <>
-            <code>{folder}</code> · plain notes you can open and edit, with every change in its
-            history.
-          </>
-        }
+        hint={renderRichTemplate(t("settings.memory.repo.folderHint"), {
+          path: <code>{folder}</code>,
+        })}
         below={
           <>
             {(line.tone === "warning" || inbox > 0) && (
               <p className="settings-form-hint" role="status">
                 {line.tone === "warning" ? `${line.text} ` : ""}
                 {inbox > 0
-                  ? `${plural(inbox, "entry", "entries")} in the inbox; keep them in What CoWork knows.`
+                  ? inbox === 1
+                    ? t("settings.memory.repo.inbox.one")
+                    : t("settings.memory.repo.inbox.many", { count: inbox })
                   : ""}
               </p>
             )}
@@ -588,11 +756,13 @@ export function MemoryRepoCard({
             disabled={disabled || !repo.ready}
             onClick={repo.openFolder}
           >
-            {repo.busy === "open" ? "Opening..." : "Open"}
+            {repo.busy === "open"
+              ? t("settings.memory.repo.opening")
+              : t("settings.memory.common.open")}
           </button>
         )}
         <SettingsSwitch
-          label="Memory folder"
+          label={t("settings.memory.repo.folderLabel")}
           checked={repo.enabled}
           onChange={repo.setEnabled}
           disabled={disabled}
@@ -620,9 +790,13 @@ export function MemoryRepoCard({
           testId="memory-repo-sync"
           label={
             <>
-              Sync{" "}
+              {t("settings.memory.repo.sync")}{" "}
               <SettingsBadge tone={syncLine.tone}>
-                {syncActive ? (syncLine.tone === "warning" ? "Check" : "On") : "Off"}
+                {syncActive
+                  ? syncLine.tone === "warning"
+                    ? t("settings.memory.common.check")
+                    : t("settings.memory.common.on")
+                  : t("settings.memory.common.off")}
               </SettingsBadge>
             </>
           }
@@ -652,8 +826,11 @@ export function MemoryRepoCard({
           <DisclosureButton
             expanded={syncOpen}
             onToggle={() => setSyncOpen((open) => !open)}
-            label={remoteUrl ? "Manage" : "Set up"}
+            label={
+              remoteUrl ? t("settings.memory.common.manage") : t("settings.memory.common.setUp")
+            }
             controls="memory-repo-sync-panel"
+            language={language}
           />
         </SettingsRow>
       )}
@@ -661,9 +838,14 @@ export function MemoryRepoCard({
       <SettingsRow
         testId="memory-repo-team"
         label={
-          <>Team memory {teamWarning && <SettingsBadge tone="warning">Check</SettingsBadge>}</>
+          <>
+            {t("settings.memory.repo.teamMemory")}{" "}
+            {teamWarning && (
+              <SettingsBadge tone="warning">{t("settings.memory.common.check")}</SettingsBadge>
+            )}
+          </>
         }
-        hint={teamMemorySummary(teamRepos)}
+        hint={teamMemorySummary(teamRepos, language)}
         below={
           teamOpen ? (
             <div id="memory-repo-team-panel" className="memory-settings-panel">
@@ -684,8 +866,13 @@ export function MemoryRepoCard({
         <DisclosureButton
           expanded={teamOpen}
           onToggle={() => setTeamOpen((open) => !open)}
-          label={teamRepos.length === 0 ? "Add" : "Manage"}
+          label={
+            teamRepos.length === 0
+              ? t("settings.memory.common.add")
+              : t("settings.memory.common.manage")
+          }
           controls="memory-repo-team-panel"
+          language={language}
         />
       </SettingsRow>
     </div>
@@ -694,15 +881,16 @@ export function MemoryRepoCard({
 
 /** Advanced → Memory folder: where the folder lives, and compacting its history. */
 export function MemoryRepoLocation({ repo }: { repo: MemoryRepoController }) {
+  const { t, language } = useTranslation();
   const disabled = repo.busy !== null;
   const savedPath = repo.features.memoryRepoPath ?? "";
   const pathChanged = repo.pathDraft.trim() !== savedPath.trim();
   return (
-    <div data-testid="memory-repo-location">
+    <div data-testid="memory-repo-location" lang={language}>
       <SettingsRow
-        label="Folder location"
+        label={t("settings.memory.repo.locationLabel")}
         htmlFor="memory-repo-path"
-        hint="Leave empty for the default. It must be outside your workspaces, and empty or an existing memory folder."
+        hint={t("settings.memory.repo.locationHint")}
         below={
           <div className="memory-settings-inline-field">
             <input
@@ -719,14 +907,16 @@ export function MemoryRepoLocation({ repo }: { repo: MemoryRepoController }) {
               disabled={disabled || !pathChanged}
               onClick={repo.savePath}
             >
-              {repo.busy === "save" ? "Saving..." : "Save"}
+              {repo.busy === "save"
+                ? t("settings.memory.repo.saving")
+                : t("settings.memory.common.save")}
             </button>
           </div>
         }
       />
       <SettingsRow
-        label="Compact history"
-        hint="Removes old versions so deleted memories are really gone. This can't be undone."
+        label={t("settings.memory.repo.compactHistory")}
+        hint={t("settings.memory.repo.compactHistoryHint")}
         below={<SettingsFeedback message={repo.locationMessage} />}
       >
         <button
@@ -735,7 +925,9 @@ export function MemoryRepoLocation({ repo }: { repo: MemoryRepoController }) {
           disabled={disabled || !repo.ready || repo.status?.gitAvailable !== true}
           onClick={repo.compact}
         >
-          {repo.busy === "compact" ? "Compacting..." : "Compact history"}
+          {repo.busy === "compact"
+            ? t("settings.memory.repo.compacting")
+            : t("settings.memory.repo.compactHistory")}
         </button>
       </SettingsRow>
     </div>

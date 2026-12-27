@@ -10,6 +10,8 @@ import type {
   MemoryRepoDreamSummary,
   MemoryRepoDreamsReport,
 } from "../../../shared/memory-repo-types";
+import type { SupportedLanguage } from "../../i18n";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
 import { formatRelative } from "./memory-knowledge-model";
 
 /** The preload methods of the dream review surface (injected in tests). */
@@ -29,83 +31,135 @@ export const MEMORY_REPO_DREAM_METHODS = [
   "undoMemoryRepoDream",
 ] as const;
 
-const SKIP_REASONS: Record<string, string> = {
-  budget: "skipped, today's token budget is used up",
-  unavailable: "the memory folder is not available",
-  no_git: "git was not found",
-  disabled: "dreaming is off",
-  not_due: "not due yet",
-  nothing_new: "nothing new since the last dream",
-  busy: "another dream is running",
-  failed: "failed",
+const SKIP_REASON_KEYS: Record<string, CatalogStringKey> = {
+  budget: "settings.memory.dreams.skip.budget",
+  unavailable: "settings.memory.dreams.skip.unavailable",
+  no_git: "settings.memory.dreams.skip.noGit",
+  disabled: "settings.memory.dreams.skip.disabled",
+  not_due: "settings.memory.dreams.skip.notDue",
+  nothing_new: "settings.memory.dreams.skip.nothingNew",
+  busy: "settings.memory.dreams.skip.busy",
+  failed: "settings.memory.dreams.skip.failed",
 };
 
-export function dreamSkipReason(reason: string | undefined): string {
-  return (reason && SKIP_REASONS[reason]) || reason || "skipped";
+export function dreamSkipReason(
+  reason: string | undefined,
+  language: SupportedLanguage = "en",
+): string {
+  const key = reason ? SKIP_REASON_KEYS[reason] : undefined;
+  if (key) return translate(language, key);
+  return reason || translate(language, "settings.memory.dreams.skip.default");
 }
-
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 /** The hint of the Dreaming row: how often it runs, what it may cost and today's use. */
 export function dreamScheduleHint(
   dailyBudget: number,
   report: MemoryRepoDreamsReport | null,
+  language: SupportedLanguage = "en",
 ): string {
-  const used = report
-    ? `, ${report.tokensUsedToday.toLocaleString("en-US")} used in the last 24 hours`
-    : "";
-  return `About once a day with your model provider: up to ${dailyBudget.toLocaleString("en-US")} tokens/day${used}.`;
+  const budget = dailyBudget.toLocaleString(language);
+  if (!report) return translate(language, "settings.memory.dreams.scheduleHint", { budget });
+  return translate(language, "settings.memory.dreams.scheduleHintUsed", {
+    budget,
+    used: report.tokensUsedToday.toLocaleString(language),
+  });
 }
 
 /** The second line of the Dreaming row: it depends on Background upkeep (Advanced). */
-export function dreamUpkeepHint(backgroundUpkeepOn: boolean): string {
-  return backgroundUpkeepOn
-    ? "Scheduled dreams and commitment closing pause while Background upkeep (Advanced) is off."
-    : "Paused: Background upkeep (Advanced) is off, so scheduled dreams and commitment closing don't run.";
+export function dreamUpkeepHint(
+  backgroundUpkeepOn: boolean,
+  language: SupportedLanguage = "en",
+): string {
+  return translate(
+    language,
+    backgroundUpkeepOn ? "settings.memory.dreams.upkeepOn" : "settings.memory.dreams.upkeepOff",
+  );
 }
 
 /** What one dream did, after its time: applied and waiting counts, or why it did nothing. */
-export function dreamOutcomeText(dream: MemoryRepoDreamSummary): string {
-  if (dream.status === "failed") return `failed: ${dream.error || "unknown error"}`;
-  if (dream.status === "skipped") return dreamSkipReason(dream.skipReason);
-  const parts = [`${dream.autoCount} applied`];
-  if (dream.reviewStatus === "pending") parts.push(`${dream.reviewCount} waiting for review`);
-  else if (dream.reviewCount > 0 && dream.reviewStatus) {
-    parts.push(
-      `${dream.reviewCount} ${dream.reviewStatus === "stale" ? "out of date" : dream.reviewStatus}`,
-    );
+export function dreamOutcomeText(
+  dream: MemoryRepoDreamSummary,
+  language: SupportedLanguage = "en",
+): string {
+  if (dream.status === "failed") {
+    return translate(language, "settings.memory.dreams.outcome.failed", {
+      error: dream.error || translate(language, "settings.memory.dreams.unknownError"),
+    });
   }
-  if (dream.undone) parts.push("undone");
+  if (dream.status === "skipped") return dreamSkipReason(dream.skipReason, language);
+  const parts = [
+    translate(language, "settings.memory.dreams.outcome.applied", { count: dream.autoCount }),
+  ];
+  if (dream.reviewStatus === "pending") {
+    parts.push(
+      translate(language, "settings.memory.dreams.outcome.waiting", { count: dream.reviewCount }),
+    );
+  } else if (dream.reviewCount > 0 && dream.reviewStatus) {
+    const status =
+      dream.reviewStatus === "stale"
+        ? translate(language, "settings.memory.dreams.outcome.stale")
+        : dream.reviewStatus;
+    parts.push(`${dream.reviewCount} ${status}`);
+  }
+  if (dream.undone) parts.push(translate(language, "settings.memory.dreams.outcome.undone"));
   return parts.join(", ");
 }
 
 /** "Last dream 2h ago: 3 applied, 2 waiting for review", or that none ran yet. */
-export function dreamLastLine(report: MemoryRepoDreamsReport | null): string {
+export function dreamLastLine(
+  report: MemoryRepoDreamsReport | null,
+  language: SupportedLanguage = "en",
+): string {
   const last = report?.dreams[0];
-  if (!last) return "No dream yet.";
-  return `Last dream ${formatRelative(last.startedAt)}: ${dreamOutcomeText(last)}.`;
+  if (!last) return translate(language, "settings.memory.dreams.noDreamYet");
+  return translate(language, "settings.memory.dreams.lastDream", {
+    when: formatRelative(last.startedAt, undefined, language),
+    outcome: dreamOutcomeText(last, language),
+  });
 }
 
 /** The message after "Dream now". */
-export function dreamNowMessage(result: MemoryRepoDreamNowResult): {
+export function dreamNowMessage(
+  result: MemoryRepoDreamNowResult,
+  language: SupportedLanguage = "en",
+): {
   tone: "success" | "error";
   text: string;
 } {
   if (result.ran && result.dream) {
     const dream = result.dream;
-    const text =
-      dream.autoCount === 0 && dream.reviewCount === 0
-        ? "Dream finished: nothing to change."
-        : `Dream finished: ${plural(dream.autoCount, "change", "changes")} applied, ${dream.reviewCount} waiting for review in the Review tab.`;
+    let text: string;
+    if (dream.autoCount === 0 && dream.reviewCount === 0) {
+      text = translate(language, "settings.memory.dreams.nowNothing");
+    } else if (dream.autoCount === 1) {
+      text = translate(language, "settings.memory.dreams.nowFinishedOne", {
+        review: dream.reviewCount,
+      });
+    } else {
+      text = translate(language, "settings.memory.dreams.nowFinishedMany", {
+        applied: dream.autoCount,
+        review: dream.reviewCount,
+      });
+    }
     return { tone: "success", text };
   }
   if (result.reason === "failed") {
     return {
       tone: "error",
-      text: `Dream failed: ${result.error || result.dream?.error || "unknown error"}`,
+      text: translate(language, "settings.memory.dreams.nowFailed", {
+        error:
+          result.error ||
+          result.dream?.error ||
+          translate(language, "settings.memory.dreams.unknownError"),
+      }),
     };
   }
-  return { tone: "error", text: `No dream ran: ${dreamSkipReason(result.reason)}.` };
+  return {
+    tone: "error",
+    text: translate(language, "settings.memory.dreams.nowNoneRan", {
+      reason: dreamSkipReason(result.reason, language),
+    }),
+  };
 }
 
 /** The CSS modifier of one diff line. */

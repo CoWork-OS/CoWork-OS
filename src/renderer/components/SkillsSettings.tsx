@@ -3,12 +3,31 @@ import { FolderOpen, RefreshCw, Plus } from "lucide-react";
 import { CustomSkill, SkillParameter } from "../../shared/types";
 import { getEmojiIcon } from "../utils/emoji-icon-map";
 import { announceMessageShortcutsChanged } from "../utils/message-slash-options";
+import { useTranslation } from "../i18n/useTranslation";
+import type { Translator } from "../i18n/catalog";
 
 interface SkillsSettingsProps {
   onSkillSelect?: (skill: CustomSkill) => void;
 }
 
+function skillSourceLabel(source: string | undefined, t: Translator): string | undefined {
+  if (!source) return undefined;
+  switch (source) {
+    case "bundled":
+      return t("settings.extensions.skills.badges.bundled");
+    case "managed":
+      return t("settings.extensions.skills.badges.managed");
+    case "external":
+      return t("settings.extensions.skills.badges.external");
+    case "workspace":
+      return t("settings.extensions.skills.badges.workspace");
+    default:
+      return source;
+  }
+}
+
 export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
+  const { language, t } = useTranslation();
   const [skills, setSkills] = useState<CustomSkill[]>([]);
   const [externalSkillDirectories, setExternalSkillDirectories] = useState<string[]>([]);
   const [externalSkillDirectoryInput, setExternalSkillDirectoryInput] = useState("");
@@ -33,7 +52,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
       setExternalSkillDirectories(settings.externalSkillDirectories || []);
       setError(null);
     } catch (err) {
-      setError("Failed to load skills");
+      setError(t("settings.extensions.skills.error.load"));
       console.error("Failed to load skills:", err);
     } finally {
       setLoading(false);
@@ -47,7 +66,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
       announceMessageShortcutsChanged();
       setError(null);
     } catch {
-      setError("Failed to reload skills");
+      setError(t("settings.extensions.skills.error.reload"));
     }
   };
 
@@ -68,7 +87,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
       setExternalSkillDirectoryInput("");
       await loadSkills();
     } catch (err: Any) {
-      setError(err?.message || "Failed to add external skill directory");
+      setError(err?.message || t("settings.extensions.skills.error.addDirectory"));
     }
   };
 
@@ -80,7 +99,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
       setExternalSkillDirectories(settings.externalSkillDirectories || []);
       await loadSkills();
     } catch (err: Any) {
-      setError(err?.message || "Failed to remove external skill directory");
+      setError(err?.message || t("settings.extensions.skills.error.removeDirectory"));
     }
   };
 
@@ -88,19 +107,19 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
     try {
       await window.electronAPI.openExternalSkillFolder(dir);
     } catch (err: Any) {
-      setError(err?.message || "Failed to open external skill directory");
+      setError(err?.message || t("settings.extensions.skills.error.openDirectory"));
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this skill?")) return;
+    if (!confirm(t("settings.extensions.skills.confirmDelete"))) return;
 
     try {
       await window.electronAPI.deleteCustomSkill(id);
       setSkills((prev) => prev.filter((s) => s.id !== id));
       announceMessageShortcutsChanged();
     } catch {
-      setError("Failed to delete skill");
+      setError(t("settings.extensions.skills.error.delete"));
     }
   };
 
@@ -139,7 +158,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
       setIsCreating(false);
       setError(null);
     } catch (err: Any) {
-      setError(err.message || "Failed to save skill");
+      setError(err.message || t("settings.extensions.skills.error.save"));
     }
   };
 
@@ -151,7 +170,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
   // Group skills by category
   const groupedSkills = skills.reduce(
     (acc, skill) => {
-      const category = skill.category || "Uncategorized";
+      const category = skill.category || t("settings.extensions.skills.uncategorized");
       if (!acc[category]) acc[category] = [];
       acc[category].push(skill);
       return acc;
@@ -160,7 +179,11 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
   );
 
   if (loading) {
-    return <div className="settings-loading">Loading skills...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.extensions.skills.loading")}
+      </div>
+    );
   }
 
   // Edit/Create form
@@ -178,46 +201,40 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
   }
 
   return (
-    <div className="skills-settings">
+    <div className="skills-settings" lang={language}>
       <div className="settings-section">
         <div className="settings-section-header">
-          <h3>Custom Skills</h3>
+          <h3>{t("settings.channels.panel.customSkills")}</h3>
           <div className="settings-section-actions">
             <button className="btn-secondary btn-sm" onClick={handleOpenFolder}>
               <FolderOpen size={14} strokeWidth={2} />
-              Open Folder
+              {t("settings.extensions.common.openFolder")}
             </button>
             <button className="btn-secondary btn-sm" onClick={handleReload}>
               <RefreshCw size={14} strokeWidth={2} />
-              Reload
+              {t("settings.extensions.skills.actions.reload")}
             </button>
             <button className="btn-primary btn-sm" onClick={handleCreate}>
               <Plus size={14} strokeWidth={2} />
-              New Skill
+              {t("settings.extensions.skills.actions.newSkill")}
             </button>
           </div>
         </div>
-        <p className="settings-description">
-          Create custom prompt templates for things we do often. Skills are stored as JSON files and
-          can be shared or version controlled.
-        </p>
+        <p className="settings-description">{t("settings.extensions.skills.description")}</p>
         <div className="form-group">
-          <label>External Skill Directories</label>
+          <label>{t("settings.extensions.skills.externalDirectories.label")}</label>
           <div className="settings-section-actions">
             <input
               type="text"
               value={externalSkillDirectoryInput}
               onChange={(e) => setExternalSkillDirectoryInput(e.target.value)}
-              placeholder="/absolute/path/to/shared/skills"
+              placeholder={t("settings.extensions.skills.externalDirectories.placeholder")}
             />
             <button className="btn-secondary btn-sm" onClick={handleAddExternalDirectory}>
-              Add Directory
+              {t("settings.extensions.skills.externalDirectories.add")}
             </button>
           </div>
-          <p className="form-hint">
-            External directories are loaded read-only. Managed installs still go to the main CoWork
-            skills folder and take precedence over these shared paths.
-          </p>
+          <p className="form-hint">{t("settings.extensions.skills.externalDirectories.hint")}</p>
           {externalSkillDirectories.length > 0 && (
             <div className="parameters-list">
               {externalSkillDirectories.map((dir) => (
@@ -232,13 +249,13 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
                       className="btn-secondary btn-xs"
                       onClick={() => handleOpenExternalDirectory(dir)}
                     >
-                      Open
+                      {t("settings.extensions.common.open")}
                     </button>
                     <button
                       className="btn-danger btn-xs"
                       onClick={() => handleRemoveExternalDirectory(dir)}
                     >
-                      Remove
+                      {t("settings.extensions.common.remove")}
                     </button>
                   </div>
                 </div>
@@ -252,11 +269,8 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
 
       {skills.length === 0 ? (
         <div className="skills-empty">
-          <p>No custom skills found.</p>
-          <p>
-            Click "New Skill" to create your first skill, or "Open Folder" to add skill JSON files
-            manually.
-          </p>
+          <p>{t("settings.extensions.skills.empty.title")}</p>
+          <p>{t("settings.extensions.skills.empty.hint")}</p>
         </div>
       ) : (
         <div className="skills-list">
@@ -279,9 +293,15 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
                       <div className="skill-info">
                         <span className="skill-name">
                           {skill.name}
-                          {skill.source && <span className="skill-type-badge">{skill.source}</span>}
+                          {skill.source && (
+                            <span className="skill-type-badge">
+                              {skillSourceLabel(skill.source, t)}
+                            </span>
+                          )}
                           {skill.type === "guideline" && (
-                            <span className="skill-type-badge">Behavior</span>
+                            <span className="skill-type-badge">
+                              {t("settings.extensions.skills.badges.behavior")}
+                            </span>
                           )}
                         </span>
                         <span className="skill-description">{skill.description}</span>
@@ -315,12 +335,12 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
                     <div className="skill-card-actions">
                       {onSkillSelect && skill.type !== "guideline" && (
                         <button className="btn-primary btn-xs" onClick={() => onSkillSelect(skill)}>
-                          Use
+                          {t("settings.extensions.common.use")}
                         </button>
                       )}
                       {skill.source !== "bundled" && skill.source !== "external" && (
                         <button className="btn-secondary btn-xs" onClick={() => handleEdit(skill)}>
-                          Edit
+                          {t("settings.extensions.common.edit")}
                         </button>
                       )}
                       {skill.source !== "bundled" && skill.source !== "external" && (
@@ -328,7 +348,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
                           className="btn-danger btn-xs"
                           onClick={() => handleDelete(skill.id)}
                         >
-                          Delete
+                          {t("settings.extensions.common.delete")}
                         </button>
                       )}
                     </div>
@@ -354,6 +374,7 @@ interface SkillEditorProps {
 }
 
 function SkillEditor({ skill, isCreating, onChange, onSave, onCancel, error }: SkillEditorProps) {
+  const { language, t } = useTranslation();
   const updateField = <K extends keyof CustomSkill>(field: K, value: CustomSkill[K]) => {
     onChange({ ...skill, [field]: value });
   };
@@ -381,9 +402,13 @@ function SkillEditor({ skill, isCreating, onChange, onSave, onCancel, error }: S
   };
 
   return (
-    <div className="skill-editor">
+    <div className="skill-editor" lang={language}>
       <div className="settings-section">
-        <h3>{isCreating ? "Create New Skill" : "Edit Skill"}</h3>
+        <h3>
+          {isCreating
+            ? t("settings.extensions.skills.editor.createTitle")
+            : t("settings.extensions.skills.editor.editTitle")}
+        </h3>
       </div>
 
       {error && <div className="settings-error">{error}</div>}
@@ -391,7 +416,7 @@ function SkillEditor({ skill, isCreating, onChange, onSave, onCancel, error }: S
       <div className="skill-editor-form">
         <div className="form-row">
           <div className="form-group form-group-icon">
-            <label>Icon</label>
+            <label>{t("settings.extensions.skills.editor.icon")}</label>
             <input
               type="text"
               value={skill.icon}
@@ -401,93 +426,101 @@ function SkillEditor({ skill, isCreating, onChange, onSave, onCancel, error }: S
             />
           </div>
           <div className="form-group form-group-flex">
-            <label>Name *</label>
+            <label>{t("settings.extensions.skills.editor.nameRequired")}</label>
             <input
               type="text"
               value={skill.name}
               onChange={(e) => updateField("name", e.target.value)}
-              placeholder="My Custom Skill"
+              placeholder={t("settings.extensions.skills.editor.namePlaceholder")}
             />
           </div>
         </div>
 
         <div className="form-row">
           <div className="form-group form-group-flex">
-            <label>Category</label>
+            <label>{t("settings.extensions.skills.editor.category")}</label>
             <input
               type="text"
               value={skill.category || ""}
               onChange={(e) => updateField("category", e.target.value)}
-              placeholder="Development, Documentation, etc."
+              placeholder={t("settings.extensions.skills.editor.categoryPlaceholder")}
             />
           </div>
         </div>
 
         <div className="form-group">
-          <label>Description *</label>
+          <label>{t("settings.extensions.skills.editor.descriptionRequired")}</label>
           <input
             type="text"
             value={skill.description}
             onChange={(e) => updateField("description", e.target.value)}
-            placeholder="What does this skill do?"
+            placeholder={t("settings.extensions.skills.editor.descriptionPlaceholder")}
           />
         </div>
 
         <div className="form-group">
-          <label>Prompt Template *</label>
+          <label>{t("settings.extensions.skills.editor.promptRequired")}</label>
           <textarea
             value={skill.prompt}
             onChange={(e) => updateField("prompt", e.target.value)}
-            placeholder="Enter the prompt template. Use {{parameterName}} for placeholders."
+            placeholder={`${t("settings.extensions.skills.editor.promptPlaceholderBefore")} {{parameterName}} ${t("settings.extensions.skills.editor.promptPlaceholderAfter")}`}
             rows={8}
           />
           <p className="form-hint">
-            Use {"{{parameterName}}"} syntax to insert parameter values into the prompt.
+            {t("settings.extensions.skills.editor.promptHintBefore")}{" "}
+            <code>{"{{parameterName}}"}</code>{" "}
+            {t("settings.extensions.skills.editor.promptHintAfter")}
           </p>
         </div>
 
         <div className="form-section">
           <div className="form-section-header">
-            <h4>Parameters</h4>
+            <h4>{t("settings.extensions.skills.editor.parametersHeading")}</h4>
             <button className="btn-secondary btn-xs" onClick={addParameter}>
-              + Add Parameter
+              {t("settings.extensions.skills.editor.addParameter")}
             </button>
           </div>
 
           {(skill.parameters || []).length === 0 ? (
-            <p className="form-hint">
-              No parameters defined. Add parameters to make your skill configurable.
-            </p>
+            <p className="form-hint">{t("settings.extensions.skills.editor.noParameters")}</p>
           ) : (
             <div className="parameters-list">
               {(skill.parameters || []).map((param, index) => (
                 <div key={index} className="parameter-item">
                   <div className="parameter-row">
                     <div className="form-group form-group-sm">
-                      <label>Name</label>
+                      <label>{t("settings.extensions.skills.editor.paramName")}</label>
                       <input
                         type="text"
                         value={param.name}
                         onChange={(e) => updateParameter(index, { name: e.target.value })}
-                        placeholder="paramName"
+                        placeholder={t("settings.extensions.skills.editor.paramNamePlaceholder")}
                       />
                     </div>
                     <div className="form-group form-group-sm">
-                      <label>Type</label>
+                      <label>{t("settings.extensions.skills.editor.paramType")}</label>
                       <select
                         value={param.type}
                         onChange={(e) =>
                           updateParameter(index, { type: e.target.value as SkillParameter["type"] })
                         }
                       >
-                        <option value="string">String</option>
-                        <option value="number">Number</option>
-                        <option value="boolean">Boolean</option>
-                        <option value="select">Select</option>
+                        <option value="string">
+                          {t("settings.extensions.skills.editor.paramTypeString")}
+                        </option>
+                        <option value="number">
+                          {t("settings.extensions.skills.editor.paramTypeNumber")}
+                        </option>
+                        <option value="boolean">
+                          {t("settings.extensions.skills.editor.paramTypeBoolean")}
+                        </option>
+                        <option value="select">
+                          {t("settings.extensions.skills.editor.paramTypeSelect")}
+                        </option>
                       </select>
                     </div>
                     <div className="form-group form-group-sm">
-                      <label>Required</label>
+                      <label>{t("settings.extensions.skills.editor.paramRequired")}</label>
                       <input
                         type="checkbox"
                         checked={param.required || false}
@@ -495,33 +528,35 @@ function SkillEditor({ skill, isCreating, onChange, onSave, onCancel, error }: S
                       />
                     </div>
                     <button className="btn-danger btn-xs" onClick={() => removeParameter(index)}>
-                      Remove
+                      {t("settings.extensions.common.remove")}
                     </button>
                   </div>
                   <div className="parameter-row">
                     <div className="form-group form-group-flex">
-                      <label>Description</label>
+                      <label>{t("settings.extensions.skills.editor.paramDescription")}</label>
                       <input
                         type="text"
                         value={param.description}
                         onChange={(e) => updateParameter(index, { description: e.target.value })}
-                        placeholder="What is this parameter for?"
+                        placeholder={t(
+                          "settings.extensions.skills.editor.paramDescriptionPlaceholder",
+                        )}
                       />
                     </div>
                     <div className="form-group form-group-sm">
-                      <label>Default</label>
+                      <label>{t("settings.extensions.skills.editor.paramDefault")}</label>
                       <input
                         type="text"
                         value={String(param.default || "")}
                         onChange={(e) => updateParameter(index, { default: e.target.value })}
-                        placeholder="Default value"
+                        placeholder={t("settings.extensions.skills.editor.paramDefaultPlaceholder")}
                       />
                     </div>
                   </div>
                   {param.type === "select" && (
                     <div className="parameter-row">
                       <div className="form-group form-group-flex">
-                        <label>Options (comma-separated)</label>
+                        <label>{t("settings.extensions.skills.editor.paramOptions")}</label>
                         <input
                           type="text"
                           value={(param.options || []).join(", ")}
@@ -533,7 +568,9 @@ function SkillEditor({ skill, isCreating, onChange, onSave, onCancel, error }: S
                                 .filter(Boolean),
                             })
                           }
-                          placeholder="option1, option2, option3"
+                          placeholder={t(
+                            "settings.extensions.skills.editor.paramOptionsPlaceholder",
+                          )}
                         />
                       </div>
                     </div>
@@ -547,14 +584,16 @@ function SkillEditor({ skill, isCreating, onChange, onSave, onCancel, error }: S
 
       <div className="skill-editor-actions">
         <button className="btn-secondary" onClick={onCancel}>
-          Cancel
+          {t("settings.extensions.common.cancel")}
         </button>
         <button
           className="btn-primary"
           onClick={onSave}
           disabled={!skill.name || !skill.description || !skill.prompt}
         >
-          {isCreating ? "Create Skill" : "Save Changes"}
+          {isCreating
+            ? t("settings.extensions.skills.editor.createAction")
+            : t("settings.extensions.skills.editor.saveAction")}
         </button>
       </div>
     </div>

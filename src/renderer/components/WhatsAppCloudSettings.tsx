@@ -1,92 +1,94 @@
 import { WebhookChannelSettings, type WebhookChannelField } from "./WebhookChannelSettings";
+import { useTranslation } from "../i18n/useTranslation";
+import type { Translator } from "../i18n/catalog";
+import { renderRichTemplate } from "../i18n/renderRichTemplate";
 
-const FIELDS: WebhookChannelField[] = [
-  {
-    key: "whatsappCloudPhoneNumberId",
-    configKey: "phoneNumberId",
-    label: "Phone Number ID",
-    placeholder: "123456789012345",
-    hint: "WhatsApp Manager > API Setup. This is the numeric ID, not the phone number.",
-    required: true,
-  },
-  {
-    key: "whatsappCloudAccessToken",
-    configKey: "accessToken",
-    label: "Access Token",
-    type: "password",
-    hint: "Use a system-user token; temporary tokens from API Setup expire after 24 hours.",
-    required: true,
-  },
-  {
-    key: "whatsappCloudAppSecret",
-    configKey: "appSecret",
-    label: "App Secret",
-    type: "password",
-    hint: "Meta app > Settings > Basic. Used to verify every webhook signature.",
-    required: true,
-  },
-  {
-    key: "whatsappCloudVerifyToken",
-    configKey: "verifyToken",
-    label: "Webhook Verify Token",
-    type: "password",
-    hint: "Any random string of 8+ characters; enter the same value in the Meta webhook setup.",
-    required: true,
-  },
-  {
-    key: "whatsappCloudFallbackTemplateName",
-    configKey: "fallbackTemplateName",
-    label: "Fallback Template Name",
-    placeholder: "follow_up_available",
-    hint: "Approved template sent (at most once a day per contact) when a contact has not messaged in the last 24 hours. The reply itself is held and delivered as soon as they write back. Without a template, such replies fail with an explanation.",
-  },
-  {
-    key: "whatsappCloudFallbackTemplateLanguage",
-    configKey: "fallbackTemplateLanguage",
-    label: "Fallback Template Language",
-    placeholder: "en_US",
-  },
-  {
-    key: "webhookPort",
-    configKey: "webhookPort",
-    label: "Webhook Port",
-    type: "number",
-    defaultValue: "3982",
-  },
-  {
-    key: "webhookPath",
-    configKey: "webhookPath",
-    label: "Webhook Path",
-    defaultValue: "/whatsapp-cloud/webhook",
-  },
-];
+function buildFields(t: Translator): WebhookChannelField[] {
+  return [
+    {
+      key: "whatsappCloudPhoneNumberId",
+      configKey: "phoneNumberId",
+      label: t("settings.channels.whatsappCloud.phoneNumberId"),
+      placeholder: "123456789012345",
+      hint: t("settings.channels.whatsappCloud.phoneNumberIdHint"),
+      required: true,
+    },
+    {
+      key: "whatsappCloudAccessToken",
+      configKey: "accessToken",
+      label: t("settings.channels.whatsappCloud.accessToken"),
+      type: "password",
+      hint: t("settings.channels.whatsappCloud.accessTokenHint"),
+      required: true,
+    },
+    {
+      key: "whatsappCloudAppSecret",
+      configKey: "appSecret",
+      label: t("settings.channels.whatsappCloud.appSecret"),
+      type: "password",
+      hint: t("settings.channels.whatsappCloud.appSecretHint"),
+      required: true,
+    },
+    {
+      key: "whatsappCloudVerifyToken",
+      configKey: "verifyToken",
+      label: t("settings.channels.whatsappCloud.verifyToken"),
+      type: "password",
+      hint: t("settings.channels.whatsappCloud.verifyTokenHint"),
+      required: true,
+    },
+    {
+      key: "whatsappCloudFallbackTemplateName",
+      configKey: "fallbackTemplateName",
+      label: t("settings.channels.whatsappCloud.fallbackTemplateName"),
+      placeholder: "follow_up_available",
+      hint: t("settings.channels.whatsappCloud.fallbackTemplateNameHint"),
+    },
+    {
+      key: "whatsappCloudFallbackTemplateLanguage",
+      configKey: "fallbackTemplateLanguage",
+      label: t("settings.channels.whatsappCloud.fallbackTemplateLanguage"),
+      placeholder: "en_US",
+    },
+    {
+      key: "webhookPort",
+      configKey: "webhookPort",
+      label: t("settings.channels.whatsappCloud.webhookPort"),
+      type: "number",
+      defaultValue: "3982",
+    },
+    {
+      key: "webhookPath",
+      configKey: "webhookPath",
+      label: t("settings.channels.whatsappCloud.webhookPath"),
+      defaultValue: "/whatsapp-cloud/webhook",
+    },
+  ];
+}
 
 export function WhatsAppCloudSettings({
   onStatusChange,
 }: {
   onStatusChange?: (connected: boolean) => void;
 }) {
+  const { t } = useTranslation();
+  const fields = buildFields(t);
+
   return (
     <WebhookChannelSettings
       channelType="whatsapp_cloud"
-      title="WhatsApp Business"
+      title={t("settings.channels.whatsappCloud.title")}
       defaultName="WhatsApp Business"
-      description={
-        <>
-          Connects a WhatsApp Business number through Meta&apos;s Cloud API. This is separate from
-          the personal WhatsApp channel. Meta must reach the webhook over public HTTPS, so expose
-          the port below with a tunnel or reverse proxy, then subscribe the app to the{" "}
-          <code>messages</code> webhook field.
-        </>
+      description={renderRichTemplate(t("settings.channels.whatsappCloud.description"), {
+        field: <code>messages</code>,
+      })}
+      fields={fields}
+      endpointHint={(config) =>
+        renderRichTemplate(t("settings.channels.whatsappCloud.endpointHint"), {
+          port: String(config.webhookPort ?? 3982),
+          path: <code>{String(config.webhookPath ?? "/whatsapp-cloud/webhook")}</code>,
+        })
       }
-      fields={FIELDS}
-      endpointHint={(config) => (
-        <>
-          Local webhook: port {String(config.webhookPort ?? 3982)}, path{" "}
-          <code>{String(config.webhookPath ?? "/whatsapp-cloud/webhook")}</code>. Set the Meta
-          callback URL to your public HTTPS address plus this path.
-        </>
-      )}
       onStatusChange={onStatusChange}
     />
   );

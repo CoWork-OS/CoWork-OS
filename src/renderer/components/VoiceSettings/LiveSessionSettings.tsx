@@ -21,6 +21,7 @@ import type { LLMModelInfo, LLMProviderType } from "../../../shared/types";
 import { hasHostMethod } from "../../host/browser-capabilities";
 import { ipcErrorMessage } from "../../utils/ipc-error-message";
 import { MicrophonePicker } from "../MicrophonePicker/MicrophonePicker";
+import { useTranslation } from "../../i18n/useTranslation";
 import {
   buildLiveReadinessRows,
   liveStatusLine,
@@ -43,6 +44,7 @@ function LiveModelPicker({
   onChange: (value: LiveModelRef) => void;
   disabled?: boolean;
 }) {
+  const { t } = useTranslation();
   const [providers, setProviders] = useState<Array<{ type: LLMProviderType; name: string }>>([]);
   const [provider, setProvider] = useState(value?.providerType ?? "");
   const [models, setModels] = useState<{ provider: string; list: LLMModelInfo[] } | null>(null);
@@ -95,31 +97,37 @@ function LiveModelPicker({
     <div className="live-session-model-picker">
       <select
         className="settings-select"
-        aria-label={`${label}: provider`}
+        aria-label={t("settings.voice.liveSession.providerAria", { label })}
         value={provider}
         disabled={disabled}
         onChange={(event) => setProvider(event.target.value)}
       >
         <option value="" disabled>
-          Choose a provider
+          {t("settings.voice.liveSession.chooseProvider")}
         </option>
         {providers.map((entry) => (
           <option key={entry.type} value={entry.type}>
             {entry.name}
           </option>
         ))}
-        {provider && !knownProvider && <option value={provider}>{provider} (not connected)</option>}
+        {provider && !knownProvider && (
+          <option value={provider}>
+            {t("settings.voice.liveSession.notConnected", { provider })}
+          </option>
+        )}
       </select>
       {provider && (
         <select
           className="settings-select"
-          aria-label={`${label}: model`}
+          aria-label={t("settings.voice.liveSession.modelAria", { label })}
           value={savedKey}
           disabled={disabled}
           onChange={(event) => onChange({ providerType: provider, modelKey: event.target.value })}
         >
           <option value="" disabled>
-            {models?.provider === provider ? "Choose a model" : "Loading models…"}
+            {models?.provider === provider
+              ? t("settings.voice.liveSession.chooseModel")
+              : t("settings.voice.liveSession.loadingModels")}
           </option>
           {options.map((model) => (
             <option key={model.key} value={model.key}>
@@ -191,6 +199,7 @@ function openSettingsPane(target: LiveSettingsTarget): void {
  * until turned on; the shortcut starts and ends a session, and the pill on screen shows it.
  */
 export function LiveSessionSettings() {
+  const { t, language } = useTranslation();
   const available = hasHostMethod("getLiveSessionSettings");
   const [result, setResult] = useState<LiveSessionSettingsResult | null>(null);
   const [options, setOptions] = useState<LiveSessionOptions | null>(null);
@@ -269,7 +278,7 @@ export function LiveSessionSettings() {
   if (!available || !result) {
     return error ? (
       <div className="settings-section">
-        <h3>Live session</h3>
+        <h3>{t("settings.voice.liveSession.heading")}</h3>
         <p className="settings-hint warning">{error}</p>
       </div>
     ) : null;
@@ -278,16 +287,18 @@ export function LiveSessionSettings() {
   const settings: LiveSettings = result.view.settings;
   const realtimeOption = options?.realtime.find((entry) => entry.id === settings.realtime.provider);
   const deciderOption = options?.deciders.find((entry) => entry.id === settings.decider.id);
-  const statusLine = liveStatusLine(status);
-  const shortcutIssue = shortcutError ?? shortcutProblem(result.shortcut);
+  const statusLine = liveStatusLine(status, language);
+  const shortcutIssue = shortcutError ?? shortcutProblem(result.shortcut, language);
   const platformSupported = options?.platformSupported ?? true;
   const limits = LIVE_SESSION_LIMITS;
-  const limitsHint =
-    `A session ends at either per-session cap ($${limits.sessionCapUsd.min.toFixed(2)}–` +
-    `$${limits.sessionCapUsd.max}, ${limits.sessionMinutesCap.min}–` +
-    `${limits.sessionMinutesCap.max} minutes) or after ${limits.idleTimeoutSec.min}–` +
-    `${limits.idleTimeoutSec.max} quiet seconds. No new session starts once spending in all ` +
-    `reaches its cap.`;
+  const limitsHint = t("settings.voice.liveSession.limitsHint", {
+    sessionMin: limits.sessionCapUsd.min.toFixed(2),
+    sessionMax: String(limits.sessionCapUsd.max),
+    minutesMin: String(limits.sessionMinutesCap.min),
+    minutesMax: String(limits.sessionMinutesCap.max),
+    idleMin: String(limits.idleTimeoutSec.min),
+    idleMax: String(limits.idleTimeoutSec.max),
+  });
 
   const setNumber = (
     key: "idleTimeoutSec" | "sessionCapUsd" | "sessionMinutesCap" | "lifetimeCapUsd" | "liveIdleMs",
@@ -332,16 +343,13 @@ export function LiveSessionSettings() {
     <div className="settings-section live-session-settings">
       <div className="settings-header-row">
         <div>
-          <h3>Live session</h3>
-          <p className="settings-description">
-            Talk to CoWork while it works in the app in front of you. Press the shortcut in that app
-            to start. Press it again, click Stop in the pill, or press Esc twice to end.
-          </p>
+          <h3>{t("settings.voice.liveSession.heading")}</h3>
+          <p className="settings-description">{t("settings.voice.liveSession.description")}</p>
         </div>
         <label className="toggle-switch">
           <input
             type="checkbox"
-            aria-label="Live session"
+            aria-label={t("settings.voice.liveSession.ariaLabel")}
             checked={settings.enabled}
             disabled={saving || !platformSupported}
             onChange={(event) => void save({ enabled: event.target.checked })}
@@ -350,7 +358,9 @@ export function LiveSessionSettings() {
         </label>
       </div>
 
-      {!platformSupported && <p className="settings-hint">Live session needs macOS.</p>}
+      {!platformSupported && (
+        <p className="settings-hint">{t("settings.voice.liveSession.needsMacOS")}</p>
+      )}
       {error && <p className="settings-hint warning">{error}</p>}
 
       {statusLine && (
@@ -370,7 +380,7 @@ export function LiveSessionSettings() {
                 .catch((err: unknown) => setError(ipcErrorMessage(err)))
             }
           >
-            Stop
+            {t("settings.voice.liveSession.stop")}
           </button>
         </div>
       )}
@@ -378,7 +388,9 @@ export function LiveSessionSettings() {
       {settings.enabled && (
         <div className="live-session-body">
           <div className="settings-field">
-            <label htmlFor="live-session-shortcut">Shortcut</label>
+            <label htmlFor="live-session-shortcut">
+              {t("settings.voice.liveSession.shortcutLabel")}
+            </label>
             <div className="live-session-row">
               <button
                 id="live-session-shortcut"
@@ -394,20 +406,22 @@ export function LiveSessionSettings() {
                 aria-describedby="live-session-shortcut-hint"
               >
                 {recording
-                  ? "Press the new shortcut…"
+                  ? t("settings.voice.liveSession.pressNewShortcut")
                   : formatLiveSessionAccelerator(settings.shortcut)}
               </button>
             </div>
             <p className="settings-hint" id="live-session-shortcut-hint">
               {recording
-                ? "Hold two of Control, Option and Command, or one with Shift, and press a key. Esc cancels."
-                : "Click to change. Esc twice always ends a session, in any app."}
+                ? t("settings.voice.liveSession.shortcutRecordingHint")
+                : t("settings.voice.liveSession.shortcutIdleHint")}
             </p>
             {shortcutIssue && <p className="settings-hint warning">{shortcutIssue}</p>}
           </div>
 
           <div className="settings-field">
-            <label htmlFor="live-session-realtime">Voice model</label>
+            <label htmlFor="live-session-realtime">
+              {t("settings.voice.liveSession.voiceModelLabel")}
+            </label>
             <select
               id="live-session-realtime"
               className="settings-select"
@@ -432,9 +446,11 @@ export function LiveSessionSettings() {
 
           {settings.realtime.provider === "voice-pipeline" ? (
             <div className="settings-field">
-              <span className="live-session-field-label">Model that sees the window and acts</span>
+              <span className="live-session-field-label">
+                {t("settings.voice.liveSession.pipelineModelLabel")}
+              </span>
               <LiveModelPicker
-                label="Voice pipeline model"
+                label={t("settings.voice.liveSession.pipelineModelAria")}
                 value={settings.realtime.pipelineModel}
                 disabled={saving}
                 onChange={(pipelineModel) =>
@@ -442,29 +458,35 @@ export function LiveSessionSettings() {
                 }
               />
               <p className="settings-hint">
-                Speech-to-text and text-to-speech use the providers chosen above in Settings &gt;
-                Voice.
+                {t("settings.voice.liveSession.pipelineProviderHint")}
               </p>
             </div>
           ) : (
             <div className="live-session-grid">
               <div className="settings-field">
-                <label htmlFor="live-session-model">Model</label>
+                <label htmlFor="live-session-model">
+                  {t("settings.voice.liveSession.modelLabel")}
+                </label>
                 <CommitField
                   id="live-session-model"
                   value={settings.realtime.model ?? ""}
-                  placeholder={realtimeOption?.defaultModel ?? "Default"}
+                  placeholder={
+                    realtimeOption?.defaultModel ||
+                    t("settings.voice.liveSession.defaultPlaceholder")
+                  }
                   revision={revision}
                   disabled={saving}
                   onCommit={(model) => void save({ realtime: { ...settings.realtime, model } })}
                 />
               </div>
               <div className="settings-field">
-                <label htmlFor="live-session-voice">Voice</label>
+                <label htmlFor="live-session-voice">
+                  {t("settings.voice.liveSession.voiceLabel")}
+                </label>
                 <CommitField
                   id="live-session-voice"
                   value={settings.realtime.voice ?? ""}
-                  placeholder="Default"
+                  placeholder={t("settings.voice.liveSession.defaultPlaceholder")}
                   revision={revision}
                   disabled={saving}
                   onCommit={(voice) => void save({ realtime: { ...settings.realtime, voice } })}
@@ -476,15 +498,15 @@ export function LiveSessionSettings() {
           <div className="settings-field">
             <label className="settings-checkbox-label">
               <span>
-                Speak replies
+                {t("settings.voice.liveSession.speakReplies")}
                 <span className="settings-hint live-session-inline-hint">
-                  {speakRepliesHint(settings)}
+                  {speakRepliesHint(settings, language)}
                 </span>
               </span>
               <span className="toggle-switch">
                 <input
                   type="checkbox"
-                  aria-label="Speak replies"
+                  aria-label={t("settings.voice.liveSession.speakReplies")}
                   checked={settings.spokenReplies}
                   disabled={saving}
                   onChange={(event) => void save({ spokenReplies: event.target.checked })}
@@ -497,16 +519,15 @@ export function LiveSessionSettings() {
           <div className="settings-field">
             <label className="settings-checkbox-label">
               <span>
-                Ask to use my mouse when needed
+                {t("settings.voice.liveSession.askMouseLabel")}
                 <span className="settings-hint live-session-inline-hint">
-                  Some things, like clicks in web pages and drawing, need your pointer. CoWork asks
-                  once per session, and stops the moment you touch the mouse or keyboard.
+                  {t("settings.voice.liveSession.askMouseDescription")}
                 </span>
               </span>
               <span className="toggle-switch">
                 <input
                   type="checkbox"
-                  aria-label="Ask to use my mouse when needed"
+                  aria-label={t("settings.voice.liveSession.askMouseLabel")}
                   checked={settings.askToUseMouse}
                   disabled={saving}
                   onChange={(event) => void save({ askToUseMouse: event.target.checked })}
@@ -517,7 +538,9 @@ export function LiveSessionSettings() {
           </div>
 
           <div className="settings-field">
-            <label htmlFor="live-session-decider">Quick checks</label>
+            <label htmlFor="live-session-decider">
+              {t("settings.voice.liveSession.quickChecksLabel")}
+            </label>
             <select
               id="live-session-decider"
               className="settings-select"
@@ -534,8 +557,7 @@ export function LiveSessionSettings() {
               ))}
             </select>
             <p className="settings-hint">
-              Small yes-or-no questions during a session, like whether you were talking to CoWork or
-              whether the screen changed as expected.
+              {t("settings.voice.liveSession.quickChecksDescription")}
               {deciderOption ? ` ${deciderOption.sends}` : ""}
             </p>
           </div>
@@ -543,7 +565,9 @@ export function LiveSessionSettings() {
           {decider.id === "typesafe-jev" && (
             <div className="live-session-grid">
               <div className="settings-field">
-                <label htmlFor="live-session-jev-route">Route</label>
+                <label htmlFor="live-session-jev-route">
+                  {t("settings.voice.liveSession.routeLabel")}
+                </label>
                 <select
                   id="live-session-jev-route"
                   className="settings-select"
@@ -564,7 +588,9 @@ export function LiveSessionSettings() {
               </div>
               {(decider.jevRoute ?? "typesafe") === "typesafe" && (
                 <div className="settings-field">
-                  <label htmlFor="live-session-typesafe-key">TypeSafe key</label>
+                  <label htmlFor="live-session-typesafe-key">
+                    {t("settings.voice.liveSession.typesafeKeyLabel")}
+                  </label>
                   <div className="live-session-row">
                     <input
                       id="live-session-typesafe-key"
@@ -572,7 +598,9 @@ export function LiveSessionSettings() {
                       type="password"
                       value={keyText}
                       placeholder={
-                        result.view.hasTypesafeApiKey ? "Saved" : "Key or op:// reference"
+                        result.view.hasTypesafeApiKey
+                          ? t("settings.voice.liveSession.savedPlaceholder")
+                          : t("settings.voice.liveSession.keyOrOpPlaceholder")
                       }
                       autoComplete="off"
                       spellCheck={false}
@@ -593,7 +621,7 @@ export function LiveSessionSettings() {
                         })
                       }
                     >
-                      Save
+                      {t("settings.voice.liveSession.save")}
                     </button>
                     {result.view.hasTypesafeApiKey && (
                       <button
@@ -604,7 +632,7 @@ export function LiveSessionSettings() {
                           void apply(() => window.electronAPI.clearLiveSessionTypesafeKey())
                         }
                       >
-                        Remove
+                        {t("settings.voice.liveSession.remove")}
                       </button>
                     )}
                   </div>
@@ -615,18 +643,20 @@ export function LiveSessionSettings() {
           {decider.id === "typesafe-jev" && (
             <p className="settings-hint">
               {(decider.jevRoute ?? "typesafe") === "typesafe"
-                ? "Stored encrypted on this Mac and never shown again. A vault reference (op://, bws://, bw://) works too."
-                : "Uses your OpenRouter key from Settings > AI Models."}
+                ? t("settings.voice.liveSession.typesafeKeyHint")
+                : t("settings.voice.liveSession.openRouterKeyHint")}
             </p>
           )}
 
           {deciderTakesModel && (
             <div className="settings-field">
-              <label htmlFor="live-session-decider-model">Quick-check model</label>
+              <label htmlFor="live-session-decider-model">
+                {t("settings.voice.liveSession.quickCheckModelLabel")}
+              </label>
               <CommitField
                 id="live-session-decider-model"
                 value={decider.model ?? ""}
-                placeholder={deciderDefault ?? "Default"}
+                placeholder={deciderDefault || t("settings.voice.liveSession.defaultPlaceholder")}
                 revision={revision}
                 disabled={saving}
                 onCommit={(model) => void save({ decider: { ...decider, model } })}
@@ -635,9 +665,11 @@ export function LiveSessionSettings() {
           )}
           {decider.id === "structured" && (
             <div className="settings-field">
-              <span className="live-session-field-label">Quick-check model</span>
+              <span className="live-session-field-label">
+                {t("settings.voice.liveSession.quickCheckModelLabel")}
+              </span>
               <LiveModelPicker
-                label="Quick-check model"
+                label={t("settings.voice.liveSession.quickCheckModelLabel")}
                 value={decider.structuredModel}
                 disabled={saving}
                 onChange={(structuredModel) =>
@@ -650,16 +682,15 @@ export function LiveSessionSettings() {
           <div className="settings-field">
             <label className="settings-checkbox-label">
               <span>
-                Ignore speech not meant for CoWork
+                {t("settings.voice.liveSession.ignoreSpeechLabel")}
                 <span className="settings-hint live-session-inline-hint">
-                  Each reply waits for a quick check that you were talking to CoWork, not to someone
-                  in the room. Replies start a little later.
+                  {t("settings.voice.liveSession.ignoreSpeechDescription")}
                 </span>
               </span>
               <span className="toggle-switch">
                 <input
                   type="checkbox"
-                  aria-label="Ignore speech not meant for CoWork"
+                  aria-label={t("settings.voice.liveSession.ignoreSpeechLabel")}
                   checked={settings.ignoreSpeechNotForCoWork}
                   disabled={saving}
                   onChange={(event) =>
@@ -671,10 +702,12 @@ export function LiveSessionSettings() {
             </label>
           </div>
 
-          <h4>Limits</h4>
+          <h4>{t("settings.voice.liveSession.limitsHeading")}</h4>
           <div className="live-session-grid">
             <div className="settings-field">
-              <label htmlFor="live-session-cap">Spending per session ($)</label>
+              <label htmlFor="live-session-cap">
+                {t("settings.voice.liveSession.spendingPerSession")}
+              </label>
               <CommitField
                 id="live-session-cap"
                 inputMode="decimal"
@@ -685,7 +718,9 @@ export function LiveSessionSettings() {
               />
             </div>
             <div className="settings-field">
-              <label htmlFor="live-session-minutes">Minutes per session</label>
+              <label htmlFor="live-session-minutes">
+                {t("settings.voice.liveSession.minutesPerSession")}
+              </label>
               <CommitField
                 id="live-session-minutes"
                 inputMode="numeric"
@@ -696,7 +731,9 @@ export function LiveSessionSettings() {
               />
             </div>
             <div className="settings-field">
-              <label htmlFor="live-session-lifetime">Spending in all ($)</label>
+              <label htmlFor="live-session-lifetime">
+                {t("settings.voice.liveSession.spendingTotal")}
+              </label>
               <CommitField
                 id="live-session-lifetime"
                 inputMode="decimal"
@@ -707,7 +744,9 @@ export function LiveSessionSettings() {
               />
             </div>
             <div className="settings-field">
-              <label htmlFor="live-session-idle">End after this many quiet seconds</label>
+              <label htmlFor="live-session-idle">
+                {t("settings.voice.liveSession.quietSeconds")}
+              </label>
               <CommitField
                 id="live-session-idle"
                 inputMode="numeric"
@@ -722,7 +761,7 @@ export function LiveSessionSettings() {
 
           <div className="settings-field">
             <label htmlFor="live-session-still">
-              Wait for your keyboard and mouse to be still for (ms)
+              {t("settings.voice.liveSession.stillMsLabel")}
             </label>
             <CommitField
               id="live-session-still"
@@ -733,9 +772,10 @@ export function LiveSessionSettings() {
               onCommit={(text) => setNumber("liveIdleMs", text)}
             />
             <p className="settings-hint">
-              CoWork acts in the app in front only after you stop typing and moving the mouse for
-              this long ({limits.liveIdleMs.min}–{limits.liveIdleMs.max} ms). If you start again
-              while it acts, it stops and checks the screen.
+              {t("settings.voice.liveSession.stillMsDescription", {
+                min: limits.liveIdleMs.min,
+                max: limits.liveIdleMs.max,
+              })}
             </p>
           </div>
 
@@ -759,24 +799,28 @@ function LiveSessionReadiness({
   shortcut: string;
   onRecheck: () => void;
 }) {
+  const { t, language } = useTranslation();
   if (!readiness) return null;
   if (!readiness.available) {
     return (
-      <div className="dictation-checklist" aria-label="Live session setup">
+      <div className="dictation-checklist" aria-label={t("settings.voice.liveSession.setupAria")}>
         <p className="settings-hint">{readiness.reason}</p>
       </div>
     );
   }
-  const rows = buildLiveReadinessRows(readiness.readiness, shortcut);
+  const rows = buildLiveReadinessRows(readiness.readiness, shortcut, language);
   return (
-    <div className="dictation-checklist" aria-label="Live session setup">
+    <div className="dictation-checklist" aria-label={t("settings.voice.liveSession.setupAria")}>
       <ul>
         {rows.map(({ action, ...row }) => (
           <li key={row.id} className={row.ok ? "is-ok" : "is-missing"}>
             {row.ok ? (
-              <Check size={14} aria-label="Ready" />
+              <Check size={14} aria-label={t("settings.voice.liveSession.readyAria")} />
             ) : (
-              <CircleAlert size={14} aria-label="Needs attention" />
+              <CircleAlert
+                size={14}
+                aria-label={t("settings.voice.liveSession.needsAttentionAria")}
+              />
             )}
             <span className="dictation-checklist-text">
               <span className="dictation-checklist-label">{row.label}</span>
@@ -796,7 +840,7 @@ function LiveSessionReadiness({
       </ul>
       <MicrophonePicker compact />
       <button type="button" className="dictation-checklist-recheck" onClick={onRecheck}>
-        Check again
+        {t("settings.voice.liveSession.checkAgain")}
       </button>
     </div>
   );

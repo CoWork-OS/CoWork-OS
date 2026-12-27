@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AgentRoleData } from "../../electron/preload";
 import type { ChannelSpecialization, Workspace } from "../../shared/types";
+import { useTranslation } from "../i18n/useTranslation";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 
 const DEFAULT_TOOL_RESTRICTIONS = [
   "group:memory",
@@ -26,6 +29,7 @@ function scopeKey(chatId?: string, threadId?: string): string {
 }
 
 export function ChannelSpecializationSettings({ channelId }: ChannelSpecializationSettingsProps) {
+  const { t, language } = useTranslation();
   const [specializations, setSpecializations] = useState<ChannelSpecialization[]>([]);
   const [chats, setChats] = useState<ChatOption[]>([]);
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
@@ -66,7 +70,11 @@ export function ChannelSpecializationSettings({ channelId }: ChannelSpecializati
   useEffect(() => {
     void load().catch((err) => {
       console.error("Failed to load channel specializations:", err);
-      setError(err instanceof Error ? err.message : "Failed to load specializations");
+      setError(
+        err instanceof Error
+          ? err.message
+          : translate(getLanguage(), "settings.channels.specialization.loadFailed"),
+      );
     });
   }, [load]);
 
@@ -142,7 +150,11 @@ export function ChannelSpecializationSettings({ channelId }: ChannelSpecializati
       resetForm();
     } catch (err) {
       console.error("Failed to save channel specialization:", err);
-      setError(err instanceof Error ? err.message : "Failed to save specialization");
+      setError(
+        err instanceof Error
+          ? err.message
+          : translate(getLanguage(), "settings.channels.specialization.saveFailed"),
+      );
     } finally {
       setSaving(false);
     }
@@ -158,7 +170,11 @@ export function ChannelSpecializationSettings({ channelId }: ChannelSpecializati
       resetForm();
     } catch (err) {
       console.error("Failed to delete channel specialization:", err);
-      setError(err instanceof Error ? err.message : "Failed to delete specialization");
+      setError(
+        err instanceof Error
+          ? err.message
+          : translate(getLanguage(), "settings.channels.specialization.deleteFailed"),
+      );
     } finally {
       setSaving(false);
     }
@@ -170,15 +186,13 @@ export function ChannelSpecializationSettings({ channelId }: ChannelSpecializati
   );
 
   return (
-    <div className="settings-section">
-      <h4>Channel Specialization</h4>
-      <p className="settings-description">
-        Route a channel, group, or topic to a workspace and agent role with optional guidance.
-      </p>
+    <div className="settings-section" lang={language}>
+      <h4>{t("settings.channels.specialization.heading")}</h4>
+      <p className="settings-description">{t("settings.channels.specialization.description")}</p>
 
       {specializations.length > 0 && (
         <div className="settings-field">
-          <label>Existing specialization</label>
+          <label>{t("settings.channels.specialization.existingSpecialization")}</label>
           <select
             className="settings-select"
             value={selectedId}
@@ -187,11 +201,14 @@ export function ChannelSpecializationSettings({ channelId }: ChannelSpecializati
               setFormOpen(Boolean(event.target.value));
             }}
           >
-            <option value="">Choose a specialization to edit</option>
+            <option value="">{t("settings.channels.specialization.chooseToEdit")}</option>
             {specializations.map((item) => (
               <option key={item.id} value={item.id}>
-                {item.name || item.threadId || item.chatId || "Channel default"}
-                {!item.enabled ? " (disabled)" : ""}
+                {item.name ||
+                  item.threadId ||
+                  item.chatId ||
+                  t("settings.channels.specialization.channelDefault")}
+                {!item.enabled ? t("settings.channels.specialization.disabledSuffix") : ""}
               </option>
             ))}
           </select>
@@ -201,13 +218,13 @@ export function ChannelSpecializationSettings({ channelId }: ChannelSpecializati
       {formOpen ? (
         <>
           <div className="settings-field">
-            <label>Chat or group</label>
+            <label>{t("settings.channels.specialization.chatOrGroup")}</label>
             <select
               className="settings-select"
               value={chatId}
               onChange={(event) => setChatId(event.target.value)}
             >
-              <option value="">Whole channel default</option>
+              <option value="">{t("settings.channels.specialization.wholeChannelDefault")}</option>
               {chats.map((chat) => (
                 <option key={chat.chatId} value={chat.chatId}>
                   {formatChatLabel(chat)}
@@ -218,38 +235,38 @@ export function ChannelSpecializationSettings({ channelId }: ChannelSpecializati
               className="settings-input"
               value={chatId}
               onChange={(event) => setChatId(event.target.value)}
-              placeholder="Or paste chat/group ID"
+              placeholder={t("settings.channels.specialization.pasteChatId")}
             />
           </div>
 
           <div className="settings-field">
-            <label>Topic/thread ID</label>
+            <label>{t("settings.channels.specialization.topicId")}</label>
             <input
               className="settings-input"
               value={threadId}
               onChange={(event) => setThreadId(event.target.value)}
-              placeholder="Optional topic/thread ID"
+              placeholder={t("settings.channels.specialization.optionalTopicId")}
             />
           </div>
 
           <div className="settings-field">
-            <label>Display name</label>
+            <label>{t("settings.channels.specialization.displayName")}</label>
             <input
               className="settings-input"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Support group, research topic, etc."
+              placeholder={t("settings.channels.specialization.displayNamePlaceholder")}
             />
           </div>
 
           <div className="settings-field">
-            <label>Workspace</label>
+            <label>{t("settings.channels.specialization.workspace")}</label>
             <select
               className="settings-select"
               value={workspaceId}
               onChange={(event) => setWorkspaceId(event.target.value)}
             >
-              <option value="">Channel default</option>
+              <option value="">{t("settings.channels.specialization.channelDefault")}</option>
               {workspaces.map((workspace) => (
                 <option key={workspace.id} value={workspace.id}>
                   {workspace.name}
@@ -259,13 +276,13 @@ export function ChannelSpecializationSettings({ channelId }: ChannelSpecializati
           </div>
 
           <div className="settings-field">
-            <label>Agent role</label>
+            <label>{t("settings.channels.specialization.agentRole")}</label>
             <select
               className="settings-select"
               value={agentRoleId}
               onChange={(event) => setAgentRoleId(event.target.value)}
             >
-              <option value="">Channel default</option>
+              <option value="">{t("settings.channels.specialization.channelDefault")}</option>
               {agentRoles.map((role) => (
                 <option key={role.id} value={role.id}>
                   {role.displayName || role.name}
@@ -275,18 +292,18 @@ export function ChannelSpecializationSettings({ channelId }: ChannelSpecializati
           </div>
 
           <div className="settings-field">
-            <label>Guidance</label>
+            <label>{t("settings.channels.specialization.guidance")}</label>
             <textarea
               className="settings-textarea"
               value={systemGuidance}
               onChange={(event) => setSystemGuidance(event.target.value)}
-              placeholder="Instructions added to new tasks from this scope"
+              placeholder={t("settings.channels.specialization.guidancePlaceholder")}
               rows={4}
             />
           </div>
 
           <div className="settings-field">
-            <label>Tool restrictions</label>
+            <label>{t("settings.channels.specialization.toolRestrictions")}</label>
             <div className="checkbox-group">
               {DEFAULT_TOOL_RESTRICTIONS.map((restriction) => (
                 <label key={restriction} className="settings-checkbox">
@@ -307,7 +324,7 @@ export function ChannelSpecializationSettings({ channelId }: ChannelSpecializati
               checked={allowSharedContextMemory}
               onChange={(event) => setAllowSharedContextMemory(event.target.checked)}
             />
-            Allow shared memory context for this group/topic
+            {t("settings.channels.specialization.sharedMemory")}
           </label>
 
           <label className="settings-checkbox">
@@ -316,27 +333,31 @@ export function ChannelSpecializationSettings({ channelId }: ChannelSpecializati
               checked={enabled}
               onChange={(event) => setEnabled(event.target.checked)}
             />
-            Enabled
+            {t("settings.channels.specialization.enabled")}
           </label>
 
           {duplicateScope && (
             <p className="settings-hint warning">
-              Saving will replace the existing specialization for this scope.
+              {t("settings.channels.specialization.replaceHint")}
             </p>
           )}
           {error && <p className="settings-hint warning">{error}</p>}
 
           <div className="settings-actions">
             <button className="button-primary" onClick={handleSave} disabled={saving}>
-              {saving ? "Saving..." : selectedId ? "Update Specialization" : "Save Specialization"}
+              {saving
+                ? t("settings.channels.common.saving")
+                : selectedId
+                  ? t("settings.channels.specialization.update")
+                  : t("settings.channels.specialization.save")}
             </button>
             {selectedId && (
               <button className="button-danger" onClick={handleDelete} disabled={saving}>
-                Delete
+                {t("settings.channels.common.delete")}
               </button>
             )}
             <button className="button-secondary" onClick={resetForm} disabled={saving}>
-              Cancel
+              {t("settings.channels.common.cancel")}
             </button>
           </div>
         </>
@@ -349,7 +370,7 @@ export function ChannelSpecializationSettings({ channelId }: ChannelSpecializati
           }}
           aria-expanded={false}
         >
-          New specialization
+          {t("settings.channels.specialization.create")}
         </button>
       )}
     </div>

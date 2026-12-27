@@ -1,4 +1,5 @@
 import "./mcp-server-tools.css";
+import { useTranslation } from "../../i18n/useTranslation";
 
 interface ToolEntry {
   name: string;
@@ -21,12 +22,12 @@ export function McpServerToolsList({
   busyTool: string | null;
   onToggle: (toolName: string, offered: boolean) => void;
 }) {
+  const { language, t } = useTranslation();
   const offeredCount = tools.filter((tool) => !disabled.has(tool.name)).length;
   return (
-    <>
+    <div lang={language}>
       <p className="mcp-tools-summary">
-        {offeredCount} of {tools.length} offered to the agent. Turn one off to keep the agent from
-        seeing or calling it.
+        {t("settings.mcp.toolsList.summary", { offered: offeredCount, total: tools.length })}
       </p>
       <div className="mcp-tools-list">
         {tools.map((tool) => {
@@ -40,7 +41,7 @@ export function McpServerToolsList({
                     type="checkbox"
                     checked={offered}
                     disabled={busyTool === tool.name}
-                    aria-label={`Offer ${tool.name} to the agent`}
+                    aria-label={t("settings.mcp.toolsList.offerTool", { toolName: tool.name })}
                     onChange={(event) => onToggle(tool.name, event.target.checked)}
                   />
                   <span className="toggle-slider" />
@@ -49,7 +50,9 @@ export function McpServerToolsList({
               {tool.description && <div className="mcp-tool-description">{tool.description}</div>}
               {tool.inputSchema?.properties && (
                 <div className="mcp-tool-params">
-                  <span className="mcp-tool-params-label">Parameters: </span>
+                  <span className="mcp-tool-params-label">
+                    {t("settings.mcp.toolsList.parameters")}
+                  </span>
                   {Object.keys(tool.inputSchema.properties).join(", ")}
                 </div>
               )}
@@ -57,7 +60,7 @@ export function McpServerToolsList({
           );
         })}
       </div>
-    </>
+    </div>
   );
 }
 

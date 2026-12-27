@@ -1,3 +1,4 @@
+import { DEFAULT_TYPOGRAPHY } from "../../../shared/typography";
 import { createElement, type ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -25,6 +26,8 @@ const appearanceProps: ComponentProps<typeof AppearanceSettings> = {
   accentColor: "blue",
   transparencyEffectsEnabled: false,
   uiDensity: "focused",
+  typography: DEFAULT_TYPOGRAPHY,
+  onTypographyChange: () => {},
   commandOutputStyle: "terminal",
   devRunLoggingEnabled: false,
   homeResearchVaultEnabled: false,

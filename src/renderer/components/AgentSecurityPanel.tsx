@@ -6,16 +6,14 @@ import type {
   AgentSecurityInventoryItem,
   AgentSecurityRuntimeStatus,
 } from "../../shared/agent-security";
+import { settingsAgentSecurityCopy } from "../i18n/settings/agent-security";
+import { useLanguage } from "../i18n/useLanguage";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import "./agent-security.css";
 
-function formatTime(value?: number | string): string {
-  if (!value) return "Never";
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? "Unknown" : date.toLocaleString();
-}
-
 export function AgentSecurityPanel() {
+  const language = useLanguage();
+  const copy = settingsAgentSecurityCopy[language];
   const [status, setStatus] = useState<AgentSecurityRuntimeStatus | null>(null);
   const [findings, setFindings] = useState<AgentSecurityFinding[]>([]);
   const [inventory, setInventory] = useState<AgentSecurityInventoryItem[]>([]);
@@ -24,29 +22,34 @@ export function AgentSecurityPanel() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async (refreshRuntime = false) => {
-    setError(null);
-    try {
-      const [runtime, recentFindings, agents, recentDiagnostics] = await Promise.all([
-        window.electronAPI.agentSecurityGetStatus(refreshRuntime),
-        window.electronAPI.agentSecurityListFindings({ limit: 50 }),
-        refreshRuntime
-          ? window.electronAPI.agentSecurityRefreshInventory().catch(() => [])
-          : window.electronAPI.agentSecurityListInventory(),
-        window.electronAPI.agentSecurityListDiagnostics(20),
-      ]);
-      setStatus(runtime);
-      setFindings(recentFindings);
-      setInventory(agents);
-      setDiagnostics(recentDiagnostics);
-    } catch (loadError) {
-      setError(
-        loadError instanceof Error
-          ? ipcErrorMessage(loadError)
-          : "Failed to load agent security status",
-      );
-    }
-  }, []);
+  const formatTime = (value?: number | string): string => {
+    if (!value) return copy.never;
+    const date = new Date(value);
+    return Number.isNaN(date.valueOf()) ? copy.unknown : date.toLocaleString();
+  };
+
+  const load = useCallback(
+    async (refreshRuntime = false) => {
+      setError(null);
+      try {
+        const [runtime, recentFindings, agents, recentDiagnostics] = await Promise.all([
+          window.electronAPI.agentSecurityGetStatus(refreshRuntime),
+          window.electronAPI.agentSecurityListFindings({ limit: 50 }),
+          refreshRuntime
+            ? window.electronAPI.agentSecurityRefreshInventory().catch(() => [])
+            : window.electronAPI.agentSecurityListInventory(),
+          window.electronAPI.agentSecurityListDiagnostics(20),
+        ]);
+        setStatus(runtime);
+        setFindings(recentFindings);
+        setInventory(agents);
+        setDiagnostics(recentDiagnostics);
+      } catch (loadError) {
+        setError(loadError instanceof Error ? ipcErrorMessage(loadError) : copy.failedToLoadStatus);
+      }
+    },
+    [copy.failedToLoadStatus],
+  );
 
   useEffect(() => {
     void load();
@@ -61,7 +64,7 @@ export function AgentSecurityPanel() {
       await load(true);
     } catch (actionError) {
       setError(
-        actionError instanceof Error ? ipcErrorMessage(actionError) : "Security action failed",
+        actionError instanceof Error ? ipcErrorMessage(actionError) : copy.securityActionFailed,
       );
     } finally {
       setBusy(null);
@@ -80,7 +83,7 @@ export function AgentSecurityPanel() {
       }
     } catch (updateError) {
       setError(
-        updateError instanceof Error ? ipcErrorMessage(updateError) : "Failed to update finding",
+        updateError instanceof Error ? ipcErrorMessage(updateError) : copy.failedToUpdateFinding,
       );
     } finally {
       setBusy(null);
@@ -93,7 +96,7 @@ export function AgentSecurityPanel() {
       const result = install
         ? await window.electronAPI.agentSecurityInstallHook(agent.agentId)
         : await window.electronAPI.agentSecurityUninstallHook(agent.agentId);
-      return result.output || `Hook ${verb} completed for ${agent.agentId}.`;
+      return result.output || copy.hookCompleted(verb, agent.agentId);
     });
   };
 
@@ -101,16 +104,13 @@ export function AgentSecurityPanel() {
     <div className="settings-panel agent-security-panel">
       <div className="agent-security-heading">
         <div>
-          <h2>Agent Security</h2>
-          <p className="settings-description">
-            Inspect CoWork actions with Numbat, review findings, and explicitly manage supported
-            external-agent hooks.
-          </p>
+          <h2>{copy.heading}</h2>
+          <p className="settings-description">{copy.description}</p>
         </div>
         <span
           className={`agent-security-health agent-security-health--${status?.health || "unknown"}`}
         >
-          {status?.health || "loading"}
+          {status?.health || copy.loading}
         </span>
       </div>
 
@@ -119,19 +119,19 @@ export function AgentSecurityPanel() {
 
       <div className="agent-security-summary">
         <div>
-          <span>Policy</span>
-          <strong>{status?.enabled ? status.mode : "Disabled"}</strong>
+          <span>{copy.policy}</span>
+          <strong>{status?.enabled ? status.mode : copy.disabled}</strong>
         </div>
         <div>
-          <span>Runtime</span>
-          <strong>{status?.binaryVersion || "Unavailable"}</strong>
+          <span>{copy.runtime}</span>
+          <strong>{status?.binaryVersion || copy.unavailable}</strong>
         </div>
         <div>
-          <span>Open findings</span>
+          <span>{copy.openFindings}</span>
           <strong>{findings.filter((finding) => finding.status === "open").length}</strong>
         </div>
         <div>
-          <span>Last check</span>
+          <span>{copy.lastCheck}</span>
           <strong>{formatTime(status?.lastCheckedAt)}</strong>
         </div>
       </div>
@@ -145,7 +145,7 @@ export function AgentSecurityPanel() {
           disabled={busy !== null}
           onClick={() => void load(true)}
         >
-          Refresh
+          {copy.refresh}
         </button>
         <button
           type="button"
@@ -154,11 +154,11 @@ export function AgentSecurityPanel() {
           onClick={() =>
             void runAction("rules", async () => {
               const result = await window.electronAPI.agentSecurityCheckRules();
-              return result.output || "Rule validation passed.";
+              return result.output || copy.ruleValidationPassed;
             })
           }
         >
-          {busy === "rules" ? "Checking..." : "Check Rules"}
+          {busy === "rules" ? copy.checking : copy.checkRules}
         </button>
         <button
           type="button"
@@ -167,28 +167,28 @@ export function AgentSecurityPanel() {
           onClick={() =>
             void runAction("scan", async () => {
               const result = await window.electronAPI.agentSecurityScan();
-              return `Scan completed with ${result.findings} finding${result.findings === 1 ? "" : "s"}.`;
+              return copy.scanCompleted(result.findings);
             })
           }
         >
-          {busy === "scan" ? "Scanning..." : "Run Scan"}
+          {busy === "scan" ? copy.scanning : copy.runScan}
         </button>
       </div>
 
       <div className="settings-section">
-        <h3>Recent Findings</h3>
+        <h3>{copy.recentFindings}</h3>
         {findings.length === 0 ? (
-          <p className="settings-description">No findings have been recorded.</p>
+          <p className="settings-description">{copy.noFindings}</p>
         ) : (
           <div className="agent-security-table-wrap">
             <table className="agent-security-table">
               <thead>
                 <tr>
-                  <th>Severity</th>
-                  <th>Rule</th>
-                  <th>Finding</th>
-                  <th>Detected</th>
-                  <th>Status</th>
+                  <th>{copy.severity}</th>
+                  <th>{copy.rule}</th>
+                  <th>{copy.finding}</th>
+                  <th>{copy.detected}</th>
+                  <th>{copy.status}</th>
                 </tr>
               </thead>
               <tbody>
@@ -216,10 +216,10 @@ export function AgentSecurityPanel() {
                           )
                         }
                       >
-                        <option value="open">Open</option>
-                        <option value="acknowledged">Acknowledged</option>
-                        <option value="resolved">Resolved</option>
-                        <option value="false_positive">False positive</option>
+                        <option value="open">{copy.statusOpen}</option>
+                        <option value="acknowledged">{copy.statusAcknowledged}</option>
+                        <option value="resolved">{copy.statusResolved}</option>
+                        <option value="false_positive">{copy.statusFalsePositive}</option>
                       </select>
                     </td>
                   </tr>
@@ -231,12 +231,9 @@ export function AgentSecurityPanel() {
       </div>
 
       <div className="settings-section">
-        <h3>External Agent Inventory</h3>
+        <h3>{copy.externalAgentInventory}</h3>
         {inventory.length === 0 ? (
-          <p className="settings-description">
-            No supported external agents were detected. Refresh requires an available Numbat
-            runtime.
-          </p>
+          <p className="settings-description">{copy.noExternalAgents}</p>
         ) : (
           <div className="agent-security-inventory">
             {inventory.map((agent) => (
@@ -244,8 +241,8 @@ export function AgentSecurityPanel() {
                 <div>
                   <strong>{agent.agentId}</strong>
                   <span>
-                    {agent.present ? "Detected" : "Not detected"} ·{" "}
-                    {agent.wired ? "Hook installed" : "Hook not installed"}
+                    {agent.present ? copy.detectedLabel : copy.notDetected} ·{" "}
+                    {agent.wired ? copy.hookInstalled : copy.hookNotInstalled}
                     {agent.liveMode ? ` · ${agent.liveMode}` : ""}
                   </span>
                 </div>
@@ -260,10 +257,10 @@ export function AgentSecurityPanel() {
                       onClick={() => void manageHook(agent, !agent.wired)}
                     >
                       {busy === `hook:${agent.agentId}`
-                        ? "Working..."
+                        ? copy.working
                         : agent.wired
-                          ? "Uninstall Hook"
-                          : "Install Hook"}
+                          ? copy.uninstallHook
+                          : copy.installHook}
                     </button>
                   )}
               </div>
@@ -274,7 +271,7 @@ export function AgentSecurityPanel() {
 
       {diagnostics.length > 0 && (
         <details className="settings-section agent-security-diagnostics">
-          <summary>Recent diagnostics ({diagnostics.length})</summary>
+          <summary>{copy.recentDiagnostics(diagnostics.length)}</summary>
           {diagnostics.map((diagnostic) => (
             <p key={diagnostic.id}>
               <strong>{diagnostic.code}</strong> · {formatTime(diagnostic.createdAt)}

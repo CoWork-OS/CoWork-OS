@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { translate } from "../../i18n/catalog";
 import { libraryRunStateLabel } from "../AutomationStudioPanel";
 
 const styles = readFileSync(
@@ -14,17 +15,30 @@ const studioSource = readFileSync(
 
 describe("Automation Library", () => {
   it("labels a row's latest run in sentence case", () => {
-    expect(libraryRunStateLabel(undefined)).toBe("No recent run");
-    expect(libraryRunStateLabel("")).toBe("No recent run");
-    expect(libraryRunStateLabel("completed")).toBe("Completed");
-    expect(libraryRunStateLabel("waiting_for_approval")).toBe("Waiting for approval");
+    // libraryRunStateLabel defaults to English; expectations come from the catalog.
+    const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+    const noRecentRun = translate("en", "settings.automationStudio.runStateNoRecentRun");
+    expect(libraryRunStateLabel(undefined)).toBe(noRecentRun);
+    expect(libraryRunStateLabel("")).toBe(noRecentRun);
+    expect(libraryRunStateLabel("completed")).toBe(
+      capitalize(translate("en", "settings.automationStudio.status.completed")),
+    );
+    expect(libraryRunStateLabel("waiting_for_approval")).toBe(
+      capitalize(translate("en", "settings.automationStudio.status.waitingForApproval")),
+    );
     // CSS no longer capitalizes every word ("No Recent Run").
     expect(styles).not.toMatch(/\.studio-run-state\s*\{[^}]*text-transform:\s*capitalize/s);
   });
 
   it("pluralizes the summary counts", () => {
-    expect(studioSource).toContain('pluralize(libraryItems.length, "automation")');
-    expect(studioSource).toContain("<span>with triggers on</span>");
+    // The panel resolves the count words through the catalog; pin the call sites.
+    expect(studioSource).toContain('"settings.automationStudio.automationsCount.one"');
+    expect(studioSource).toContain('"settings.automationStudio.automationsCount.many"');
+    expect(studioSource).toContain("automationsCountLabel(libraryItems.length, t)");
+    expect(studioSource).toContain('t("settings.automationStudio.withTriggersOn")');
+    expect(translate("en", "settings.automationStudio.automationsCount.one")).toBe("automation");
+    expect(translate("en", "settings.automationStudio.automationsCount.many")).toBe("automations");
+    expect(translate("en", "settings.automationStudio.withTriggersOn")).toBe("with triggers on");
     expect(studioSource).not.toContain("<span>automations</span>");
     expect(studioSource).not.toContain("<span>triggers on</span>");
   });

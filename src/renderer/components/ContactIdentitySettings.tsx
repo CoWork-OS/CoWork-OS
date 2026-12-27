@@ -6,6 +6,8 @@ import type {
   ContactIdentityHandleType,
   ContactIdentitySearchResult,
 } from "../../shared/mailbox";
+import type { CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 
 interface ContactIdentitySettingsProps {
   workspaceId?: string;
@@ -32,17 +34,19 @@ function statCard(label: string, value: number) {
   );
 }
 
-const MANUAL_HANDLE_TYPES: Array<{ value: ContactIdentityHandleType; label: string }> = [
-  { value: "email", label: "Email" },
-  { value: "slack_user_id", label: "Slack user" },
-  { value: "teams_user_id", label: "Teams user" },
-  { value: "whatsapp_e164", label: "WhatsApp phone" },
-  { value: "signal_e164", label: "Signal phone" },
-  { value: "imessage_handle", label: "iMessage handle" },
-  { value: "crm_contact_id", label: "CRM contact ID" },
-];
+const MANUAL_HANDLE_TYPES: Array<{ value: ContactIdentityHandleType; labelKey: CatalogStringKey }> =
+  [
+    { value: "email", labelKey: "settings.connectors.identity.handleEmail" },
+    { value: "slack_user_id", labelKey: "settings.connectors.identity.handleSlack" },
+    { value: "teams_user_id", labelKey: "settings.connectors.identity.handleTeams" },
+    { value: "whatsapp_e164", labelKey: "settings.connectors.identity.handleWhatsApp" },
+    { value: "signal_e164", labelKey: "settings.connectors.identity.handleSignal" },
+    { value: "imessage_handle", labelKey: "settings.connectors.identity.handleIMessage" },
+    { value: "crm_contact_id", labelKey: "settings.connectors.identity.handleCRM" },
+  ];
 
 export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettingsProps) {
+  const { t, language } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<ContactIdentityCoverageStats | null>(null);
   const [candidates, setCandidates] = useState<ContactIdentityCandidate[]>([]);
@@ -139,31 +143,46 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
     title: string;
     empty: string;
   }> = [
-    { key: "suggested", title: "Suggested links", empty: "No ambiguous matches need review." },
-    { key: "confirmed", title: "Manually confirmed", empty: "No manually confirmed links yet." },
-    { key: "rejected", title: "Rejected", empty: "No rejected links." },
-    { key: "auto_linked", title: "Auto-linked", empty: "No exact high-confidence links yet." },
+    {
+      key: "suggested",
+      title: t("settings.connectors.identity.sectionSuggested"),
+      empty: t("settings.connectors.identity.emptySuggested"),
+    },
+    {
+      key: "confirmed",
+      title: t("settings.connectors.identity.sectionConfirmed"),
+      empty: t("settings.connectors.identity.emptyConfirmed"),
+    },
+    {
+      key: "rejected",
+      title: t("settings.connectors.identity.sectionRejected"),
+      empty: t("settings.connectors.identity.emptyRejected"),
+    },
+    {
+      key: "auto_linked",
+      title: t("settings.connectors.identity.sectionAutoLinked"),
+      empty: t("settings.connectors.identity.emptyAutoLinked"),
+    },
   ];
 
   return (
-    <div className="more-channels-panel">
+    <div className="more-channels-panel" lang={language}>
       <div className="more-channels-header">
-        <h2>Identity Resolution</h2>
-        <p className="settings-description">
-          Review mailbox-to-channel matches, search explicit handles, and see coverage across Slack,
-          Teams, WhatsApp, Signal, iMessage, and CRM-linked records.
-        </p>
+        <h2>{t("settings.connectors.identity.heading")}</h2>
+        <p className="settings-description">{t("settings.connectors.identity.description")}</p>
       </div>
 
       {loading ? (
-        <div className="settings-card">Loading identity coverage…</div>
+        <div className="settings-card" lang={language}>
+          {t("settings.connectors.identity.loading")}
+        </div>
       ) : (
         <div style={{ display: "grid", gap: "16px" }}>
           <div>
             <div
               style={{ fontSize: "0.92rem", fontWeight: 700, color: "var(--color-text-primary)" }}
             >
-              Manual search and link
+              {t("settings.connectors.identity.manualHeading")}
             </div>
             <div
               style={{
@@ -173,8 +192,7 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                 lineHeight: 1.5,
               }}
             >
-              Search for a channel user, Signal number, iMessage handle, or CRM record, then
-              explicitly attach it to the chosen identity.
+              {t("settings.connectors.identity.manualDescription")}
             </div>
             <div
               style={{
@@ -192,7 +210,7 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                     void runManualSearch(manualSearchQuery);
                   }
                 }}
-                placeholder="Search by name, email, handle, phone, or CRM ID"
+                placeholder={t("settings.connectors.identity.searchPlaceholder")}
                 className="settings-input"
               />
               <select
@@ -200,7 +218,7 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                 onChange={(event) => setManualTargetIdentityId(event.target.value)}
                 className="settings-select"
               >
-                <option value="">Choose target identity</option>
+                <option value="">{t("settings.connectors.identity.chooseIdentity")}</option>
                 {identities.map((identity) => (
                   <option key={identity.id} value={identity.id}>
                     {identity.displayName}
@@ -214,7 +232,9 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                 onClick={() => void runManualSearch(manualSearchQuery)}
                 disabled={manualSearchLoading || !workspaceId || !manualSearchQuery.trim()}
               >
-                {manualSearchLoading ? "Searching..." : "Search"}
+                {manualSearchLoading
+                  ? t("settings.connectors.identity.searching")
+                  : t("settings.connectors.identity.search")}
               </button>
             </div>
 
@@ -235,20 +255,20 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
               >
                 {MANUAL_HANDLE_TYPES.map((handleType) => (
                   <option key={handleType.value} value={handleType.value}>
-                    {handleType.label}
+                    {t(handleType.labelKey)}
                   </option>
                 ))}
               </select>
               <input
                 value={manualHandleValue}
                 onChange={(event) => setManualHandleValue(event.target.value)}
-                placeholder="Handle or record value"
+                placeholder={t("settings.connectors.identity.handleValuePlaceholder")}
                 className="settings-input"
               />
               <input
                 value={manualHandleDisplayValue}
                 onChange={(event) => setManualHandleDisplayValue(event.target.value)}
-                placeholder="Display label"
+                placeholder={t("settings.connectors.identity.displayLabelPlaceholder")}
                 className="settings-input"
               />
             </div>
@@ -263,7 +283,7 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                 }}
                 disabled={!manualSearchQuery.trim()}
               >
-                Copy search into manual link
+                {t("settings.connectors.identity.copySearch")}
               </button>
               <button
                 type="button"
@@ -273,7 +293,7 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                   setManualSearchResults([]);
                 }}
               >
-                Clear search
+                {t("settings.connectors.identity.clearSearch")}
               </button>
               <button
                 type="button"
@@ -293,7 +313,7 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                 }}
                 disabled={!workspaceId || !manualTargetIdentityId || !manualHandleValue.trim()}
               >
-                Link manual handle
+                {t("settings.connectors.identity.linkManual")}
               </button>
             </div>
 
@@ -328,7 +348,9 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                           }}
                         >
                           {result.sourceLabel} · {result.handleType} ·{" "}
-                          {Math.round(result.confidence * 100)}% match
+                          {t("settings.connectors.identity.matchPercent", {
+                            percent: Math.round(result.confidence * 100),
+                          })}
                         </div>
                         <div
                           style={{
@@ -339,7 +361,9 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                         >
                           {result.normalizedValue}
                           {result.linkedIdentityName
-                            ? ` · linked to ${result.linkedIdentityName}`
+                            ? ` · ${t("settings.connectors.identity.linkedTo", {
+                                name: result.linkedIdentityName,
+                              })}`
                             : ""}
                         </div>
                       </div>
@@ -360,7 +384,7 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                             setManualHandleDisplayValue(result.displayValue);
                           }}
                         >
-                          Fill form
+                          {t("settings.connectors.identity.fillForm")}
                         </button>
                         <button
                           type="button"
@@ -370,7 +394,9 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                             manualBusyKey === result.id || !manualTargetIdentityId || !workspaceId
                           }
                         >
-                          {manualBusyKey === result.id ? "Linking..." : "Link"}
+                          {manualBusyKey === result.id
+                            ? t("settings.connectors.identity.linking")
+                            : t("settings.connectors.identity.link")}
                         </button>
                       </div>
                     </div>
@@ -387,16 +413,37 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
               gap: "10px",
             }}
           >
-            {statCard("Resolved mailbox contacts", stats?.resolvedMailboxContacts || 0)}
-            {statCard("Suggested links", stats?.suggestedLinks || 0)}
-            {statCard("Confirmed links", stats?.confirmedLinks || 0)}
-            {statCard("Rejected links", stats?.rejectedLinks || 0)}
-            {statCard("Unresolved Slack users", stats?.unresolvedSlackUsers || 0)}
-            {statCard("Unresolved Teams users", stats?.unresolvedTeamsUsers || 0)}
-            {statCard("Unresolved WhatsApp users", stats?.unresolvedWhatsAppUsers || 0)}
-            {statCard("Unresolved Signal users", stats?.unresolvedSignalUsers || 0)}
-            {statCard("Unresolved iMessage users", stats?.unresolvedImessageUsers || 0)}
-            {statCard("Resolved CRM contacts", stats?.resolvedCrmContacts || 0)}
+            {statCard(
+              t("settings.connectors.identity.statResolvedMailbox"),
+              stats?.resolvedMailboxContacts || 0,
+            )}
+            {statCard(t("settings.connectors.identity.statSuggested"), stats?.suggestedLinks || 0)}
+            {statCard(t("settings.connectors.identity.statConfirmed"), stats?.confirmedLinks || 0)}
+            {statCard(t("settings.connectors.identity.statRejected"), stats?.rejectedLinks || 0)}
+            {statCard(
+              t("settings.connectors.identity.statUnresolvedSlack"),
+              stats?.unresolvedSlackUsers || 0,
+            )}
+            {statCard(
+              t("settings.connectors.identity.statUnresolvedTeams"),
+              stats?.unresolvedTeamsUsers || 0,
+            )}
+            {statCard(
+              t("settings.connectors.identity.statUnresolvedWhatsApp"),
+              stats?.unresolvedWhatsAppUsers || 0,
+            )}
+            {statCard(
+              t("settings.connectors.identity.statUnresolvedSignal"),
+              stats?.unresolvedSignalUsers || 0,
+            )}
+            {statCard(
+              t("settings.connectors.identity.statUnresolvedIMessage"),
+              stats?.unresolvedImessageUsers || 0,
+            )}
+            {statCard(
+              t("settings.connectors.identity.statResolvedCRM"),
+              stats?.resolvedCrmContacts || 0,
+            )}
           </div>
 
           {sections.map((section) => {
@@ -459,8 +506,9 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                                   color: "var(--color-text-primary)",
                                 }}
                               >
-                                {identity?.displayName || "Unknown identity"} →{" "}
-                                {candidate.sourceLabel}
+                                {identity?.displayName ||
+                                  t("settings.connectors.identity.unknownIdentity")}{" "}
+                                → {candidate.sourceLabel}
                               </div>
                               <div
                                 style={{
@@ -478,7 +526,10 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                                   color: "var(--color-text-muted)",
                                 }}
                               >
-                                {Math.round(candidate.confidence * 100)}% confidence ·{" "}
+                                {t("settings.connectors.identity.confidence", {
+                                  percent: Math.round(candidate.confidence * 100),
+                                })}
+                                {" · "}
                                 {candidate.reasonCodes.join(" · ")}
                               </div>
                               {identity?.handles?.length ? (
@@ -489,7 +540,7 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                                     color: "var(--color-text-muted)",
                                   }}
                                 >
-                                  Linked:{" "}
+                                  {t("settings.connectors.identity.linked")}{" "}
                                   {identity.handles
                                     .map((handle) => handle.channelType || handle.handleType)
                                     .join(" · ")}
@@ -515,7 +566,7 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                                     }
                                     disabled={busyId === candidate.id}
                                   >
-                                    Confirm
+                                    {t("settings.connectors.identity.confirm")}
                                   </button>
                                   <button
                                     className="settings-button small danger"
@@ -526,7 +577,7 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                                     }
                                     disabled={busyId === candidate.id}
                                   >
-                                    Reject
+                                    {t("settings.connectors.identity.reject")}
                                   </button>
                                 </>
                               )}
@@ -541,7 +592,7 @@ export function ContactIdentitySettings({ workspaceId }: ContactIdentitySettings
                                     }
                                     disabled={busyId === candidate.id}
                                   >
-                                    Unlink
+                                    {t("settings.connectors.identity.unlink")}
                                   </button>
                                 )}
                             </div>

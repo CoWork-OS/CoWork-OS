@@ -1,4 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
+import { useTranslation } from "../i18n/useTranslation";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 import { ChannelOwnerSettings } from "./ChannelOwnerSettings";
 import { Lightbulb } from "lucide-react";
 import { ChannelData, ChannelUserData, SecurityMode } from "../../shared/types";
@@ -11,6 +14,7 @@ interface WhatsAppSettingsProps {
 }
 
 export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
+  const { t, language } = useTranslation();
   const [channel, setChannel] = useState<ChannelData | null>(null);
   const [users, setUsers] = useState<ChannelUserData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -105,7 +109,7 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
         setQrLoading(false);
         setTestResult({
           success: false,
-          error: "WhatsApp connection needs attention. Check the channel status on the host.",
+          error: translate(getLanguage(), "settings.channels.whatsapp.connectionNeedsAttention"),
         });
         void loadChannel();
       }
@@ -217,11 +221,7 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
   const handleRemoveChannel = async () => {
     if (!channel) return;
 
-    if (
-      !confirm(
-        "Are you sure you want to remove the WhatsApp channel? This will log out your WhatsApp session.",
-      )
-    ) {
+    if (!confirm(t("settings.channels.whatsapp.confirmRemove"))) {
       return;
     }
 
@@ -242,11 +242,7 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
   const handleLogout = async () => {
     if (!channel) return;
 
-    if (
-      !confirm(
-        "Are you sure you want to log out from WhatsApp? You will need to scan the QR code again.",
-      )
-    ) {
+    if (!confirm(t("settings.channels.whatsapp.confirmLogout"))) {
       return;
     }
 
@@ -362,48 +358,49 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading WhatsApp settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.channels.whatsapp.loadingSettings")}
+      </div>
+    );
   }
 
   // No channel configured yet
   if (!channel) {
     return (
-      <div className="whatsapp-settings">
+      <div className="whatsapp-settings" lang={language}>
         <div className="settings-section">
-          <h3>Connect WhatsApp</h3>
-          <p className="settings-description">
-            Connect your WhatsApp account to receive and send messages. You'll need to scan a QR
-            code with the WhatsApp app on your phone.
-          </p>
+          <h3>{t("settings.channels.whatsapp.connectHeading")}</h3>
+          <p className="settings-description">{t("settings.channels.whatsapp.description")}</p>
 
           <div className="settings-field">
-            <label>Channel Name</label>
+            <label>{t("settings.channels.whatsapp.channelName")}</label>
             <input
               type="text"
               className="settings-input"
-              placeholder="My WhatsApp"
+              placeholder={t("settings.channels.whatsapp.channelNamePlaceholder")}
               value={channelName}
               onChange={(e) => setChannelName(e.target.value)}
             />
           </div>
 
           <div className="settings-field">
-            <label>Security Mode</label>
+            <label>{t("settings.channels.whatsapp.securityMode")}</label>
             <select
               className="settings-select"
               value={securityMode}
               onChange={(e) => setSecurityMode(e.target.value as SecurityMode)}
             >
-              <option value="open">Open (anyone can message)</option>
-              <option value="allowlist">Allowlist (specific numbers only)</option>
-              <option value="pairing">Pairing (require code to connect)</option>
+              <option value="open">{t("settings.channels.common.securityOpen")}</option>
+              <option value="allowlist">{t("settings.channels.common.securityAllowlist")}</option>
+              <option value="pairing">{t("settings.channels.common.securityPairing")}</option>
             </select>
-            <p className="settings-hint">Controls who can interact with your bot via WhatsApp</p>
+            <p className="settings-hint">{t("settings.channels.whatsapp.securityModeHint")}</p>
           </div>
 
           {securityMode === "allowlist" && (
             <div className="settings-field">
-              <label>Allowed Phone Numbers</label>
+              <label>{t("settings.channels.whatsapp.allowedPhoneNumbers")}</label>
               <input
                 type="text"
                 className="settings-input"
@@ -411,15 +408,13 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                 value={allowedNumbers}
                 onChange={(e) => setAllowedNumbers(e.target.value)}
               />
-              <p className="settings-hint">
-                Comma-separated phone numbers in E.164 format (without +)
-              </p>
+              <p className="settings-hint">{t("settings.channels.whatsapp.phoneNumbersHint")}</p>
             </div>
           )}
 
           <div className="settings-field">
             <div className="settings-checkbox-label">
-              <span>Self-Chat Mode</span>
+              <span>{t("settings.channels.whatsapp.selfChatMode")}</span>
               <label className="settings-toggle">
                 <input
                   type="checkbox"
@@ -429,15 +424,12 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                 <span className="toggle-slider" />
               </label>
             </div>
-            <p className="settings-hint">
-              Enable this if you're using your own WhatsApp number (messaging yourself). Bot
-              responses will be prefixed to distinguish them from your messages.
-            </p>
+            <p className="settings-hint">{t("settings.channels.whatsapp.selfChatSetupHint")}</p>
           </div>
 
           {selfChatMode && (
             <div className="settings-field">
-              <label>Response Prefix</label>
+              <label>{t("settings.channels.whatsapp.responsePrefix")}</label>
               <input
                 type="text"
                 className="settings-input settings-input--narrow"
@@ -445,16 +437,14 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                 value={responsePrefix}
                 onChange={(e) => setResponsePrefix(e.target.value)}
               />
-              <p className="settings-hint">
-                Prefix added to bot messages (e.g., "🤖" or "[CoWork]")
-              </p>
+              <p className="settings-hint">{t("settings.channels.whatsapp.responsePrefixHint")}</p>
             </div>
           )}
 
           {selfChatMode && (
             <div className="settings-field">
               <div className="settings-checkbox-label">
-                <span>Ingest Other Chats (Log-Only)</span>
+                <span>{t("settings.channels.whatsapp.ingestOtherChats")}</span>
                 <label className="settings-toggle">
                   <input
                     type="checkbox"
@@ -464,11 +454,7 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                   <span className="toggle-slider" />
                 </label>
               </div>
-              <p className="settings-hint">
-                When enabled, CoWork OS will ingest messages from your other WhatsApp chats into the
-                local log (for scheduled digests/follow-ups), but will not reply outside the
-                self-chat.
-              </p>
+              <p className="settings-hint">{t("settings.channels.whatsapp.ingestSetupHint")}</p>
             </div>
           )}
 
@@ -479,10 +465,9 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                 strokeWidth={2}
                 style={{ display: "inline", verticalAlign: "text-bottom" }}
               />{" "}
-              Tip:
+              {t("settings.channels.whatsapp.tipLabel")}
             </strong>{" "}
-            For the best experience, use a separate WhatsApp number for the bot. This way the bot
-            appears as a separate contact instead of messaging yourself.
+            {t("settings.channels.whatsapp.setupTip")}
           </div>
 
           {testResult && (
@@ -500,7 +485,9 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                     <path d="M22 11.08V12a10 10 0 11-5.93-9.14" />
                     <path d="M22 4L12 14.01l-3-3" />
                   </svg>
-                  Connected as {testResult.phoneNumber}
+                  {t("settings.channels.common.connectedAs", {
+                    username: testResult.phoneNumber ?? "",
+                  })}
                 </>
               ) : (
                 <>
@@ -524,23 +511,25 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
 
           <div className="settings-actions">
             <button className="button-primary" onClick={handleAddChannel} disabled={saving}>
-              {saving ? "Connecting..." : "Connect WhatsApp"}
+              {saving
+                ? t("settings.channels.common.connecting")
+                : t("settings.channels.whatsapp.connectHeading")}
             </button>
           </div>
         </div>
 
         <div className="settings-section settings-info">
-          <h4>How it works</h4>
+          <h4>{t("settings.channels.whatsapp.howItWorks")}</h4>
           <ol className="settings-steps">
-            <li>Click "Connect WhatsApp" above</li>
-            <li>A QR code will appear</li>
-            <li>Open WhatsApp on your phone</li>
-            <li>Go to Settings &gt; Linked Devices</li>
-            <li>Tap "Link a Device" and scan the QR code</li>
+            <li>{t("settings.channels.whatsapp.stepConnect")}</li>
+            <li>{t("settings.channels.whatsapp.stepQr")}</li>
+            <li>{t("settings.channels.whatsapp.stepOpen")}</li>
+            <li>{t("settings.channels.whatsapp.stepSettings")}</li>
+            <li>{t("settings.channels.whatsapp.stepScan")}</li>
           </ol>
           <p className="settings-warning">
-            <strong>Note:</strong> WhatsApp Web sessions may be logged out if you use the same
-            account on another WhatsApp Web instance.
+            <strong>{t("settings.channels.whatsapp.noteLabel")}</strong>{" "}
+            {t("settings.channels.whatsapp.sessionNote")}
           </p>
         </div>
       </div>
@@ -550,12 +539,10 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
   // Show QR code if waiting for authentication
   if (qrCode || qrLoading) {
     return (
-      <div className="whatsapp-settings">
+      <div className="whatsapp-settings" lang={language}>
         <div className="settings-section">
-          <h3>Scan QR Code</h3>
-          <p className="settings-description">
-            Open WhatsApp on your phone, go to Settings &gt; Linked Devices, and scan this QR code.
-          </p>
+          <h3>{t("settings.channels.whatsapp.scanQrCode")}</h3>
+          <p className="settings-description">{t("settings.channels.whatsapp.scanInstructions")}</p>
 
           <div className="qr-code-container">
             {qrLoading && !qrDataUrl ? (
@@ -571,45 +558,42 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                 >
                   <path d="M21 12a9 9 0 11-6.219-8.56" />
                 </svg>
-                <span>Generating QR code...</span>
+                <span>{t("settings.channels.whatsapp.generatingQr")}</span>
               </div>
             ) : qrDataUrl ? (
               <img
                 src={qrDataUrl}
-                alt="WhatsApp QR Code"
+                alt={t("settings.channels.whatsapp.qrAlt")}
                 className="qr-image"
                 style={{ width: 256, height: 256 }}
               />
             ) : (
               <div className="qr-loading">
-                <span>Waiting for QR code...</span>
+                <span>{t("settings.channels.whatsapp.waitingForQr")}</span>
               </div>
             )}
           </div>
 
           {qrCode && (
-            <p className="settings-hint qr-hint">
-              QR code refreshes automatically. If it doesn't work, try removing and re-adding the
-              channel.
-            </p>
+            <p className="settings-hint qr-hint">{t("settings.channels.whatsapp.qrRefresh")}</p>
           )}
 
           <div className="settings-actions">
             <button className="button-secondary" onClick={handleRemoveChannel} disabled={saving}>
-              Cancel
+              {t("settings.channels.common.cancel")}
             </button>
           </div>
         </div>
 
         <div className="settings-section">
-          <h3>Self-Chat Mode</h3>
+          <h3>{t("settings.channels.whatsapp.selfChatMode")}</h3>
           <p className="settings-description">
-            Configure how the bot identifies its messages when messaging yourself
+            {t("settings.channels.whatsapp.selfChatDescription")}
           </p>
 
           <div className="settings-field">
             <div className="settings-checkbox-label">
-              <span>Self-Chat Mode Enabled</span>
+              <span>{t("settings.channels.whatsapp.selfChatModeEnabled")}</span>
               <label className="settings-toggle">
                 <input
                   type="checkbox"
@@ -624,15 +608,12 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                 <span className="toggle-slider" />
               </label>
             </div>
-            <p className="settings-hint">
-              Enable this if you're using your own WhatsApp number. Bot responses will be prefixed
-              to distinguish them from your messages.
-            </p>
+            <p className="settings-hint">{t("settings.channels.whatsapp.selfChatHint")}</p>
           </div>
 
           {selfChatMode && (
             <div className="settings-field">
-              <label>Response Prefix</label>
+              <label>{t("settings.channels.whatsapp.responsePrefix")}</label>
               <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
                 <input
                   type="text"
@@ -646,20 +627,18 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                     className="button-small button-secondary"
                     onClick={handleUpdateResponsePrefix}
                   >
-                    Save
+                    {t("settings.channels.common.save")}
                   </button>
                 )}
               </div>
-              <p className="settings-hint">
-                Prefix added to bot messages (e.g., "🤖" or "[CoWork]")
-              </p>
+              <p className="settings-hint">{t("settings.channels.whatsapp.responsePrefixHint")}</p>
             </div>
           )}
 
           {selfChatMode && (
             <div className="settings-field">
               <div className="settings-checkbox-label">
-                <span>Ingest Other Chats (Log-Only)</span>
+                <span>{t("settings.channels.whatsapp.ingestOtherChats")}</span>
                 <label className="settings-toggle">
                   <input
                     type="checkbox"
@@ -674,10 +653,7 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                   <span className="toggle-slider" />
                 </label>
               </div>
-              <p className="settings-hint">
-                In self-chat mode, this ingests your other WhatsApp chats into the local log without
-                replying.
-              </p>
+              <p className="settings-hint">{t("settings.channels.whatsapp.ingestHint")}</p>
             </div>
           )}
 
@@ -688,10 +664,9 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                 strokeWidth={2}
                 style={{ display: "inline", verticalAlign: "text-bottom" }}
               />{" "}
-              Tip:
+              {t("settings.channels.whatsapp.tipLabel")}
             </strong>{" "}
-            For the best experience, use a separate WhatsApp number for the bot. Then disable
-            self-chat mode - your bot will appear as a separate contact.
+            {t("settings.channels.whatsapp.connectedTip")}
           </div>
         </div>
       </div>
@@ -700,7 +675,7 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
 
   // Channel is configured and connected
   return (
-    <div className="whatsapp-settings">
+    <div className="whatsapp-settings" lang={language}>
       <div className="settings-section">
         <div className="channel-header">
           <div className="channel-info">
@@ -709,10 +684,13 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
               {channel.botUsername && <span className="bot-username">+{channel.botUsername}</span>}
             </h3>
             <div className={`channel-status ${channel.status}`}>
-              {channel.status === "connected" && "● Connected"}
-              {channel.status === "connecting" && "○ Connecting..."}
-              {channel.status === "disconnected" && "○ Disconnected"}
-              {channel.status === "error" && "● Error"}
+              {channel.status === "connected" &&
+                t("settings.channels.common.statusConnectedMarked")}
+              {channel.status === "connecting" &&
+                t("settings.channels.common.statusConnectingMarked")}
+              {channel.status === "disconnected" &&
+                t("settings.channels.common.statusDisconnectedMarked")}
+              {channel.status === "error" && t("settings.channels.common.statusErrorMarked")}
             </div>
           </div>
           <div className="channel-actions">
@@ -721,20 +699,22 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
               onClick={handleToggleEnabled}
               disabled={saving}
             >
-              {channel.enabled ? "Disable" : "Enable"}
+              {channel.enabled
+                ? t("settings.channels.common.disable")
+                : t("settings.channels.common.enable")}
             </button>
             <button
               className="button-secondary"
               onClick={handleTestConnection}
               disabled={testing || !channel.enabled}
             >
-              {testing ? "Testing..." : "Test"}
+              {testing ? t("settings.channels.common.testing") : t("settings.channels.common.test")}
             </button>
             <button className="button-secondary" onClick={handleLogout} disabled={saving}>
-              Logout
+              {t("settings.channels.whatsapp.logout")}
             </button>
             <button className="button-danger" onClick={handleRemoveChannel} disabled={saving}>
-              Remove
+              {t("settings.channels.common.remove")}
             </button>
           </div>
         </div>
@@ -742,7 +722,7 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
         {testResult && (
           <div className={`test-result ${testResult.success ? "success" : "error"}`}>
             {testResult.success ? (
-              <>✓ Connection successful</>
+              <>{t("settings.channels.common.connectionSuccessfulChecked")}</>
             ) : (
               <>✗ {testResult.error || "Connection failed"}</>
             )}
@@ -769,47 +749,45 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
       <ChannelSpecializationSettings channelId={channel.id} />
 
       <div className="settings-section">
-        <h4>Security Mode</h4>
+        <h4>{t("settings.channels.whatsapp.securityMode")}</h4>
         <select
           className="settings-select"
           value={securityMode}
           onChange={(e) => handleUpdateSecurityMode(e.target.value as SecurityMode)}
         >
-          <option value="pairing">Pairing Code</option>
-          <option value="allowlist">Allowlist Only</option>
-          <option value="open">Open</option>
+          <option value="pairing">{t("settings.channels.common.dmPairingDefault")}</option>
+          <option value="allowlist">{t("settings.channels.common.securityAllowlistOnly")}</option>
+          <option value="open">{t("settings.channels.common.dmOpen")}</option>
         </select>
       </div>
 
       {securityMode === "pairing" && (
         <div className="settings-section">
-          <h4>Generate DM Pairing Code</h4>
+          <h4>{t("settings.channels.whatsapp.generatePairingCode")}</h4>
           <p className="settings-description">
-            Generate a one-time code for a user to enter in WhatsApp to gain access.
+            {t("settings.channels.whatsapp.pairingDescription")}
           </p>
           <button className="button-secondary" onClick={handleGeneratePairingCode}>
-            Generate DM Code
+            {t("settings.channels.common.generateDmCode")}
           </button>
           {pairingCode && (
             <div className="pairing-code-display">
               <span className="pairing-code">{pairingCode}</span>
-              <p className="settings-hint">
-                User should send this code to the bot within 5 minutes
-              </p>
+              <p className="settings-hint">{t("settings.channels.whatsapp.pairingHint")}</p>
             </div>
           )}
         </div>
       )}
 
       <div className="settings-section">
-        <h4>Self-Chat Mode</h4>
+        <h4>{t("settings.channels.whatsapp.selfChatMode")}</h4>
         <p className="settings-description">
-          Configure how the bot identifies its messages when messaging yourself
+          {t("settings.channels.whatsapp.selfChatDescription")}
         </p>
 
         <div className="settings-field">
           <div className="settings-checkbox-label">
-            <span>Self-Chat Mode Enabled</span>
+            <span>{t("settings.channels.whatsapp.selfChatModeEnabled")}</span>
             <label className="settings-toggle">
               <input
                 type="checkbox"
@@ -819,15 +797,12 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
               <span className="toggle-slider" />
             </label>
           </div>
-          <p className="settings-hint">
-            Enable this if you're using your own WhatsApp number. Bot responses will be prefixed to
-            distinguish them from your messages.
-          </p>
+          <p className="settings-hint">{t("settings.channels.whatsapp.selfChatHint")}</p>
         </div>
 
         {selfChatMode && (
           <div className="settings-field">
-            <label>Response Prefix</label>
+            <label>{t("settings.channels.whatsapp.responsePrefix")}</label>
             <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
               <input
                 type="text"
@@ -837,17 +812,17 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                 onChange={(e) => setResponsePrefix(e.target.value)}
               />
               <button className="button-secondary" onClick={handleUpdateResponsePrefix}>
-                Save
+                {t("settings.channels.common.save")}
               </button>
             </div>
-            <p className="settings-hint">Prefix added to bot messages (e.g., "🤖" or "[CoWork]")</p>
+            <p className="settings-hint">{t("settings.channels.whatsapp.responsePrefixHint")}</p>
           </div>
         )}
 
         {selfChatMode && (
           <div className="settings-field">
             <div className="settings-checkbox-label">
-              <span>Ingest Other Chats (Log-Only)</span>
+              <span>{t("settings.channels.whatsapp.ingestOtherChats")}</span>
               <label className="settings-toggle">
                 <input
                   type="checkbox"
@@ -857,10 +832,7 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                 <span className="toggle-slider" />
               </label>
             </div>
-            <p className="settings-hint">
-              In self-chat mode, ingest messages from your other WhatsApp chats into the local log
-              without replying.
-            </p>
+            <p className="settings-hint">{t("settings.channels.whatsapp.ambientHint")}</p>
           </div>
         )}
 
@@ -871,10 +843,9 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
               strokeWidth={2}
               style={{ display: "inline", verticalAlign: "text-bottom" }}
             />{" "}
-            Tip:
+            {t("settings.channels.whatsapp.tipLabel")}
           </strong>{" "}
-          For the best experience, use a separate WhatsApp number for the bot. Then disable
-          self-chat mode - your bot will appear as a separate contact.
+          {t("settings.channels.whatsapp.connectedTip")}
         </div>
       </div>
 
@@ -885,9 +856,9 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
       />
 
       <div className="settings-section">
-        <h4>Authorized Users</h4>
+        <h4>{t("settings.channels.whatsapp.authorizedUsers")}</h4>
         {users.length === 0 ? (
-          <p className="settings-description">No users have connected yet.</p>
+          <p className="settings-description">{t("settings.channels.whatsapp.noUsersConnected")}</p>
         ) : (
           <div className="users-list">
             {users.map((user) => (
@@ -904,7 +875,7 @@ export function WhatsAppSettings({ onStatusChange }: WhatsAppSettingsProps) {
                     className="button-small button-danger"
                     onClick={() => handleRevokeAccess(user.channelUserId)}
                   >
-                    Revoke All Access
+                    {t("settings.channels.common.revokeAllAccess")}
                   </button>
                 )}
               </div>

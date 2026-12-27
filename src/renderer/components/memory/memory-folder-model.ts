@@ -11,6 +11,8 @@ import type {
   MemoryRepoHubFile,
   MemoryRepoKeepTarget,
 } from "../../../shared/memory-repo-types";
+import type { SupportedLanguage } from "../../i18n";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
 
 export type MemoryFolderApi = {
   getMemoryRepoEntries: (data: { workspaceId: string }) => Promise<MemoryRepoEntriesReport>;
@@ -56,22 +58,25 @@ export const EMPTY_FOLDER_REPORT: MemoryRepoEntriesReport = {
 };
 
 /** What a file holds, under its title. */
-export function folderFileHint(file: Pick<MemoryRepoHubFile, "role">): string {
+export function folderFileHint(
+  file: Pick<MemoryRepoHubFile, "role">,
+  language: SupportedLanguage = "en",
+): string {
   switch (file.role) {
     case "entry":
-      return "Pinned: in every prompt";
+      return translate(language, "settings.memory.folder.hint.entry");
     case "me":
-      return "About you";
+      return translate(language, "settings.memory.folder.hint.me");
     case "lessons":
-      return "Lessons";
+      return translate(language, "settings.memory.folder.hint.lessons");
     case "workspace":
-      return "This workspace";
+      return translate(language, "settings.memory.folder.hint.workspace");
     case "inbox":
-      return "Unreviewed: not used until you keep it";
+      return translate(language, "settings.memory.folder.hint.inbox");
     case "bot":
-      return "This bot's own memory: used in its conversations only";
+      return translate(language, "settings.memory.folder.hint.bot");
     default:
-      return "Topic";
+      return translate(language, "settings.memory.folder.hint.topic");
   }
 }
 
@@ -166,17 +171,23 @@ export function editFolderEntry(
   report: MemoryRepoEntriesReport,
   entry: MemoryRepoHubEntry,
   text: string,
+  language: SupportedLanguage = "en",
 ): Promise<FolderFlowResult> {
   const trimmed = text.trim();
-  if (!trimmed) return Promise.resolve({ report, error: "A memory cannot be empty." });
+  if (!trimmed) {
+    return Promise.resolve({
+      report,
+      error: translate(language, "settings.memory.folder.flow.emptyError"),
+    });
+  }
   return runAndReload(
     api,
     workspaceId,
     report,
     () =>
       api.updateMemoryRepoEntry({ workspaceId, ref: entry.ref, hash: entry.hash, text: trimmed }),
-    "Memory updated.",
-    "Failed to update the memory.",
+    translate(language, "settings.memory.folder.flow.updated"),
+    translate(language, "settings.memory.folder.flow.updateFailed"),
   );
 }
 
@@ -186,8 +197,9 @@ export function deleteFolderEntry(
   report: MemoryRepoEntriesReport,
   entry: MemoryRepoHubEntry,
   confirm: (message: string) => boolean,
+  language: SupportedLanguage = "en",
 ): Promise<FolderFlowResult> {
-  if (!confirm("Forget this memory? CoWork stops using it right away.")) {
+  if (!confirm(translate(language, "settings.memory.folder.flow.deleteConfirm"))) {
     return Promise.resolve({ report, cancelled: true });
   }
   return runAndReload(
@@ -195,8 +207,8 @@ export function deleteFolderEntry(
     workspaceId,
     report,
     () => api.removeMemoryRepoEntry({ workspaceId, ref: entry.ref, hash: entry.hash }),
-    "Memory forgotten.",
-    "Failed to forget the memory.",
+    translate(language, "settings.memory.folder.flow.forgotten"),
+    translate(language, "settings.memory.folder.flow.forgetFailed"),
   );
 }
 
@@ -206,21 +218,22 @@ export function pinFolderEntry(
   workspaceId: string,
   report: MemoryRepoEntriesReport,
   entry: MemoryRepoHubEntry,
+  language: SupportedLanguage = "en",
 ): Promise<FolderFlowResult> {
   return runAndReload(
     api,
     workspaceId,
     report,
     () => api.pinMemoryRepoEntry({ workspaceId, ref: entry.ref, hash: entry.hash }),
-    "Memory pinned: CoWork keeps it in every prompt.",
-    "Failed to pin the memory.",
+    translate(language, "settings.memory.folder.flow.pinned"),
+    translate(language, "settings.memory.folder.flow.pinFailed"),
   );
 }
 
-const KEEP_NOTICES: Record<MemoryRepoKeepTarget, string> = {
-  me: "Kept in About you.",
-  lessons: "Kept in Lessons.",
-  workspace: "Kept for this workspace.",
+const KEEP_NOTICE_KEYS: Record<MemoryRepoKeepTarget, CatalogStringKey> = {
+  me: "settings.memory.folder.flow.keptMe",
+  lessons: "settings.memory.folder.flow.keptLessons",
+  workspace: "settings.memory.folder.flow.keptWorkspace",
 };
 
 /** Keep = move an inbox entry to me.md, lessons.md or the workspace's file, as yours. */
@@ -230,15 +243,21 @@ export function keepFolderEntry(
   report: MemoryRepoEntriesReport,
   entry: MemoryRepoHubEntry,
   target: MemoryRepoKeepTarget,
+  language: SupportedLanguage = "en",
 ): Promise<FolderFlowResult> {
   const keep = api.keepMemoryRepoEntry;
-  if (!keep) return Promise.resolve({ report, error: "Keeping is not available here." });
+  if (!keep) {
+    return Promise.resolve({
+      report,
+      error: translate(language, "settings.memory.folder.flow.keepUnavailable"),
+    });
+  }
   return runAndReload(
     api,
     workspaceId,
     report,
     () => keep({ workspaceId, ref: entry.ref, hash: entry.hash, target }),
-    KEEP_NOTICES[target],
-    "Failed to keep the memory.",
+    translate(language, KEEP_NOTICE_KEYS[target]),
+    translate(language, "settings.memory.folder.flow.keepFailed"),
   );
 }

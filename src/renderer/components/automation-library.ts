@@ -3,6 +3,8 @@ import type { EventTrigger, TriggerHistoryEntry } from "../../electron/triggers/
 import type { Routine, RoutineRun } from "../../electron/routines/types";
 import type { HookMappingData } from "../../shared/types";
 import type { RoutineWorkflowRunRecord } from "../../shared/routine-workflow";
+import { getLanguage, type SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 
 export type AutomationOwner = "routines" | "scheduled" | "triggers" | "hooks";
 export type AutomationKind = "prompt" | "structured" | "cron" | "event" | "webhook";
@@ -93,42 +95,81 @@ function claimsFor(sources: AutomationSources) {
   return claims;
 }
 
-function claimWarning(owners: string[] | undefined): string | undefined {
+function claimWarning(
+  owners: string[] | undefined,
+  language: SupportedLanguage,
+): string | undefined {
   return owners && owners.length > 1
-    ? `This resource is claimed by ${owners.length} owners; review its native configuration.`
+    ? translate(language, "automation.library.linkage.claimedByOwners", {
+        count: owners.length,
+      })
     : undefined;
 }
 
-function summarizeRoutineTriggers(routine: Routine): string {
+function summarizeRoutineTriggers(routine: Routine, language: SupportedLanguage): string {
   const triggers = routine.triggers || [];
-  if (!triggers.length) return "No configured triggers";
+  if (!triggers.length) return translate(language, "automation.library.trigger.none");
   return triggers
     .map((trigger) => {
+      // The default label keeps the raw trigger type identifier (underscores read as
+      // spaces); only the composite labels below carry translatable glue words.
       let label = trigger.type.replace(/_/g, " ");
       if (trigger.type === "schedule") {
         label =
           trigger.schedule.kind === "cron"
-            ? `schedule ${trigger.schedule.expr}${trigger.schedule.tz ? ` (${trigger.schedule.tz})` : ""}`
+            ? trigger.schedule.tz
+              ? translate(language, "automation.library.trigger.scheduleCron", {
+                  expr: trigger.schedule.expr,
+                  tz: trigger.schedule.tz,
+                })
+              : translate(language, "automation.library.trigger.scheduleCronNoTz", {
+                  expr: trigger.schedule.expr,
+                })
             : trigger.schedule.kind === "every"
-              ? `schedule every ${trigger.schedule.everyMs} ms`
-              : `schedule once ${new Date(trigger.schedule.atMs).toLocaleString()}`;
+              ? translate(language, "automation.library.trigger.scheduleEvery", {
+                  ms: trigger.schedule.everyMs,
+                })
+              : translate(language, "automation.library.trigger.scheduleOnce", {
+                  at: new Date(trigger.schedule.atMs).toLocaleString(),
+                });
       } else if (trigger.type === "api" && trigger.path) {
-        label = `webhook ${trigger.path}`;
+        label = translate(language, "automation.library.trigger.webhook", {
+          path: trigger.path,
+        });
       } else if (trigger.type === "connector_event") {
-        label = `${trigger.connectorId} ${trigger.changeType || "event"}`;
+        label = translate(language, "automation.library.trigger.connectorEvent", {
+          connectorId: trigger.connectorId,
+          changeType: trigger.changeType || translate(language, "automation.library.word.event"),
+        });
       } else if (trigger.type === "channel_event") {
-        label = `${trigger.channelType || "channel"} event`;
+        label = translate(language, "automation.library.trigger.channelEvent", {
+          channel: trigger.channelType || translate(language, "automation.library.word.channel"),
+        });
       } else if (trigger.type === "mailbox_event") {
-        label = `${trigger.provider || "mailbox"} ${trigger.eventType || "event"}`;
+        label = translate(language, "automation.library.trigger.mailboxEvent", {
+          provider: trigger.provider || translate(language, "automation.library.word.mailbox"),
+          eventType: trigger.eventType || translate(language, "automation.library.word.event"),
+        });
       } else if (trigger.type === "github_event") {
-        label = `GitHub ${trigger.eventName || "event"}${trigger.repository ? ` · ${trigger.repository}` : ""}`;
+        const eventName = trigger.eventName || translate(language, "automation.library.word.event");
+        label = trigger.repository
+          ? translate(language, "automation.library.trigger.githubEventRepo", {
+              eventName,
+              repository: trigger.repository,
+            })
+          : translate(language, "automation.library.trigger.githubEvent", { eventName });
       }
-      return `${label} · ${trigger.enabled ? "on" : "off"}`;
+      return trigger.enabled
+        ? translate(language, "automation.library.trigger.entryOn", { label })
+        : translate(language, "automation.library.trigger.entryOff", { label });
     })
     .join("; ");
 }
 
-export function buildAutomationLibrary(sources: AutomationSources): AutomationLibraryItem[] {
+export function buildAutomationLibrary(
+  sources: AutomationSources,
+  language: SupportedLanguage = getLanguage(),
+): AutomationLibraryItem[] {
   const claims = claimsFor(sources);
   const keyFor = (owner: AutomationOwner, id: string) => `${sources.profileScope}:${owner}:${id}`;
   const items: AutomationLibraryItem[] = [];
@@ -144,17 +185,27 @@ export function buildAutomationLibrary(sources: AutomationSources): AutomationLi
       kind: structured ? "structured" : "prompt",
       owner: "routines",
       name: routine.name,
-      description: routine.description || (structured ? "Structured flow" : "Prompt routine"),
+      description:
+        routine.description ||
+        (structured
+          ? translate(language, "automation.library.routine.descriptionStructured")
+          : translate(language, "automation.library.routine.descriptionPrompt")),
       workspaceId: routine.workspaceId,
       enabled: routine.enabled,
       updatedAt: routine.updatedAt,
-      triggerSummary: summarizeRoutineTriggers(routine),
+      triggerSummary: summarizeRoutineTriggers(routine, language),
       detail: structured
-        ? `${routine.workflow?.nodes.length || 0} steps · ${routine.activeWorkflowVersionId ? "active version" : "draft graph"}`
-        : "Prompt instructions and native triggers",
+        ? routine.activeWorkflowVersionId
+          ? translate(language, "automation.library.routine.detailStepsActiveVersion", {
+              count: routine.workflow?.nodes.length || 0,
+            })
+          : translate(language, "automation.library.routine.detailStepsDraftGraph", {
+              count: routine.workflow?.nodes.length || 0,
+            })
+        : translate(language, "automation.library.routine.detailPrompt"),
       workTarget: routine.executionTarget?.kind || "workspace",
       schedulerOwner: routine.triggers.some((trigger) => trigger.type === "schedule")
-        ? "Local scheduled-task engine"
+        ? translate(language, "automation.library.scheduler.localEngine")
         : undefined,
       timezone:
         cronTrigger?.type === "schedule" && cronTrigger.schedule.kind === "cron"
@@ -163,17 +214,29 @@ export function buildAutomationLibrary(sources: AutomationSources): AutomationLi
       activeVersionId: routine.activeWorkflowVersionId,
       linkedChildren: (routine.triggers || []).flatMap((trigger) => {
         if (trigger.type === "schedule" && trigger.managedCronJobId)
-          return [`Scheduled task ${trigger.managedCronJobId}`];
+          return [
+            translate(language, "automation.library.linked.scheduledTask", {
+              id: trigger.managedCronJobId,
+            }),
+          ];
         if (trigger.type === "api" && trigger.managedHookMappingId)
-          return [`Webhook ${trigger.managedHookMappingId}`];
+          return [
+            translate(language, "automation.library.linked.webhook", {
+              id: trigger.managedHookMappingId,
+            }),
+          ];
         if ("managedEventTriggerId" in trigger && trigger.managedEventTriggerId)
-          return [`Event trigger ${trigger.managedEventTriggerId}`];
+          return [
+            translate(language, "automation.library.linked.eventTrigger", {
+              id: trigger.managedEventTriggerId,
+            }),
+          ];
         return [];
       }),
       actions: {
         run:
           structured && !routine.activeWorkflowVersionId
-            ? denied("Activate a reviewed workflow version before running this structured routine.")
+            ? denied(translate(language, "automation.library.routine.denyRunNoActiveVersion"))
             : !routine.enabled
               ? denied("Turn triggers on before running this routine.")
               : available,
@@ -182,9 +245,7 @@ export function buildAutomationLibrary(sources: AutomationSources): AutomationLi
             trigger.type,
           ),
         )
-          ? denied(
-              "Event intake can queue through re-enable. Use the Routine editor until admission-time pause is supported.",
-            )
+          ? denied(translate(language, "automation.library.routine.denyPauseEventIntake"))
           : available,
         edit: available,
         review: reviewOnly,
@@ -201,22 +262,34 @@ export function buildAutomationLibrary(sources: AutomationSources): AutomationLi
       kind: "cron",
       owner: "scheduled",
       name: job.name,
-      description: job.description || "Standalone scheduled task",
+      description:
+        job.description || translate(language, "automation.library.cron.descriptionStandalone"),
       workspaceId: job.workspaceId,
       enabled: job.enabled,
       updatedAt: job.updatedAtMs,
+      // Cron expressions and time zones are identifiers and stay verbatim.
       triggerSummary:
         job.schedule.kind === "cron"
           ? `${job.schedule.expr}${job.schedule.tz ? ` (${job.schedule.tz})` : ""}`
           : job.schedule.kind === "every"
-            ? `Every ${job.schedule.everyMs} ms`
-            : `Once at ${new Date(job.schedule.atMs).toLocaleString()}`,
-      detail: job.runMode === "thread_follow_up" ? "Continues a task thread" : "Creates a task",
-      workTarget: job.runMode === "thread_follow_up" ? "Existing task thread" : "New task",
-      schedulerOwner: "Local scheduled-task engine",
+            ? translate(language, "automation.library.cron.every", {
+                ms: job.schedule.everyMs,
+              })
+            : translate(language, "automation.library.cron.once", {
+                at: new Date(job.schedule.atMs).toLocaleString(),
+              }),
+      detail:
+        job.runMode === "thread_follow_up"
+          ? translate(language, "automation.library.cron.detailThreadFollowUp")
+          : translate(language, "automation.library.cron.detailCreatesTask"),
+      workTarget:
+        job.runMode === "thread_follow_up"
+          ? translate(language, "automation.library.cron.workTargetExistingThread")
+          : translate(language, "automation.library.cron.workTargetNewTask"),
+      schedulerOwner: translate(language, "automation.library.scheduler.localEngine"),
       timezone: job.schedule.kind === "cron" ? job.schedule.tz : undefined,
       linkedChildren: [],
-      linkageWarning: claimWarning(owners),
+      linkageWarning: claimWarning(owners, language),
       actions: { run: available, pause: available, edit: available, review: reviewOnly },
     });
   }
@@ -231,19 +304,23 @@ export function buildAutomationLibrary(sources: AutomationSources): AutomationLi
       kind: "event",
       owner: "triggers",
       name: trigger.name,
-      description: trigger.description || "Standalone event trigger",
+      description:
+        trigger.description ||
+        translate(language, "automation.library.event.descriptionStandalone"),
       workspaceId: trigger.workspaceId,
       enabled: trigger.enabled,
       updatedAt: trigger.updatedAt,
+      // The raw source identifier stays verbatim (underscores read as spaces).
       triggerSummary: trigger.source.replace(/_/g, " "),
-      detail: `${trigger.fireCount} recorded fires · ${trigger.action.type.replace(/_/g, " ")}`,
+      detail: translate(language, "automation.library.event.detailFires", {
+        count: trigger.fireCount,
+        action: trigger.action.type.replace(/_/g, " "),
+      }),
       linkedChildren: [],
-      linkageWarning: claimWarning(owners),
+      linkageWarning: claimWarning(owners, language),
       actions: {
-        run: denied("Event triggers have no native Run now operation."),
-        pause: denied(
-          "Events received while disabled may remain queued and run after re-enable. Use the native editor to manage this trigger.",
-        ),
+        run: denied(translate(language, "automation.library.event.denyRun")),
+        pause: denied(translate(language, "automation.library.event.denyPause")),
         edit: available,
         review: reviewOnly,
       },
@@ -261,24 +338,32 @@ export function buildAutomationLibrary(sources: AutomationSources): AutomationLi
       id,
       kind: "webhook",
       owner: "hooks",
-      name: mapping.name || mapping.match?.path || `Webhook rule ${index + 1}`,
-      description: `${mapping.action} action`,
+      name:
+        mapping.name ||
+        mapping.match?.path ||
+        translate(language, "automation.library.webhook.ruleName", { index: index + 1 }),
+      description: translate(language, "automation.library.webhook.actionDescription", {
+        action: mapping.action,
+      }),
       enabled: null,
-      triggerSummary: mapping.match?.path || mapping.match?.source || "Shared webhook listener",
+      triggerSummary:
+        mapping.match?.path ||
+        mapping.match?.source ||
+        translate(language, "automation.library.webhook.sharedListener"),
       detail: legacy
-        ? "Legacy rule without a stable ID; the Library can open its revision-scoped row but cannot edit it"
-        : "Action-bearing webhook mapping",
+        ? translate(language, "automation.library.webhook.detailLegacy")
+        : translate(language, "automation.library.webhook.detailActionBearing"),
       linkedChildren: [],
-      linkageWarning: claimWarning(owners),
+      linkageWarning: claimWarning(owners, language),
       legacyHookRevision: legacy ? sources.hookRevision : undefined,
       legacyHookIndex: legacy ? index : undefined,
       actions: {
-        run: denied("Webhook mappings run only when a matching request arrives."),
-        pause: denied("Webhook mappings have no independent pause control; use the native editor."),
+        run: denied(translate(language, "automation.library.webhook.denyRun")),
+        pause: denied(translate(language, "automation.library.webhook.denyPause")),
         edit: denied(
           legacy
-            ? "This legacy rule has no stable ID and no individual-rule editor is available from the Library or Webhooks settings."
-            : "Webhook rules are not editable from the shared receiver settings page.",
+            ? translate(language, "automation.library.webhook.denyEditLegacy")
+            : translate(language, "automation.library.webhook.denyEdit"),
         ),
         review: reviewOnly,
       },
@@ -314,13 +399,16 @@ function needsAttention(status: string, approval?: string): boolean {
   );
 }
 
-export function buildAutomationActivity(input: {
-  items: AutomationLibraryItem[];
-  routineRuns: RoutineRun[];
-  workflowRuns: RoutineWorkflowRunRecord[];
-  cronHistory: Record<string, CronRunHistoryEntry[]>;
-  eventHistory: Record<string, TriggerHistoryEntry[]>;
-}): AutomationActivityItem[] {
+export function buildAutomationActivity(
+  input: {
+    items: AutomationLibraryItem[];
+    routineRuns: RoutineRun[];
+    workflowRuns: RoutineWorkflowRunRecord[];
+    cronHistory: Record<string, CronRunHistoryEntry[]>;
+    eventHistory: Record<string, TriggerHistoryEntry[]>;
+  },
+  language: SupportedLanguage = getLanguage(),
+): AutomationActivityItem[] {
   const names = new Map(input.items.map((item) => [item.key, item.name]));
   const ownerKeyFor = (owner: AutomationOwner, id: string) =>
     input.items.find((item) => item.owner === owner && item.id === id)?.key || `${owner}:${id}`;
@@ -336,16 +424,20 @@ export function buildAutomationActivity(input: {
       ownerKey: ownerKeyFor("routines", run.routineId),
       owner: "routines",
       runId: run.id,
-      name: names.get(ownerKeyFor("routines", run.routineId)) || "Routine",
-      source: workflow ? "Routine run · linked workflow evidence" : "Routine run",
+      name:
+        names.get(ownerKeyFor("routines", run.routineId)) ||
+        translate(language, "automation.library.activity.nameFallbackRoutine"),
+      source: workflow
+        ? translate(language, "automation.library.activity.sourceRoutineRunLinked")
+        : translate(language, "automation.library.activity.sourceRoutineRun"),
       at: run.startedAt || run.createdAt,
       execution: run.status,
       delivery: run.outputStatus,
       approval:
         run.status === "needs_user_action"
-          ? "Needs user action"
+          ? translate(language, "automation.library.activity.approvalNeedsUserAction")
           : workflow?.status === "waiting_for_approval"
-            ? "Workflow approval pending"
+            ? translate(language, "automation.library.activity.approvalWorkflowPending")
             : undefined,
       detail: run.errorSummary || run.artifactsSummary || workflow?.error,
       taskId: run.backingTaskId,
@@ -354,7 +446,9 @@ export function buildAutomationActivity(input: {
       needsAttention:
         needsAttention(run.status, run.status === "needs_user_action" ? "pending" : undefined) ||
         workflow?.status === "waiting_for_approval",
-      retention: "Latest 200 Routine runs loaded",
+      retention: translate(language, "automation.library.activity.retentionLatest200RoutineRuns", {
+        count: 200,
+      }),
     });
   }
   for (const run of input.workflowRuns) {
@@ -364,11 +458,16 @@ export function buildAutomationActivity(input: {
       ownerKey: ownerKeyFor("routines", run.routineId),
       owner: "routines",
       runId: run.id,
-      name: names.get(ownerKeyFor("routines", run.routineId)) || "Structured flow",
-      source: "Workflow run · no recorded Routine-run link",
+      name:
+        names.get(ownerKeyFor("routines", run.routineId)) ||
+        translate(language, "automation.library.activity.nameFallbackStructuredFlow"),
+      source: translate(language, "automation.library.activity.sourceWorkflowRunUnlinked"),
       at: run.startedAt || run.createdAt,
       execution: run.status,
-      approval: run.status === "waiting_for_approval" ? "Step approval pending" : undefined,
+      approval:
+        run.status === "waiting_for_approval"
+          ? translate(language, "automation.library.activity.approvalStepPending")
+          : undefined,
       detail: run.error,
       workflowRunId: run.id,
       workflowVersionId: run.workflowVersionId,
@@ -376,7 +475,9 @@ export function buildAutomationActivity(input: {
         run.status,
         run.status === "waiting_for_approval" ? "pending" : undefined,
       ),
-      retention: "Latest 60 workflow runs loaded",
+      retention: translate(language, "automation.library.activity.retentionLatest60WorkflowRuns", {
+        count: 60,
+      }),
     });
   }
   for (const item of input.items) {
@@ -388,7 +489,7 @@ export function buildAutomationActivity(input: {
           owner: "scheduled",
           runId: String(run.runAtMs),
           name: item.name,
-          source: "Scheduled task history",
+          source: translate(language, "automation.library.activity.sourceScheduledTaskHistory"),
           at: run.runAtMs,
           execution: run.status,
           delivery: run.deliverableStatus || run.deliveryStatus,
@@ -397,7 +498,7 @@ export function buildAutomationActivity(input: {
           needsAttention:
             needsAttention(run.status) ||
             (run.deliverableStatus || run.deliveryStatus) === "dead_letter",
-          retention: "Job-local retained history",
+          retention: translate(language, "automation.library.activity.retentionJobLocal"),
         }),
       );
     }
@@ -409,12 +510,16 @@ export function buildAutomationActivity(input: {
           owner: "triggers",
           runId: run.id,
           name: item.name,
-          source: "Event trigger history",
+          source: translate(language, "automation.library.activity.sourceEventTriggerHistory"),
           at: run.firedAt,
-          execution: run.actionResult || "Fired; outcome not classified",
+          execution:
+            run.actionResult ||
+            translate(language, "automation.library.activity.executionFiredUnclassified"),
           taskId: run.taskId,
           needsAttention: needsAttention(run.actionResult || "unknown"),
-          retention: "Latest 20 events per trigger",
+          retention: translate(language, "automation.library.activity.retentionLatest20Events", {
+            count: 20,
+          }),
         }),
       );
     }

@@ -133,4 +133,84 @@ describe("Add Tools route availability", () => {
     expect(packPath).not.toContain("disabled");
     expect(mcpPath).not.toContain("disabled");
   });
+
+  it("localizes route availability in es-ES while keeping the default English contract", () => {
+    expect(getAddToolsRouteAvailability("mcp", false, () => false, "es-ES")).toEqual({
+      kind: "available",
+      message: "",
+      action: "Abrir configuración",
+    });
+    expect(
+      getAddToolsRouteAvailability(
+        "customize",
+        true,
+        withMethods("listPluginPacks", "searchPackRegistry"),
+        "es-ES",
+      ),
+    ).toEqual({
+      kind: "read_only",
+      message:
+        "Consulta aquí los paquetes instalados y explora el catálogo. Instalar o cambiar paquetes requiere la aplicación de escritorio.",
+      action: "Ver paquetes",
+    });
+    expect(
+      getAddToolsRouteAvailability(
+        "customize",
+        true,
+        withMethods(
+          "listPluginPacks",
+          "searchPackRegistry",
+          "togglePluginPack",
+          "togglePluginPackSkill",
+        ),
+        "es-ES",
+      ),
+    ).toMatchObject({
+      message:
+        "Consulta y activa aquí los paquetes y skills instalados. Instalar o importar paquetes requiere la aplicación de escritorio.",
+      action: "Ver paquetes",
+    });
+    expect(
+      getAddToolsRouteAvailability("customize", true, withMethods("listPluginPacks"), "es-ES"),
+    ).toEqual({
+      kind: "unavailable",
+      message:
+        "Los detalles de los paquetes de funciones no están disponibles en este host del navegador.",
+      action: "No disponible aquí",
+    });
+    expect(
+      getAddToolsRouteAvailability(
+        "skills",
+        true,
+        withMethods(
+          "listSkills",
+          "getSkill",
+          "getSkillStatus",
+          "listQuarantinedImports",
+          "searchSkillRegistry",
+          "searchClawHubSkills",
+        ),
+        "es-ES",
+      ),
+    ).toMatchObject({ kind: "read_only", action: "Explorar skills" });
+    expect(
+      getAddToolsRouteAvailability(
+        "integrations",
+        true,
+        withMethods("getConnectorSettings"),
+        "es-ES",
+      ),
+    ).toMatchObject({ kind: "read_only", action: "Ver conectores" });
+    expect(getAddToolsRouteAvailability("slack", true, () => false, "es-ES")).toEqual({
+      kind: "unavailable",
+      message:
+        "Los ajustes de canales y del sistema están disponibles en la aplicación de escritorio.",
+      action: "Requiere configuración de escritorio",
+    });
+    expect(getAddToolsRouteAvailability("mcp", false, () => false)).toEqual({
+      kind: "available",
+      message: "",
+      action: "Open setup",
+    });
+  });
 });

@@ -1,7 +1,47 @@
 import { useEffect, useState } from "react";
 import { SharePointSettingsData } from "../../shared/types";
+import { useTranslation } from "../i18n/useTranslation";
+import { translate } from "../i18n/catalog";
+import { getLanguage } from "../i18n";
 
 export function SharePointSettings() {
+  const { language, t } = useTranslation();
+  const emit = (key: string) => (translate as (l: string, k: string) => string)(getLanguage(), key);
+  const copy = {
+    accessTokenHint: t("settings.storage.sharepoint.accessTokenHint"),
+    accessTokenPlaceholder: t("settings.storage.sharepoint.accessTokenPlaceholder"),
+    connectHeading: t("settings.storage.sharepoint.connectHeading"),
+    description: t("settings.storage.sharepoint.description"),
+    driveIdHint: t("settings.storage.sharepoint.driveIdHint"),
+    driveIdLabel: t("settings.storage.sharepoint.driveIdLabel"),
+    driveIdPlaceholder: t("settings.storage.sharepoint.driveIdPlaceholder"),
+    loadingSettings: t("settings.storage.sharepoint.loadingSettings"),
+    openAzurePortal: t("settings.storage.sharepoint.openAzurePortal"),
+    siteIdLabel: t("settings.storage.sharepoint.siteIdLabel"),
+    siteIdPlaceholder: t("settings.storage.sharepoint.siteIdPlaceholder"),
+  };
+  const storage = {
+    accessToken: t("settings.storage.common.accessToken"),
+    connectionFailedPrefix: t("settings.storage.common.connectionFailedPrefix"),
+    enableIntegration: t("settings.storage.common.enableIntegration"),
+    failedToTestConnection: t("settings.storage.common.failedToTestConnection"),
+    quickUsage: t("settings.storage.common.quickUsage"),
+    refreshStatus: t("settings.storage.common.refreshStatus"),
+    statusCheckPrefix: t("settings.storage.common.statusCheckPrefix"),
+    statusChecking: t("settings.storage.common.statusChecking"),
+    statusCheckingEllipsis: t("settings.storage.common.statusCheckingEllipsis"),
+    statusConfigured: t("settings.storage.common.statusConfigured"),
+    statusMissingToken: t("settings.storage.common.statusMissingToken"),
+    statusTokenNotConfigured: t("settings.storage.common.statusTokenNotConfigured"),
+    timeoutMs: t("settings.storage.common.timeoutMs"),
+  };
+  const common = {
+    connected: t("settings.storage.common.connected"),
+    testing: t("settings.mcp.actions.testing"),
+    testConnection: t("settings.mcp.actions.testConnection"),
+    saving: t("settings.mcp.actions.saving"),
+    saveSettings: t("settings.mcp.actions.saveSettings"),
+  };
   const [settings, setSettings] = useState<SharePointSettingsData | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -74,21 +114,28 @@ export function SharePointSettings() {
       setTestResult(result);
       await refreshStatus();
     } catch (error: Any) {
-      setTestResult({ success: false, error: error.message || "Failed to test connection" });
+      setTestResult({
+        success: false,
+        error: error.message || emit("settings.storage.common.failedToTestConnection"),
+      });
     } finally {
       setTesting(false);
     }
   };
 
   if (!settings) {
-    return <div className="settings-loading">Loading SharePoint settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {copy.loadingSettings}
+      </div>
+    );
   }
 
   const statusLabel = !status?.configured
-    ? "Missing Token"
+    ? storage.statusMissingToken
     : status.connected
-      ? "Connected"
-      : "Configured";
+      ? common.connected
+      : storage.statusConfigured;
 
   const statusClass = !status?.configured
     ? "missing"
@@ -97,51 +144,55 @@ export function SharePointSettings() {
       : "configured";
 
   return (
-    <div className="sharepoint-settings">
+    <div className="sharepoint-settings" lang={language}>
       <div className="settings-section">
         <div className="settings-section-header">
           <div className="settings-title-with-badge">
-            <h3>Connect SharePoint</h3>
+            <h3>{copy.connectHeading}</h3>
             {status && (
               <span
                 className={`sharepoint-status-badge ${statusClass}`}
                 title={
                   !status.configured
-                    ? "Access token not configured"
+                    ? storage.statusTokenNotConfigured
                     : status.connected
-                      ? "Connected to SharePoint"
-                      : "Configured"
+                      ? t("settings.storage.common.statusConnectedTo", { name: "SharePoint" })
+                      : storage.statusConfigured
                 }
               >
                 {statusLabel}
               </span>
             )}
             {statusLoading && !status && (
-              <span className="sharepoint-status-badge configured">Checking…</span>
+              <span className="sharepoint-status-badge configured">
+                {storage.statusCheckingEllipsis}
+              </span>
             )}
           </div>
           <button className="btn-secondary btn-sm" onClick={refreshStatus} disabled={statusLoading}>
-            {statusLoading ? "Checking..." : "Refresh Status"}
+            {statusLoading ? storage.statusChecking : storage.refreshStatus}
           </button>
         </div>
-        <p className="settings-description">
-          Connect the agent to SharePoint using a Microsoft Graph access token, then use the
-          built-in `sharepoint_action` tool to search sites and manage drive items.
-        </p>
-        {status?.error && <p className="settings-hint">Status check: {status.error}</p>}
+        <p className="settings-description">{copy.description}</p>
+        {status?.error && (
+          <p className="settings-hint">
+            {storage.statusCheckPrefix}
+            {status.error}
+          </p>
+        )}
         <div className="settings-actions">
           <button
             className="btn-secondary btn-sm"
             onClick={() => window.electronAPI.openExternal("https://portal.azure.com")}
           >
-            Open Azure Portal
+            {copy.openAzurePortal}
           </button>
         </div>
       </div>
 
       <div className="settings-section">
         <div className="settings-field">
-          <label>Enable Integration</label>
+          <label>{storage.enableIntegration}</label>
           <label className="settings-toggle">
             <input
               type="checkbox"
@@ -153,44 +204,42 @@ export function SharePointSettings() {
         </div>
 
         <div className="settings-field">
-          <label>Access Token</label>
+          <label>{storage.accessToken}</label>
           <input
             type="password"
             className="settings-input"
-            placeholder="Microsoft Graph access token"
+            placeholder={copy.accessTokenPlaceholder}
             value={settings.accessToken || ""}
             onChange={(e) => updateSettings({ accessToken: e.target.value || undefined })}
           />
-          <p className="settings-hint">
-            Use a token with Sites.ReadWrite.All or Files.ReadWrite.All scope.
-          </p>
+          <p className="settings-hint">{copy.accessTokenHint}</p>
         </div>
 
         <div className="settings-field">
-          <label>Site ID (optional)</label>
+          <label>{copy.siteIdLabel}</label>
           <input
             type="text"
             className="settings-input"
-            placeholder="SharePoint site ID"
+            placeholder={copy.siteIdPlaceholder}
             value={settings.siteId || ""}
             onChange={(e) => updateSettings({ siteId: e.target.value || undefined })}
           />
         </div>
 
         <div className="settings-field">
-          <label>Drive ID (optional)</label>
+          <label>{copy.driveIdLabel}</label>
           <input
             type="text"
             className="settings-input"
-            placeholder="Default drive ID"
+            placeholder={copy.driveIdPlaceholder}
             value={settings.driveId || ""}
             onChange={(e) => updateSettings({ driveId: e.target.value || undefined })}
           />
-          <p className="settings-hint">Set a default drive to simplify tool calls.</p>
+          <p className="settings-hint">{copy.driveIdHint}</p>
         </div>
 
         <div className="settings-field">
-          <label>Timeout (ms)</label>
+          <label>{storage.timeoutMs}</label>
           <input
             type="number"
             className="settings-input"
@@ -207,26 +256,31 @@ export function SharePointSettings() {
             onClick={handleTestConnection}
             disabled={testing}
           >
-            {testing ? "Testing..." : "Test Connection"}
+            {testing ? common.testing : common.testConnection}
           </button>
           <button className="btn-primary btn-sm" onClick={handleSave} disabled={saving}>
-            {saving ? "Saving..." : "Save Settings"}
+            {saving ? common.saving : common.saveSettings}
           </button>
         </div>
 
         {testResult && (
           <div className={`test-result ${testResult.success ? "success" : "error"}`}>
             {testResult.success ? (
-              <span>Connected{testResult.name ? ` as ${testResult.name}` : ""}</span>
+              <span>
+                {t("settings.storage.common.connectedAs", { name: testResult.name || "" })}
+              </span>
             ) : (
-              <span>Connection failed: {testResult.error}</span>
+              <span>
+                {storage.connectionFailedPrefix}
+                {testResult.error}
+              </span>
             )}
           </div>
         )}
       </div>
 
       <div className="settings-section">
-        <h4>Quick Usage</h4>
+        <h4>{storage.quickUsage}</h4>
         <pre className="settings-info-box">{`// Search sites
 sharepoint_action({
   action: "search_sites",

@@ -1,5 +1,5 @@
 import type { PersonalityConfigV2, RelationshipData } from "../../../shared/types";
-import { pluralize } from "../../utils/plural";
+import { useTranslation } from "../../i18n/useTranslation";
 
 interface PersonalityIdentityTabProps {
   config: PersonalityConfigV2;
@@ -22,14 +22,15 @@ export function PersonalityIdentityTab({
   saving,
 }: PersonalityIdentityTabProps) {
   const relationship = config.relationship ?? ({} as RelationshipData);
+  const { t, language } = useTranslation();
 
   return (
-    <div className="personality-identity-tab settings-section">
-      <h3>Identity</h3>
-      <p className="settings-description">Agent name, your name, and relationship stats.</p>
+    <div className="personality-identity-tab settings-section" lang={language}>
+      <h3>{t("settings.personality.identity.heading")}</h3>
+      <p className="settings-description">{t("settings.personality.identity.description")}</p>
 
       <div className="form-group">
-        <label htmlFor="agent-name">Assistant Name</label>
+        <label htmlFor="agent-name">{t("settings.personality.identity.assistantName")}</label>
         <div className="agent-name-input-row">
           <input
             id="agent-name"
@@ -47,20 +48,22 @@ export function PersonalityIdentityTab({
             onClick={onSave}
             disabled={saving || !config.agentName?.trim()}
           >
-            {saving ? "Saving..." : "Save"}
+            {saving
+              ? t("settings.personality.identity.saving")
+              : t("settings.personality.identity.save")}
           </button>
         </div>
       </div>
 
       <div className="form-group">
-        <label htmlFor="user-name">Your Name</label>
-        <p className="style-hint">The assistant will use this to personalize interactions</p>
+        <label htmlFor="user-name">{t("settings.personality.identity.yourName")}</label>
+        <p className="style-hint">{t("settings.personality.identity.yourNameHint")}</p>
         <div className="agent-name-input-row">
           <input
             id="user-name"
             type="text"
             className="settings-input"
-            placeholder="What should I call you?"
+            placeholder={t("settings.personality.identity.yourNamePlaceholder")}
             value={relationship.userName ?? ""}
             onChange={(e) =>
               onUpdate({
@@ -73,31 +76,39 @@ export function PersonalityIdentityTab({
             maxLength={50}
           />
           <button className="button-primary" onClick={onSave} disabled={saving}>
-            {saving ? "Saving..." : "Save"}
+            {saving
+              ? t("settings.personality.identity.saving")
+              : t("settings.personality.identity.save")}
           </button>
         </div>
       </div>
 
       {relationshipStats && (
         <div className="relationship-stats">
-          <h4>Our Journey Together</h4>
+          <h4>{t("settings.personality.identity.journeyHeading")}</h4>
           <div className="stats-grid">
             <div className="stat-card">
               <div className="stat-value">{relationshipStats.tasksCompleted}</div>
               <div className="stat-label">
-                {pluralize(relationshipStats.tasksCompleted, "Task Completed", "Tasks Completed")}
+                {relationshipStats.tasksCompleted === 1
+                  ? t("settings.personality.identity.tasksCompleted.one")
+                  : t("settings.personality.identity.tasksCompleted.many")}
               </div>
             </div>
             <div className="stat-card">
               <div className="stat-value">{relationshipStats.projectsCount}</div>
               <div className="stat-label">
-                {pluralize(relationshipStats.projectsCount, "Project")}
+                {relationshipStats.projectsCount === 1
+                  ? t("settings.personality.identity.projects.one")
+                  : t("settings.personality.identity.projects.many")}
               </div>
             </div>
             <div className="stat-card">
               <div className="stat-value">{relationshipStats.daysTogether}</div>
               <div className="stat-label">
-                {pluralize(relationshipStats.daysTogether, "Day Together", "Days Together")}
+                {relationshipStats.daysTogether === 1
+                  ? t("settings.personality.identity.daysTogether.one")
+                  : t("settings.personality.identity.daysTogether.many")}
               </div>
             </div>
           </div>
@@ -115,8 +126,10 @@ export function PersonalityIdentityTab({
                 />
               </div>
               <span className="progress-text">
-                {relationshipStats.tasksCompleted} / {relationshipStats.nextMilestone} to next
-                milestone
+                {t("settings.personality.identity.milestoneProgress", {
+                  completed: relationshipStats.tasksCompleted,
+                  nextMilestone: relationshipStats.nextMilestone,
+                })}
               </span>
             </div>
           )}

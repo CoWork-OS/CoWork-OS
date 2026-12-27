@@ -15,6 +15,7 @@ import {
   YAxis,
 } from "recharts";
 import { getLlmProviderDisplayName } from "../../shared/llmProviderDisplay";
+import { useTranslation } from "../i18n/useTranslation";
 
 export interface LlmSummaryProps {
   totalLlmCalls: number;
@@ -62,8 +63,10 @@ export interface CostByModelRow {
   costKnown?: boolean;
 }
 
-function formatModelCost(row: CostByModelRow): string {
-  if (row.costKnown === false) return row.cost > 0 ? `$${row.cost.toFixed(4)}+` : "Unknown";
+function formatModelCost(row: CostByModelRow, unknownLabel: string): string {
+  if (row.costKnown === false) {
+    return row.cost > 0 ? `$${row.cost.toFixed(4)}+` : unknownLabel;
+  }
   return `$${row.cost.toFixed(4)}`;
 }
 
@@ -127,6 +130,7 @@ export function UsageInsightsLlmSection({
   costByModel,
   jevSummary,
 }: UsageInsightsLlmSectionProps) {
+  const { t, language } = useTranslation();
   const hasLlmUsage = ls.totalLlmCalls > 0;
 
   const dailyRows = requestsByDay.map((d) => ({
@@ -164,68 +168,85 @@ export function UsageInsightsLlmSection({
       : "\u2014";
 
   return (
-    <div className="insights-llm-section">
-      <h3 className="insights-llm-section-title">LLM usage</h3>
-      <p className="insights-llm-section-hint">
-        LLM call success measures completed model responses vs logged LLM errors (not task outcome).
-      </p>
+    <div className="insights-llm-section" lang={language}>
+      <h3 className="insights-llm-section-title">{t("settings.usageInsights.llm.heading")}</h3>
+      <p className="insights-llm-section-hint">{t("settings.usageInsights.llm.successHint")}</p>
       {(ls.unpricedCallCount ?? 0) > 0 && (
         <p className="insights-llm-section-hint">
-          {ls.unpricedCallCount} {ls.unpricedCallCount === 1 ? "call" : "calls"} used a model
-          without a known price, so cost totals are a lower bound.
+          {t("settings.usageInsights.llm.unpricedCalls", {
+            count: ls.unpricedCallCount ?? 0,
+            callWord:
+              ls.unpricedCallCount === 1
+                ? t("settings.usageInsights.llm.callSingular")
+                : t("settings.usageInsights.llm.callPlural"),
+          })}
         </p>
       )}
 
       <div className="insights-llm-kpi-grid">
         <div className="insights-hero-card insights-llm-kpi-card">
           <div className="insights-hero-value">{ls.totalLlmCalls}</div>
-          <div className="insights-hero-label">LLM calls</div>
+          <div className="insights-hero-label">{t("settings.usageInsights.llm.kpiLlmCalls")}</div>
         </div>
         <div className="insights-hero-card insights-llm-kpi-card">
           <div className="insights-hero-value">{chargeablePct}</div>
-          <div className="insights-hero-label">Chargeable calls</div>
+          <div className="insights-hero-label">
+            {t("settings.usageInsights.llm.kpiChargeableCalls")}
+          </div>
         </div>
         <div className="insights-hero-card insights-llm-kpi-card">
           <div className="insights-hero-value">{successPct}</div>
-          <div className="insights-hero-label">LLM call success</div>
+          <div className="insights-hero-label">
+            {t("settings.usageInsights.llm.kpiLlmCallSuccess")}
+          </div>
         </div>
         <div className="insights-hero-card insights-llm-kpi-card">
           <div className="insights-hero-value">{ls.distinctTaskCount}</div>
-          <div className="insights-hero-label">Tasks with LLM</div>
+          <div className="insights-hero-label">
+            {t("settings.usageInsights.llm.kpiTasksWithLlm")}
+          </div>
         </div>
         <div className="insights-hero-card insights-llm-kpi-card">
           <div className="insights-hero-value">
             {ls.avgTokensPerCall !== null ? formatTokens(ls.avgTokensPerCall) : "\u2014"}
           </div>
-          <div className="insights-hero-label">Avg tokens / call</div>
+          <div className="insights-hero-label">
+            {t("settings.usageInsights.llm.kpiAvgTokensPerCall")}
+          </div>
         </div>
         <div className="insights-hero-card insights-llm-kpi-card">
           <div className="insights-hero-value">{cachePct}</div>
-          <div className="insights-hero-label">Cache read (of prompt)</div>
-          {ls.totalCachedTokens === 0 && <div className="insights-hero-sub">No cache data yet</div>}
+          <div className="insights-hero-label">{t("settings.usageInsights.llm.kpiCacheRead")}</div>
+          {ls.totalCachedTokens === 0 && (
+            <div className="insights-hero-sub">{t("settings.usageInsights.llm.noCacheData")}</div>
+          )}
         </div>
       </div>
 
       {jevSummary && jevSummary.totalJevCalls > 0 && (
         <div className="insights-card" style={{ marginTop: 16 }}>
-          <div className="insights-card-header">Jev usage</div>
+          <div className="insights-card-header">{t("settings.usageInsights.llm.jevHeading")}</div>
           <div className="insights-card-header-sub">
-            Provider-reported Jev units are tracked separately from LLM pricing.
+            {t("settings.usageInsights.llm.jevSubtitle")}
           </div>
           <div className="insights-llm-kpi-grid">
             <div className="insights-hero-card insights-llm-kpi-card">
               <div className="insights-hero-value">{jevSummary.totalJevCalls}</div>
-              <div className="insights-hero-label">Jev decisions</div>
+              <div className="insights-hero-label">
+                {t("settings.usageInsights.llm.jevDecisions")}
+              </div>
             </div>
             <div className="insights-hero-card insights-llm-kpi-card">
               <div className="insights-hero-value">
                 {formatTokens(jevSummary.totalInputTokens + jevSummary.totalOutputTokens)}
               </div>
-              <div className="insights-hero-label">Jev tokens</div>
+              <div className="insights-hero-label">{t("settings.usageInsights.llm.jevTokens")}</div>
             </div>
             <div className="insights-hero-card insights-llm-kpi-card">
               <div className="insights-hero-value">{jevSummary.totalReportedCost.toFixed(6)}</div>
-              <div className="insights-hero-label">Reported Jev cost</div>
+              <div className="insights-hero-label">
+                {t("settings.usageInsights.llm.jevReportedCost")}
+              </div>
             </div>
             <div className="insights-hero-card insights-llm-kpi-card">
               <div className="insights-hero-value">
@@ -233,18 +254,24 @@ export function UsageInsightsLlmSection({
                   ? `${Math.round(jevSummary.avgLatencyMs)} ms`
                   : "\u2014"}
               </div>
-              <div className="insights-hero-label">Avg Jev latency</div>
+              <div className="insights-hero-label">
+                {t("settings.usageInsights.llm.jevAvgLatency")}
+              </div>
             </div>
           </div>
           {jevSummary.byPurpose.length > 0 && (
-            <div className="insights-runtime-section-label">Decisions by purpose</div>
+            <div className="insights-runtime-section-label">
+              {t("settings.usageInsights.llm.decisionsByPurpose")}
+            </div>
           )}
           {jevSummary.byPurpose.slice(0, 8).map((row) => (
             <div className="insights-bar-row" key={row.purpose}>
               <span className="insights-bar-label" style={{ minWidth: 160 }}>
                 {row.purpose}
               </span>
-              <span className="insights-bar-value">{row.calls} calls</span>
+              <span className="insights-bar-value">
+                {t("settings.usageInsights.llm.callsValue", { count: row.calls })}
+              </span>
             </div>
           ))}
         </div>
@@ -252,12 +279,8 @@ export function UsageInsightsLlmSection({
 
       {!hasLlmUsage && (
         <div className="insights-card insights-llm-empty-banner" role="status">
-          <p className="insights-llm-empty-title">No LLM usage in this period</p>
-          <p className="insights-llm-empty-body">
-            Charts below stay hidden until at least one model call is recorded in this date range.
-            Tool runs alone do not increment LLM metrics. Try a longer range (14d / 30d) if your
-            tasks finished outside the last 7 days.
-          </p>
+          <p className="insights-llm-empty-title">{t("settings.usageInsights.llm.emptyTitle")}</p>
+          <p className="insights-llm-empty-body">{t("settings.usageInsights.llm.emptyBody")}</p>
         </div>
       )}
 
@@ -265,7 +288,9 @@ export function UsageInsightsLlmSection({
         <>
           <div className="insights-two-col insights-chart-row">
             <div className="insights-card insights-chart-card">
-              <div className="insights-card-header">LLM calls by day</div>
+              <div className="insights-card-header">
+                {t("settings.usageInsights.llm.callsByDay")}
+              </div>
               <div className="insights-chart-wrap">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={dailyRows} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
@@ -283,7 +308,12 @@ export function UsageInsightsLlmSection({
                       allowDecimals={false}
                     />
                     <Tooltip {...tooltipProps} />
-                    <Bar dataKey="llmCalls" fill="#3b82f6" name="Calls" radius={[4, 4, 0, 0]}>
+                    <Bar
+                      dataKey="llmCalls"
+                      fill="#3b82f6"
+                      name={t("settings.usageInsights.llm.calls")}
+                      radius={[4, 4, 0, 0]}
+                    >
                       <LabelList
                         dataKey="llmCalls"
                         position="top"
@@ -298,8 +328,12 @@ export function UsageInsightsLlmSection({
             </div>
 
             <div className="insights-card insights-chart-card">
-              <div className="insights-card-header">Cost trend</div>
-              <div className="insights-card-header-sub">Daily cost and avg cost per call</div>
+              <div className="insights-card-header">
+                {t("settings.usageInsights.llm.costTrend")}
+              </div>
+              <div className="insights-card-header-sub">
+                {t("settings.usageInsights.llm.costTrendSub")}
+              </div>
               <div className="insights-chart-wrap">
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart
@@ -331,8 +365,10 @@ export function UsageInsightsLlmSection({
                       formatter={(value, name) => {
                         const numericValue = Number(value ?? 0);
                         const label = String(name ?? "");
-                        if (label === "Daily cost") return [`$${numericValue.toFixed(4)}`, label];
-                        if (label === "Avg $/call") return [`$${numericValue.toFixed(4)}`, label];
+                        if (label === t("settings.usageInsights.llm.dailyCost"))
+                          return [`$${numericValue.toFixed(4)}`, label];
+                        if (label === t("settings.usageInsights.llm.avgCostPerCall"))
+                          return [`$${numericValue.toFixed(4)}`, label];
                         return [value ?? "", label];
                       }}
                     />
@@ -341,7 +377,7 @@ export function UsageInsightsLlmSection({
                       yAxisId="left"
                       type="monotone"
                       dataKey="cost"
-                      name="Daily cost"
+                      name={t("settings.usageInsights.llm.dailyCost")}
                       stroke="#3b82f6"
                       dot={false}
                       strokeWidth={2}
@@ -350,7 +386,7 @@ export function UsageInsightsLlmSection({
                       yAxisId="right"
                       type="monotone"
                       dataKey="avgCostPerCall"
-                      name="Avg $/call"
+                      name={t("settings.usageInsights.llm.avgCostPerCall")}
                       stroke="#14b8a6"
                       dot={false}
                       strokeWidth={2}
@@ -363,7 +399,9 @@ export function UsageInsightsLlmSection({
 
           <div className="insights-two-col insights-chart-row">
             <div className="insights-card insights-chart-card">
-              <div className="insights-card-header">Calls by model</div>
+              <div className="insights-card-header">
+                {t("settings.usageInsights.llm.callsByModel")}
+              </div>
               <div className="insights-chart-wrap insights-chart-wrap-tall">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
@@ -389,7 +427,12 @@ export function UsageInsightsLlmSection({
                       tick={{ fontSize: 10, fill: "var(--color-text-muted, #888)" }}
                     />
                     <Tooltip {...tooltipProps} />
-                    <Bar dataKey="calls" fill="#3b82f6" name="Calls" radius={[0, 4, 4, 0]}>
+                    <Bar
+                      dataKey="calls"
+                      fill="#3b82f6"
+                      name={t("settings.usageInsights.llm.calls")}
+                      radius={[0, 4, 4, 0]}
+                    >
                       <LabelList
                         dataKey="calls"
                         position="right"
@@ -404,9 +447,11 @@ export function UsageInsightsLlmSection({
 
             <div className="insights-card insights-chart-card">
               <div className="insights-card-header">
-                Provider share
+                {t("settings.usageInsights.llm.providerShare")}
                 <span className="insights-card-header-sub">
-                  {ls.totalCost > 0 ? "Share of cost" : "Share of calls"}
+                  {ls.totalCost > 0
+                    ? t("settings.usageInsights.llm.shareOfCost")
+                    : t("settings.usageInsights.llm.shareOfCalls")}
                 </span>
               </div>
               <div className="insights-chart-wrap">
@@ -432,25 +477,29 @@ export function UsageInsightsLlmSection({
                     </PieChart>
                   </ResponsiveContainer>
                 ) : (
-                  <p className="insights-chart-empty">No provider data</p>
+                  <p className="insights-chart-empty">
+                    {t("settings.usageInsights.llm.noProviderData")}
+                  </p>
                 )}
               </div>
             </div>
           </div>
 
           <div className="insights-card insights-chart-card insights-model-table-card">
-            <div className="insights-card-header">Model breakdown</div>
+            <div className="insights-card-header">
+              {t("settings.usageInsights.llm.modelBreakdown")}
+            </div>
             <div className="insights-table-wrap">
               <table className="insights-data-table">
                 <thead>
                   <tr>
-                    <th>Model</th>
-                    <th className="num">Calls</th>
-                    <th className="num">Tasks</th>
-                    <th className="num">Cost</th>
-                    <th className="num">In tok</th>
-                    <th className="num">Out tok</th>
-                    <th className="num">Cache</th>
+                    <th>{t("settings.usageInsights.llm.tableModel")}</th>
+                    <th className="num">{t("settings.usageInsights.llm.tableCalls")}</th>
+                    <th className="num">{t("settings.usageInsights.llm.tableTasks")}</th>
+                    <th className="num">{t("settings.usageInsights.llm.tableCost")}</th>
+                    <th className="num">{t("settings.usageInsights.llm.tableInTok")}</th>
+                    <th className="num">{t("settings.usageInsights.llm.tableOutTok")}</th>
+                    <th className="num">{t("settings.usageInsights.llm.tableCache")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -461,7 +510,9 @@ export function UsageInsightsLlmSection({
                       </td>
                       <td className="num">{row.calls}</td>
                       <td className="num">{row.distinctTasks}</td>
-                      <td className="num">{formatModelCost(row)}</td>
+                      <td className="num">
+                        {formatModelCost(row, t("settings.usageInsights.llm.unknown"))}
+                      </td>
                       <td className="num">{formatTokens(row.inputTokens)}</td>
                       <td className="num">{formatTokens(row.outputTokens)}</td>
                       <td className="num">{formatTokens(row.cachedTokens)}</td>
@@ -474,18 +525,20 @@ export function UsageInsightsLlmSection({
 
           {providerTableRows.length > 0 && (
             <div className="insights-card insights-chart-card insights-model-table-card">
-              <div className="insights-card-header">Provider breakdown</div>
+              <div className="insights-card-header">
+                {t("settings.usageInsights.llm.providerBreakdown")}
+              </div>
               <div className="insights-table-wrap">
                 <table className="insights-data-table">
                   <thead>
                     <tr>
-                      <th>Provider</th>
-                      <th className="num">Calls</th>
-                      <th className="num">Tasks</th>
-                      <th className="num">Cost</th>
-                      <th className="num">In tok</th>
-                      <th className="num">Out tok</th>
-                      <th className="num">Cache</th>
+                      <th>{t("settings.usageInsights.llm.tableProvider")}</th>
+                      <th className="num">{t("settings.usageInsights.llm.tableCalls")}</th>
+                      <th className="num">{t("settings.usageInsights.llm.tableTasks")}</th>
+                      <th className="num">{t("settings.usageInsights.llm.tableCost")}</th>
+                      <th className="num">{t("settings.usageInsights.llm.tableInTok")}</th>
+                      <th className="num">{t("settings.usageInsights.llm.tableOutTok")}</th>
+                      <th className="num">{t("settings.usageInsights.llm.tableCache")}</th>
                     </tr>
                   </thead>
                   <tbody>

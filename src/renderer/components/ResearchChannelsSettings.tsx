@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "../i18n/useTranslation";
 
 type AgentRoleOption = {
   id: string;
@@ -19,6 +20,7 @@ export function ResearchChannelsSettings({
   onConfigChange,
   channelType,
 }: ResearchChannelsSettingsProps) {
+  const { t, language } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const [researchChatIds, setResearchChatIds] = useState("");
   const [researchAgentRoleId, setResearchAgentRoleId] = useState("");
@@ -62,24 +64,23 @@ export function ResearchChannelsSettings({
   const hasChanges = researchChatIds !== ids.join("\n") || researchAgentRoleId !== roleId;
 
   return (
-    <div className="settings-section">
+    <div className="settings-section" lang={language}>
       <h4
         className="settings-collapsible-header"
         onClick={() => setExpanded(!expanded)}
         style={{ cursor: "pointer", userSelect: "none" }}
       >
-        Research Channels
+        {t("settings.channels.research.heading")}{" "}
         <span className="collapsible-arrow">{expanded ? "▼" : "▶"}</span>
       </h4>
       {expanded && (
         <>
           <p className="settings-description">
-            Chat IDs where messages are treated as link research. Post links to these chats and the
-            agent will build a findings report with classification. Use{" "}
-            <code>channel_list_chats</code> to discover chat IDs.
+            {t("settings.channels.research.descriptionBefore")} <code>channel_list_chats</code>{" "}
+            {t("settings.channels.research.descriptionAfter")}
           </p>
           <div className="settings-field">
-            <label>Research Chat IDs</label>
+            <label>{t("settings.channels.research.researchChatIds")}</label>
             <textarea
               className="settings-input"
               placeholder={
@@ -93,32 +94,32 @@ export function ResearchChannelsSettings({
               style={{ fontFamily: "monospace", fontSize: "12px" }}
             />
             <p className="settings-hint">
-              One chat ID per line or comma-separated. Telegram groups: negative numbers (e.g.{" "}
-              <code>-1001234567890</code>). WhatsApp groups: JID format (e.g.{" "}
-              <code>120363012345678@g.us</code>).
+              {t("settings.channels.research.hintBefore")} <code>-1001234567890</code>
+              {t("settings.channels.research.hintMiddle")} <code>120363012345678@g.us</code>
+              {t("settings.channels.research.hintAfter")}
             </p>
           </div>
           <div className="settings-field">
-            <label>Research Agent (optional)</label>
+            <label>{t("settings.channels.research.researchAgent")}</label>
             <select
               className="settings-select"
               value={researchAgentRoleId}
               onChange={(e) => setResearchAgentRoleId(e.target.value)}
             >
-              <option value="">Default agent</option>
+              <option value="">{t("settings.channels.research.defaultAgent")}</option>
               {agentRoles.map((role) => (
                 <option key={role.id} value={role.id}>
                   {role.displayName || role.name}
                 </option>
               ))}
             </select>
-            <p className="settings-hint">
-              Agent role for research tasks. Leave as default to use the channel default.
-            </p>
+            <p className="settings-hint">{t("settings.channels.research.agentHint")}</p>
           </div>
           {hasChanges && (
             <button className="button-primary" onClick={handleSave} disabled={saving}>
-              {saving ? "Saving..." : "Save Research Settings"}
+              {saving
+                ? t("settings.channels.common.saving")
+                : t("settings.channels.research.saveResearchSettings")}
             </button>
           )}
         </>

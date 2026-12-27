@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { AgentRoleData } from "../../electron/preload";
+import type { SupportedLanguage } from "../i18n";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { botIconText } from "../../shared/bot-mascots";
 import type {
   AgentTeam,
@@ -39,42 +42,98 @@ function formatTime(ts?: number): string {
   }
 }
 
-function summarizeEvent(event: TeamRunEvent): string {
+const RUN_STATUS_KEYS: Record<AgentTeamRunStatus, CatalogStringKey> = {
+  pending: "team.panel.runStatus.pending",
+  running: "team.panel.runStatus.running",
+  paused: "team.panel.runStatus.paused",
+  completed: "team.panel.runStatus.completed",
+  failed: "team.panel.runStatus.failed",
+  cancelled: "team.panel.runStatus.cancelled",
+};
+
+const ITEM_STATUS_KEYS: Record<AgentTeamItemStatus, CatalogStringKey> = {
+  todo: "team.panel.itemStatus.todo",
+  in_progress: "team.panel.itemStatus.in_progress",
+  blocked: "team.panel.itemStatus.blocked",
+  done: "team.panel.itemStatus.done",
+  failed: "team.panel.itemStatus.failed",
+};
+
+function summarizeEvent(event: TeamRunEvent, language: SupportedLanguage): string {
+  let text: string;
   switch (event.type) {
     case "team_created":
-      return `Team created: ${event.team?.name || event.teamId || ""}`.trim();
+      text = translate(language, "team.panel.event.teamCreated", {
+        name: event.team?.name || event.teamId || "",
+      });
+      break;
     case "team_updated":
-      return `Team updated: ${event.team?.name || event.teamId || ""}`.trim();
+      text = translate(language, "team.panel.event.teamUpdated", {
+        name: event.team?.name || event.teamId || "",
+      });
+      break;
     case "team_deleted":
-      return `Team deleted: ${event.teamId || ""}`.trim();
+      text = translate(language, "team.panel.event.teamDeleted", {
+        name: event.teamId || "",
+      });
+      break;
     case "team_member_added":
-      return `Member added: ${event.member?.agentRoleId || ""}`.trim();
+      text = translate(language, "team.panel.event.memberAdded", {
+        name: event.member?.agentRoleId || "",
+      });
+      break;
     case "team_member_updated":
-      return `Member updated: ${event.member?.agentRoleId || ""}`.trim();
+      text = translate(language, "team.panel.event.memberUpdated", {
+        name: event.member?.agentRoleId || "",
+      });
+      break;
     case "team_member_removed":
-      return `Member removed: ${event.agentRoleId || ""}`.trim();
+      text = translate(language, "team.panel.event.memberRemoved", {
+        name: event.agentRoleId || "",
+      });
+      break;
     case "team_members_reordered":
-      return `Members reordered`;
+      return translate(language, "team.panel.event.membersReordered");
     case "team_run_created":
-      return `Run created: ${event.run?.id || ""}`.trim();
+      text = translate(language, "team.panel.event.runCreated", { id: event.run?.id || "" });
+      break;
     case "team_run_updated":
-      return `Run ${event.run?.id || ""} -> ${event.run?.status || ""}`.trim();
+      text = translate(language, "team.panel.event.runUpdated", {
+        id: event.run?.id || "",
+        status: event.run?.status || "",
+      });
+      break;
     case "team_item_created":
-      return `Item created: ${event.item?.title || ""}`.trim();
+      text = translate(language, "team.panel.event.itemCreated", {
+        title: event.item?.title || "",
+      });
+      break;
     case "team_item_updated":
-      return `Item updated: ${event.item?.title || ""} -> ${event.item?.status || ""}`.trim();
+      text = translate(language, "team.panel.event.itemUpdated", {
+        title: event.item?.title || "",
+        status: event.item?.status || "",
+      });
+      break;
     case "team_item_deleted":
-      return `Item deleted`;
+      return translate(language, "team.panel.event.itemDeleted");
     case "team_item_moved":
-      return `Item moved: ${event.item?.title || ""}`.trim();
+      text = translate(language, "team.panel.event.itemMoved", {
+        title: event.item?.title || "",
+      });
+      break;
     case "team_item_spawned":
-      return `Spawned task for: ${event.item?.title || ""}`.trim();
+      text = translate(language, "team.panel.event.itemSpawned", {
+        title: event.item?.title || "",
+      });
+      break;
     default:
       return event.type;
   }
+  return text.trim();
 }
 
 export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: AgentTeamsPanelProps) {
+  const { t, language } = useTranslation();
   const [teams, setTeams] = useState<AgentTeam[]>([]);
   const [showInactiveTeams, setShowInactiveTeams] = useState(false);
   const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
@@ -156,41 +215,47 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
       });
     } catch (err: Any) {
       console.error("Failed to load teams:", err);
-      setError(err?.message || "Failed to load teams");
+      setError(err?.message || translate(language, "team.panel.error.loadTeams"));
     } finally {
       setIsLoadingTeams(false);
     }
-  }, [workspaceId, showInactiveTeams]);
+  }, [workspaceId, showInactiveTeams, language]);
 
-  const loadTeamDetails = useCallback(async (teamId: string) => {
-    try {
-      setError(null);
-      const [loadedMembers, loadedRuns] = await Promise.all([
-        window.electronAPI.listTeamMembers(teamId),
-        window.electronAPI.listTeamRuns(teamId, 30),
-      ]);
-      setTeamMembers(loadedMembers);
-      setRuns(loadedRuns);
-      setSelectedRunId((prev) => {
-        if (prev && loadedRuns.some((r) => r.id === prev)) return prev;
-        return loadedRuns[0]?.id ?? null;
-      });
-    } catch (err: Any) {
-      console.error("Failed to load team details:", err);
-      setError(err?.message || "Failed to load team details");
-    }
-  }, []);
+  const loadTeamDetails = useCallback(
+    async (teamId: string) => {
+      try {
+        setError(null);
+        const [loadedMembers, loadedRuns] = await Promise.all([
+          window.electronAPI.listTeamMembers(teamId),
+          window.electronAPI.listTeamRuns(teamId, 30),
+        ]);
+        setTeamMembers(loadedMembers);
+        setRuns(loadedRuns);
+        setSelectedRunId((prev) => {
+          if (prev && loadedRuns.some((r) => r.id === prev)) return prev;
+          return loadedRuns[0]?.id ?? null;
+        });
+      } catch (err: Any) {
+        console.error("Failed to load team details:", err);
+        setError(err?.message || translate(language, "team.panel.error.loadTeamDetails"));
+      }
+    },
+    [language],
+  );
 
-  const loadRunItems = useCallback(async (runId: string) => {
-    try {
-      setError(null);
-      const loaded = await window.electronAPI.listTeamItems(runId);
-      setItems(loaded);
-    } catch (err: Any) {
-      console.error("Failed to load run items:", err);
-      setError(err?.message || "Failed to load run items");
-    }
-  }, []);
+  const loadRunItems = useCallback(
+    async (runId: string) => {
+      try {
+        setError(null);
+        const loaded = await window.electronAPI.listTeamItems(runId);
+        setItems(loaded);
+      } catch (err: Any) {
+        console.error("Failed to load run items:", err);
+        setError(err?.message || translate(language, "team.panel.error.loadRunItems"));
+      }
+    },
+    [language],
+  );
 
   useEffect(() => {
     void loadTeams();
@@ -352,11 +417,11 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
   const handleCreateTeam = useCallback(async () => {
     const leadId = newTeamLeadRoleId || agents.find((a) => a.isActive)?.id || "";
     if (!newTeamName.trim()) {
-      setError("Team name is required");
+      setError(translate(language, "team.panel.error.teamNameRequired"));
       return;
     }
     if (!leadId) {
-      setError("Lead agent role is required");
+      setError(translate(language, "team.panel.error.leadRequired"));
       return;
     }
     try {
@@ -385,7 +450,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
       setNewTeamDefaultPersonality("concise");
     } catch (err: Any) {
       console.error("Failed to create team:", err);
-      setError(err?.message || "Failed to create team");
+      setError(err?.message || translate(language, "team.panel.error.createTeam"));
     }
   }, [
     workspaceId,
@@ -396,6 +461,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
     newTeamDefaultModelPreference,
     newTeamDefaultPersonality,
     agents,
+    language,
   ]);
 
   const handleSaveTeam = useCallback(async () => {
@@ -418,13 +484,14 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
       }
     } catch (err: Any) {
       console.error("Failed to update team:", err);
-      setError(err?.message || "Failed to update team");
+      setError(err?.message || translate(language, "team.panel.error.updateTeam"));
     }
-  }, [selectedTeam?.id, teamDraft]);
+  }, [selectedTeam?.id, teamDraft, language]);
 
   const handleDeleteTeam = useCallback(async () => {
     if (!selectedTeam) return;
-    if (!confirm(`Delete team "${selectedTeam.name}"? This will delete runs and items.`)) return;
+    if (!confirm(translate(language, "team.panel.confirm.deleteTeam", { name: selectedTeam.name })))
+      return;
     try {
       setError(null);
       const res = await window.electronAPI.deleteTeam(selectedTeam.id);
@@ -434,14 +501,14 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
       }
     } catch (err: Any) {
       console.error("Failed to delete team:", err);
-      setError(err?.message || "Failed to delete team");
+      setError(err?.message || translate(language, "team.panel.error.deleteTeam"));
     }
-  }, [selectedTeam?.id]);
+  }, [selectedTeam?.id, language]);
 
   const handleAddMember = useCallback(async () => {
     if (!selectedTeamId) return;
     if (!newMemberRoleId) {
-      setError("Pick an agent role to add");
+      setError(translate(language, "team.panel.error.pickRole"));
       return;
     }
     try {
@@ -464,25 +531,32 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
       setNewMemberGuidance("");
     } catch (err: Any) {
       console.error("Failed to add team member:", err);
-      setError(err?.message || "Failed to add team member");
+      setError(err?.message || translate(language, "team.panel.error.addMember"));
     }
-  }, [selectedTeamId, newMemberRoleId, newMemberRequired, newMemberGuidance]);
+  }, [selectedTeamId, newMemberRoleId, newMemberRequired, newMemberGuidance, language]);
 
   const handleRemoveMember = useCallback(
     async (member: AgentTeamMember) => {
       if (!selectedTeamId) return;
       const role = agentById.get(member.agentRoleId);
-      if (!confirm(`Remove ${role?.displayName || "member"} from this team?`)) return;
+      if (
+        !confirm(
+          translate(language, "team.panel.confirm.removeMember", {
+            name: role?.displayName || translate(language, "team.panel.defaultMemberName"),
+          }),
+        )
+      )
+        return;
       try {
         setError(null);
         await window.electronAPI.removeTeamMember(selectedTeamId, member.agentRoleId);
         setTeamMembers((prev) => prev.filter((m) => m.id !== member.id));
       } catch (err: Any) {
         console.error("Failed to remove team member:", err);
-        setError(err?.message || "Failed to remove team member");
+        setError(err?.message || translate(language, "team.panel.error.removeMember"));
       }
     },
-    [selectedTeamId, agentById],
+    [selectedTeamId, agentById, language],
   );
 
   const handleUpdateMember = useCallback(
@@ -502,10 +576,10 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
         }
       } catch (err: Any) {
         console.error("Failed to update team member:", err);
-        setError(err?.message || "Failed to update team member");
+        setError(err?.message || translate(language, "team.panel.error.updateMember"));
       }
     },
-    [],
+    [language],
   );
 
   const handleReorderMember = useCallback(
@@ -529,16 +603,16 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
         setTeamMembers(updated);
       } catch (err: Any) {
         console.error("Failed to reorder team members:", err);
-        setError(err?.message || "Failed to reorder team members");
+        setError(err?.message || translate(language, "team.panel.error.reorderMembers"));
       }
     },
-    [selectedTeamId, teamMembers],
+    [selectedTeamId, teamMembers, language],
   );
 
   const handleCreateRun = useCallback(async () => {
     if (!selectedTeamId) return;
     if (!newRunRootTaskId) {
-      setError("Pick a root task");
+      setError(translate(language, "team.panel.error.pickRootTask"));
       return;
     }
     try {
@@ -553,9 +627,9 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
       setSelectedRunId(run.id);
     } catch (err: Any) {
       console.error("Failed to create team run:", err);
-      setError(err?.message || "Failed to create team run");
+      setError(err?.message || translate(language, "team.panel.error.createRun"));
     }
-  }, [selectedTeamId, newRunRootTaskId, newRunStartNow, newRunCollaborative]);
+  }, [selectedTeamId, newRunRootTaskId, newRunStartNow, newRunCollaborative, language]);
 
   const selectedRun = useMemo(
     () => (selectedRunId ? runs.find((r) => r.id === selectedRunId) : undefined),
@@ -576,10 +650,10 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
         }
       } catch (err: Any) {
         console.error("Failed to update team run:", err);
-        setError(err?.message || "Failed to update team run");
+        setError(err?.message || translate(language, "team.panel.error.updateRun"));
       }
     },
-    [selectedRunId],
+    [selectedRunId, language],
   );
 
   const sortedItems = useMemo(() => {
@@ -592,7 +666,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
   const handleCreateItem = useCallback(async () => {
     if (!selectedRunId) return;
     if (!newItemTitle.trim()) {
-      setError("Item title is required");
+      setError(translate(language, "team.panel.error.itemTitleRequired"));
       return;
     }
     try {
@@ -612,49 +686,60 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
       setNewItemOwnerRoleId("");
     } catch (err: Any) {
       console.error("Failed to create item:", err);
-      setError(err?.message || "Failed to create item");
+      setError(err?.message || translate(language, "team.panel.error.createItem"));
     }
-  }, [selectedRunId, newItemTitle, newItemDescription, newItemOwnerRoleId, sortedItems]);
+  }, [selectedRunId, newItemTitle, newItemDescription, newItemOwnerRoleId, sortedItems, language]);
 
-  const handleUpdateItem = useCallback(async (itemId: string, updates: Partial<AgentTeamItem>) => {
-    try {
-      setError(null);
-      const updated = await window.electronAPI.updateTeamItem({
-        id: itemId,
-        ...(updates.title !== undefined ? { title: updates.title } : {}),
-        ...(updates.description !== undefined ? { description: updates.description || null } : {}),
-        ...(updates.ownerAgentRoleId !== undefined
-          ? { ownerAgentRoleId: updates.ownerAgentRoleId || null }
-          : {}),
-        ...(updates.sourceTaskId !== undefined
-          ? { sourceTaskId: updates.sourceTaskId || null }
-          : {}),
-        ...(updates.status !== undefined ? { status: updates.status as AgentTeamItemStatus } : {}),
-        ...(updates.resultSummary !== undefined
-          ? { resultSummary: updates.resultSummary || null }
-          : {}),
-        ...(updates.sortOrder !== undefined ? { sortOrder: updates.sortOrder } : {}),
-      });
-      if (updated) {
-        setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+  const handleUpdateItem = useCallback(
+    async (itemId: string, updates: Partial<AgentTeamItem>) => {
+      try {
+        setError(null);
+        const updated = await window.electronAPI.updateTeamItem({
+          id: itemId,
+          ...(updates.title !== undefined ? { title: updates.title } : {}),
+          ...(updates.description !== undefined
+            ? { description: updates.description || null }
+            : {}),
+          ...(updates.ownerAgentRoleId !== undefined
+            ? { ownerAgentRoleId: updates.ownerAgentRoleId || null }
+            : {}),
+          ...(updates.sourceTaskId !== undefined
+            ? { sourceTaskId: updates.sourceTaskId || null }
+            : {}),
+          ...(updates.status !== undefined
+            ? { status: updates.status as AgentTeamItemStatus }
+            : {}),
+          ...(updates.resultSummary !== undefined
+            ? { resultSummary: updates.resultSummary || null }
+            : {}),
+          ...(updates.sortOrder !== undefined ? { sortOrder: updates.sortOrder } : {}),
+        });
+        if (updated) {
+          setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+        }
+      } catch (err: Any) {
+        console.error("Failed to update item:", err);
+        setError(err?.message || translate(language, "team.panel.error.updateItem"));
       }
-    } catch (err: Any) {
-      console.error("Failed to update item:", err);
-      setError(err?.message || "Failed to update item");
-    }
-  }, []);
+    },
+    [language],
+  );
 
-  const handleDeleteItem = useCallback(async (item: AgentTeamItem) => {
-    if (!confirm(`Delete item "${item.title}"?`)) return;
-    try {
-      setError(null);
-      await window.electronAPI.deleteTeamItem(item.id);
-      setItems((prev) => prev.filter((i) => i.id !== item.id));
-    } catch (err: Any) {
-      console.error("Failed to delete item:", err);
-      setError(err?.message || "Failed to delete item");
-    }
-  }, []);
+  const handleDeleteItem = useCallback(
+    async (item: AgentTeamItem) => {
+      if (!confirm(translate(language, "team.panel.confirm.deleteItem", { title: item.title })))
+        return;
+      try {
+        setError(null);
+        await window.electronAPI.deleteTeamItem(item.id);
+        setItems((prev) => prev.filter((i) => i.id !== item.id));
+      } catch (err: Any) {
+        console.error("Failed to delete item:", err);
+        setError(err?.message || translate(language, "team.panel.error.deleteItem"));
+      }
+    },
+    [language],
+  );
 
   const handleMoveItem = useCallback(
     async (item: AgentTeamItem, direction: "up" | "down") => {
@@ -684,10 +769,10 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
         );
       } catch (err: Any) {
         console.error("Failed to reorder item:", err);
-        setError(err?.message || "Failed to reorder item");
+        setError(err?.message || translate(language, "team.panel.error.reorderItem"));
       }
     },
-    [sortedItems],
+    [sortedItems, language],
   );
 
   const availableMemberRoles = useMemo(() => {
@@ -695,18 +780,11 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
     return agents.filter((a) => memberRoleIds.has(a.id));
   }, [agents, teamMembers]);
 
-  const runStatusLabel = (status?: AgentTeamRunStatus): string => {
-    if (!status) return "";
-    const labels: Record<AgentTeamRunStatus, string> = {
-      pending: "PENDING",
-      running: "RUNNING",
-      paused: "PAUSED",
-      completed: "COMPLETED",
-      failed: "FAILED",
-      cancelled: "CANCELLED",
-    };
-    return labels[status];
-  };
+  const runStatusLabel = (status?: AgentTeamRunStatus): string =>
+    status ? t(RUN_STATUS_KEYS[status]) : "";
+
+  const itemStatusLabel = (status: AgentTeamItemStatus): string =>
+    ITEM_STATUS_KEYS[status] ? t(ITEM_STATUS_KEYS[status]) : status;
 
   const itemStatusColorClass = (status: AgentTeamItemStatus): string => {
     switch (status) {
@@ -726,11 +804,11 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
   };
 
   return (
-    <div className="mc-content mc-teams-content">
+    <div className="mc-content mc-teams-content" lang={language}>
       {/* Left Panel - Teams */}
       <aside className="mc-agents-panel mc-teams-left">
         <div className="mc-panel-header">
-          <h2>Teams</h2>
+          <h2>{t("team.panel.teams")}</h2>
           <span className="mc-count">{teams.length}</span>
         </div>
         <div className="mc-teams-toolbar">
@@ -740,17 +818,17 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
               checked={showInactiveTeams}
               onChange={(e) => setShowInactiveTeams(e.target.checked)}
             />
-            Show inactive
+            {t("team.panel.showInactive")}
           </label>
           <button className="mc-btn" onClick={() => void loadTeams()} disabled={isLoadingTeams}>
-            {isLoadingTeams ? "Loading…" : "Reload"}
+            {isLoadingTeams ? t("team.panel.loading") : t("team.panel.reload")}
           </button>
         </div>
         <div className="mc-agents-list mc-teams-list">
           {isLoadingTeams ? (
-            <div className="mc-empty">Loading teams…</div>
+            <div className="mc-empty">{t("team.panel.loadingTeams")}</div>
           ) : teams.length === 0 ? (
-            <div className="mc-empty">No teams yet. Create one below.</div>
+            <div className="mc-empty">{t("team.panel.noTeams")}</div>
           ) : (
             teams.map((team) => {
               const lead = agentById.get(team.leadAgentRoleId);
@@ -762,18 +840,23 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                 >
                   <div className="mc-team-row-top">
                     <span className="mc-team-name">{team.name}</span>
-                    {!team.isActive && <span className="mc-pill neutral">INACTIVE</span>}
+                    {!team.isActive && (
+                      <span className="mc-pill neutral">{t("team.panel.badgeInactive")}</span>
+                    )}
                     {team.persistent && (
                       <span
                         className="mc-pill"
                         style={{ background: "var(--accent, #6366f1)", color: "#fff" }}
                       >
-                        PERSISTENT
+                        {t("team.panel.badgePersistent")}
                       </span>
                     )}
                   </div>
                   <div className="mc-team-meta">
-                    Lead: {lead?.displayName || "Unknown"} · Max: {team.maxParallelAgents}
+                    {t("team.panel.teamMeta", {
+                      lead: lead?.displayName || t("team.panel.unknownLead"),
+                      count: team.maxParallelAgents,
+                    })}
                   </div>
                 </button>
               );
@@ -784,34 +867,34 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
         <div className="mc-divider" />
 
         <div className="mc-section mc-team-create">
-          <div className="mc-section-title">New team</div>
+          <div className="mc-section-title">{t("team.panel.newTeam")}</div>
           <div className="mc-form">
             <label className="mc-field">
-              <span>Name</span>
+              <span>{t("team.panel.name")}</span>
               <input
                 className="mc-input"
                 value={newTeamName}
                 onChange={(e) => setNewTeamName(e.target.value)}
-                placeholder="e.g. Web squad"
+                placeholder={t("team.panel.teamNamePlaceholder")}
               />
             </label>
             <label className="mc-field">
-              <span>Description</span>
+              <span>{t("team.panel.description")}</span>
               <textarea
                 className="mc-textarea"
                 value={newTeamDescription}
                 onChange={(e) => setNewTeamDescription(e.target.value)}
-                placeholder="Optional"
+                placeholder={t("team.panel.optional")}
               />
             </label>
             <label className="mc-field">
-              <span>Lead agent</span>
+              <span>{t("team.panel.leadAgent")}</span>
               <select
                 className="mc-select"
                 value={newTeamLeadRoleId}
                 onChange={(e) => setNewTeamLeadRoleId(e.target.value)}
               >
-                <option value="">Select…</option>
+                <option value="">{t("team.panel.select")}</option>
                 {agents
                   .filter((a) => a.isActive)
                   .map((a) => (
@@ -822,7 +905,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
               </select>
             </label>
             <label className="mc-field">
-              <span>Max parallel agents</span>
+              <span>{t("team.panel.maxParallelAgents")}</span>
               <input
                 className="mc-input"
                 type="number"
@@ -833,36 +916,36 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
               />
             </label>
             <label className="mc-field">
-              <span>Default model</span>
+              <span>{t("team.panel.defaultModel")}</span>
               <select
                 className="mc-select"
                 value={newTeamDefaultModelPreference}
                 onChange={(e) => setNewTeamDefaultModelPreference(e.target.value)}
               >
-                <option value="same">Same (inherit)</option>
-                <option value="cheaper">Cheaper (Haiku)</option>
-                <option value="sonnet">Sonnet</option>
-                <option value="opus">Opus</option>
+                <option value="same">{t("team.panel.inherit")}</option>
+                <option value="cheaper">{t("team.panel.cheaperHaiku")}</option>
+                <option value="sonnet">{t("team.panel.model.sonnet")}</option>
+                <option value="opus">{t("team.panel.model.opus")}</option>
               </select>
             </label>
             <label className="mc-field">
-              <span>Default personality</span>
+              <span>{t("team.panel.defaultPersonality")}</span>
               <select
                 className="mc-select"
                 value={newTeamDefaultPersonality}
                 onChange={(e) => setNewTeamDefaultPersonality(e.target.value)}
               >
-                <option value="same">Same (inherit)</option>
-                <option value="concise">Concise</option>
-                <option value="professional">Professional</option>
-                <option value="technical">Technical</option>
-                <option value="friendly">Friendly</option>
-                <option value="creative">Creative</option>
-                <option value="casual">Casual</option>
+                <option value="same">{t("team.panel.inherit")}</option>
+                <option value="concise">{t("team.panel.personality.concise")}</option>
+                <option value="professional">{t("team.panel.personality.professional")}</option>
+                <option value="technical">{t("team.panel.personality.technical")}</option>
+                <option value="friendly">{t("team.panel.personality.friendly")}</option>
+                <option value="creative">{t("team.panel.personality.creative")}</option>
+                <option value="casual">{t("team.panel.personality.casual")}</option>
               </select>
             </label>
             <button className="mc-btn primary" onClick={() => void handleCreateTeam()}>
-              Create team
+              {t("team.panel.createTeam")}
             </button>
           </div>
         </div>
@@ -871,30 +954,30 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
       {/* Center Panel - Team Details / Runs / Items */}
       <main className="mc-queue-panel mc-teams-center">
         <div className="mc-panel-header">
-          <h2>Team Builder</h2>
+          <h2>{t("team.panel.builderTitle")}</h2>
         </div>
 
         {error && <div className="mc-error">{error}</div>}
 
         {!selectedTeam || !teamDraft ? (
-          <div className="mc-empty mc-teams-empty">Select a team to configure it.</div>
+          <div className="mc-empty mc-teams-empty">{t("team.panel.selectTeamEmpty")}</div>
         ) : (
           <div className="mc-teams-scroll">
             <div className="mc-section">
               <div className="mc-section-header">
-                <div className="mc-section-title">Team</div>
+                <div className="mc-section-title">{t("team.view.title")}</div>
                 <div className="mc-section-actions">
                   <button className="mc-btn" onClick={() => void handleSaveTeam()}>
-                    Save
+                    {t("team.panel.save")}
                   </button>
                   <button className="mc-btn danger" onClick={() => void handleDeleteTeam()}>
-                    Delete
+                    {t("team.panel.delete")}
                   </button>
                 </div>
               </div>
               <div className="mc-form mc-form-grid">
                 <label className="mc-field">
-                  <span>Name</span>
+                  <span>{t("team.panel.name")}</span>
                   <input
                     className="mc-input"
                     value={teamDraft.name}
@@ -902,7 +985,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                   />
                 </label>
                 <label className="mc-field">
-                  <span>Lead agent</span>
+                  <span>{t("team.panel.leadAgent")}</span>
                   <select
                     className="mc-select"
                     value={teamDraft.leadAgentRoleId}
@@ -920,7 +1003,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                   </select>
                 </label>
                 <label className="mc-field">
-                  <span>Max parallel</span>
+                  <span>{t("team.panel.maxParallel")}</span>
                   <input
                     className="mc-input"
                     type="number"
@@ -933,7 +1016,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                   />
                 </label>
                 <label className="mc-field">
-                  <span>Default model</span>
+                  <span>{t("team.panel.defaultModel")}</span>
                   <select
                     className="mc-select"
                     value={teamDraft.defaultModelPreference}
@@ -941,14 +1024,14 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                       setTeamDraft({ ...teamDraft, defaultModelPreference: e.target.value })
                     }
                   >
-                    <option value="same">Same (inherit)</option>
-                    <option value="cheaper">Cheaper (Haiku)</option>
-                    <option value="sonnet">Sonnet</option>
-                    <option value="opus">Opus</option>
+                    <option value="same">{t("team.panel.inherit")}</option>
+                    <option value="cheaper">{t("team.panel.cheaperHaiku")}</option>
+                    <option value="sonnet">{t("team.panel.model.sonnet")}</option>
+                    <option value="opus">{t("team.panel.model.opus")}</option>
                   </select>
                 </label>
                 <label className="mc-field">
-                  <span>Default personality</span>
+                  <span>{t("team.panel.defaultPersonality")}</span>
                   <select
                     className="mc-select"
                     value={teamDraft.defaultPersonality}
@@ -956,28 +1039,25 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                       setTeamDraft({ ...teamDraft, defaultPersonality: e.target.value })
                     }
                   >
-                    <option value="same">Same (inherit)</option>
-                    <option value="concise">Concise</option>
-                    <option value="professional">Professional</option>
-                    <option value="technical">Technical</option>
-                    <option value="friendly">Friendly</option>
-                    <option value="creative">Creative</option>
-                    <option value="casual">Casual</option>
+                    <option value="same">{t("team.panel.inherit")}</option>
+                    <option value="concise">{t("team.panel.personality.concise")}</option>
+                    <option value="professional">{t("team.panel.personality.professional")}</option>
+                    <option value="technical">{t("team.panel.personality.technical")}</option>
+                    <option value="friendly">{t("team.panel.personality.friendly")}</option>
+                    <option value="creative">{t("team.panel.personality.creative")}</option>
+                    <option value="casual">{t("team.panel.personality.casual")}</option>
                   </select>
                 </label>
                 <label className="mc-field mc-field-inline">
-                  <span>Active</span>
+                  <span>{t("team.panel.active")}</span>
                   <input
                     type="checkbox"
                     checked={teamDraft.isActive}
                     onChange={(e) => setTeamDraft({ ...teamDraft, isActive: e.target.checked })}
                   />
                 </label>
-                <label
-                  className="mc-field mc-field-inline"
-                  title="Persistent teams remain available across sessions and can auto-dispatch for matching workspace tasks"
-                >
-                  <span>Persistent</span>
+                <label className="mc-field mc-field-inline" title={t("team.panel.persistentHint")}>
+                  <span>{t("team.panel.persistent")}</span>
                   <input
                     type="checkbox"
                     checked={teamDraft.persistent}
@@ -985,7 +1065,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                   />
                 </label>
                 <label className="mc-field mc-field-wide">
-                  <span>Description</span>
+                  <span>{t("team.panel.description")}</span>
                   <textarea
                     className="mc-textarea"
                     value={teamDraft.description}
@@ -997,18 +1077,18 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
 
             <div className="mc-section">
               <div className="mc-section-header">
-                <div className="mc-section-title">Members</div>
+                <div className="mc-section-title">{t("team.panel.members")}</div>
                 <div className="mc-section-subtitle">{teamMembers.length}</div>
               </div>
               <div className="mc-form mc-form-grid">
                 <label className="mc-field">
-                  <span>Add member</span>
+                  <span>{t("team.panel.addMember")}</span>
                   <select
                     className="mc-select"
                     value={newMemberRoleId}
                     onChange={(e) => setNewMemberRoleId(e.target.value)}
                   >
-                    <option value="">Select…</option>
+                    <option value="">{t("team.panel.select")}</option>
                     {agents
                       .filter((a) => a.isActive)
                       .map((a) => (
@@ -1019,7 +1099,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                   </select>
                 </label>
                 <label className="mc-field mc-field-inline">
-                  <span>Required</span>
+                  <span>{t("team.panel.required")}</span>
                   <input
                     type="checkbox"
                     checked={newMemberRequired}
@@ -1027,22 +1107,22 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                   />
                 </label>
                 <label className="mc-field mc-field-wide">
-                  <span>Guidance (optional)</span>
+                  <span>{t("team.panel.guidanceOptional")}</span>
                   <textarea
                     className="mc-textarea"
                     value={newMemberGuidance}
                     onChange={(e) => setNewMemberGuidance(e.target.value)}
-                    placeholder="Team-specific guidance for this role"
+                    placeholder={t("team.panel.guidancePlaceholder")}
                   />
                 </label>
                 <button className="mc-btn primary" onClick={() => void handleAddMember()}>
-                  Add member
+                  {t("team.panel.addMember")}
                 </button>
               </div>
 
               <div className="mc-table">
                 {teamMembers.length === 0 ? (
-                  <div className="mc-empty">No members yet.</div>
+                  <div className="mc-empty">{t("team.panel.noMembers")}</div>
                 ) : (
                   teamMembers.map((m) => {
                     const role = agentById.get(m.agentRoleId);
@@ -1054,9 +1134,11 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                           </div>
                           <div className="mc-row-sub">
                             {m.isRequired ? (
-                              <span className="mc-pill info">REQUIRED</span>
+                              <span className="mc-pill info">{t("team.panel.badgeRequired")}</span>
                             ) : (
-                              <span className="mc-pill neutral">OPTIONAL</span>
+                              <span className="mc-pill neutral">
+                                {t("team.panel.badgeOptional")}
+                              </span>
                             )}
                           </div>
                         </div>
@@ -1079,26 +1161,26 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                               void handleUpdateMember(m.id, { isRequired: !m.isRequired })
                             }
                           >
-                            Toggle required
+                            {t("team.panel.toggleRequired")}
                           </button>
                           <button
                             className="mc-btn tiny"
                             onClick={() => {
                               const next = prompt(
-                                "Role guidance (team-specific)",
+                                t("team.panel.guidancePrompt"),
                                 m.roleGuidance || "",
                               );
                               if (next === null) return;
                               void handleUpdateMember(m.id, { roleGuidance: next });
                             }}
                           >
-                            Guidance
+                            {t("team.panel.guidanceButton")}
                           </button>
                           <button
                             className="mc-btn tiny danger"
                             onClick={() => void handleRemoveMember(m)}
                           >
-                            Remove
+                            {t("team.panel.remove")}
                           </button>
                         </div>
                       </div>
@@ -1110,19 +1192,19 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
 
             <div className="mc-section">
               <div className="mc-section-header">
-                <div className="mc-section-title">Runs</div>
+                <div className="mc-section-title">{t("team.panel.runs")}</div>
                 <div className="mc-section-subtitle">{runs.length}</div>
               </div>
 
               <div className="mc-form mc-form-grid">
                 <label className="mc-field mc-field-wide">
-                  <span>Root task</span>
+                  <span>{t("team.panel.rootTask")}</span>
                   <select
                     className="mc-select"
                     value={newRunRootTaskId}
                     onChange={(e) => setNewRunRootTaskId(e.target.value)}
                   >
-                    <option value="">Select…</option>
+                    <option value="">{t("team.panel.select")}</option>
                     {sortedTasks.slice(0, 200).map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.title}
@@ -1131,7 +1213,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                   </select>
                 </label>
                 <label className="mc-field mc-field-inline">
-                  <span>Start now</span>
+                  <span>{t("team.panel.startNow")}</span>
                   <input
                     type="checkbox"
                     checked={newRunStartNow}
@@ -1139,7 +1221,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                   />
                 </label>
                 <label className="mc-field mc-field-inline">
-                  <span>Collaborative</span>
+                  <span>{t("team.panel.collaborative")}</span>
                   <input
                     type="checkbox"
                     checked={newRunCollaborative}
@@ -1147,13 +1229,13 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                   />
                 </label>
                 <button className="mc-btn primary" onClick={() => void handleCreateRun()}>
-                  Create run
+                  {t("team.panel.createRun")}
                 </button>
               </div>
 
               <div className="mc-table">
                 {runs.length === 0 ? (
-                  <div className="mc-empty">No runs yet.</div>
+                  <div className="mc-empty">{t("team.panel.noRuns")}</div>
                 ) : (
                   runs.map((r) => {
                     const root = tasksById.get(r.rootTaskId);
@@ -1169,7 +1251,9 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                           >
                             {runStatusLabel(r.status)}
                           </span>
-                          {r.collaborativeMode && <span className="mc-pill info">COLLAB</span>}
+                          {r.collaborativeMode && (
+                            <span className="mc-pill info">{t("team.panel.badgeCollab")}</span>
+                          )}
                           <span className="mc-muted">{formatTime(r.startedAt)}</span>
                         </div>
                         <div className="mc-run-row-title">{root?.title || r.rootTaskId}</div>
@@ -1183,7 +1267,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
 
             <div className="mc-section">
               <div className="mc-section-header">
-                <div className="mc-section-title">Run monitor</div>
+                <div className="mc-section-title">{t("team.panel.runMonitor")}</div>
                 {selectedRun && (
                   <div className="mc-section-actions">
                     {(selectedRun.status === "pending" || selectedRun.status === "paused") && (
@@ -1191,7 +1275,9 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                         className="mc-btn primary"
                         onClick={() => void handleUpdateRunStatus("resume")}
                       >
-                        {selectedRun.status === "pending" ? "Start" : "Resume"}
+                        {selectedRun.status === "pending"
+                          ? t("team.panel.start")
+                          : t("team.panel.resume")}
                       </button>
                     )}
                     {selectedRun.status === "running" && (
@@ -1199,7 +1285,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                         className="mc-btn"
                         onClick={() => void handleUpdateRunStatus("pause")}
                       >
-                        Pause
+                        {t("team.panel.pause")}
                       </button>
                     )}
                     {selectedRun.status !== "completed" &&
@@ -1209,7 +1295,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                           className="mc-btn danger"
                           onClick={() => void handleUpdateRunStatus("cancel")}
                         >
-                          Cancel
+                          {t("team.panel.cancel")}
                         </button>
                       )}
                   </div>
@@ -1217,29 +1303,29 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
               </div>
 
               {!selectedRun ? (
-                <div className="mc-empty">Select a run to see items.</div>
+                <div className="mc-empty">{t("team.panel.selectRunEmpty")}</div>
               ) : (
                 <>
                   {selectedRun.summary && <pre className="mc-pre">{selectedRun.summary}</pre>}
 
                   <div className="mc-form mc-form-grid">
                     <label className="mc-field">
-                      <span>New item</span>
+                      <span>{t("team.panel.newItem")}</span>
                       <input
                         className="mc-input"
                         value={newItemTitle}
                         onChange={(e) => setNewItemTitle(e.target.value)}
-                        placeholder="e.g. Implement API endpoint"
+                        placeholder={t("team.panel.newItemPlaceholder")}
                       />
                     </label>
                     <label className="mc-field">
-                      <span>Owner</span>
+                      <span>{t("team.panel.owner")}</span>
                       <select
                         className="mc-select"
                         value={newItemOwnerRoleId}
                         onChange={(e) => setNewItemOwnerRoleId(e.target.value)}
                       >
-                        <option value="">Unassigned</option>
+                        <option value="">{t("team.panel.unassigned")}</option>
                         {(availableMemberRoles.length > 0
                           ? availableMemberRoles
                           : agents.filter((a) => a.isActive)
@@ -1251,22 +1337,22 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                       </select>
                     </label>
                     <label className="mc-field mc-field-wide">
-                      <span>Description (optional)</span>
+                      <span>{t("team.panel.itemDescriptionOptional")}</span>
                       <textarea
                         className="mc-textarea"
                         value={newItemDescription}
                         onChange={(e) => setNewItemDescription(e.target.value)}
-                        placeholder="Optional"
+                        placeholder={t("team.panel.optional")}
                       />
                     </label>
                     <button className="mc-btn primary" onClick={() => void handleCreateItem()}>
-                      Add item
+                      {t("team.panel.addItem")}
                     </button>
                   </div>
 
                   <div className="mc-table">
                     {sortedItems.length === 0 ? (
-                      <div className="mc-empty">No checklist items yet.</div>
+                      <div className="mc-empty">{t("team.panel.noItems")}</div>
                     ) : (
                       sortedItems.map((it) => {
                         const owner = it.ownerAgentRoleId
@@ -1282,13 +1368,14 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                               </div>
                               <div className="mc-row-sub">
                                 <span className={`mc-pill ${itemStatusColorClass(it.status)}`}>
-                                  {it.status.toUpperCase()}
+                                  {itemStatusLabel(it.status)}
                                 </span>
                                 <span className="mc-muted">
-                                  Owner:{" "}
-                                  {owner
-                                    ? `${botIconText(owner.icon)} ${owner.displayName}`
-                                    : "Unassigned"}
+                                  {t("team.panel.ownerLine", {
+                                    owner: owner
+                                      ? `${botIconText(owner.icon)} ${owner.displayName}`
+                                      : t("team.panel.unassigned"),
+                                  })}
                                 </span>
                                 {linkedTask && (
                                   <button
@@ -1296,13 +1383,15 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                                     onClick={() =>
                                       onOpenTask ? onOpenTask(linkedTask.id) : undefined
                                     }
-                                    title="Open linked task"
+                                    title={t("team.panel.openLinkedTask")}
                                   >
-                                    Task: {linkedTask.title}
+                                    {t("team.panel.linkedTask", { title: linkedTask.title })}
                                   </button>
                                 )}
                                 {!linkedTask && it.sourceTaskId && (
-                                  <span className="mc-muted">Task: {it.sourceTaskId}</span>
+                                  <span className="mc-muted">
+                                    {t("team.panel.linkedTask", { title: it.sourceTaskId })}
+                                  </span>
                                 )}
                               </div>
                               {it.resultSummary && (
@@ -1318,9 +1407,9 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                                     ownerAgentRoleId: e.target.value || "",
                                   })
                                 }
-                                title="Assign owner"
+                                title={t("team.panel.assignOwner")}
                               >
-                                <option value="">Unassigned</option>
+                                <option value="">{t("team.panel.unassigned")}</option>
                                 {(availableMemberRoles.length > 0
                                   ? availableMemberRoles
                                   : agents.filter((a) => a.isActive)
@@ -1338,7 +1427,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                                     status: e.target.value as AgentTeamItemStatus,
                                   })
                                 }
-                                title="Set status"
+                                title={t("team.panel.setStatus")}
                               >
                                 {(
                                   [
@@ -1350,21 +1439,21 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                                   ] as AgentTeamItemStatus[]
                                 ).map((s) => (
                                   <option key={s} value={s}>
-                                    {s}
+                                    {itemStatusLabel(s)}
                                   </option>
                                 ))}
                               </select>
                               <button
                                 className="mc-btn tiny"
                                 onClick={() => void handleMoveItem(it, "up")}
-                                title="Move up"
+                                title={t("team.panel.moveUp")}
                               >
                                 ↑
                               </button>
                               <button
                                 className="mc-btn tiny"
                                 onClick={() => void handleMoveItem(it, "down")}
-                                title="Move down"
+                                title={t("team.panel.moveDown")}
                               >
                                 ↓
                               </button>
@@ -1372,16 +1461,16 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                                 <button
                                   className="mc-btn tiny"
                                   onClick={() => void handleUpdateItem(it.id, { sourceTaskId: "" })}
-                                  title="Unlink task"
+                                  title={t("team.panel.unlinkTask")}
                                 >
-                                  Unlink
+                                  {t("team.panel.unlink")}
                                 </button>
                               )}
                               <button
                                 className="mc-btn tiny danger"
                                 onClick={() => void handleDeleteItem(it)}
                               >
-                                Delete
+                                {t("team.panel.delete")}
                               </button>
                             </div>
                           </div>
@@ -1400,15 +1489,15 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
       <aside className="mc-feed-panel mc-teams-right">
         <div className="mc-panel-header mc-feed-header">
           <div className="mc-tabs">
-            <button className="mc-tab-btn active">Run events</button>
+            <button className="mc-tab-btn active">{t("team.panel.runEvents")}</button>
           </div>
           <button className="mc-clear-task" onClick={() => setEvents([])}>
-            Clear
+            {t("team.panel.clear")}
           </button>
         </div>
         <div className="mc-feed-list mc-team-events">
           {events.length === 0 ? (
-            <div className="mc-feed-empty">No events yet.</div>
+            <div className="mc-feed-empty">{t("team.panel.noEvents")}</div>
           ) : (
             events.map((e, idx) => (
               <div key={`${e.type}-${e.timestamp || 0}-${idx}`} className="mc-feed-item">
@@ -1416,7 +1505,7 @@ export function AgentTeamsPanel({ workspaceId, agents, tasks, onOpenTask }: Agen
                   <span className="mc-feed-agent system">{e.type}</span>
                   <span className="mc-feed-time">{formatTime(e.timestamp)}</span>
                 </div>
-                <div className="mc-feed-content">{summarizeEvent(e)}</div>
+                <div className="mc-feed-content">{summarizeEvent(e, language)}</div>
               </div>
             ))
           )}

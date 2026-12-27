@@ -9,6 +9,12 @@ import {
 
 const MASK = "***configured***";
 
+const TRANSLATIONS = {
+  rateLimitedRetrySeconds: (seconds: number) =>
+    `Demasiadas solicitudes. Inténtalo de nuevo en ${seconds} segundos.`,
+  serverNotConnected: "Ese servidor no está conectado.",
+};
+
 describe("Remote (OAuth) server form", () => {
   it("prefills an edit from the saved server with empty secret fields", () => {
     const { form, stored } = remoteOAuthFormFromServer({
@@ -89,5 +95,75 @@ describe("Remote (OAuth) server form", () => {
       mcpErrorMessage(new Error("Error invoking remote method 'mcp:connect': "), "Fallback"),
     ).toBe("Fallback");
     expect(mcpErrorMessage(undefined, "Fallback")).toBe("Fallback");
+  });
+
+  it("translates a rate-limit error with and without Electron's IPC prefix", () => {
+    expect(
+      mcpErrorMessage(
+        new Error(
+          "Error invoking remote method 'mcp:oauthAuthorize': Error: Rate limit exceeded. Try again in 47 seconds.",
+        ),
+        "Fallback",
+        TRANSLATIONS,
+      ),
+    ).toBe("Demasiadas solicitudes. Inténtalo de nuevo en 47 segundos.");
+    expect(
+      mcpErrorMessage(
+        new Error("Rate limit exceeded. Try again in 47 seconds."),
+        "Fallback",
+        TRANSLATIONS,
+      ),
+    ).toBe("Demasiadas solicitudes. Inténtalo de nuevo en 47 segundos.");
+  });
+
+  it("translates an unconnected server error with and without Electron's IPC prefix", () => {
+    expect(
+      mcpErrorMessage(
+        new Error(
+          "Error invoking remote method 'mcp:connect': Error: That server isn't connected.",
+        ),
+        "Fallback",
+        TRANSLATIONS,
+      ),
+    ).toBe("Ese servidor no está conectado.");
+    expect(
+      mcpErrorMessage(new Error("That server isn't connected."), "Fallback", TRANSLATIONS),
+    ).toBe("Ese servidor no está conectado.");
+  });
+
+  it("keeps unknown messages when translations are given", () => {
+    expect(
+      mcpErrorMessage(
+        new Error("Error invoking remote method 'mcp:connect': Error: Something else broke"),
+        "Fallback",
+        TRANSLATIONS,
+      ),
+    ).toBe("Something else broke");
+    expect(
+      mcpErrorMessage(
+        new Error("Rate limit exceeded. Try again in 47 seconds. Extra detail"),
+        "Fallback",
+        TRANSLATIONS,
+      ),
+    ).toBe("Rate limit exceeded. Try again in 47 seconds. Extra detail");
+  });
+
+  it("keeps the known messages as-is without translations", () => {
+    expect(
+      mcpErrorMessage(
+        new Error(
+          "Error invoking remote method 'mcp:connect': Error: Rate limit exceeded. Try again in 47 seconds.",
+        ),
+        "Fallback",
+      ),
+    ).toBe("Rate limit exceeded. Try again in 47 seconds.");
+    expect(
+      mcpErrorMessage(
+        new Error(
+          "Error invoking remote method 'mcp:connect': Error: That server isn't connected.",
+        ),
+        "Fallback",
+      ),
+    ).toBe("That server isn't connected.");
   });
 });

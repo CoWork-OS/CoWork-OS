@@ -4,14 +4,40 @@ import {
   DEFAULT_QUEUE_SETTINGS,
   MAX_QUEUE_TASK_TIMEOUT_MINUTES,
 } from "../../shared/types";
+import { settingsChannelsCommonCopy } from "../i18n/settings/channels-common";
+import { useTranslation } from "../i18n/useTranslation";
 import { WatchdogSettingsSection } from "./WatchdogSettingsSection";
 
+/**
+ * Stable save-failure codes mapped to the catalog key each one renders. The codes stay
+ * stable because they cross the async save boundary; only this mapping ties them to
+ * copy, so the error class never depends on a language.
+ */
+const QUEUE_SAVE_FAILURE_KEYS = {
+  saveFailed: "settings.queue.saveFailed",
+  saveUnconfirmed: "settings.queue.saveUnconfirmed",
+  saveMismatch: "settings.queue.saveMismatch",
+} as const;
+
+type QueueSaveFailureCode = keyof typeof QUEUE_SAVE_FAILURE_KEYS;
+
+class QueueSaveConfirmationError extends Error {
+  constructor(readonly code: "saveUnconfirmed" | "saveMismatch") {
+    super(QUEUE_SAVE_FAILURE_KEYS[code]);
+    this.name = "QueueSaveConfirmationError";
+  }
+}
+
 export function QueueSettings() {
+  const { t, language } = useTranslation();
+  const common = settingsChannelsCommonCopy[language];
   const [settings, setSettings] = useState<QueueSettingsType | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<
+    { message: string } | { code: QueueSaveFailureCode } | null
+  >(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -27,7 +53,7 @@ export function QueueSettings() {
     } catch (error) {
       console.error("Failed to load queue settings:", error);
       setSettings(null);
-      setLoadError(error instanceof Error ? error.message : "Queue settings could not be loaded.");
+      setLoadError(error instanceof Error ? error.message : null);
     } finally {
       setLoading(false);
     }
@@ -40,19 +66,27 @@ export function QueueSettings() {
       setSaveError(null);
       setSaved(false);
       const result = await window.electronAPI.saveQueueSettings(settings);
-      if (!result?.success) throw new Error("The host did not confirm the queue settings save.");
+      if (!result?.success) {
+        throw new QueueSaveConfirmationError("saveUnconfirmed");
+      }
       const confirmed = await window.electronAPI.getQueueSettings();
       if (
         confirmed.maxConcurrentTasks !== settings.maxConcurrentTasks ||
         confirmed.taskTimeoutMinutes !== settings.taskTimeoutMinutes
       ) {
-        throw new Error("The saved queue settings did not match the values you entered.");
+        throw new QueueSaveConfirmationError("saveMismatch");
       }
       setSettings(confirmed);
       setSaved(true);
     } catch (error) {
       console.error("Failed to save queue settings:", error);
-      setSaveError(error instanceof Error ? error.message : "Queue settings could not be saved.");
+      setSaveError(
+        error instanceof QueueSaveConfirmationError
+          ? { code: error.code }
+          : error instanceof Error
+            ? { message: error.message }
+            : { code: "saveFailed" },
+      );
     } finally {
       setSaving(false);
     }
@@ -65,13 +99,17 @@ export function QueueSettings() {
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading queue settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.queue.loading")}
+      </div>
+    );
   }
 
   if (!settings) {
     return (
       <QueueSettingsLoadFailure
-        message={loadError || "Queue settings could not be loaded."}
+        message={(language === "en" && loadError) || t("settings.queue.loadFailed")}
         onRetry={() => void loadSettings()}
       />
     );
@@ -82,15 +120,12 @@ export function QueueSettings() {
   return (
     <>
       {/* Parallel Execution Section */}
-      <div className="settings-section">
-        <h3>Parallel Task Execution</h3>
-        <p className="settings-description">
-          Control how many tasks can run simultaneously. Higher values allow more parallel work but
-          use more system resources.
-        </p>
+      <div className="settings-section" lang={language}>
+        <h3>{t("settings.queue.parallelTitle")}</h3>
+        <p className="settings-description">{t("settings.queue.parallelDescription")}</p>
 
         <div className="settings-slider-group">
-          <label>Maximum concurrent tasks:</label>
+          <label>{t("settings.queue.concurrency")}</label>
           <div className="slider-with-value">
             <input
               type="range"
@@ -109,21 +144,15 @@ export function QueueSettings() {
           </div>
         </div>
 
-        <p className="settings-hint">
-          Default: 8. Tasks beyond this limit will be queued and start automatically when a slot
-          becomes available.
-        </p>
+        <p className="settings-hint">{t("settings.queue.concurrencyHint")}</p>
       </div>
 
-      <div className="settings-section">
-        <h3>Task Session Watchdog</h3>
-        <p className="settings-description">
-          This timeout is a last-resort watchdog for genuinely stuck task sessions. It is not a
-          per-step or per-message limit.
-        </p>
+      <div className="settings-section" lang={language}>
+        <h3>{t("settings.queue.watchdogTitle")}</h3>
+        <p className="settings-description">{t("settings.queue.watchdogDescription")}</p>
 
         <div className="settings-slider-group">
-          <label>Watchdog timeout:</label>
+          <label>{t("settings.queue.watchdogTimeout")}</label>
           <div className="slider-with-value">
             <input
               type="range"
@@ -145,60 +174,67 @@ export function QueueSettings() {
               }}
             />
             <span className="slider-value">
-              {timeoutHours} {timeoutHours === 1 ? "hour" : "hours"}
+              {timeoutHours}{" "}
+              {timeoutHours === 1 ? t("settings.queue.hour") : t("settings.queue.hours")}
             </span>
           </div>
         </div>
 
-        <p className="settings-hint">
-          Default: 24 hours. Long-running interactive tasks can continue across multiple follow-ups
-          without being cut off by the old 60-minute timeout.
-        </p>
+        <p className="settings-hint">{t("settings.queue.watchdogHint")}</p>
       </div>
 
       <WatchdogSettingsSection />
 
       {/* Queue Behavior Info Section */}
-      <div className="settings-section">
-        <h3>Queue Behavior</h3>
-        <p className="settings-description">
-          When you create more tasks than the concurrency limit allows, extra tasks are placed in a
-          queue.
-        </p>
+      <div className="settings-section" lang={language}>
+        <h3>{t("settings.queue.behaviorTitle")}</h3>
+        <p className="settings-description">{t("settings.queue.behaviorDescription")}</p>
 
         <ul className="settings-info-list">
           <li>
-            <strong>FIFO Order:</strong> Tasks are processed in the order they were created
-            (first-in, first-out).
+            <strong>{t("settings.queue.fifoTitle")}</strong> {t("settings.queue.fifoDescription")}
           </li>
           <li>
-            <strong>Auto-Start:</strong> Queued tasks automatically start when a running task
-            completes.
+            <strong>{t("settings.queue.autoStartTitle")}</strong>{" "}
+            {t("settings.queue.autoStartDescription")}
           </li>
           <li>
-            <strong>Persistence:</strong> Queued tasks are saved and will resume after app restart.
+            <strong>{t("settings.queue.persistenceTitle")}</strong>{" "}
+            {t("settings.queue.persistenceDescription")}
           </li>
           <li>
-            <strong>Cancel Anytime:</strong> You can cancel queued tasks from the queue panel before
-            they start.
+            <strong>{t("settings.queue.cancelTitle")}</strong>{" "}
+            {t("settings.queue.cancelDescription")}
           </li>
           <li>
-            <strong>Stuck-Task Recovery:</strong> The session watchdog only exists to clean up runs
-            that hang for an unusually long time.
+            <strong>{t("settings.queue.recoveryTitle")}</strong>{" "}
+            {t("settings.queue.recoveryDescription")}
           </li>
         </ul>
       </div>
 
       {/* Actions */}
-      <div className="settings-actions">
+      <div className="settings-actions" lang={language}>
         <button className="button-secondary" onClick={handleReset} disabled={saving}>
-          Reset to Default
+          {t("settings.queue.reset")}
         </button>
         <button className="button-primary" onClick={handleSave} disabled={saving}>
-          {saving ? "Saving..." : "Save Settings"}
+          {saving ? common.saving : common.saveSettings}
         </button>
       </div>
-      {(saveError || saved) && <QueueSettingsSaveFeedback error={saveError} saved={saved} />}
+      {(saveError || saved) && (
+        <QueueSettingsSaveFeedback
+          error={
+            saveError &&
+            ("code" in saveError
+              ? t(QUEUE_SAVE_FAILURE_KEYS[saveError.code])
+              : language === "en"
+                ? saveError.message
+                : t("settings.queue.saveFailed"))
+          }
+          saved={saved}
+        />
+      )}
     </>
   );
 }
@@ -210,11 +246,12 @@ export function QueueSettingsLoadFailure({
   message: string;
   onRetry: () => void;
 }) {
+  const { t, language } = useTranslation();
   return (
-    <div className="settings-section" role="alert">
-      <p className="settings-error">Could not load queue settings: {message}</p>
+    <div className="settings-section" role="alert" lang={language}>
+      <p className="settings-error">{t("settings.queue.loadFailure", { message })}</p>
       <button className="button-secondary" onClick={onRetry}>
-        Retry
+        {t("settings.queue.retry")}
       </button>
     </div>
   );
@@ -227,16 +264,17 @@ export function QueueSettingsSaveFeedback({
   error: string | null;
   saved: boolean;
 }) {
+  const { t, language } = useTranslation();
   if (error)
     return (
-      <p role="alert" className="settings-error">
+      <p role="alert" className="settings-error" lang={language}>
         {error}
       </p>
     );
   if (saved)
     return (
-      <p role="status" className="settings-description">
-        Queue settings saved.
+      <p role="status" className="settings-description" lang={language}>
+        {t("settings.queue.saved")}
       </p>
     );
   return null;

@@ -1,4 +1,7 @@
 import { Box, Clock, Link, ListOrdered, Sparkles, Zap } from "lucide-react";
+import { getLanguage } from "../i18n";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 
 export type AutomationSettingsSubTab =
   | "routines"
@@ -61,16 +64,22 @@ export const AUTOMATION_SUBTAB_METHOD_REQUIREMENTS: Record<AutomationSettingsSub
 
 const AUTOMATION_SUBTABS: Array<{
   key: AutomationSettingsSubTab;
-  label: string;
+  labelKey: CatalogStringKey;
   icon: typeof Box;
 }> = [
-  { key: "routines", label: "Routines", icon: Box },
-  { key: "queue", label: "Task Queue", icon: ListOrdered },
-  { key: "subconscious", label: "Workflow Intelligence", icon: Sparkles },
-  { key: "scheduled", label: "Scheduled Tasks", icon: Clock },
-  { key: "hooks", label: "Webhooks", icon: Link },
-  { key: "triggers", label: "Event Triggers", icon: Zap },
+  { key: "routines", labelKey: "automation.nav.tab.routines", icon: Box },
+  { key: "queue", labelKey: "automation.nav.tab.queue", icon: ListOrdered },
+  { key: "subconscious", labelKey: "automation.nav.tab.subconscious", icon: Sparkles },
+  { key: "scheduled", labelKey: "automation.nav.tab.scheduled", icon: Clock },
+  { key: "hooks", labelKey: "automation.nav.tab.hooks", icon: Link },
+  { key: "triggers", labelKey: "automation.nav.tab.triggers", icon: Zap },
 ];
+
+function automationSubtabLabel(tab: AutomationSettingsSubTab): string {
+  const labelKey = AUTOMATION_SUBTABS.find((item) => item.key === tab)!.labelKey;
+  // Resolved at call time (emit time), never at module load.
+  return translate(getLanguage(), labelKey);
+}
 
 export interface AutomationSubtabAvailability {
   available: boolean;
@@ -87,7 +96,9 @@ export function getAutomationSubtabAvailability(
   }
   return {
     available: false,
-    message: `${AUTOMATION_SUBTABS.find((item) => item.key === tab)!.label} is unavailable on this browser host. Open the desktop app to use it.`,
+    message: translate(getLanguage(), "automation.nav.unavailableOnBrowserHost", {
+      label: automationSubtabLabel(tab),
+    }),
   };
 }
 
@@ -124,14 +135,15 @@ export function AutomationSubtabNavigation({
   hasMethods: (...methods: string[]) => boolean;
   onSelect: (tab: AutomationSettingsSubTab) => void;
 }) {
+  const { t, language } = useTranslation();
   const unavailable = AUTOMATION_SUBTABS.filter(
     ({ key }) => !getAutomationSubtabAvailability(key, isBrowserHost, hasMethods).available,
   );
 
   return (
     <>
-      <div className="more-channels-tabs">
-        {AUTOMATION_SUBTABS.map(({ key, label, icon: Icon }) => {
+      <div className="more-channels-tabs" lang={language}>
+        {AUTOMATION_SUBTABS.map(({ key, labelKey, icon: Icon }) => {
           const availability = getAutomationSubtabAvailability(key, isBrowserHost, hasMethods);
           return (
             <button
@@ -143,15 +155,16 @@ export function AutomationSubtabNavigation({
               title={availability.message || undefined}
             >
               <Icon size={16} />
-              <span>{label}</span>
+              <span>{t(labelKey)}</span>
             </button>
           );
         })}
       </div>
       {unavailable.length > 0 && (
-        <p className="settings-description" role="status">
-          On this browser host, these automation sections require the desktop app:{" "}
-          {unavailable.map((tab) => tab.label).join(", ")}.
+        <p className="settings-description" role="status" lang={language}>
+          {t("automation.nav.browserHostRequiresDesktop", {
+            sections: unavailable.map((tab) => t(tab.labelKey)).join(", "),
+          })}
         </p>
       )}
     </>

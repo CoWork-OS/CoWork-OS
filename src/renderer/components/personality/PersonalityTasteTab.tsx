@@ -1,20 +1,19 @@
 import { useTasteProfile } from "../../hooks/useTasteProfile";
+import { useTranslation } from "../../i18n/useTranslation";
 import { TasteEditor } from "../taste/TasteEditor";
 
 /** Settings > Personality > Taste: what design work should look like for this user. */
 export function PersonalityTasteTab() {
   const taste = useTasteProfile();
+  const { t, language } = useTranslation();
   return (
-    <div className="personality-taste-tab settings-section">
-      <h3>Taste</h3>
-      <p className="settings-description">
-        What you make and the looks you like. Interfaces, slides, images and video follow this so
-        the first version already looks like something you'd pick.
-      </p>
+    <div className="personality-taste-tab settings-section" lang={language}>
+      <h3>{t("settings.personality.taste.heading")}</h3>
+      <p className="settings-description">{t("settings.personality.taste.description")}</p>
       {!taste.available ? (
-        <p className="settings-description">Taste is only available in the desktop app.</p>
+        <p className="settings-description">{t("settings.personality.taste.unavailable")}</p>
       ) : taste.loading ? (
-        <div className="settings-loading">Loading your taste...</div>
+        <div className="settings-loading">{t("settings.personality.taste.loading")}</div>
       ) : (
         <TasteEditor taste={taste} variant="settings" />
       )}

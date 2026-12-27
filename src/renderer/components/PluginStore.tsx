@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import type { InstallSecurityOutcome } from "../../shared/types";
 import { isGitPluginUrl } from "../utils/plugin-store-install";
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
+import { useTranslation } from "../i18n/useTranslation";
 import { ModalDialog } from "./ModalDialog";
 
 interface PackRegistryEntry {
@@ -42,6 +43,7 @@ export function PluginStore({
   initialQuery = "",
   initialPackId,
 }: PluginStoreProps) {
+  const { language, t } = useTranslation();
   const [query, setQuery] = useState(initialQuery);
   const [category, setCategory] = useState<string | null>(null);
   const [categories, setCategories] = useState<string[]>([]);
@@ -107,7 +109,9 @@ export function PluginStore({
         setTotal(data.total);
       } catch (err) {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : "Failed to search registry");
+        setError(
+          err instanceof Error ? err.message : t("settings.extensions.skillHub.error.searchFailed"),
+        );
         setResults([]);
       } finally {
         if (!cancelled) setLoading(false);
@@ -144,8 +148,8 @@ export function PluginStore({
         success: false,
         message:
           window.coworkBrowserHost === true
-            ? "Pack installation is unavailable on this browser host. Install packs in the desktop app."
-            : "No supported installer is available for this pack.",
+            ? t("settings.extensions.pluginStore.error.installBrowserHost")
+            : t("settings.extensions.pluginStore.error.noInstaller"),
       });
       return;
     }
@@ -166,15 +170,26 @@ export function PluginStore({
       } else if (entry.downloadUrl) {
         result = await window.electronAPI.installPluginPackFromUrl(entry.downloadUrl);
       } else {
-        result = { success: false, error: "No download URL available for this pack" };
+        result = {
+          success: false,
+          error: t("settings.extensions.pluginStore.error.noDownloadUrl"),
+        };
       }
 
       setInstallResult({
         id: entry.id,
         success: result.success,
         message: result.success
-          ? installMessage(result.security, `Installed ${result.packName || entry.displayName}`)
-          : installMessage(result.security, result.error || "Install failed"),
+          ? installMessage(
+              result.security,
+              t("settings.extensions.pluginStore.result.installedNamed", {
+                name: result.packName || entry.displayName,
+              }),
+            )
+          : installMessage(
+              result.security,
+              result.error || t("settings.extensions.pluginStore.error.installFailed"),
+            ),
       });
 
       if (result.success) {
@@ -184,7 +199,10 @@ export function PluginStore({
       setInstallResult({
         id: entry.id,
         success: false,
-        message: err instanceof Error ? err.message : "Install failed",
+        message:
+          err instanceof Error
+            ? err.message
+            : t("settings.extensions.pluginStore.error.installFailed"),
       });
     } finally {
       setInstalling(null);
@@ -197,7 +215,7 @@ export function PluginStore({
       setInstallResult({
         id: "url",
         success: false,
-        message: "Importing packs from a URL is available in the desktop app.",
+        message: t("settings.extensions.pluginStore.error.importUrlDesktop"),
       });
       return;
     }
@@ -223,8 +241,16 @@ export function PluginStore({
         id: "url",
         success: result.success,
         message: result.success
-          ? installMessage(result.security, `Installed ${result.packName || "pack"}`)
-          : installMessage(result.security, result.error || "Install failed"),
+          ? installMessage(
+              result.security,
+              t("settings.extensions.pluginStore.result.installedNamed", {
+                name: result.packName || t("settings.extensions.pluginStore.fallback.pack"),
+              }),
+            )
+          : installMessage(
+              result.security,
+              result.error || t("settings.extensions.pluginStore.error.installFailed"),
+            ),
       });
 
       if (result.success) {
@@ -236,7 +262,10 @@ export function PluginStore({
       setInstallResult({
         id: "url",
         success: false,
-        message: err instanceof Error ? err.message : "Install failed",
+        message:
+          err instanceof Error
+            ? err.message
+            : t("settings.extensions.pluginStore.error.installFailed"),
       });
     } finally {
       setInstalling(null);
@@ -249,7 +278,7 @@ export function PluginStore({
       setInstallResult({
         id: "scaffold",
         success: false,
-        message: "Creating packs is available in the desktop app.",
+        message: t("settings.extensions.pluginStore.error.createDesktop"),
       });
       return;
     }
@@ -268,8 +297,8 @@ export function PluginStore({
         id: "scaffold",
         success: result.success,
         message: result.success
-          ? `Created pack at ${result.path}`
-          : result.error || "Scaffold failed",
+          ? t("settings.extensions.pluginStore.result.createdAt", { path: result.path ?? "" })
+          : result.error || t("settings.extensions.pluginStore.error.scaffoldFailed"),
       });
 
       if (result.success) {
@@ -282,7 +311,10 @@ export function PluginStore({
       setInstallResult({
         id: "scaffold",
         success: false,
-        message: err instanceof Error ? err.message : "Scaffold failed",
+        message:
+          err instanceof Error
+            ? err.message
+            : t("settings.extensions.pluginStore.error.scaffoldFailed"),
       });
     } finally {
       setInstalling(null);
@@ -292,13 +324,29 @@ export function PluginStore({
   const pageCount = Math.ceil(total / 12);
   const normalizeAuthor = (author?: string): string => {
     const trimmed = typeof author === "string" ? author.trim() : "";
-    if (!trimmed) return "Unknown";
+    if (!trimmed) return t("settings.extensions.pluginStore.author.unknown");
     return /^cowork-oss$/i.test(trimmed) ? "CoWork OS" : trimmed;
   };
+  const scaffoldCategories = [
+    ["Custom", "custom"],
+    ["Engineering", "engineering"],
+    ["Sales", "sales"],
+    ["Finance", "finance"],
+    ["HR", "hr"],
+    ["Design", "design"],
+    ["Data", "data"],
+    ["Marketing", "marketing"],
+    ["Operations", "operations"],
+    ["Security", "security"],
+    ["Productivity", "productivity"],
+    ["Management", "management"],
+    ["Product", "product"],
+  ] as const;
 
   return (
     <div
       className="ps-overlay"
+      lang={language}
       onMouseDown={(event) => {
         backdropPressed.current = event.target === event.currentTarget;
       }}
@@ -308,10 +356,14 @@ export function PluginStore({
         if (pressedBackdrop && event.target === event.currentTarget) onClose();
       }}
     >
-      <ModalDialog onClose={onClose} aria-label="Plugin Store" className="ps-container">
+      <ModalDialog
+        onClose={onClose}
+        aria-label={t("settings.extensions.pluginStore.title")}
+        className="ps-container"
+      >
         {/* Header */}
         <div className="ps-header">
-          <h2>Plugin Store</h2>
+          <h2>{t("settings.extensions.pluginStore.title")}</h2>
           <div className="ps-header-actions">
             <button
               className="ps-btn ps-btn--secondary"
@@ -320,9 +372,13 @@ export function PluginStore({
                 setShowInstallUrl(false);
               }}
               disabled={!canScaffoldPack}
-              title={!canScaffoldPack ? "Create packs in the desktop app" : undefined}
+              title={
+                !canScaffoldPack
+                  ? t("settings.extensions.pluginStore.actions.createPackDesktop")
+                  : undefined
+              }
             >
-              + Create Pack
+              {t("settings.extensions.pluginStore.actions.createPack")}
             </button>
             <button
               className="ps-btn ps-btn--secondary"
@@ -331,11 +387,19 @@ export function PluginStore({
                 setShowScaffold(false);
               }}
               disabled={!canImportFromUrl}
-              title={!canImportFromUrl ? "Import packs in the desktop app" : undefined}
+              title={
+                !canImportFromUrl
+                  ? t("settings.extensions.pluginStore.actions.importPacksDesktop")
+                  : undefined
+              }
             >
-              Install from URL
+              {t("settings.extensions.pluginStore.actions.installFromUrl")}
             </button>
-            <button className="ps-close" onClick={onClose} aria-label="Close">
+            <button
+              className="ps-close"
+              onClick={onClose}
+              aria-label={t("settings.extensions.common.close")}
+            >
               &times;
             </button>
           </div>
@@ -344,23 +408,20 @@ export function PluginStore({
         {window.coworkBrowserHost === true &&
           (!canInstallFromGit || !canInstallFromUrl || !canScaffoldPack) && (
             <p className="ps-hint" role="status">
-              Browse the pack catalog here. Installing, importing, or creating packs is available in
-              the desktop app.
+              {t("settings.extensions.pluginStore.browserHint")}
             </p>
           )}
 
         {/* Install from URL panel */}
         {showInstallUrl && (
           <div className="ps-action-panel">
-            <h4>Install from URL or Git Repository</h4>
-            <p className="ps-hint">
-              Paste a GitHub URL (e.g., github:owner/repo) or a direct link to a cowork.plugin.json
-            </p>
+            <h4>{t("settings.extensions.pluginStore.installUrl.heading")}</h4>
+            <p className="ps-hint">{t("settings.extensions.pluginStore.installUrl.hint")}</p>
             <div className="ps-input-row">
               <input
                 type="text"
                 className="ps-input"
-                placeholder="github:owner/repo or https://..."
+                placeholder={t("settings.extensions.pluginStore.installUrl.placeholder")}
                 value={installUrl}
                 disabled={!canImportFromUrl}
                 onChange={(e) => setInstallUrl(e.target.value)}
@@ -370,12 +431,18 @@ export function PluginStore({
                 className="ps-btn ps-btn--primary"
                 onClick={handleUrlInstall}
                 disabled={!canImportFromUrl || !installUrl.trim() || installing === "url"}
-                title={!canImportFromUrl ? "Import packs in the desktop app" : undefined}
+                title={
+                  !canImportFromUrl
+                    ? t("settings.extensions.pluginStore.actions.importPacksDesktop")
+                    : undefined
+                }
               >
-                {installing === "url" ? "Installing..." : "Install"}
+                {installing === "url"
+                  ? t("settings.extensions.common.installing")
+                  : t("settings.extensions.common.install")}
               </button>
               <button className="ps-btn ps-btn--ghost" onClick={() => setShowInstallUrl(false)}>
-                Cancel
+                {t("settings.extensions.common.cancel")}
               </button>
             </div>
             {installResult?.id === "url" && (
@@ -391,23 +458,21 @@ export function PluginStore({
         {/* Create new pack panel */}
         {showScaffold && (
           <div className="ps-action-panel">
-            <h4>Create New Plugin Pack</h4>
-            <p className="ps-hint">
-              Creates a new pack skeleton in your extensions directory (~/.cowork/extensions/)
-            </p>
+            <h4>{t("settings.extensions.pluginStore.scaffold.heading")}</h4>
+            <p className="ps-hint">{t("settings.extensions.pluginStore.scaffold.hint")}</p>
             <div className="ps-scaffold-form">
               <div className="ps-input-row">
                 <input
                   type="text"
                   className="ps-input"
-                  placeholder="my-custom-pack (kebab-case)"
+                  placeholder={t("settings.extensions.pluginStore.scaffold.namePlaceholder")}
                   value={scaffoldName}
                   onChange={(e) => setScaffoldName(e.target.value)}
                 />
                 <input
                   type="text"
                   className="ps-input"
-                  placeholder="My Custom Pack (display name)"
+                  placeholder={t("settings.extensions.pluginStore.scaffold.displayNamePlaceholder")}
                   value={scaffoldDisplayName}
                   onChange={(e) => setScaffoldDisplayName(e.target.value)}
                 />
@@ -418,23 +483,9 @@ export function PluginStore({
                   value={scaffoldCategory}
                   onChange={(e) => setScaffoldCategory(e.target.value)}
                 >
-                  {[
-                    "Custom",
-                    "Engineering",
-                    "Sales",
-                    "Finance",
-                    "HR",
-                    "Design",
-                    "Data",
-                    "Marketing",
-                    "Operations",
-                    "Security",
-                    "Productivity",
-                    "Management",
-                    "Product",
-                  ].map((c) => (
-                    <option key={c} value={c}>
-                      {c}
+                  {scaffoldCategories.map(([value, key]) => (
+                    <option key={value} value={value}>
+                      {t(`settings.extensions.pluginStore.scaffold.categories.${key}`)}
                     </option>
                   ))}
                 </select>
@@ -455,12 +506,18 @@ export function PluginStore({
                     !scaffoldDisplayName.trim() ||
                     installing === "scaffold"
                   }
-                  title={!canScaffoldPack ? "Create packs in the desktop app" : undefined}
+                  title={
+                    !canScaffoldPack
+                      ? t("settings.extensions.pluginStore.actions.createPackDesktop")
+                      : undefined
+                  }
                 >
-                  {installing === "scaffold" ? "Creating..." : "Create"}
+                  {installing === "scaffold"
+                    ? t("settings.extensions.pluginStore.actions.creating")
+                    : t("settings.extensions.pluginStore.actions.create")}
                 </button>
                 <button className="ps-btn ps-btn--ghost" onClick={() => setShowScaffold(false)}>
-                  Cancel
+                  {t("settings.extensions.common.cancel")}
                 </button>
               </div>
             </div>
@@ -479,7 +536,7 @@ export function PluginStore({
           <input
             type="text"
             className="ps-input ps-search-input"
-            placeholder="Search plugin packs..."
+            placeholder={t("settings.extensions.pluginStore.search.placeholder")}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -495,7 +552,7 @@ export function PluginStore({
                   setPage(1);
                 }}
               >
-                All
+                {t("settings.extensions.pluginStore.search.all")}
               </button>
               {categories.map((c) => (
                 <button
@@ -515,11 +572,13 @@ export function PluginStore({
 
         {/* Results */}
         <div className="ps-results">
-          {loading && <div className="ps-empty">Searching...</div>}
+          {loading && <div className="ps-empty">{t("settings.extensions.common.searching")}</div>}
           {error && <div className="ps-empty ps-error">{error}</div>}
           {!loading && !error && results.length === 0 && (
             <div className="ps-empty">
-              {query ? "No packs found matching your search" : "No packs available in the registry"}
+              {query
+                ? t("settings.extensions.pluginStore.empty.noMatch")
+                : t("settings.extensions.pluginStore.empty.none")}
             </div>
           )}
 
@@ -536,14 +595,38 @@ export function PluginStore({
                     <span className="ps-card-icon">{entry.icon || "📦"}</span>
                     <div className="ps-card-meta">
                       <span className="ps-card-name">{entry.displayName}</span>
-                      <span className="ps-card-author">by {normalizeAuthor(entry.author)}</span>
+                      <span className="ps-card-author">
+                        {t("settings.extensions.pluginStore.card.byAuthor", {
+                          author: normalizeAuthor(entry.author),
+                        })}
+                      </span>
                     </div>
                   </div>
                   <p className="ps-card-desc">{entry.description}</p>
                   <div className="ps-card-footer">
                     <div className="ps-card-stats">
-                      {entry.skillCount != null && <span>{entry.skillCount} skills</span>}
-                      {entry.agentCount != null && <span>{entry.agentCount} agents</span>}
+                      {entry.skillCount != null && (
+                        <span>
+                          {entry.skillCount === 1
+                            ? t("settings.extensions.pluginStore.card.skillCount.one", {
+                                count: entry.skillCount,
+                              })
+                            : t("settings.extensions.pluginStore.card.skillCount.many", {
+                                count: entry.skillCount,
+                              })}
+                        </span>
+                      )}
+                      {entry.agentCount != null && (
+                        <span>
+                          {entry.agentCount === 1
+                            ? t("settings.extensions.pluginStore.card.agentCount.one", {
+                                count: entry.agentCount,
+                              })
+                            : t("settings.extensions.pluginStore.card.agentCount.many", {
+                                count: entry.agentCount,
+                              })}
+                        </span>
+                      )}
                       {entry.category && <span className="ps-card-category">{entry.category}</span>}
                     </div>
                     <button
@@ -553,12 +636,14 @@ export function PluginStore({
                       title={
                         !canInstallEntry
                           ? window.coworkBrowserHost === true
-                            ? "Install this pack in the desktop app"
-                            : "No supported installer is available for this pack"
+                            ? t("settings.extensions.pluginStore.card.installDesktop")
+                            : t("settings.extensions.pluginStore.error.noInstaller")
                           : undefined
                       }
                     >
-                      {installing === entry.id ? "Installing..." : "Install"}
+                      {installing === entry.id
+                        ? t("settings.extensions.common.installing")
+                        : t("settings.extensions.common.install")}
                     </button>
                   </div>
                   {installResult?.id === entry.id && (
@@ -581,17 +666,17 @@ export function PluginStore({
                 onClick={() => setPage(Math.max(1, page - 1))}
                 disabled={page <= 1}
               >
-                Previous
+                {t("settings.extensions.pluginStore.pagination.previous")}
               </button>
               <span className="ps-page-info">
-                Page {page} of {pageCount}
+                {t("settings.extensions.pluginStore.pagination.pageOf", { page, pageCount })}
               </span>
               <button
                 className="ps-btn ps-btn--ghost"
                 onClick={() => setPage(Math.min(pageCount, page + 1))}
                 disabled={page >= pageCount}
               >
-                Next
+                {t("settings.extensions.pluginStore.pagination.next")}
               </button>
             </div>
           )}

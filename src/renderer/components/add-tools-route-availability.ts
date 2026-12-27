@@ -1,3 +1,6 @@
+import { translate } from "../i18n/catalog";
+import type { SupportedLanguage } from "../i18n";
+
 export type AddToolsRouteAvailability = {
   kind: "available" | "read_only" | "unavailable";
   message: string;
@@ -8,9 +11,14 @@ export function getAddToolsRouteAvailability(
   tab: string,
   isBrowserHost: boolean,
   hasMethods: (...methods: string[]) => boolean,
+  language: SupportedLanguage = "en",
 ): AddToolsRouteAvailability {
   if (!isBrowserHost) {
-    return { kind: "available", message: "", action: "Open setup" };
+    return {
+      kind: "available",
+      message: "",
+      action: translate(language, "settings.extensions.addTools.action.openSetup"),
+    };
   }
 
   switch (tab) {
@@ -19,14 +27,17 @@ export function getAddToolsRouteAvailability(
         ? {
             kind: "read_only",
             message: hasMethods("togglePluginPack", "togglePluginPackSkill")
-              ? "View and enable installed packs and skills here. Installing or importing packs requires the desktop app."
-              : "View installed packs and browse the catalog here. Installing or changing packs requires the desktop app.",
-            action: "View packs",
+              ? translate(language, "settings.extensions.addTools.availability.customizeToggle")
+              : translate(language, "settings.extensions.addTools.availability.customizeReadOnly"),
+            action: translate(language, "settings.extensions.addTools.action.viewPacks"),
           }
         : {
             kind: "unavailable",
-            message: "Feature Pack details are unavailable on this browser host.",
-            action: "Unavailable here",
+            message: translate(
+              language,
+              "settings.extensions.addTools.availability.customizeUnavailable",
+            ),
+            action: translate(language, "settings.extensions.addTools.action.unavailableHere"),
           };
     case "skills":
       return hasMethods(
@@ -39,26 +50,37 @@ export function getAddToolsRouteAvailability(
       )
         ? {
             kind: "read_only",
-            message:
-              "Browse skills and check requirements here. Install, import, or remove skills in the desktop app.",
-            action: "Browse skills",
+            message: translate(
+              language,
+              "settings.extensions.addTools.availability.skillsReadOnly",
+            ),
+            action: translate(language, "settings.extensions.addTools.action.browseSkills"),
           }
         : {
             kind: "unavailable",
-            message: "Skill browsing is unavailable on this browser host.",
-            action: "Unavailable here",
+            message: translate(
+              language,
+              "settings.extensions.addTools.availability.skillsUnavailable",
+            ),
+            action: translate(language, "settings.extensions.addTools.action.unavailableHere"),
           };
     case "integrations":
       return hasMethods("getConnectorSettings")
         ? {
             kind: "read_only",
-            message: "Connector setup and account changes are available in the desktop app.",
-            action: "View connectors",
+            message: translate(
+              language,
+              "settings.extensions.addTools.availability.integrationsReadOnly",
+            ),
+            action: translate(language, "settings.extensions.addTools.action.viewConnectors"),
           }
         : {
             kind: "unavailable",
-            message: "Connector and native integration setup is unavailable on this browser host.",
-            action: "Unavailable here",
+            message: translate(
+              language,
+              "settings.extensions.addTools.availability.integrationsUnavailable",
+            ),
+            action: translate(language, "settings.extensions.addTools.action.unavailableHere"),
           };
     case "mcp":
       return hasMethods(
@@ -83,25 +105,39 @@ export function getAddToolsRouteAvailability(
         "previewMCPServerUpdate",
         "updateMCPServerFromRegistry",
       )
-        ? { kind: "available", message: "", action: "Open setup" }
+        ? {
+            kind: "available",
+            message: "",
+            action: translate(language, "settings.extensions.addTools.action.openSetup"),
+          }
         : {
             kind: "unavailable",
-            message: "MCP server management is unavailable on this browser host.",
-            action: "Unavailable here",
+            message: translate(
+              language,
+              "settings.extensions.addTools.availability.mcpUnavailable",
+            ),
+            action: translate(language, "settings.extensions.addTools.action.unavailableHere"),
           };
     case "tools":
       return hasMethods("getBuiltinToolsSettings", "saveBuiltinToolsSettings")
-        ? { kind: "available", message: "", action: "Open setup" }
+        ? {
+            kind: "available",
+            message: "",
+            action: translate(language, "settings.extensions.addTools.action.openSetup"),
+          }
         : {
             kind: "unavailable",
-            message: "Built-in tool settings are unavailable on this browser host.",
-            action: "Unavailable here",
+            message: translate(
+              language,
+              "settings.extensions.addTools.availability.toolsUnavailable",
+            ),
+            action: translate(language, "settings.extensions.addTools.action.unavailableHere"),
           };
     default:
       return {
         kind: "unavailable",
-        message: "Channel and system settings are available in the desktop app.",
-        action: "Desktop setup required",
+        message: translate(language, "settings.extensions.addTools.availability.channelDesktop"),
+        action: translate(language, "settings.extensions.addTools.action.desktopSetupRequired"),
       };
   }
 }

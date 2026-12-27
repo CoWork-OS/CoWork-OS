@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import type { AlwaysAllowedComputerUseApp } from "../../shared/computer-use-contract";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 
 /**
  * The apps computer use controls without asking in sessions the user started. Apps are added
  * from an approval ("Always allow"); here they can only be removed.
  */
 export function AlwaysAllowedAppsList({ disabled = false }: { disabled?: boolean }) {
+  const { t, language } = useTranslation();
   const [apps, setApps] = useState<AlwaysAllowedComputerUseApp[] | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -21,9 +24,9 @@ export function AlwaysAllowedAppsList({ disabled = false }: { disabled?: boolean
       setApps(Array.isArray(list) ? list : []);
     } catch {
       setApps([]);
-      setError("Couldn't load the always-allowed apps.");
+      setError(translate(language, "settings.ai.builtinTools.alwaysAllowed.loadError"));
     }
-  }, []);
+  }, [language]);
 
   useEffect(() => {
     void load();
@@ -35,24 +38,30 @@ export function AlwaysAllowedAppsList({ disabled = false }: { disabled?: boolean
     try {
       setApps(await window.electronAPI.removeAlwaysAllowedApp(bundleId));
     } catch {
-      setError("Couldn't remove that app. Try again.");
+      setError(translate(language, "settings.ai.builtinTools.alwaysAllowed.removeError"));
     } finally {
       setRemoving(null);
     }
   };
 
   return (
-    <div className="builtin-tool-allowed-apps" aria-label="Always allowed apps">
+    <div
+      className="builtin-tool-allowed-apps"
+      aria-label={t("settings.ai.builtinTools.alwaysAllowed.title")}
+      lang={language}
+    >
       <div className="builtin-tool-advanced-text">
-        <div className="builtin-tool-advanced-label">Always allowed apps</div>
+        <div className="builtin-tool-advanced-label">
+          {t("settings.ai.builtinTools.alwaysAllowed.title")}
+        </div>
         <div className="builtin-tool-advanced-hint">
-          Controlled without asking, in the background and visibly, in sessions you start. Bots and
-          automated sessions still ask. Add an app by choosing Always allow when CoWork asks to
-          control it.
+          {t("settings.ai.builtinTools.alwaysAllowed.description")}
         </div>
       </div>
       {apps === null ? null : apps.length === 0 ? (
-        <div className="builtin-tool-allowed-apps-empty">No apps yet.</div>
+        <div className="builtin-tool-allowed-apps-empty">
+          {t("settings.ai.builtinTools.alwaysAllowed.empty")}
+        </div>
       ) : (
         <ul className="builtin-tool-allowed-apps-list">
           {apps.map((app) => (
@@ -66,9 +75,13 @@ export function AlwaysAllowedAppsList({ disabled = false }: { disabled?: boolean
                 className="builtin-tool-allowed-app-remove"
                 onClick={() => void remove(app.bundleId)}
                 disabled={disabled || removing !== null}
-                aria-label={`Stop always allowing ${app.name}`}
+                aria-label={t("settings.ai.builtinTools.alwaysAllowed.removeAria", {
+                  name: app.name,
+                })}
               >
-                {removing === app.bundleId ? "Removing…" : "Remove"}
+                {removing === app.bundleId
+                  ? t("settings.ai.builtinTools.alwaysAllowed.removing")
+                  : t("settings.ai.builtinTools.alwaysAllowed.remove")}
               </button>
             </li>
           ))}

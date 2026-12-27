@@ -12,6 +12,8 @@ import type {
   MemoryHubSource,
   MemoryHubWhy,
 } from "../../../shared/memory-hub-types";
+import type { SupportedLanguage } from "../../i18n";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
 
 export type MemoryKnowledgeApi = {
   listMemoryItems: (data: MemoryHubListRequest) => Promise<MemoryHubListResult>;
@@ -49,15 +51,35 @@ export interface KnowledgeGroup {
   items: MemoryHubItem[];
 }
 
-const GROUPS: Array<Omit<KnowledgeGroup, "items">> = [
-  { id: "identity", title: "Identity", kinds: ["identity"] },
-  { id: "preferences", title: "Preferences", kinds: ["preference"] },
-  { id: "rules", title: "Rules", kinds: ["rule"] },
-  { id: "project_facts", title: "Project facts", kinds: ["project_fact"] },
-  { id: "commitments", title: "Commitments", kinds: ["commitment"] },
-  { id: "corrections", title: "Corrections", kinds: ["correction"] },
-  { id: "decisions", title: "Decisions and insights", kinds: ["decision", "insight", "outcome"] },
+const GROUPS: Array<{
+  id: string;
+  titleKey: CatalogStringKey;
+  kinds: MemoryHubKind[];
+}> = [
+  { id: "identity", titleKey: "settings.memory.group.identity", kinds: ["identity"] },
+  { id: "preferences", titleKey: "settings.memory.group.preferences", kinds: ["preference"] },
+  { id: "rules", titleKey: "settings.memory.group.rules", kinds: ["rule"] },
+  { id: "project_facts", titleKey: "settings.memory.group.projectFacts", kinds: ["project_fact"] },
+  { id: "commitments", titleKey: "settings.memory.group.commitments", kinds: ["commitment"] },
+  { id: "corrections", titleKey: "settings.memory.group.corrections", kinds: ["correction"] },
+  {
+    id: "decisions",
+    titleKey: "settings.memory.group.decisions",
+    kinds: ["decision", "insight", "outcome"],
+  },
 ];
+
+export const KIND_LABEL_KEYS: Record<MemoryHubKind, CatalogStringKey> = {
+  identity: "settings.memory.kind.identity",
+  preference: "settings.memory.kind.preference",
+  rule: "settings.memory.kind.rule",
+  project_fact: "settings.memory.kind.projectFact",
+  commitment: "settings.memory.kind.commitment",
+  correction: "settings.memory.kind.correction",
+  decision: "settings.memory.kind.decision",
+  insight: "settings.memory.kind.insight",
+  outcome: "settings.memory.kind.outcome",
+};
 
 export const KIND_LABELS: Record<MemoryHubKind, string> = {
   identity: "Identity",
@@ -69,6 +91,16 @@ export const KIND_LABELS: Record<MemoryHubKind, string> = {
   decision: "Decision",
   insight: "Insight",
   outcome: "Outcome",
+};
+
+export const SOURCE_LABEL_KEYS: Record<MemoryHubSource, CatalogStringKey> = {
+  user_stated: "settings.memory.source.userStated",
+  user_confirmed: "settings.memory.source.userConfirmed",
+  curated: "settings.memory.source.curated",
+  inferred: "settings.memory.source.inferred",
+  third_party: "settings.memory.source.thirdParty",
+  import: "settings.memory.source.import",
+  system: "settings.memory.source.system",
 };
 
 export const SOURCE_LABELS: Record<MemoryHubSource, string> = {
@@ -89,16 +121,19 @@ export function sourceTone(source: MemoryHubSource): SourceTone {
   return "neutral";
 }
 
-export function scopeLabel(item: Pick<MemoryHubItem, "scope">): string {
+export function scopeLabel(
+  item: Pick<MemoryHubItem, "scope">,
+  language: SupportedLanguage = "en",
+): string {
   switch (item.scope) {
     case "global":
-      return "Global";
+      return translate(language, "settings.memory.scope.global");
     case "workspace":
-      return "This workspace";
+      return translate(language, "settings.memory.scope.workspace");
     case "contact":
-      return "Contact";
+      return translate(language, "settings.memory.scope.contact");
     case "task":
-      return "Task";
+      return translate(language, "settings.memory.scope.task");
     default:
       return item.scope;
   }
@@ -109,12 +144,20 @@ export function isFromOtherPeople(item: Pick<MemoryHubItem, "scope" | "source">)
   return item.scope === "contact" || item.source === "third_party";
 }
 
-export function groupKnowledge(items: MemoryHubItem[]): {
+export function groupKnowledge(
+  items: MemoryHubItem[],
+  language: SupportedLanguage = "en",
+): {
   groups: KnowledgeGroup[];
   fromOthers: MemoryHubItem[];
 } {
   const fromOthers: MemoryHubItem[] = [];
-  const groups = GROUPS.map((group) => ({ ...group, items: [] as MemoryHubItem[] }));
+  const groups = GROUPS.map((group) => ({
+    id: group.id,
+    title: translate(language, group.titleKey),
+    kinds: group.kinds,
+    items: [] as MemoryHubItem[],
+  }));
   for (const item of items) {
     if (isFromOtherPeople(item)) {
       fromOthers.push(item);
@@ -127,16 +170,26 @@ export function groupKnowledge(items: MemoryHubItem[]): {
   return { groups: groups.filter((group) => group.items.length > 0), fromOthers };
 }
 
-export function formatRelative(timestamp: number | null | undefined, now = Date.now()): string {
-  if (!timestamp) return "never";
+export function formatRelative(
+  timestamp: number | null | undefined,
+  now = Date.now(),
+  language: SupportedLanguage = "en",
+): string {
+  if (!timestamp) return translate(language, "settings.memory.relative.never");
   const minutes = Math.floor(Math.max(0, now - timestamp) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 1) return translate(language, "settings.memory.relative.justNow");
+  if (minutes < 60) {
+    return translate(language, "settings.memory.relative.minutesAgo", { count: minutes });
+  }
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h ago`;
+  if (hours < 24) {
+    return translate(language, "settings.memory.relative.hoursAgo", { count: hours });
+  }
   const days = Math.floor(hours / 24);
-  if (days < 60) return `${days}d ago`;
-  return new Date(timestamp).toLocaleDateString();
+  if (days < 60) {
+    return translate(language, "settings.memory.relative.daysAgo", { count: days });
+  }
+  return new Date(timestamp).toLocaleDateString(language);
 }
 
 export function formatPercent(value: number): string {
@@ -161,21 +214,30 @@ export async function editKnowledgeItem(
   items: MemoryHubItem[],
   id: string,
   content: string,
+  language: SupportedLanguage = "en",
 ): Promise<KnowledgeFlowResult> {
   const text = content.trim();
-  if (!text) return { items, error: "A memory cannot be empty." };
+  if (!text)
+    return { items, error: translate(language, "settings.memory.knowledge.flow.emptyError") };
   try {
     const result = await api.updateMemoryItem({ workspaceId, id, content: text });
     if (!result.success) return { items, error: result.error };
     const next = result.item;
-    if (!next) return { items: items.filter((item) => item.id !== id), notice: "Memory updated." };
+    const notice = translate(language, "settings.memory.knowledge.flow.updated");
+    if (!next) return { items: items.filter((item) => item.id !== id), notice };
     const withoutDuplicate = items.filter((item) => item.id === id || item.id !== next.id);
     return {
       items: withoutDuplicate.map((item) => (item.id === id ? next : item)),
-      notice: "Memory updated.",
+      notice,
     };
   } catch (error) {
-    return { items, error: errorMessage(error, "Failed to update the memory.") };
+    return {
+      items,
+      error: errorMessage(
+        error,
+        translate(language, "settings.memory.knowledge.flow.updateFailed"),
+      ),
+    };
   }
 }
 
@@ -184,6 +246,7 @@ export async function toggleKnowledgePin(
   workspaceId: string,
   items: MemoryHubItem[],
   item: MemoryHubItem,
+  language: SupportedLanguage = "en",
 ): Promise<KnowledgeFlowResult> {
   try {
     const result = await api.setMemoryItemPinned({
@@ -195,10 +258,18 @@ export async function toggleKnowledgePin(
     const updated = result.item ?? { ...item, pinned: !item.pinned };
     return {
       items: items.map((entry) => (entry.id === item.id ? updated : entry)),
-      notice: updated.pinned ? "Memory pinned." : "Memory unpinned.",
+      notice: translate(
+        language,
+        updated.pinned
+          ? "settings.memory.knowledge.flow.pinned"
+          : "settings.memory.knowledge.flow.unpinned",
+      ),
     };
   } catch (error) {
-    return { items, error: errorMessage(error, "Failed to update the pin.") };
+    return {
+      items,
+      error: errorMessage(error, translate(language, "settings.memory.knowledge.flow.pinFailed")),
+    };
   }
 }
 
@@ -208,20 +279,26 @@ export async function deleteKnowledgeItem(
   items: MemoryHubItem[],
   item: MemoryHubItem,
   confirm: (message: string) => boolean,
+  language: SupportedLanguage = "en",
 ): Promise<KnowledgeFlowResult> {
-  if (
-    !confirm(
-      "Forget this memory? CoWork stops using it right away, and its earlier versions are erased too.",
-    )
-  ) {
+  if (!confirm(translate(language, "settings.memory.knowledge.flow.deleteConfirm"))) {
     return { items, cancelled: true };
   }
   try {
     const result = await api.deleteMemoryItem({ workspaceId, id: item.id });
     if (!result.success) return { items, error: result.error };
-    return { items: items.filter((entry) => entry.id !== item.id), notice: "Memory forgotten." };
+    return {
+      items: items.filter((entry) => entry.id !== item.id),
+      notice: translate(language, "settings.memory.knowledge.flow.forgotten"),
+    };
   } catch (error) {
-    return { items, error: errorMessage(error, "Failed to forget the memory.") };
+    return {
+      items,
+      error: errorMessage(
+        error,
+        translate(language, "settings.memory.knowledge.flow.forgetFailed"),
+      ),
+    };
   }
 }
 
@@ -230,27 +307,36 @@ export async function addKnowledgeItem(
   workspaceId: string,
   items: MemoryHubItem[],
   draft: { content: string; kind: MemoryHubAddableKind; scope: "global" | "workspace" },
+  language: SupportedLanguage = "en",
 ): Promise<KnowledgeFlowResult> {
   const content = draft.content.trim();
-  if (!content) return { items, error: "Type what CoWork should remember." };
+  if (!content) {
+    return { items, error: translate(language, "settings.memory.knowledge.flow.typeWhat") };
+  }
   try {
     const result = await api.addMemoryItem({ workspaceId, ...draft, content });
     if (!result.success) return { items, error: result.error };
     const added = result.item;
+    const notice = translate(
+      language,
+      result.action === "reinforced"
+        ? "settings.memory.knowledge.flow.alreadyKnew"
+        : "settings.memory.knowledge.flow.added",
+    );
     if (!added) {
       // Saved as a line in the memory folder (the tab reloads the folder).
       if (!result.ref) return { items };
-      return {
-        items,
-        notice: result.action === "reinforced" ? "CoWork already knew that." : "Memory added.",
-      };
+      return { items, notice };
     }
     return {
       items: [added, ...items.filter((item) => item.id !== added.id)],
-      notice: result.action === "reinforced" ? "CoWork already knew that." : "Memory added.",
+      notice,
     };
   } catch (error) {
-    return { items, error: errorMessage(error, "Failed to add the memory.") };
+    return {
+      items,
+      error: errorMessage(error, translate(language, "settings.memory.knowledge.flow.addFailed")),
+    };
   }
 }
 
@@ -259,48 +345,67 @@ export async function clearGlobalKnowledge(
   workspaceId: string,
   items: MemoryHubItem[],
   confirm: (message: string) => boolean,
+  language: SupportedLanguage = "en",
 ): Promise<KnowledgeFlowResult> {
   const count = items.filter((item) => item.scope === "global").length;
-  if (
-    !confirm(
-      `Clear all global memories${count ? ` (${count} shown)` : ""}? Facts CoWork knows about you in every workspace are erased. This cannot be undone.`,
-    )
-  ) {
+  const message = count
+    ? translate(language, "settings.memory.knowledge.flow.clearConfirmShown", { count })
+    : translate(language, "settings.memory.knowledge.flow.clearConfirm");
+  if (!confirm(message)) {
     return { items, cancelled: true };
   }
   try {
     const result = await api.clearGlobalMemoryItems({ workspaceId, confirm: true });
+    const notice =
+      result.deleted === 1
+        ? translate(language, "settings.memory.knowledge.flow.clearedOne", {
+            count: result.deleted,
+          })
+        : translate(language, "settings.memory.knowledge.flow.clearedMany", {
+            count: result.deleted,
+          });
     return {
       items: items.filter((item) => item.scope !== "global"),
-      notice: `Cleared ${result.deleted} global memor${result.deleted === 1 ? "y" : "ies"}.`,
+      notice,
     };
   } catch (error) {
-    return { items, error: errorMessage(error, "Failed to clear global memories.") };
+    return {
+      items,
+      error: errorMessage(error, translate(language, "settings.memory.knowledge.flow.clearFailed")),
+    };
   }
 }
 
+const PURGE_LABEL_KEYS: Record<string, CatalogStringKey> = {
+  memories: "settings.memory.purge.memories",
+  curatedEntries: "settings.memory.purge.curatedEntries",
+  durableContext: "settings.memory.purge.durableContext",
+  knowledgeGraph: "settings.memory.purge.knowledgeGraph",
+  transcripts: "settings.memory.purge.transcripts",
+  topicFiles: "settings.memory.purge.topicFiles",
+  dailySummaries: "settings.memory.purge.dailySummaries",
+  chronicleObservations: "settings.memory.purge.chronicleObservations",
+  dreaming: "settings.memory.purge.dreaming",
+  coreMemoryCandidates: "settings.memory.purge.coreMemoryCandidates",
+  playbookEvidence: "settings.memory.purge.playbookEvidence",
+  playbookEntries: "settings.memory.purge.playbookEntries",
+  suggestions: "settings.memory.purge.suggestions",
+  memoryItems: "settings.memory.purge.memoryItems",
+  pendingMemoryWrites: "settings.memory.purge.pendingMemoryWrites",
+};
+
 /** Per-store counts from Clear All Memories, largest first, zero counts left out. */
-export function describePurgeCounts(counts: Record<string, number> | undefined): string[] {
+export function describePurgeCounts(
+  counts: Record<string, number> | undefined,
+  language: SupportedLanguage = "en",
+): string[] {
   if (!counts) return [];
-  const labels: Record<string, string> = {
-    memories: "archived memories",
-    curatedEntries: "curated entries",
-    durableContext: "durable context rows",
-    knowledgeGraph: "knowledge graph rows",
-    transcripts: "transcript records",
-    topicFiles: "topic files",
-    dailySummaries: "daily summaries",
-    chronicleObservations: "Chronicle observations",
-    dreaming: "dreaming records",
-    coreMemoryCandidates: "core memory candidates",
-    playbookEvidence: "playbook evidence rows",
-    playbookEntries: "playbook entries",
-    suggestions: "suggestions",
-    memoryItems: "facts (What CoWork knows)",
-    pendingMemoryWrites: "pending memory writes",
-  };
   return Object.entries(counts)
     .filter(([, value]) => typeof value === "number" && value > 0)
     .sort((a, b) => b[1] - a[1])
-    .map(([key, value]) => `${value} ${labels[key] ?? key}`);
+    .map(([key, value]) => {
+      const labelKey = PURGE_LABEL_KEYS[key];
+      const label = labelKey ? translate(language, labelKey) : key;
+      return `${value} ${label}`;
+    });
 }

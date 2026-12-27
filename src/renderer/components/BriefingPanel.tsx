@@ -11,6 +11,8 @@ import {
   ChevronDown,
   ChevronRight,
 } from "lucide-react";
+import type { CatalogStringKey, Translator } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import type { Workspace } from "../../shared/types";
 
 interface BriefingSection {
@@ -35,6 +37,30 @@ interface Briefing {
 }
 
 const ALL_WORKSPACES_ID = "__all__";
+
+/**
+ * Section titles emitted by src/electron/briefing/DailyBriefingService.ts for the seven known
+ * section types stay English on the wire; the renderer maps the known titles to catalog keys and
+ * falls back to the literal title for anything else.
+ */
+const SECTION_TITLE_KEYS: Readonly<Record<string, CatalogStringKey>> = {
+  "Executive Summary": "settings.briefing.section.executiveSummary",
+  "Durable Changes": "settings.briefing.section.durableChanges",
+  "Recommended Next Actions": "settings.briefing.section.recommendedNextActions",
+  Priorities: "settings.briefing.section.priorities",
+  "Strategic Priorities": "settings.briefing.section.strategicPriorities",
+  "Upcoming Scheduled Jobs": "settings.briefing.section.upcomingScheduledJobs",
+  "Open Loops": "settings.briefing.section.openLoops",
+  "Awareness Digest": "settings.briefing.section.awarenessDigest",
+  "Needs Attention Today": "settings.briefing.section.needsAttentionToday",
+  "Inbox Summary": "settings.briefing.section.inboxSummary",
+  "Agent Evolution": "settings.briefing.section.agentEvolution",
+};
+
+/** Localizes a known briefing section title; unknown titles stay literal. */
+export function briefingSectionTitle(t: Translator, title: string): string {
+  return Object.hasOwn(SECTION_TITLE_KEYS, title) ? t(SECTION_TITLE_KEYS[title]) : title;
+}
 
 const SECTION_ICONS: Record<string, React.ReactNode> = {
   task_summary: <CheckCircle size={14} />,
@@ -72,6 +98,7 @@ function StatusDot({ status }: { status?: string }) {
 }
 
 export const BriefingPanel: React.FC<{ workspaceId?: string }> = ({ workspaceId }) => {
+  const { t, language } = useTranslation();
   const [briefing, setBriefing] = useState<Briefing | null>(null);
   const [loading, setLoading] = useState(false);
   const [expandedSections, setExpandedSections] = useState<Set<string>>(new Set());
@@ -140,7 +167,7 @@ export const BriefingPanel: React.FC<{ workspaceId?: string }> = ({ workspaceId 
         setExpandedSections(new Set(result.sections.map((s: BriefingSection) => s.type)));
       }
     } catch (e: Any) {
-      setError(e?.message || "Failed to generate briefing");
+      setError(e?.message || t("settings.briefing.generateError"));
     } finally {
       setLoading(false);
     }
@@ -156,7 +183,7 @@ export const BriefingPanel: React.FC<{ workspaceId?: string }> = ({ workspaceId 
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column" }}>
+    <div style={{ display: "flex", flexDirection: "column" }} lang={language}>
       {/* Header */}
       <div
         style={{
@@ -169,7 +196,7 @@ export const BriefingPanel: React.FC<{ workspaceId?: string }> = ({ workspaceId 
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <Sun size={16} style={{ color: "var(--color-accent)" }} />
           <span style={{ fontSize: 15, fontWeight: 600, color: "var(--color-text)" }}>
-            Daily Briefing
+            {t("settings.briefing.heading")}
           </span>
         </div>
         <button
@@ -178,7 +205,7 @@ export const BriefingPanel: React.FC<{ workspaceId?: string }> = ({ workspaceId 
           disabled={loading || !effectiveWorkspaceId}
         >
           <RefreshCw size={12} className={loading ? "spinning" : ""} />
-          {loading ? "Generating..." : "Generate Now"}
+          {loading ? t("settings.briefing.generating") : t("settings.briefing.generateNow")}
         </button>
       </div>
 
@@ -191,11 +218,11 @@ export const BriefingPanel: React.FC<{ workspaceId?: string }> = ({ workspaceId 
             color: "var(--color-text-secondary)",
           }}
         >
-          Workspace
+          {t("settings.briefing.workspaceLabel")}
         </label>
         {workspacesLoading ? (
           <div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
-            Loading workspaces...
+            {t("settings.briefing.loadingWorkspaces")}
           </div>
         ) : workspaces.length > 0 ? (
           <select
@@ -203,7 +230,7 @@ export const BriefingPanel: React.FC<{ workspaceId?: string }> = ({ workspaceId 
             onChange={(event) => setSelectedWorkspaceId(event.target.value)}
             className="settings-select briefing-workspace-select"
           >
-            <option value={ALL_WORKSPACES_ID}>All Workspaces</option>
+            <option value={ALL_WORKSPACES_ID}>{t("settings.briefing.allWorkspaces")}</option>
             {workspaces.map((workspace) => (
               <option key={workspace.id} value={workspace.id}>
                 {workspace.name}
@@ -212,7 +239,7 @@ export const BriefingPanel: React.FC<{ workspaceId?: string }> = ({ workspaceId 
           </select>
         ) : (
           <div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
-            No workspace found. Create or select a workspace first.
+            {t("settings.briefing.noWorkspace")}
           </div>
         )}
       </div>
@@ -247,11 +274,11 @@ export const BriefingPanel: React.FC<{ workspaceId?: string }> = ({ workspaceId 
               size={32}
               style={{ opacity: 0.4, marginBottom: 12, color: "var(--color-text-muted)" }}
             />
-            <div style={{ color: "var(--color-text)" }}>No briefing yet</div>
+            <div style={{ color: "var(--color-text)" }}>{t("settings.briefing.emptyTitle")}</div>
             <div style={{ fontSize: 11, marginTop: 4, color: "var(--color-text-muted)" }}>
               {effectiveWorkspaceId
-                ? 'Click "Generate Now" to create your daily briefing'
-                : "Select a workspace to create a daily briefing"}
+                ? t("settings.briefing.emptyHintGenerate")
+                : t("settings.briefing.emptyHintSelect")}
             </div>
           </div>
         )}
@@ -265,12 +292,14 @@ export const BriefingPanel: React.FC<{ workspaceId?: string }> = ({ workspaceId 
                 color: "var(--color-text-muted)",
               }}
             >
-              Generated {new Date(briefing.generatedAt).toLocaleString()}
+              {t("settings.briefing.generatedAt", {
+                date: new Date(briefing.generatedAt).toLocaleString(language),
+              })}
             </div>
 
             {/* Sections with nothing in them are left out of a briefing, so it can be empty. */}
             {!briefing.sections.some((section) => section.enabled !== false) && (
-              <div className="briefing-empty">Nothing to report from the last 24 hours.</div>
+              <div className="briefing-empty">{t("settings.briefing.nothingLast24h")}</div>
             )}
 
             {briefing.sections
@@ -301,7 +330,7 @@ export const BriefingPanel: React.FC<{ workspaceId?: string }> = ({ workspaceId 
                       <ChevronRight size={12} />
                     )}
                     {SECTION_ICONS[section.type] || <Sun size={14} />}
-                    {section.title}
+                    {briefingSectionTitle(t, section.title)}
                     <span
                       style={{
                         marginLeft: "auto",
@@ -324,7 +353,7 @@ export const BriefingPanel: React.FC<{ workspaceId?: string }> = ({ workspaceId 
                             fontStyle: "italic",
                           }}
                         >
-                          Nothing to report
+                          {t("settings.briefing.nothingToReport")}
                         </div>
                       ) : (
                         section.items.map((item, idx) => (

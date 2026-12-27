@@ -1,14 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { SessionCleanupSection } from "../SessionCleanup/SessionCleanupSection";
 import {
-  STORAGE_CATEGORY_LABELS,
   formatStorageBytes,
   type StorageBreakdown,
+  type StorageCategoryId,
   type StorageDatabaseCopy,
 } from "../../../shared/storage-usage";
+import { getCatalog } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import "./storage-settings.css";
 
-const DATE_FORMAT = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const CATEGORY_IDS: readonly StorageCategoryId[] = [
+  "database",
+  "database_copies",
+  "browser_data",
+  "cache",
+  "undo_history",
+  "chronicle",
+  "files",
+  "skills_tools",
+  "memory",
+  "other",
+];
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -23,14 +36,18 @@ function CopyRow({
   busy: boolean;
   onTrash: (copy: StorageDatabaseCopy) => void;
 }) {
+  const { language, t } = useTranslation();
+  const dateFormat = new Intl.DateTimeFormat(language === "es-ES" ? "es-ES" : "en", {
+    dateStyle: "medium",
+  });
   return (
     <li className="storage-copy">
       <span className="storage-copy-name" title={copy.name}>
         {copy.name}
       </span>
       <span className="storage-copy-meta">
-        {copy.folder === "backups" ? "backups · " : ""}
-        {copy.modifiedAt > 0 ? DATE_FORMAT.format(copy.modifiedAt) : ""}
+        {copy.folder === "backups" ? t("settings.storage.panel.backupsFolder") : ""}
+        {copy.modifiedAt > 0 ? dateFormat.format(copy.modifiedAt) : ""}
       </span>
       <span className="storage-size">{formatStorageBytes(copy.bytes)}</span>
       <button
@@ -38,9 +55,9 @@ function CopyRow({
         className="button-secondary button-small"
         disabled={busy}
         onClick={() => onTrash(copy)}
-        aria-label={`Move ${copy.name} to the Trash`}
+        aria-label={t("settings.storage.panel.moveToTrashAria", { name: copy.name })}
       >
-        Move to Trash
+        {t("settings.storage.panel.moveToTrash")}
       </button>
     </li>
   );
@@ -48,6 +65,7 @@ function CopyRow({
 
 /** Settings > Storage: what CoWork keeps in its profile folder, by kind. */
 export function StorageSettingsPanel() {
+  const { language, t } = useTranslation();
   const [breakdown, setBreakdown] = useState<StorageBreakdown | null>(null);
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -87,7 +105,9 @@ export function StorageSettingsPanel() {
       const result = await window.electronAPI.clearStorageCache();
       const freed = Math.max(0, result.before - result.after);
       setNotice(
-        freed > 0 ? `Cleared ${formatStorageBytes(freed)} of cache.` : "The cache was empty.",
+        freed > 0
+          ? t("settings.storage.panel.clearCacheDone", { freed: formatStorageBytes(freed) })
+          : t("settings.storage.panel.clearCacheEmpty"),
       );
       await scan();
     } catch (err) {
@@ -100,17 +120,26 @@ export function StorageSettingsPanel() {
   const trash = async (targets: StorageDatabaseCopy[]) => {
     if (targets.length === 0) return;
     const total = targets.reduce((sum, copy) => sum + copy.bytes, 0);
-    const what = targets.length === 1 ? `"${targets[0].name}"` : `${targets.length} backups`;
     const onlyCopies = targets.filter((copy) => copy.onlyCopy);
     const onlyCopyNote =
       onlyCopies.length > 0
-        ? ` ${onlyCopies.length === 1 ? `"${onlyCopies[0].name}" is` : `${onlyCopies.length} of them are`} the only copy of memory CoWork retired in an upgrade.`
+        ? onlyCopies.length === 1
+          ? t("settings.storage.panel.onlyCopyOne", { name: onlyCopies[0].name })
+          : t("settings.storage.panel.onlyCopyMany", { count: onlyCopies.length })
         : "";
-    if (
-      !window.confirm(
-        `Move ${what} (${formatStorageBytes(total)}) to the Trash?${onlyCopyNote} You can put ${targets.length === 1 ? "it" : "them"} back from the Trash until you empty it.`,
-      )
-    ) {
+    const confirmText =
+      targets.length === 1
+        ? t("settings.storage.panel.trashConfirmOne", {
+            name: targets[0].name,
+            size: formatStorageBytes(total),
+            onlyCopyNote,
+          })
+        : t("settings.storage.panel.trashConfirmMany", {
+            count: targets.length,
+            size: formatStorageBytes(total),
+            onlyCopyNote,
+          });
+    if (!window.confirm(confirmText)) {
       return;
     }
     setBusy(true);
@@ -120,12 +149,17 @@ export function StorageSettingsPanel() {
       const result = await window.electronAPI.trashDatabaseCopies(targets.map((copy) => copy.id));
       if (result.failed.length > 0) {
         setError(
-          `${result.failed.length} couldn't be moved: ${result.failed.map((item) => `${item.name} (${item.reason})`).join(", ")}`,
+          t("settings.storage.panel.trashFailed", {
+            count: result.failed.length,
+            names: result.failed.map((item) => `${item.name} (${item.reason})`).join(", "),
+          }),
         );
       }
       if (result.trashed.length > 0) {
         setNotice(
-          `Moved ${result.trashed.length} ${result.trashed.length === 1 ? "backup" : "backups"} to the Trash.`,
+          result.trashed.length === 1
+            ? t("settings.storage.panel.trashMovedOne")
+            : t("settings.storage.panel.trashMovedMany", { count: result.trashed.length }),
         );
       }
       await scan();
@@ -145,13 +179,19 @@ export function StorageSettingsPanel() {
     }
   };
 
+  const categoryText = (categoryId: StorageCategoryId) => {
+    const id = CATEGORY_IDS.includes(categoryId) ? categoryId : "other";
+    const catalog = getCatalog(language);
+    return {
+      label: catalog[`settings.storage.panel.category.${id}.label`],
+      hint: catalog[`settings.storage.panel.category.${id}.hint`],
+    };
+  };
+
   return (
-    <div className="storage-settings settings-section">
-      <h3>Storage</h3>
-      <p className="settings-description">
-        What CoWork keeps on this computer, in its profile folder. Your workspaces' own files aren't
-        counted here.
-      </p>
+    <div className="storage-settings settings-section" lang={language}>
+      <h3>{t("settings.storage.panel.heading")}</h3>
+      <p className="settings-description">{t("settings.storage.panel.description")}</p>
 
       <div className="storage-summary">
         <div className="storage-summary-total">
@@ -162,12 +202,16 @@ export function StorageSettingsPanel() {
               </span>
               <span className="storage-summary-note">
                 {breakdown.disk
-                  ? `used · ${formatStorageBytes(breakdown.disk.freeBytes)} free on this disk`
-                  : "used"}
+                  ? t("settings.storage.panel.usedFree", {
+                      free: formatStorageBytes(breakdown.disk.freeBytes),
+                    })
+                  : t("settings.storage.panel.used")}
               </span>
             </>
           ) : (
-            <span className="storage-summary-note">{scanning ? "Counting…" : ""}</span>
+            <span className="storage-summary-note">
+              {scanning ? t("settings.storage.panel.counting") : ""}
+            </span>
           )}
         </div>
         <div className="storage-summary-actions">
@@ -177,28 +221,28 @@ export function StorageSettingsPanel() {
             disabled={scanning || busy}
             onClick={() => void scan()}
           >
-            {scanning ? "Counting…" : "Count again"}
+            {scanning
+              ? t("settings.storage.panel.counting")
+              : t("settings.storage.panel.countAgain")}
           </button>
           <button
             type="button"
             className="button-secondary button-small"
             onClick={() => void openFolder("profile")}
           >
-            Show folder
+            {t("settings.storage.panel.showFolder")}
           </button>
         </div>
       </div>
 
       {breakdown?.partial && (
-        <p className="storage-hint">
-          The folder has too many files to count in one go; these sizes are at least this much.
-        </p>
+        <p className="storage-hint">{t("settings.storage.panel.partialHint")}</p>
       )}
 
       {breakdown && (
-        <ul className="storage-categories" aria-label="Storage by kind">
+        <ul className="storage-categories" aria-label={t("settings.storage.panel.categoriesAria")}>
           {shown.map((category) => {
-            const { label, hint } = STORAGE_CATEGORY_LABELS[category.id];
+            const { label, hint } = categoryText(category.id);
             return (
               <li key={category.id} className="storage-category">
                 <div className="storage-category-head">
@@ -209,12 +253,15 @@ export function StorageSettingsPanel() {
                   className="storage-bar"
                   max={Math.max(breakdown.totalBytes, 1)}
                   value={category.bytes}
-                  aria-label={`${label}: ${formatStorageBytes(category.bytes)}`}
+                  aria-label={t("settings.storage.panel.categoryBarAria", {
+                    label,
+                    size: formatStorageBytes(category.bytes),
+                  })}
                 />
                 <div className="storage-category-foot">
                   <span className="storage-hint">
                     {category.id === "chronicle"
-                      ? `${hint}. Clear them in Settings > Built-in Tools > Chronicle.`
+                      ? t("settings.storage.panel.chronicleHint", { hint })
                       : hint}
                   </span>
                   {category.id === "cache" && (
@@ -224,14 +271,16 @@ export function StorageSettingsPanel() {
                       disabled={busy || scanning}
                       onClick={() => void clearCache()}
                     >
-                      Clear cache
+                      {t("settings.storage.panel.clearCache")}
                     </button>
                   )}
                 </div>
                 {category.id === "database_copies" && copies.length > 0 && (
                   <details className="storage-copies">
                     <summary>
-                      {copies.length} {copies.length === 1 ? "backup" : "backups"}
+                      {copies.length === 1
+                        ? t("settings.storage.panel.backupsOne", { count: copies.length })
+                        : t("settings.storage.panel.backupsMany", { count: copies.length })}
                     </summary>
                     <ul className="storage-copy-list">
                       {copies.map((copy) => (
@@ -250,7 +299,7 @@ export function StorageSettingsPanel() {
                         disabled={busy}
                         onClick={() => void trash(copies)}
                       >
-                        Move all to Trash
+                        {t("settings.storage.panel.moveAllToTrash")}
                       </button>
                       {copies.some((copy) => copy.folder === "backups") && (
                         <button
@@ -258,7 +307,7 @@ export function StorageSettingsPanel() {
                           className="button-secondary button-small"
                           onClick={() => void openFolder("backups")}
                         >
-                          Show backups folder
+                          {t("settings.storage.panel.showBackupsFolder")}
                         </button>
                       )}
                     </div>

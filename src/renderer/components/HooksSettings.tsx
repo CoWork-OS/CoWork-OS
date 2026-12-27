@@ -6,8 +6,14 @@ import type {
   ResendHooksSettingsData,
 } from "../../shared/types";
 import { hookMappingRevision } from "./automation-library";
+import { settingsCommonCopy } from "../i18n/settings/common";
+import { settingsHooksCopy } from "../i18n/settings/hooks";
+import { useLanguage } from "../i18n/useLanguage";
 
 export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
+  const language = useLanguage();
+  const copy = settingsHooksCopy[language];
+  const common = settingsCommonCopy[language];
   const [settings, setSettings] = useState<HooksSettingsData | null>(null);
   const [status, setStatus] = useState<HooksStatus | null>(null);
   const [gmailStatus, setGmailStatus] = useState<{
@@ -48,7 +54,7 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
       }
     } catch (err) {
       console.error("Failed to load hooks settings:", err);
-      setError("Failed to load hooks settings");
+      setError(copy.loadFailed);
     } finally {
       setLoading(false);
     }
@@ -78,14 +84,14 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
     try {
       const result = await window.electronAPI.enableHooks();
       if (result.gmailWatcherError) {
-        setSuccess(`Webhooks enabled, but Gmail watcher failed: ${result.gmailWatcherError}`);
+        setSuccess(copy.webhooksEnabledWatcherFailed(result.gmailWatcherError));
       } else {
-        setSuccess("Webhooks enabled successfully");
+        setSuccess(copy.webhooksEnabled);
       }
       await loadSettings();
       await loadStatus();
     } catch (err: Any) {
-      setError(err.message || "Failed to enable webhooks");
+      setError(err.message || copy.failedToEnableWebhooks);
     } finally {
       setSaving(false);
     }
@@ -96,19 +102,19 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
     setError(null);
     try {
       await window.electronAPI.disableHooks();
-      setSuccess("Webhooks disabled");
+      setSuccess(copy.webhooksDisabled);
       await loadSettings();
       await loadStatus();
       await loadGmailStatus();
     } catch (err: Any) {
-      setError(err.message || "Failed to disable webhooks");
+      setError(err.message || copy.failedToDisableWebhooks);
     } finally {
       setSaving(false);
     }
   };
 
   const handleRegenerateToken = async () => {
-    if (!confirm("This will invalidate all existing webhook clients. Continue?")) {
+    if (!confirm(copy.confirmRegenerateToken)) {
       return;
     }
     setSaving(true);
@@ -116,13 +122,11 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
     try {
       const result = await window.electronAPI.regenerateHookToken();
       // Show the new token in an alert so user can copy it (it won't be visible after refresh)
-      alert(
-        `New token generated:\n\n${result.token}\n\nCopy this token now - it won't be shown again.`,
-      );
-      setSuccess("Token regenerated successfully.");
+      alert(copy.newTokenAlert(result.token));
+      setSuccess(copy.tokenRegenerated);
       await loadSettings();
     } catch (err: Any) {
-      setError(err.message || "Failed to regenerate token");
+      setError(err.message || copy.failedToRegenerateToken);
     } finally {
       setSaving(false);
     }
@@ -130,11 +134,11 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
 
   const handleConfigureGmail = async () => {
     if (!gmailAccount.trim()) {
-      setError("Gmail account is required");
+      setError(copy.gmailAccountRequired);
       return;
     }
     if (!gmailTopic.trim()) {
-      setError("Pub/Sub topic is required");
+      setError(copy.pubSubTopicRequired);
       return;
     }
 
@@ -146,11 +150,11 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
         topic: gmailTopic.trim(),
       };
       await window.electronAPI.configureGmailHooks(config);
-      setSuccess("Gmail hooks configured");
+      setSuccess(copy.gmailHooksConfigured);
       await loadSettings();
       await loadGmailStatus();
     } catch (err: Any) {
-      setError(err.message || "Failed to configure Gmail hooks");
+      setError(err.message || copy.failedToConfigureGmail);
     } finally {
       setSaving(false);
     }
@@ -158,7 +162,7 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
 
   const handleConfigureResend = async () => {
     if (!settings?.enabled) {
-      setError("Enable webhooks first");
+      setError(copy.enableWebhooksFirst);
       return;
     }
 
@@ -182,11 +186,11 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
         resend: resendConfig,
       });
 
-      setSuccess("Resend inbound webhook preset configured");
+      setSuccess(copy.resendPresetConfigured);
       await loadSettings();
       await loadStatus();
     } catch (err: Any) {
-      setError(err.message || "Failed to configure Resend webhook preset");
+      setError(err.message || copy.failedToConfigureResend);
     } finally {
       setSaving(false);
     }
@@ -198,13 +202,13 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
     try {
       const result = await window.electronAPI.startGmailWatcher();
       if (result.ok) {
-        setSuccess("Gmail watcher started");
+        setSuccess(copy.gmailWatcherStarted);
       } else {
-        setError(result.error || "Failed to start Gmail watcher");
+        setError(result.error || copy.failedToStartGmailWatcher);
       }
       await loadGmailStatus();
     } catch (err: Any) {
-      setError(err.message || "Failed to start Gmail watcher");
+      setError(err.message || copy.failedToStartGmailWatcher);
     } finally {
       setSaving(false);
     }
@@ -215,10 +219,10 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
     setError(null);
     try {
       await window.electronAPI.stopGmailWatcher();
-      setSuccess("Gmail watcher stopped");
+      setSuccess(copy.gmailWatcherStopped);
       await loadGmailStatus();
     } catch (err: Any) {
-      setError(err.message || "Failed to stop Gmail watcher");
+      setError(err.message || copy.failedToStopGmailWatcher);
     } finally {
       setSaving(false);
     }
@@ -240,7 +244,11 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
   }, [error]);
 
   if (loading) {
-    return <div className="settings-loading">Loading hooks settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {copy.loading}
+      </div>
+    );
   }
 
   const isEnabled = settings?.enabled && status?.serverRunning;
@@ -257,20 +265,16 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
       : undefined);
 
   return (
-    <div className="settings-subsection">
+    <div className="settings-subsection" lang={language}>
       {focusHookId && (
         <div className="settings-message" role="status">
           {focusedHook ? (
             <>
-              Selected webhook rule: <strong>{focusedHook.name || focusHookId}</strong>
-              {focusedHook.match?.path ? ` · ${focusedHook.match.path}` : ""}. This page manages the
-              shared webhook receiver; it does not edit individual rules.
+              {copy.selectedRulePrefix} <strong>{focusedHook.name || focusHookId}</strong>
+              {copy.selectedRuleSuffix(focusedHook.match?.path)}
             </>
           ) : (
-            <>
-              Webhook rule {focusHookId} is no longer available at the selected configuration
-              revision.
-            </>
+            <>{copy.ruleUnavailable(focusHookId)}</>
           )}
         </div>
       )}
@@ -311,17 +315,14 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
 
       {/* Webhooks Section */}
       <div className="settings-section">
-        <h3>Webhooks</h3>
-        <p className="settings-description">
-          Enable webhook endpoints to trigger tasks from external services. The webhook server
-          listens for HTTP requests and can create tasks based on incoming data.
-        </p>
+        <h3>{copy.webhooksHeading}</h3>
+        <p className="settings-description">{copy.webhooksDescription}</p>
 
         {/* Status Indicator */}
         <div className="hooks-status">
           <div className="status-indicator">
             <span className={`status-dot ${isEnabled ? "connected" : "disconnected"}`} />
-            <span>{isEnabled ? "Server Running" : "Server Stopped"}</span>
+            <span>{isEnabled ? copy.serverRunning : copy.serverStopped}</span>
           </div>
           {status?.serverAddress && (
             <span className="status-address">
@@ -337,7 +338,7 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
             onClick={isEnabled ? handleDisableHooks : handleEnableHooks}
             disabled={saving}
           >
-            {saving ? "Processing..." : isEnabled ? "Disable Webhooks" : "Enable Webhooks"}
+            {saving ? copy.processing : isEnabled ? copy.disableWebhooks : copy.enableWebhooks}
           </button>
         </div>
 
@@ -345,22 +346,22 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
         {settings?.enabled && (
           <div className="hooks-token-section">
             <div className="settings-row">
-              <label>Authentication Token</label>
+              <label>{copy.authenticationToken}</label>
               <div className="token-display">
-                <code>{settings.token || "(not configured)"}</code>
+                <code>{settings.token || copy.notConfigured}</code>
                 <button
                   className="settings-button small"
                   onClick={handleRegenerateToken}
                   disabled={saving}
                 >
-                  Regenerate
+                  {copy.regenerate}
                 </button>
               </div>
             </div>
             <p className="settings-hint">
-              Include this token in webhook requests via{" "}
-              <code>Authorization: Bearer &lt;token&gt;</code> header or <code>X-CoWork-Token</code>{" "}
-              header.
+              {copy.tokenHintPrefix} <code>Authorization: Bearer &lt;token&gt;</code>{" "}
+              {copy.tokenHintMiddle} <code>X-CoWork-Token</code>
+              {copy.tokenHintSuffix}
             </p>
           </div>
         )}
@@ -369,28 +370,26 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
       {/* Webhook Endpoints */}
       {settings?.enabled && (
         <div className="settings-section">
-          <h3>Available Endpoints</h3>
+          <h3>{copy.availableEndpoints}</h3>
           <div className="endpoints-list">
             <div className="endpoint-item">
               <code>POST /hooks/wake</code>
-              <span className="endpoint-desc">Enqueue a system event</span>
+              <span className="endpoint-desc">{copy.endpointWake}</span>
             </div>
             <div className="endpoint-item">
               <code>POST /hooks/agent</code>
-              <span className="endpoint-desc">Run an isolated agent task</span>
+              <span className="endpoint-desc">{copy.endpointAgent}</span>
             </div>
             {settings.presets.includes("gmail") && (
               <div className="endpoint-item">
                 <code>POST /hooks/gmail</code>
-                <span className="endpoint-desc">Gmail Pub/Sub notifications (preset)</span>
+                <span className="endpoint-desc">{copy.endpointGmail}</span>
               </div>
             )}
             {settings.presets.includes("resend") && (
               <div className="endpoint-item">
                 <code>POST /hooks/resend</code>
-                <span className="endpoint-desc">
-                  Inbound email events via Resend webhook preset
-                </span>
+                <span className="endpoint-desc">{copy.endpointResend}</span>
               </div>
             )}
           </div>
@@ -399,24 +398,20 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
 
       {/* Gmail Pub/Sub Section */}
       <div className="settings-section">
-        <h3>Gmail Pub/Sub</h3>
+        <h3>{copy.gmailPubSubHeading}</h3>
         <p className="settings-description">
-          Receive notifications when emails arrive in your Gmail inbox. Requires{" "}
+          {copy.gmailPubSubDescriptionPrefix}{" "}
           <a href="https://gogcli.sh/" target="_blank" rel="noopener noreferrer">
             gog (gogcli)
           </a>{" "}
-          to be installed and configured.
+          {copy.gmailPubSubDescriptionSuffix}
         </p>
 
         {/* gog availability status */}
         <div className="hooks-status">
           <div className="status-indicator">
             <span className={`status-dot ${gmailStatus?.gogAvailable ? "connected" : "error"}`} />
-            <span>
-              {gmailStatus?.gogAvailable
-                ? "gog CLI available"
-                : "gog CLI not found (install from gogcli.sh)"}
-            </span>
+            <span>{gmailStatus?.gogAvailable ? copy.gogAvailable : copy.gogNotFound}</span>
           </div>
         </div>
 
@@ -425,16 +420,17 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
           <div className="hooks-status">
             <div className="status-indicator">
               <span className="status-dot connected" />
-              <span>Gmail watcher running for {gmailStatus.account}</span>
+              <span>{copy.gmailWatcherRunning(gmailStatus.account)}</span>
             </div>
           </div>
         )}
 
         {/* Gmail Configuration */}
         <div className="settings-row">
-          <label>Gmail Account</label>
+          <label>{copy.gmailAccount}</label>
           <input
             type="email"
+            aria-label={copy.gmailAccount}
             value={gmailAccount}
             onChange={(e) => setGmailAccount(e.target.value)}
             placeholder="your-email@gmail.com"
@@ -443,15 +439,16 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
         </div>
 
         <div className="settings-row">
-          <label>Pub/Sub Topic</label>
+          <label>{copy.pubSubTopic}</label>
           <input
             type="text"
+            aria-label={copy.pubSubTopic}
             value={gmailTopic}
             onChange={(e) => setGmailTopic(e.target.value)}
             placeholder="projects/your-project/topics/gmail-watch"
             disabled={saving || !settings?.enabled}
           />
-          <p className="settings-hint">Full topic path from your GCP project.</p>
+          <p className="settings-hint">{copy.topicHint}</p>
         </div>
 
         {/* Gmail Actions */}
@@ -461,7 +458,7 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
             onClick={handleConfigureGmail}
             disabled={saving || !settings?.enabled || !gmailAccount.trim() || !gmailTopic.trim()}
           >
-            {saving ? "Saving..." : "Save Gmail Configuration"}
+            {saving ? common.saving : copy.saveGmailConfiguration}
           </button>
 
           {gmailStatus?.configured && (
@@ -472,7 +469,7 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
                   onClick={handleStopGmailWatcher}
                   disabled={saving}
                 >
-                  Stop Watcher
+                  {copy.stopWatcher}
                 </button>
               ) : (
                 <button
@@ -480,7 +477,7 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
                   onClick={handleStartGmailWatcher}
                   disabled={saving || !settings?.enabled || !gmailStatus.gogAvailable}
                 >
-                  Start Watcher
+                  {copy.startWatcher}
                 </button>
               )}
             </>
@@ -488,47 +485,43 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
         </div>
 
         {!settings?.enabled && (
-          <p className="settings-hint warning">Enable webhooks first to configure Gmail Pub/Sub.</p>
+          <p className="settings-hint warning">{copy.enableWebhooksForGmail}</p>
         )}
       </div>
 
       {/* Resend Inbound Section */}
       <div className="settings-section">
-        <h3>Resend Inbound Webhook</h3>
-        <p className="settings-description">
-          Configure a preset mapping for inbound email webhooks. Use this endpoint when creating a
-          webhook:
-        </p>
+        <h3>{copy.resendHeading}</h3>
+        <p className="settings-description">{copy.resendDescription}</p>
         <div className="hooks-status">
           <div className="status-indicator">
             <span
               className={`status-dot ${settings?.presets.includes("resend") ? "connected" : "disconnected"}`}
             />
             <span>
-              {settings?.presets.includes("resend") ? "Preset enabled" : "Preset not enabled"}
+              {settings?.presets.includes("resend") ? copy.presetEnabled : copy.presetNotEnabled}
             </span>
           </div>
           <span className="status-address">POST /hooks/resend</span>
         </div>
 
         <p className="settings-hint">
-          For provider setup, append your hooks token in the URL query:
+          {copy.resendTokenHint}
           <br />
           <code>https://YOUR_HOST/hooks/resend?token=YOUR_TOKEN</code>
         </p>
 
         <div className="settings-row">
-          <label>Webhook Signing Secret (optional)</label>
+          <label>{copy.webhookSigningSecret}</label>
           <input
             type="password"
+            aria-label={copy.webhookSigningSecret}
             value={resendWebhookSecret}
             onChange={(e) => setResendWebhookSecret(e.target.value)}
             placeholder="whsec_..."
             disabled={saving || !settings?.enabled}
           />
-          <p className="settings-hint">
-            If provided, CoWork verifies Svix signature headers before processing webhook events.
-          </p>
+          <p className="settings-hint">{copy.resendSignatureHint}</p>
         </div>
 
         <div className="settings-row">
@@ -539,7 +532,7 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
               onChange={(e) => setResendAllowUnsafe(e.target.checked)}
               disabled={saving || !settings?.enabled}
             />
-            Allow unsafe external content in mapped tasks
+            {copy.allowUnsafeContent}
           </label>
         </div>
 
@@ -549,22 +542,20 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
             onClick={handleConfigureResend}
             disabled={saving || !settings?.enabled}
           >
-            {saving ? "Saving..." : "Save Resend Configuration"}
+            {saving ? common.saving : copy.saveResendConfiguration}
           </button>
         </div>
 
         {!settings?.enabled && (
-          <p className="settings-hint warning">
-            Enable webhooks first to configure the Resend preset.
-          </p>
+          <p className="settings-hint warning">{copy.enableWebhooksForResend}</p>
         )}
       </div>
 
       {/* Usage Examples */}
       <div className="settings-section">
-        <h3>Usage Examples</h3>
+        <h3>{copy.usageExamples}</h3>
         <div className="code-example">
-          <p className="example-title">Trigger an agent task:</p>
+          <p className="example-title">{copy.exampleTriggerTask}</p>
           <pre>
             {`curl -X POST http://127.0.0.1:${settings?.port || 9877}/hooks/agent \\
   -H 'Authorization: Bearer YOUR_TOKEN' \\
@@ -574,7 +565,7 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
         </div>
 
         <div className="code-example">
-          <p className="example-title">Wake the agent:</p>
+          <p className="example-title">{copy.exampleWakeAgent}</p>
           <pre>
             {`curl -X POST http://127.0.0.1:${settings?.port || 9877}/hooks/wake \\
   -H 'X-CoWork-Token: YOUR_TOKEN' \\
@@ -584,7 +575,7 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
         </div>
 
         <div className="code-example">
-          <p className="example-title">Inbound email webhook (Resend preset):</p>
+          <p className="example-title">{copy.exampleResendWebhook}</p>
           <pre>
             {`curl -X POST "http://127.0.0.1:${settings?.port || 9877}/hooks/resend?token=YOUR_TOKEN" \\
   -H 'Content-Type: application/json' \\

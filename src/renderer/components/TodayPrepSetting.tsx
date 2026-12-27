@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 import { hasHostMethod } from "../host/browser-capabilities";
 import type { TodayPrepSettings } from "../../shared/today-prep";
+import { translate } from "../i18n/catalog";
+import { getLanguage } from "../i18n";
+import { useTranslation } from "../i18n/useTranslation";
 
 /**
  * Morning prep for Today: on/off and its time. Stored in the main process; hidden where the
  * host can't run it (the browser host).
  */
 export function TodayPrepSetting({ disabled }: { disabled?: boolean }) {
+  const { t } = useTranslation();
   const available =
     hasHostMethod("getTodayPrepSettings") &&
     typeof window.electronAPI?.getTodayPrepSettings === "function";
@@ -19,7 +23,10 @@ export function TodayPrepSetting({ disabled }: { disabled?: boolean }) {
     window.electronAPI
       .getTodayPrepSettings()
       .then((loaded) => live && setSettings(loaded))
-      .catch(() => live && setError("Morning prep settings couldn't be read."));
+      .catch(
+        () =>
+          live && setError(translate(getLanguage(), "settings.appearance.todayPrep.readFailed")),
+      );
     return () => {
       live = false;
     };
@@ -38,7 +45,7 @@ export function TodayPrepSetting({ disabled }: { disabled?: boolean }) {
       setSettings(result.settings);
     } else {
       setSettings(previous);
-      setError("That didn't save. Try again.");
+      setError(translate(getLanguage(), "settings.appearance.todayPrep.saveFailed"));
     }
   };
 
@@ -51,13 +58,10 @@ export function TodayPrepSetting({ disabled }: { disabled?: boolean }) {
           disabled={disabled}
           onChange={(event) => void save({ enabled: event.target.checked })}
         />
-        <span>
-          Prepare up to 3 suggestions each morning. They run read-only in the background with your
-          model: nothing is changed or sent, and Start still runs the prompt shown on the card.
-        </span>
+        <span>{t("settings.appearance.todayPrep.description")}</span>
       </label>
       <div className="settings-inline-input">
-        <label htmlFor="today-prep-time">Prepare at</label>
+        <label htmlFor="today-prep-time">{t("settings.appearance.todayPrep.prepareAt")}</label>
         <input
           id="today-prep-time"
           type="time"

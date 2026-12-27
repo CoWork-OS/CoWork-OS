@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { AgentRoleData, AgentCapability } from "../../electron/preload";
-import { botIconLabel } from "../utils/twin-icons";
+import { type CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
+import { localizedBotIconLabel } from "../utils/twin-icons";
 import { BOT_COLOR_PRESETS } from "../utils/bot-colors";
 import { resolveBotMascot } from "../../shared/bot-mascots";
 import { BotMascot } from "./bot-mascot/BotMascot";
@@ -19,33 +21,58 @@ interface AgentRoleEditorProps {
 
 const ALL_CAPABILITIES: {
   value: AgentCapability;
-  label: string;
+  labelKey: CatalogStringKey;
   icon: string;
-  description: string;
+  descriptionKey: CatalogStringKey;
 }[] = [
-  { value: "code", label: "Code", icon: "💻", description: "Write, modify, and understand code" },
+  {
+    value: "code",
+    labelKey: "bots.roleEditor.capability.code.label",
+    icon: "💻",
+    descriptionKey: "bots.roleEditor.capability.code.description",
+  },
   {
     value: "review",
-    label: "Review",
+    labelKey: "bots.roleEditor.capability.review.label",
     icon: "🔍",
-    description: "Review code for quality and issues",
+    descriptionKey: "bots.roleEditor.capability.review.description",
   },
   {
     value: "research",
-    label: "Research",
+    labelKey: "bots.roleEditor.capability.research.label",
     icon: "📚",
-    description: "Research topics and gather information",
+    descriptionKey: "bots.roleEditor.capability.research.description",
   },
-  { value: "test", label: "Test", icon: "🧪", description: "Write and run tests" },
+  {
+    value: "test",
+    labelKey: "bots.roleEditor.capability.test.label",
+    icon: "🧪",
+    descriptionKey: "bots.roleEditor.capability.test.description",
+  },
   {
     value: "document",
-    label: "Document",
+    labelKey: "bots.roleEditor.capability.document.label",
     icon: "📝",
-    description: "Write documentation and comments",
+    descriptionKey: "bots.roleEditor.capability.document.description",
   },
-  { value: "plan", label: "Plan", icon: "📋", description: "Plan and break down tasks" },
-  { value: "design", label: "Design", icon: "🎨", description: "Design systems and architectures" },
-  { value: "analyze", label: "Analyze", icon: "📊", description: "Analyze data and performance" },
+  {
+    value: "plan",
+    labelKey: "bots.roleEditor.capability.plan.label",
+    icon: "📋",
+    descriptionKey: "bots.roleEditor.capability.plan.description",
+  },
+  {
+    value: "design",
+    labelKey: "bots.roleEditor.capability.design.label",
+    icon: "🎨",
+    descriptionKey: "bots.roleEditor.capability.design.description",
+  },
+  {
+    value: "analyze",
+    labelKey: "bots.roleEditor.capability.analyze.label",
+    icon: "📊",
+    descriptionKey: "bots.roleEditor.capability.analyze.description",
+  },
 ];
 
 /**
@@ -55,20 +82,31 @@ const ALL_CAPABILITIES: {
 const AUTONOMY_LEVELS = [
   {
     value: "intern",
-    label: "Intern",
-    description: "Checks in every 30 minutes and watches by default",
+    labelKey: "bots.roleEditor.autonomy.intern.label",
+    descriptionKey: "bots.roleEditor.autonomy.intern.description",
   },
   {
     value: "specialist",
-    label: "Specialist",
-    description: "Checks in every 30 minutes and watches by default",
+    labelKey: "bots.roleEditor.autonomy.specialist.label",
+    descriptionKey: "bots.roleEditor.autonomy.specialist.description",
   },
   {
     value: "lead",
-    label: "Lead",
-    description: "Checks in every 20 minutes, hands out work by default, and leads agent teams",
+    labelKey: "bots.roleEditor.autonomy.lead.label",
+    descriptionKey: "bots.roleEditor.autonomy.lead.description",
   },
 ] as const;
+
+const COLOR_LABEL_KEYS: Record<string, CatalogStringKey> = {
+  "#6D28D9": "bots.colors.violet",
+  "#1E40AF": "bots.colors.navy",
+  "#0F766E": "bots.colors.teal",
+  "#3F6212": "bots.colors.moss",
+  "#854D0E": "bots.colors.gold",
+  "#9A3412": "bots.colors.rust",
+  "#9F1239": "bots.colors.wine",
+  "#475569": "bots.colors.slate",
+};
 
 export function AgentRoleEditor({
   role,
@@ -77,6 +115,7 @@ export function AgentRoleEditor({
   onCancel,
   error,
 }: AgentRoleEditorProps) {
+  const { t, language } = useTranslation();
   const [editedRole, setEditedRole] = useState<AgentRole>(role);
   const [showIconPicker, setShowIconPicker] = useState(false);
   const [showColorPicker, setShowColorPicker] = useState(false);
@@ -106,7 +145,7 @@ export function AgentRoleEditor({
     editedRole.name.trim() && editedRole.displayName.trim() && editedRole.capabilities.length > 0;
 
   return (
-    <div className="agent-role-editor">
+    <div className="agent-role-editor" lang={language}>
       <form onSubmit={handleSubmit}>
         <div className="editor-header">
           <button type="button" className="btn-back" onClick={onCancel}>
@@ -120,11 +159,13 @@ export function AgentRoleEditor({
             >
               <path d="M19 12H5M12 19l-7-7 7-7" />
             </svg>
-            Back
+            {t("bots.roleEditor.back")}
           </button>
-          <h3>{isCreating ? "Create Agent Role" : "Edit Agent Role"}</h3>
+          <h3>
+            {isCreating ? t("bots.roleEditor.title.create") : t("bots.roleEditor.title.edit")}
+          </h3>
           <button type="submit" className="btn-primary" disabled={!isValid}>
-            {isCreating ? "Create" : "Save Changes"}
+            {isCreating ? t("bots.roleEditor.submit.create") : t("bots.roleEditor.submit.save")}
           </button>
         </div>
 
@@ -136,28 +177,28 @@ export function AgentRoleEditor({
             className={`editor-tab ${activeTab === "basic" ? "active" : ""}`}
             onClick={() => setActiveTab("basic")}
           >
-            Basic Info
+            {t("bots.roleEditor.tab.basic")}
           </button>
           <button
             type="button"
             className={`editor-tab ${activeTab === "capabilities" ? "active" : ""}`}
             onClick={() => setActiveTab("capabilities")}
           >
-            Capabilities
+            {t("bots.roleEditor.tab.capabilities")}
           </button>
           <button
             type="button"
             className={`editor-tab ${activeTab === "mission" ? "active" : ""}`}
             onClick={() => setActiveTab("mission")}
           >
-            Automation
+            {t("bots.roleEditor.tab.automation")}
           </button>
           <button
             type="button"
             className={`editor-tab ${activeTab === "advanced" ? "active" : ""}`}
             onClick={() => setActiveTab("advanced")}
           >
-            Advanced
+            {t("bots.roleEditor.tab.advanced")}
           </button>
         </div>
 
@@ -166,13 +207,15 @@ export function AgentRoleEditor({
             <div className="editor-section">
               <div className="form-row icon-color-row">
                 <div className="icon-picker-container">
-                  <label>Icon</label>
+                  <label>{t("bots.roleEditor.icon")}</label>
                   <button
                     type="button"
                     className="icon-button icon-button-mascot"
                     onClick={() => setShowIconPicker(!showIconPicker)}
-                    aria-label={`Icon: ${botIconLabel(editedRole.icon)}`}
-                    title={botIconLabel(editedRole.icon)}
+                    aria-label={t("bots.roleEditor.iconAria", {
+                      label: localizedBotIconLabel(language, editedRole.icon),
+                    })}
+                    title={localizedBotIconLabel(language, editedRole.icon)}
                   >
                     <BotMascot mascot={editedMascot} size={42} />
                   </button>
@@ -190,7 +233,7 @@ export function AgentRoleEditor({
                 </div>
 
                 <div className="color-picker-container">
-                  <label>Color</label>
+                  <label>{t("bots.roleEditor.color")}</label>
                   <button
                     type="button"
                     className="color-button"
@@ -204,8 +247,8 @@ export function AgentRoleEditor({
                           <button
                             key={preset.value}
                             type="button"
-                            aria-label={preset.label}
-                            title={preset.label}
+                            aria-label={t(COLOR_LABEL_KEYS[preset.value] ?? "bots.colors.violet")}
+                            title={t(COLOR_LABEL_KEYS[preset.value] ?? "bots.colors.violet")}
                             className={`picker-item color ${editedRole.color === preset.value ? "selected" : ""}`}
                             style={{ backgroundColor: preset.value }}
                             onClick={() => {
@@ -228,7 +271,7 @@ export function AgentRoleEditor({
 
               <div className="form-row">
                 <label>
-                  Internal Name <span className="required">*</span>
+                  {t("bots.roleEditor.internalName")} <span className="required">*</span>
                 </label>
                 <input
                   type="text"
@@ -236,31 +279,31 @@ export function AgentRoleEditor({
                   onChange={(e) =>
                     handleChange("name", e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"))
                   }
-                  placeholder="e.g., code-reviewer"
+                  placeholder={t("bots.roleEditor.namePlaceholder")}
                   disabled={!isCreating}
                   className={!isCreating ? "disabled" : ""}
                 />
-                <span className="form-hint">Unique identifier (lowercase, hyphens only)</span>
+                <span className="form-hint">{t("bots.roleEditor.nameHint")}</span>
               </div>
 
               <div className="form-row">
                 <label>
-                  Display Name <span className="required">*</span>
+                  {t("bots.roleEditor.displayName")} <span className="required">*</span>
                 </label>
                 <input
                   type="text"
                   value={editedRole.displayName}
                   onChange={(e) => handleChange("displayName", e.target.value)}
-                  placeholder="e.g., Code Reviewer"
+                  placeholder={t("bots.roleEditor.displayNamePlaceholder")}
                 />
               </div>
 
               <div className="form-row">
-                <label>Description</label>
+                <label>{t("bots.roleEditor.description")}</label>
                 <textarea
                   value={editedRole.description || ""}
                   onChange={(e) => handleChange("description", e.target.value)}
-                  placeholder="Describe what this agent role specializes in..."
+                  placeholder={t("bots.roleEditor.descriptionPlaceholder")}
                   rows={3}
                 />
               </div>
@@ -269,10 +312,7 @@ export function AgentRoleEditor({
 
           {activeTab === "capabilities" && (
             <div className="editor-section">
-              <p className="section-description">
-                Select the capabilities this agent role should have. At least one capability is
-                required.
-              </p>
+              <p className="section-description">{t("bots.roleEditor.capabilitiesHint")}</p>
               <div className="capabilities-grid">
                 {ALL_CAPABILITIES.map((cap) => (
                   <label
@@ -286,8 +326,8 @@ export function AgentRoleEditor({
                     />
                     <span className="capability-icon">{cap.icon}</span>
                     <div className="capability-info">
-                      <span className="capability-label">{cap.label}</span>
-                      <span className="capability-description">{cap.description}</span>
+                      <span className="capability-label">{t(cap.labelKey)}</span>
+                      <span className="capability-description">{t(cap.descriptionKey)}</span>
                     </div>
                   </label>
                 ))}
@@ -297,12 +337,10 @@ export function AgentRoleEditor({
 
           {activeTab === "mission" && (
             <div className="editor-section">
-              <p className="section-description">
-                Configure how this agent behaves when background automation is enabled.
-              </p>
+              <p className="section-description">{t("bots.roleEditor.automationHint")}</p>
 
               <div className="form-row">
-                <label>Seniority</label>
+                <label>{t("team.model.fact.seniority")}</label>
                 <div className="autonomy-options">
                   {AUTONOMY_LEVELS.map((level) => (
                     <label
@@ -321,19 +359,16 @@ export function AgentRoleEditor({
                           )
                         }
                       />
-                      <span className="autonomy-label">{level.label}</span>
-                      <span className="autonomy-description">{level.description}</span>
+                      <span className="autonomy-label">{t(level.labelKey)}</span>
+                      <span className="autonomy-description">{t(level.descriptionKey)}</span>
                     </label>
                   ))}
                 </div>
-                <p className="section-description">
-                  Seniority isn't a permission. What the agent may do comes from its access, and its
-                  limit is set in Team as May do alone.
-                </p>
+                <p className="section-description">{t("bots.roleEditor.seniorityNote")}</p>
               </div>
 
               <div className="form-row">
-                <label>Soul (Extended Personality)</label>
+                <label>{t("bots.roleEditor.soul")}</label>
                 <textarea
                   value={editedRole.soul || ""}
                   onChange={(e) => handleChange("soul", e.target.value || undefined)}
@@ -349,21 +384,14 @@ export function AgentRoleEditor({
                   rows={8}
                   className="code-textarea"
                 />
-                <span className="form-hint">
-                  JSON object defining extended personality traits, communication style, and
-                  preferences
-                </span>
+                <span className="form-hint">{t("bots.roleEditor.soulHint")}</span>
               </div>
 
               <div className="heartbeat-section">
                 <div className="section-header">
-                  <h4>Core Automation</h4>
+                  <h4>{t("bots.roleEditor.coreAutomation")}</h4>
                 </div>
-                <p className="section-description">
-                  Heartbeat, subconscious, and memory are configured separately in Mission Control.
-                  Agent roles define operator identity and mandate, but they do not own core
-                  automation policy inline anymore.
-                </p>
+                <p className="section-description">{t("bots.roleEditor.coreAutomationNote")}</p>
               </div>
             </div>
           )}
@@ -371,31 +399,29 @@ export function AgentRoleEditor({
           {activeTab === "advanced" && (
             <div className="editor-section">
               <div className="form-row">
-                <label>System Prompt</label>
+                <label>{t("bots.roleEditor.systemPrompt")}</label>
                 <textarea
                   value={editedRole.systemPrompt || ""}
                   onChange={(e) => handleChange("systemPrompt", e.target.value)}
-                  placeholder="Optional custom system prompt for this agent role..."
+                  placeholder={t("bots.roleEditor.systemPromptPlaceholder")}
                   rows={6}
                 />
-                <span className="form-hint">
-                  Override the default system prompt with custom instructions
-                </span>
+                <span className="form-hint">{t("bots.roleEditor.systemPromptHint")}</span>
               </div>
 
               <div className="form-row">
-                <label>Model Override</label>
+                <label>{t("bots.roleEditor.modelOverride")}</label>
                 <input
                   type="text"
                   value={editedRole.modelKey || ""}
                   onChange={(e) => handleChange("modelKey", e.target.value || undefined)}
-                  placeholder="e.g., claude-3-opus-20240229"
+                  placeholder={t("bots.roleEditor.modelPlaceholder")}
                 />
-                <span className="form-hint">Leave empty to use the default model</span>
+                <span className="form-hint">{t("bots.roleEditor.modelHint")}</span>
               </div>
 
               <div className="form-row">
-                <label>Sort Order</label>
+                <label>{t("bots.roleEditor.sortOrder")}</label>
                 <input
                   type="number"
                   value={editedRole.sortOrder}
@@ -403,7 +429,7 @@ export function AgentRoleEditor({
                   min={1}
                   max={999}
                 />
-                <span className="form-hint">Lower numbers appear first (1-999)</span>
+                <span className="form-hint">{t("bots.roleEditor.sortOrderHint")}</span>
               </div>
             </div>
           )}

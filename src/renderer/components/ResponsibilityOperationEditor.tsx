@@ -1,6 +1,9 @@
 import type { ResponsibilityOperation } from "../../shared/bot-responsibility";
 import { CHANNEL_TYPES } from "../../shared/gateway-channel-types";
 import type { MailboxAccount } from "../../shared/mailbox";
+import type { SupportedLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 
 const channelNames: Record<(typeof CHANNEL_TYPES)[number], string> = {
   telegram: "Telegram",
@@ -30,13 +33,17 @@ export interface ResponsibilityOperationChoice {
 }
 export function responsibilityOperationChoices(
   effect: "read" | "write",
+  language: SupportedLanguage = "en",
 ): ResponsibilityOperationChoice[] {
   const file = {
     connectorId: "workspace_files",
     method: effect === "read" ? "read_file" : "write_file",
-    label: effect === "read" ? "File in this workspace" : "Write a workspace file",
-    resourceLabel: "File path",
-    resourceHint: "Path relative to this workspace, such as reports/summary.md",
+    label:
+      effect === "read"
+        ? translate(language, "bots.operation.choice.fileRead")
+        : translate(language, "bots.operation.choice.fileWrite"),
+    resourceLabel: translate(language, "bots.operation.resource.filePath"),
+    resourceHint: translate(language, "bots.operation.resource.filePathHint"),
   };
   if (effect === "write") return [file];
   return [
@@ -44,30 +51,35 @@ export function responsibilityOperationChoices(
     {
       ...file,
       method: "list_directory",
-      label: "Folder in this workspace",
-      resourceLabel: "Folder path",
-      resourceHint: "Path relative to this workspace; use . for its root.",
+      label: translate(language, "bots.operation.choice.folder"),
+      resourceLabel: translate(language, "bots.operation.resource.folderPath"),
+      resourceHint: translate(language, "bots.operation.resource.folderPathHint"),
     },
     {
       connectorId: "mailbox",
       method: "list_threads",
-      label: "Mailbox account threads",
-      resourceLabel: "Mailbox account",
-      resourceHint: "Reads cached thread summaries from this exact account.",
+      label: translate(language, "bots.operation.choice.mailboxThreads"),
+      resourceLabel: translate(language, "bots.operation.resource.mailboxAccount"),
+      resourceHint: translate(language, "bots.operation.resource.mailboxThreadsHint"),
     },
     {
       connectorId: "mailbox",
       method: "get_thread",
-      label: "Thread in a mailbox account",
-      resourceLabel: "Mailbox account",
-      resourceHint: "Reads a thread only after checking it belongs to this exact account.",
+      label: translate(language, "bots.operation.choice.mailboxThread"),
+      resourceLabel: translate(language, "bots.operation.resource.mailboxAccount"),
+      resourceHint: translate(language, "bots.operation.resource.mailboxThreadHint"),
     },
     ...CHANNEL_TYPES.map((channel) => ({
       connectorId: `gateway:${channel}`,
       method: "channel_history",
-      label: `${channelNames[channel]} conversation history`,
-      resourceLabel: "Conversation ID",
-      resourceHint: "Exact conversation ID from the configured channel. Reads saved history only.",
+      label: translate(language, "bots.operation.choice.channelHistory", {
+        channel:
+          channel === "email"
+            ? translate(language, "bots.operation.channel.email")
+            : channelNames[channel],
+      }),
+      resourceLabel: translate(language, "bots.operation.resource.conversationId"),
+      resourceHint: translate(language, "bots.operation.resource.channelHistoryHint"),
     })),
   ];
 }
@@ -96,9 +108,11 @@ export function ResponsibilityOperationEditor({
   mailboxAccounts?: Pick<MailboxAccount, "id" | "provider" | "address" | "status">[];
   onChange: (next: ResponsibilityOperation) => void;
 }) {
-  const choices = responsibilityOperationChoices(effect);
+  const { t, language } = useTranslation();
+  const choices = responsibilityOperationChoices(effect, language);
   const selected = choices.find((choice) => choiceKey(choice) === choiceKey(operation));
-  const noun = effect === "read" ? "Source" : "Action";
+  const noun = effect === "read" ? t("bots.operation.source") : t("bots.operation.action");
+  const nounLower = noun.toLocaleLowerCase();
   return (
     <>
       <label>
@@ -112,7 +126,7 @@ export function ResponsibilityOperationEditor({
         >
           {!selected && (
             <option value="saved-unavailable" disabled>
-              Saved {noun.toLowerCase()} (unavailable)
+              {t("bots.operation.savedUnavailable", { noun: nounLower })}
             </option>
           )}
           {choices.map((choice) => (
@@ -121,30 +135,30 @@ export function ResponsibilityOperationEditor({
             </option>
           ))}
         </select>
-        {!selected && (
-          <small>
-            This saved operation has no supported adapter. Choose a supported {noun.toLowerCase()}{" "}
-            to use it.
-          </small>
-        )}
+        {!selected && <small>{t("bots.operation.unsupported", { noun: nounLower })}</small>}
       </label>
       <label>
-        {selected?.resourceLabel ?? "Saved resource scope"}
+        {selected?.resourceLabel ?? t("bots.operation.savedResourceScope")}
         {selected?.connectorId === "mailbox" ? (
           <>
             <select
-              aria-label={"Mailbox account for " + noun.toLowerCase() + " " + (index + 1)}
+              aria-label={t("bots.operation.mailboxAria", {
+                noun: nounLower,
+                index: index + 1,
+              })}
               required
               value={operation.resourceId}
               onChange={(event) => onChange({ ...operation, resourceId: event.target.value })}
             >
               <option value="" disabled>
-                Choose a configured mailbox account
+                {t("bots.operation.chooseMailbox")}
               </option>
               {operation.resourceId &&
                 !mailboxAccounts.some((account) => account.id === operation.resourceId) && (
                   <option value={operation.resourceId} disabled>
-                    Saved account unavailable · {operation.resourceId}
+                    {t("bots.operation.savedAccountUnavailable", {
+                      id: operation.resourceId,
+                    })}
                   </option>
                 )}
               {mailboxAccounts.map((account) => (
@@ -153,7 +167,9 @@ export function ResponsibilityOperationEditor({
                 </option>
               ))}
             </select>
-            <small>{selected.resourceHint} Only configured accounts are selectable.</small>
+            <small>
+              {selected.resourceHint} {t("bots.operation.onlyConfiguredAccounts")}
+            </small>
           </>
         ) : (
           <>

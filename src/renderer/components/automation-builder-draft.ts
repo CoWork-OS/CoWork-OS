@@ -1,10 +1,18 @@
 import type { RoutineWorkflowDefinition } from "../../shared/routine-workflow";
+import type { CatalogStringKey } from "../i18n/catalog";
 
 /** The Builder flow the user was editing, kept while they visit other pages. */
 export interface UnsavedBuilderDraft {
   workflow: RoutineWorkflowDefinition;
   routineName: string;
+  /** Catalog key when the code itself wrote a system label as the name; absent means the
+   *  text is user data or of unknown origin and must be kept exactly as-is. */
+  routineNameSystemKey?: CatalogStringKey | null;
   routineDescription: string;
+  /** Prompt embedded when the code itself generated the description from it. */
+  routineDescriptionSystemPrompt?: string | null;
+  /** Node ids whose names the code wrote as system labels this session. */
+  systemNodeNameKeys?: Record<string, CatalogStringKey>;
   selectedWorkspaceId: string;
   selectedRoutineId: string | null;
   selectedNodeId: string | null;

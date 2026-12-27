@@ -16,8 +16,11 @@ import {
   type MemoryRepoEntryActionResult,
   type MemoryRepoLine,
 } from "../../../shared/memory-repo-types";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
+import { getLanguage, type SupportedLanguage } from "../../i18n/index";
+import { useTranslation } from "../../i18n/useTranslation";
 import { isBrowserHost } from "../../host/browser-capabilities";
-import { SOURCE_LABELS, sourceTone, type SourceTone } from "./memory-knowledge-model";
+import { sourceTone, type SourceTone } from "./memory-knowledge-model";
 import { requestMemoryHubFocus } from "./memory-hub-focus";
 import { getMemoryUsedStore, type MemoryUsedStore } from "./memory-used-store";
 import "./memory-used.css";
@@ -72,9 +75,17 @@ export interface MemoryUsedActionsApi {
 }
 
 /** Where a memory folder line lives and who wrote it, for Why. */
-export function describeRepoLineWhy(line: NonNullable<MemoryUsedEntry["repoLine"]>): string {
-  const who = line.by === "agent" ? "Saved by the agent" : "Saved by you";
-  return `${who} in your memory folder, ${line.path}.`;
+export function describeRepoLineWhy(
+  line: NonNullable<MemoryUsedEntry["repoLine"]>,
+  language: SupportedLanguage = "en",
+): string {
+  return translate(
+    language,
+    line.by === "agent"
+      ? "conversation.memoryUsed.repoWhy.agent"
+      : "conversation.memoryUsed.repoWhy.user",
+    { path: line.path },
+  );
 }
 
 /** Opening a workspace kit file (the game brief) from the reply that read it. */
@@ -104,26 +115,51 @@ export interface MemoryUsedEntryActions {
 }
 
 /** Why a fact was remembered, in a sentence or two. */
-export function describeMemoryWhy(why: MemoryHubWhy): string {
+export function describeMemoryWhy(why: MemoryHubWhy, language: SupportedLanguage = "en"): string {
   const parts = [why.summary.trim()];
-  if (why.task?.title) parts.push(`From the session "${why.task.title}".`);
-  if (why.reinforcedCount > 1) parts.push(`Confirmed ${why.reinforcedCount} times.`);
+  if (why.task?.title)
+    parts.push(
+      translate(language, "conversation.memoryUsed.why.fromSession", { title: why.task.title }),
+    );
+  if (why.reinforcedCount > 1)
+    parts.push(
+      translate(language, "conversation.memoryUsed.why.confirmedTimes", {
+        count: why.reinforcedCount,
+      }),
+    );
   return parts.filter(Boolean).join(" ");
 }
 
-const LANE_BADGES: Record<
-  Exclude<MemoryUsedLane, "memory">,
-  { label: string; tone: SourceTone }
-> = {
-  archive: { label: "Task history", tone: "neutral" },
-  repo: { label: "Memory folder", tone: "success" },
-  kit: { label: "Game brief", tone: "neutral" },
+const LANE_BADGE_KEYS: Record<Exclude<MemoryUsedLane, "memory">, CatalogStringKey> = {
+  archive: "conversation.memoryUsed.badge.archive",
+  repo: "conversation.memoryUsed.badge.repo",
+  kit: "conversation.memoryUsed.badge.kit",
 };
 
+const SOURCE_LABEL_KEYS: Record<MemoryHubSource, CatalogStringKey> = {
+  user_stated: "conversation.memoryUsed.source.user_stated",
+  user_confirmed: "conversation.memoryUsed.source.user_confirmed",
+  curated: "conversation.memoryUsed.source.curated",
+  inferred: "conversation.memoryUsed.source.inferred",
+  third_party: "conversation.memoryUsed.source.third_party",
+  import: "conversation.memoryUsed.source.import",
+  system: "conversation.memoryUsed.source.system",
+};
+
+function sourceBadgeLabel(source: MemoryHubSource, language: SupportedLanguage): string {
+  const key = SOURCE_LABEL_KEYS[source];
+  return key ? translate(language, key) : source;
+}
+
 /** `repo:workspaces/x.md#L4` → `workspaces/x.md, line 4` (when the line text is unavailable). */
-function repoRefLabel(id: string): string {
+function repoRefLabel(id: string, language: SupportedLanguage = "en"): string {
   const match = /^(.*)#L(\d+)$/.exec(id);
-  return match ? `${match[1]}, line ${match[2]}` : id;
+  return match
+    ? translate(language, "conversation.memoryUsed.entry.repoRefLine", {
+        path: match[1],
+        line: match[2],
+      })
+    : id;
 }
 
 function snippet(text: string, max = 280): string {
@@ -136,6 +172,7 @@ export async function resolveMemoryUsedEntries(
   refs: string[],
   workspaceId: string,
   api: MemoryUsedApi,
+  language: SupportedLanguage = "en",
 ): Promise<MemoryUsedEntry[]> {
   const parsed = refs
     .map(parseMemoryUsedRef)
@@ -178,16 +215,21 @@ export async function resolveMemoryUsedEntries(
             ref: ref.ref,
             lane: "memory",
             itemId: item.id,
-            text: unavailable ? "This memory was deleted." : snippet(item.content),
-            badge: { label: SOURCE_LABELS[source] ?? source, tone: sourceTone(source) },
+            text: unavailable
+              ? translate(language, "conversation.memoryUsed.entry.memoryDeleted")
+              : snippet(item.content),
+            badge: { label: sourceBadgeLabel(source, language), tone: sourceTone(source) },
             ...(unavailable ? { unavailable } : {}),
           };
         } catch {
           return {
             ref: ref.ref,
             lane: "memory",
-            text: "This memory is no longer available.",
-            badge: { label: "Memory", tone: "neutral" },
+            text: translate(language, "conversation.memoryUsed.entry.memoryUnavailable"),
+            badge: {
+              label: translate(language, "conversation.memoryUsed.badge.memory"),
+              tone: "neutral",
+            },
             unavailable: true,
           };
         }
@@ -197,8 +239,13 @@ export async function resolveMemoryUsedEntries(
         return {
           ref: ref.ref,
           lane: "archive",
-          text: text ? snippet(text) : "An earlier task note that is no longer available.",
-          badge: LANE_BADGES.archive,
+          text: text
+            ? snippet(text)
+            : translate(language, "conversation.memoryUsed.entry.archiveUnavailable"),
+          badge: {
+            label: translate(language, LANE_BADGE_KEYS.archive),
+            tone: "neutral",
+          },
           ...(text ? {} : { unavailable: true }),
         };
       }
@@ -209,9 +256,14 @@ export async function resolveMemoryUsedEntries(
           lane: "kit",
           kitRelPath: `.cowork/${ref.id}`,
           text: isGameBrief
-            ? "CoWork read the game brief (.cowork/GAME.md) for this reply."
-            : `CoWork read .cowork/${ref.id} for this reply.`,
-          badge: isGameBrief ? LANE_BADGES.kit : { label: "Workspace kit", tone: "neutral" },
+            ? translate(language, "conversation.memoryUsed.entry.kitGameBriefRead")
+            : translate(language, "conversation.memoryUsed.entry.kitRead", { file: ref.id }),
+          badge: isGameBrief
+            ? { label: translate(language, LANE_BADGE_KEYS.kit), tone: "neutral" }
+            : {
+                label: translate(language, "conversation.memoryUsed.badge.kitGeneric"),
+                tone: "neutral",
+              },
         };
       }
       const line = repoLines.get(ref.ref);
@@ -220,9 +272,15 @@ export async function resolveMemoryUsedEntries(
         ref: ref.ref,
         lane: "repo",
         text: text
-          ? `${text}${line?.by === "agent" ? " (saved by the agent)" : ""}`
-          : `${repoRefLabel(ref.id)} in your memory folder.`,
-        badge: LANE_BADGES.repo,
+          ? `${text}${
+              line?.by === "agent"
+                ? translate(language, "conversation.memoryUsed.entry.repoSavedByAgentSuffix")
+                : ""
+            }`
+          : translate(language, "conversation.memoryUsed.entry.repoUnavailable", {
+              ref: repoRefLabel(ref.id, language),
+            }),
+        badge: { label: translate(language, LANE_BADGE_KEYS.repo), tone: "success" },
         ...(line?.text && line.hash
           ? {
               repoLine: {
@@ -262,6 +320,7 @@ function MemoryUsedEntryControls({
   entry: MemoryUsedEntry;
   actions: MemoryUsedEntryActions;
 }) {
+  const { t } = useTranslation();
   const [mode, setMode] = useState<"idle" | "why" | "correct" | "delete">("idle");
   const [note, setNote] = useState<string | null>(null);
   const original = entry.repoLine?.text ?? entry.text;
@@ -275,7 +334,7 @@ function MemoryUsedEntryControls({
       if (error) setNote(error);
       else setMode(after);
     } catch {
-      setNote("That didn't work. Try again in the Memory Hub.");
+      setNote(translate(getLanguage(), "conversation.memoryUsed.controls.tryAgain"));
     } finally {
       setBusy(false);
     }
@@ -296,7 +355,7 @@ function MemoryUsedEntryControls({
               }, "why")
             }
           >
-            Why
+            {t("conversation.memoryUsed.controls.why")}
           </button>
           <button
             type="button"
@@ -307,7 +366,7 @@ function MemoryUsedEntryControls({
               setMode("correct");
             }}
           >
-            Correct
+            {t("conversation.memoryUsed.controls.correct")}
           </button>
           <button
             type="button"
@@ -317,7 +376,7 @@ function MemoryUsedEntryControls({
               setMode("delete");
             }}
           >
-            Delete
+            {t("conversation.memoryUsed.controls.delete")}
           </button>
         </div>
       )}
@@ -325,7 +384,7 @@ function MemoryUsedEntryControls({
         <div className="memory-used-note">
           {note}{" "}
           <button type="button" className="memory-used-action" onClick={() => setMode("idle")}>
-            Close
+            {t("conversation.memoryUsed.controls.close")}
           </button>
         </div>
       )}
@@ -344,7 +403,7 @@ function MemoryUsedEntryControls({
         >
           <textarea
             className="memory-used-correct-field"
-            aria-label="Corrected memory"
+            aria-label={t("conversation.memoryUsed.controls.correctedMemoryAria")}
             value={draft}
             rows={2}
             maxLength={2000}
@@ -352,23 +411,23 @@ function MemoryUsedEntryControls({
           />
           <div className="memory-used-actions">
             <button type="button" className="memory-used-action" onClick={() => setMode("idle")}>
-              Cancel
+              {t("conversation.memoryUsed.controls.cancel")}
             </button>
             <button
               type="submit"
               className="memory-used-action memory-used-action--primary"
               disabled={busy}
             >
-              Save
+              {t("conversation.memoryUsed.controls.save")}
             </button>
           </div>
         </form>
       )}
       {mode === "delete" && (
         <div className="memory-used-note">
-          CoWork forgets this for good.{" "}
+          {t("conversation.memoryUsed.controls.forgetsForever")}{" "}
           <button type="button" className="memory-used-action" onClick={() => setMode("idle")}>
-            Keep it
+            {t("conversation.memoryUsed.controls.keepIt")}
           </button>
           <button
             type="button"
@@ -376,7 +435,7 @@ function MemoryUsedEntryControls({
             disabled={busy}
             onClick={() => void run(() => actions.remove(entry), "idle")}
           >
-            Delete
+            {t("conversation.memoryUsed.controls.delete")}
           </button>
         </div>
       )}
@@ -391,20 +450,23 @@ function MemoryUsedEntryControls({
 
 /** "Memory used (N)" and, expanded, the list of what the reply used. */
 export function MemoryUsedView(props: MemoryUsedViewProps) {
+  const { t, language } = useTranslation();
   return (
-    <div className="memory-used">
+    <div className="memory-used" lang={language}>
       <button
         type="button"
         className="memory-used-toggle"
         aria-expanded={props.expanded}
-        title="Memories CoWork used for this reply"
+        title={t("conversation.memoryUsed.view.toggleTitle")}
         onClick={props.onToggle}
       >
-        Memory used ({props.count})
+        {t("conversation.memoryUsed.view.toggle", { count: props.count })}
       </button>
       {props.expanded && (
-        <div className="memory-used-panel" aria-label="Memory used for this reply">
-          {props.loading && <div className="memory-used-hint">Loading…</div>}
+        <div className="memory-used-panel" aria-label={t("conversation.memoryUsed.view.panelAria")}>
+          {props.loading && (
+            <div className="memory-used-hint">{t("conversation.memoryUsed.view.loading")}</div>
+          )}
           {props.error && (
             <div className="memory-used-hint" role="alert">
               {props.error}
@@ -430,7 +492,7 @@ export function MemoryUsedView(props: MemoryUsedViewProps) {
                         className="memory-used-open"
                         onClick={() => props.onOpen(entry)}
                       >
-                        Open in Memory Hub
+                        {t("conversation.memoryUsed.view.openInHub")}
                       </button>
                     )}
                   {entry.lane === "kit" && entry.kitRelPath && props.onOpenKitFile && (
@@ -439,7 +501,9 @@ export function MemoryUsedView(props: MemoryUsedViewProps) {
                       className="memory-used-open"
                       onClick={() => props.onOpenKitFile?.(entry)}
                     >
-                      Open {entry.kitRelPath.replace(".cowork/", "")}
+                      {t("conversation.memoryUsed.view.openFile", {
+                        file: entry.kitRelPath.replace(".cowork/", ""),
+                      })}
                     </button>
                   )}
                   {!entry.unavailable &&
@@ -504,6 +568,7 @@ export function MemoryUsedAffordance({
   actionApi,
   kitApi,
 }: MemoryUsedAffordanceProps) {
+  const { language } = useTranslation();
   const reply = useMemoryUsedReply(store, taskId, workspaceId, eventId);
   const [expanded, setExpanded] = useState(false);
   const [entries, setEntries] = useState<MemoryUsedEntry[] | null>(null);
@@ -513,7 +578,7 @@ export function MemoryUsedAffordance({
 
   useEffect(() => {
     setEntries(null);
-  }, [refsKey]);
+  }, [refsKey, language]);
 
   useEffect(() => {
     if (!expanded || entries || !reply || !workspaceId) return;
@@ -521,12 +586,12 @@ export function MemoryUsedAffordance({
     let cancelled = false;
     setLoading(true);
     setError(null);
-    resolveMemoryUsedEntries(reply.refs, workspaceId, resolvedApi)
+    resolveMemoryUsedEntries(reply.refs, workspaceId, resolvedApi, language)
       .then((resolved) => {
         if (!cancelled) setEntries(resolved);
       })
       .catch(() => {
-        if (!cancelled) setError("Could not load the memories used.");
+        if (!cancelled) setError(translate(getLanguage(), "conversation.memoryUsed.loadFailed"));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -534,7 +599,7 @@ export function MemoryUsedAffordance({
     return () => {
       cancelled = true;
     };
-  }, [expanded, entries, reply, workspaceId, api]);
+  }, [expanded, entries, reply, workspaceId, api, language]);
 
   if (!reply || reply.refs.length === 0) return null;
   const actionsApi = (actionApi ?? (window.electronAPI as unknown)) as
@@ -563,17 +628,18 @@ export function MemoryUsedAffordance({
       ? {
           why: async (entry) =>
             entry.repoLine
-              ? describeRepoLineWhy(entry.repoLine)
+              ? describeRepoLineWhy(entry.repoLine, getLanguage())
               : describeMemoryWhy(
                   await (actionsApi as MemoryUsedActionsApi).getMemoryItemWhy({
                     workspaceId,
                     id: entry.itemId as string,
                   }),
+                  getLanguage(),
                 ),
           correct: async (entry, text) => {
             if (entry.repoLine) {
               if (typeof actionsApi?.updateMemoryRepoEntry !== "function") {
-                return "Change it in the Memory Hub.";
+                return translate(getLanguage(), "conversation.memoryUsed.actions.changeInHub");
               }
               const result = await actionsApi.updateMemoryRepoEntry({
                 workspaceId,
@@ -581,7 +647,11 @@ export function MemoryUsedAffordance({
                 hash: entry.repoLine.hash,
                 text,
               });
-              if (!result.ok) return result.error ?? "It changed since; open it in the Memory Hub.";
+              if (!result.ok)
+                return (
+                  result.error ||
+                  translate(getLanguage(), "conversation.memoryUsed.actions.changedInHub")
+                );
               // Its hash is new now; further changes go through the Memory Hub.
               replaceEntry(entry.ref, { text, repoLine: undefined });
               return null;
@@ -598,18 +668,22 @@ export function MemoryUsedAffordance({
           remove: async (entry) => {
             if (entry.repoLine) {
               if (typeof actionsApi?.removeMemoryRepoEntry !== "function") {
-                return "Remove it in the Memory Hub.";
+                return translate(getLanguage(), "conversation.memoryUsed.actions.removeInHub");
               }
               const result = await actionsApi.removeMemoryRepoEntry({
                 workspaceId,
                 ref: entry.repoLine.ref,
                 hash: entry.repoLine.hash,
               });
-              if (!result.ok) return result.error ?? "It changed since; open it in the Memory Hub.";
+              if (!result.ok)
+                return (
+                  result.error ||
+                  translate(getLanguage(), "conversation.memoryUsed.actions.changedInHub")
+                );
               replaceEntry(entry.ref, {
                 unavailable: true,
                 repoLine: undefined,
-                text: "Deleted. CoWork won't use it again.",
+                text: translate(getLanguage(), "conversation.memoryUsed.actions.deleted"),
               });
               return null;
             }
@@ -620,7 +694,7 @@ export function MemoryUsedAffordance({
             if (!result.success) return result.error;
             replaceEntry(entry.ref, {
               unavailable: true,
-              text: "Deleted. CoWork won't use it again.",
+              text: translate(getLanguage(), "conversation.memoryUsed.actions.deleted"),
             });
             return null;
           },

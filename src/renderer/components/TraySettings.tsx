@@ -6,12 +6,7 @@ import {
   type NotificationSound,
   TraySettings as TraySettingsType,
 } from "../../shared/types";
-
-const COMPLETION_MODE_LABELS: Array<[CompletionNotificationMode, string]> = [
-  ["never", "Never"],
-  ["unfocused", "When CoWork is in the background"],
-  ["always", "Always"],
-];
+import { useTranslation } from "../i18n/useTranslation";
 
 interface TraySettingsProps {
   onStatusChange?: (enabled: boolean) => void;
@@ -31,6 +26,7 @@ function detectPlatform(): string {
 }
 
 export function TraySettings({ onStatusChange }: TraySettingsProps) {
+  const { t, language } = useTranslation();
   const [settings, setSettings] = useState<TraySettingsType | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -38,6 +34,12 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
   const [platform, setPlatform] = useState<string>(() => detectPlatform());
   const isMacOS = platform === "darwin";
   const supportsTraySettings = platform === "darwin" || platform === "win32";
+
+  const COMPLETION_MODE_LABELS: Array<[CompletionNotificationMode, string]> = [
+    ["never", t("settings.system.tray.completionNever")],
+    ["unfocused", t("settings.system.tray.completionUnfocused")],
+    ["always", t("settings.system.tray.completionAlways")],
+  ];
 
   useEffect(() => {
     const detectedPlatform = detectPlatform();
@@ -77,44 +79,42 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
     }
   };
 
-  const trayHeading = isMacOS ? "Menu Bar" : "System Tray";
-  const trayLabel = isMacOS ? "menu bar" : "system tray";
+  const trayHeading = isMacOS
+    ? t("settings.system.tray.menuBar")
+    : t("settings.system.tray.systemTray");
+  const trayLabel = isMacOS
+    ? t("settings.system.tray.menuBarLower")
+    : t("settings.system.tray.systemTrayLower");
   const trayIconOn = settings?.enabled ?? false;
   const alertsOn = settings?.showNotifications ?? true;
 
   if (!supportsTraySettings) {
     return (
-      <div className="tray-settings">
+      <div className="tray-settings" lang={language}>
         <div className="settings-section">
-          <h3>Tray</h3>
-          <div className="settings-warning">
-            Tray settings are not available on this platform yet.
-          </div>
+          <h3>{t("settings.system.tray.tray")}</h3>
+          <div className="settings-warning">{t("settings.system.tray.notAvailable")}</div>
         </div>
       </div>
     );
   }
 
   if (loading) {
-    return <div className="settings-loading">Loading {trayLabel} settings…</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.system.tray.loadingSettings", { trayLabel })}
+      </div>
+    );
   }
 
   return (
-    <div className="tray-settings">
+    <div className="tray-settings" lang={language}>
       <div className="settings-section">
         <h3>{trayHeading}</h3>
         <p className="settings-description">
-          {isMacOS ? (
-            <>
-              Control where CoWork appears when it runs: the menu bar icon, the Dock, and banner
-              alerts. Changes apply immediately.
-            </>
-          ) : (
-            <>
-              Control the system tray icon and banner notifications for task updates. Changes apply
-              immediately.
-            </>
-          )}
+          {isMacOS
+            ? t("settings.system.tray.descriptionMac")
+            : t("settings.system.tray.descriptionOther")}
         </p>
 
         <div className="tray-settings-options">
@@ -122,20 +122,14 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
             <div className="tray-settings-option-inner">
               <div className="tray-settings-option-text">
                 <span className="tray-settings-option-title">
-                  {isMacOS ? "Show menu bar icon" : "Show system tray icon"}
+                  {isMacOS
+                    ? t("settings.system.tray.showMenuBarIcon")
+                    : t("settings.system.tray.showSystemTrayIcon")}
                 </span>
                 <p className="tray-settings-option-desc">
-                  {isMacOS ? (
-                    <>
-                      Adds the CoWork leopard to the menu bar for quick access. Off by default; the
-                      app still runs from the Dock, and Quick Task stays on ⇧⌘Space.
-                    </>
-                  ) : (
-                    <>
-                      Adds the CoWork leopard to the notification area for quick access. Off by
-                      default; Quick Task stays on Ctrl+Shift+Space.
-                    </>
-                  )}
+                  {isMacOS
+                    ? t("settings.system.tray.showIconDescMac")
+                    : t("settings.system.tray.showIconDescOther")}
                 </p>
               </div>
               <label className="settings-toggle tray-settings-toggle">
@@ -144,7 +138,11 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                   checked={trayIconOn}
                   onChange={(e) => void handleSave({ enabled: e.target.checked })}
                   disabled={saving}
-                  aria-label={isMacOS ? "Show menu bar icon" : "Show system tray icon"}
+                  aria-label={
+                    isMacOS
+                      ? t("settings.system.tray.showMenuBarIcon")
+                      : t("settings.system.tray.showSystemTrayIcon")
+                  }
                 />
                 <span className="toggle-slider" />
               </label>
@@ -155,20 +153,13 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
             <div className="settings-form-group tray-settings-option">
               <div className="tray-settings-option-inner">
                 <div className="tray-settings-option-text">
-                  <span className="tray-settings-option-title">Show Dock icon</span>
+                  <span className="tray-settings-option-title">
+                    {t("settings.system.tray.showDockIcon")}
+                  </span>
                   <p className="tray-settings-option-desc">
-                    {trayIconOn ? (
-                      <>
-                        While CoWork is open, show its icon in the Dock. Turn off if you prefer to
-                        work from the menu bar only (the Dock icon can still appear briefly when you
-                        focus the app).
-                      </>
-                    ) : (
-                      <>
-                        The Dock icon stays while the menu bar icon is off, so CoWork can always be
-                        reopened.
-                      </>
-                    )}
+                    {trayIconOn
+                      ? t("settings.system.tray.showDockIconDescOn")
+                      : t("settings.system.tray.showDockIconDescOff")}
                   </p>
                 </div>
                 <label className="settings-toggle tray-settings-toggle">
@@ -177,7 +168,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                     checked={trayIconOn ? (settings?.showDockIcon ?? true) : true}
                     onChange={(e) => void handleSave({ showDockIcon: e.target.checked })}
                     disabled={saving || !trayIconOn}
-                    aria-label="Show Dock icon"
+                    aria-label={t("settings.system.tray.showDockIcon")}
                   />
                   <span className="toggle-slider" />
                 </label>
@@ -188,10 +179,11 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
           <div className="settings-form-group tray-settings-option">
             <div className="tray-settings-option-inner">
               <div className="tray-settings-option-text">
-                <span className="tray-settings-option-title">Start with window closed</span>
+                <span className="tray-settings-option-title">
+                  {t("settings.system.tray.startMinimized")}
+                </span>
                 <p className="tray-settings-option-desc">
-                  On launch, keep the main window hidden until you open it from the {trayLabel} menu
-                  or elsewhere.
+                  {t("settings.system.tray.startMinimizedDesc", { trayLabel })}
                 </p>
               </div>
               <label className="settings-toggle tray-settings-toggle">
@@ -200,7 +192,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                   checked={settings?.startMinimized ?? false}
                   onChange={(e) => void handleSave({ startMinimized: e.target.checked })}
                   disabled={saving}
-                  aria-label="Start with main window hidden"
+                  aria-label={t("settings.system.tray.startMinimizedAria")}
                 />
                 <span className="toggle-slider" />
               </label>
@@ -211,20 +203,12 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
             <div className="tray-settings-option-inner">
               <div className="tray-settings-option-text">
                 <span className="tray-settings-option-title">
-                  Close button hides, does not quit
+                  {t("settings.system.tray.closeToTray")}
                 </span>
                 <p className="tray-settings-option-desc">
-                  {isMacOS || trayIconOn ? (
-                    <>
-                      When you close the main window, CoWork keeps running in the background. Turn
-                      off to make the close button quit the app.
-                    </>
-                  ) : (
-                    <>
-                      Needs the system tray icon, which is how you reopen a hidden window. Without
-                      it, the close button quits CoWork.
-                    </>
-                  )}
+                  {isMacOS || trayIconOn
+                    ? t("settings.system.tray.closeToTrayDescOn")
+                    : t("settings.system.tray.closeToTrayDescOff")}
                 </p>
               </div>
               <label className="settings-toggle tray-settings-toggle">
@@ -233,7 +217,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                   checked={isMacOS || trayIconOn ? (settings?.closeToTray ?? true) : false}
                   onChange={(e) => void handleSave({ closeToTray: e.target.checked })}
                   disabled={saving || (!isMacOS && !trayIconOn)}
-                  aria-label="Close window hides app instead of quitting"
+                  aria-label={t("settings.system.tray.closeToTrayAria")}
                 />
                 <span className="toggle-slider" />
               </label>
@@ -245,12 +229,10 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
               <div className="tray-settings-option-inner">
                 <div className="tray-settings-option-text">
                   <span className="tray-settings-option-title">
-                    Capture the window in front with ⌘⇧2
+                    {t("settings.system.tray.windowCaptureShortcut")}
                   </span>
                   <p className="tray-settings-option-desc">
-                    From any app, ⌘⇧2 attaches a picture of the window in front, its title and page
-                    address to your message, and brings CoWork forward. Nothing is sent until you
-                    send the message. Needs Screen Recording permission.
+                    {t("settings.system.tray.windowCaptureShortcutDesc")}
                   </p>
                 </div>
                 <label className="settings-toggle tray-settings-toggle">
@@ -259,7 +241,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                     checked={settings?.windowCaptureShortcut ?? true}
                     onChange={(e) => void handleSave({ windowCaptureShortcut: e.target.checked })}
                     disabled={saving}
-                    aria-label="Capture the window in front with Shift Command 2"
+                    aria-label={t("settings.system.tray.windowCaptureShortcutAria")}
                   />
                   <span className="toggle-slider" />
                 </label>
@@ -272,14 +254,10 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
               <div className="tray-settings-option-inner">
                 <div className="tray-settings-option-text">
                   <span className="tray-settings-option-title">
-                    Dictate into any app with ⌃⇧Space
+                    {t("settings.system.tray.dictationShortcut")}
                   </span>
                   <p className="tray-settings-option-desc">
-                    In any text field, press ⌃⇧Space, speak, and press it again. CoWork writes down
-                    what you said and pastes it where your cursor is; Esc cancels. Your speech goes
-                    to the speech-to-text provider from Settings &gt; Voice, even when voice mode is
-                    off. Needs Microphone and Accessibility permission; without Accessibility the
-                    text is copied for you to paste.
+                    {t("settings.system.tray.dictationShortcutDesc")}
                   </p>
                 </div>
                 <label className="settings-toggle tray-settings-toggle">
@@ -288,7 +266,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                     checked={settings?.dictationShortcut ?? false}
                     onChange={(e) => void handleSave({ dictationShortcut: e.target.checked })}
                     disabled={saving}
-                    aria-label="Dictate into any app with Control Shift Space"
+                    aria-label={t("settings.system.tray.dictationShortcutAria")}
                   />
                   <span className="toggle-slider" />
                 </label>
@@ -302,16 +280,10 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
               <div className="tray-settings-option-inner">
                 <div className="tray-settings-option-text">
                   <span className="tray-settings-option-title">
-                    Start or steer a session by voice with ⌃⇧Return
+                    {t("settings.system.tray.voiceTaskShortcut")}
                   </span>
                   <p className="tray-settings-option-desc">
-                    From any app, press ⌃⇧Return, say what you want done, and press it again. The
-                    pill shows what it heard for 3 seconds (Esc cancels), then CoWork starts a new
-                    session in the background, in your most recent workspace. While a session of
-                    yours is working, click the pill's “To:” chip to send your words to it instead.
-                    Spoken requests can't change CoWork's own settings or personality; type those.
-                    Speech goes to the speech-to-text provider from Settings &gt; Voice. Needs
-                    Microphone permission.
+                    {t("settings.system.tray.voiceTaskShortcutDesc")}
                   </p>
                 </div>
                 <label className="settings-toggle tray-settings-toggle">
@@ -320,7 +292,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                     checked={settings?.voiceTaskShortcut ?? false}
                     onChange={(e) => void handleSave({ voiceTaskShortcut: e.target.checked })}
                     disabled={saving}
-                    aria-label="Start or steer a session by voice with Control Shift Return"
+                    aria-label={t("settings.system.tray.voiceTaskShortcutAria")}
                   />
                   <span className="toggle-slider" />
                 </label>
@@ -333,10 +305,10 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
             <div className="tray-settings-option-inner">
               <div className="tray-settings-option-text">
                 <span className="tray-settings-option-title">
-                  Ask before quitting while tasks run
+                  {t("settings.system.tray.confirmQuit")}
                 </span>
                 <p className="tray-settings-option-desc">
-                  Quitting stops any task that is still running. With this on, CoWork asks first.
+                  {t("settings.system.tray.confirmQuitDesc")}
                 </p>
               </div>
               <label className="settings-toggle tray-settings-toggle">
@@ -345,7 +317,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                   checked={settings?.confirmQuitWhileRunning ?? true}
                   onChange={(e) => void handleSave({ confirmQuitWhileRunning: e.target.checked })}
                   disabled={saving}
-                  aria-label="Ask before quitting while tasks run"
+                  aria-label={t("settings.system.tray.confirmQuitAria")}
                 />
                 <span className="toggle-slider" />
               </label>
@@ -356,11 +328,10 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
             <div className="tray-settings-option-inner">
               <div className="tray-settings-option-text">
                 <span className="tray-settings-option-title">
-                  Keep the computer awake while tasks run
+                  {t("settings.system.tray.preventSleep")}
                 </span>
                 <p className="tray-settings-option-desc">
-                  Stops the computer from going to sleep on its own while a task is running. The
-                  display can still sleep, and closing the lid still puts it to sleep.
+                  {t("settings.system.tray.preventSleepDesc")}
                 </p>
               </div>
               <label className="settings-toggle tray-settings-toggle">
@@ -369,7 +340,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                   checked={settings?.preventSleepWhileRunning ?? true}
                   onChange={(e) => void handleSave({ preventSleepWhileRunning: e.target.checked })}
                   disabled={saving}
-                  aria-label="Keep the computer awake while tasks run"
+                  aria-label={t("settings.system.tray.preventSleepAria")}
                 />
                 <span className="toggle-slider" />
               </label>
@@ -379,10 +350,11 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
           <div className="settings-form-group tray-settings-option">
             <div className="tray-settings-option-inner">
               <div className="tray-settings-option-text">
-                <span className="tray-settings-option-title">Banner notifications</span>
+                <span className="tray-settings-option-title">
+                  {t("settings.system.tray.bannerNotifications")}
+                </span>
                 <p className="tray-settings-option-desc">
-                  Show short alerts for task updates, completions, and items that need your
-                  attention.
+                  {t("settings.system.tray.bannerNotificationsDesc")}
                 </p>
               </div>
               <label className="settings-toggle tray-settings-toggle">
@@ -391,7 +363,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                   checked={settings?.showNotifications ?? true}
                   onChange={(e) => void handleSave({ showNotifications: e.target.checked })}
                   disabled={saving}
-                  aria-label="Show banner notifications"
+                  aria-label={t("settings.system.tray.bannerNotificationsAria")}
                 />
                 <span className="toggle-slider" />
               </label>
@@ -401,10 +373,11 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
           <div className="settings-form-group tray-settings-option">
             <div className="tray-settings-option-inner">
               <div className="tray-settings-option-text">
-                <span className="tray-settings-option-title">When a task finishes</span>
+                <span className="tray-settings-option-title">
+                  {t("settings.system.tray.whenTaskFinishes")}
+                </span>
                 <p className="tray-settings-option-desc">
-                  Alert you when a task you started finishes or fails. Scheduled tasks and bots
-                  follow their own notification settings.
+                  {t("settings.system.tray.whenTaskFinishesDesc")}
                 </p>
               </div>
               <select
@@ -416,7 +389,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                   })
                 }
                 disabled={saving || !alertsOn}
-                aria-label="When a task finishes"
+                aria-label={t("settings.system.tray.whenTaskFinishesAria")}
               >
                 {COMPLETION_MODE_LABELS.map(([value, label]) => (
                   <option key={value} value={value}>
@@ -430,10 +403,11 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
           <div className="settings-form-group tray-settings-option">
             <div className="tray-settings-option-inner">
               <div className="tray-settings-option-text">
-                <span className="tray-settings-option-title">Approval alerts</span>
+                <span className="tray-settings-option-title">
+                  {t("settings.system.tray.approvalAlerts")}
+                </span>
                 <p className="tray-settings-option-desc">
-                  Alert you when a task is waiting for your approval. The request stays in your
-                  inbox either way.
+                  {t("settings.system.tray.approvalAlertsDesc")}
                 </p>
               </div>
               <label className="settings-toggle tray-settings-toggle">
@@ -442,7 +416,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                   checked={alertsOn && (settings?.showApprovalNotifications ?? true)}
                   onChange={(e) => void handleSave({ showApprovalNotifications: e.target.checked })}
                   disabled={saving || !alertsOn}
-                  aria-label="Show approval alerts"
+                  aria-label={t("settings.system.tray.approvalAlertsAria")}
                 />
                 <span className="toggle-slider" />
               </label>
@@ -452,10 +426,11 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
           <div className="settings-form-group tray-settings-option">
             <div className="tray-settings-option-inner">
               <div className="tray-settings-option-text">
-                <span className="tray-settings-option-title">Question alerts</span>
+                <span className="tray-settings-option-title">
+                  {t("settings.system.tray.questionAlerts")}
+                </span>
                 <p className="tray-settings-option-desc">
-                  Alert you when a task asks a question or pauses for your input. The question stays
-                  in your inbox either way.
+                  {t("settings.system.tray.questionAlertsDesc")}
                 </p>
               </div>
               <label className="settings-toggle tray-settings-toggle">
@@ -464,7 +439,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                   checked={alertsOn && (settings?.showQuestionNotifications ?? true)}
                   onChange={(e) => void handleSave({ showQuestionNotifications: e.target.checked })}
                   disabled={saving || !alertsOn}
-                  aria-label="Show question alerts"
+                  aria-label={t("settings.system.tray.questionAlertsAria")}
                 />
                 <span className="toggle-slider" />
               </label>
@@ -474,11 +449,13 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
           <div className="settings-form-group tray-settings-option">
             <div className="tray-settings-option-inner">
               <div className="tray-settings-option-text">
-                <span className="tray-settings-option-title">Alert sound</span>
+                <span className="tray-settings-option-title">
+                  {t("settings.system.tray.alertSound")}
+                </span>
                 <p className="tray-settings-option-desc">
                   {isMacOS
-                    ? "The sound an alert plays. System default follows your macOS notification settings."
-                    : "Whether an alert plays the system notification sound."}
+                    ? t("settings.system.tray.alertSoundDescMac")
+                    : t("settings.system.tray.alertSoundDescOther")}
                 </p>
               </div>
               <select
@@ -488,10 +465,10 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                   void handleSave({ notificationSound: e.target.value as NotificationSound })
                 }
                 disabled={saving || !alertsOn}
-                aria-label="Alert sound"
+                aria-label={t("settings.system.tray.alertSoundAria")}
               >
-                <option value="default">System default</option>
-                <option value="none">None</option>
+                <option value="default">{t("settings.system.tray.systemDefault")}</option>
+                <option value="none">{t("settings.system.tray.none")}</option>
                 {isMacOS &&
                   NOTIFICATION_SOUND_NAMES.map((name) => (
                     <option key={name} value={name}>
@@ -505,10 +482,11 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
           <div className="settings-form-group tray-settings-option">
             <div className="tray-settings-option-inner">
               <div className="tray-settings-option-text">
-                <span className="tray-settings-option-title">Approval saved notifications</span>
+                <span className="tray-settings-option-title">
+                  {t("settings.system.tray.approvalSavedNotifications")}
+                </span>
                 <p className="tray-settings-option-desc">
-                  Show a banner when an approval decision is saved for reuse, such as after using
-                  allow once or approve all. Off by default.
+                  {t("settings.system.tray.approvalSavedNotificationsDesc")}
                 </p>
               </div>
               <label className="settings-toggle tray-settings-toggle">
@@ -519,7 +497,7 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
                     void handleSave({ showApprovalSavedNotifications: e.target.checked })
                   }
                   disabled={saving}
-                  aria-label="Show approval saved notifications"
+                  aria-label={t("settings.system.tray.approvalSavedNotificationsAria")}
                 />
                 <span className="toggle-slider" />
               </label>
@@ -529,16 +507,16 @@ export function TraySettings({ onStatusChange }: TraySettingsProps) {
       </div>
 
       <div className="settings-section tray-settings-features">
-        <h4>What you get from the {trayHeading} icon</h4>
+        <h4>{t("settings.system.tray.featuresHeading", { trayHeading })}</h4>
         <div className="settings-callout info">
           <ul style={{ margin: "8px 0 0 0", paddingLeft: "20px" }}>
             <li>
-              <strong>Open the menu:</strong> click the CoWork icon in the {trayLabel} to open the
-              menu (channels, workspaces, quick task, window show/hide, settings, quit).
+              <strong>{t("settings.system.tray.featuresOpenMenu")}</strong>{" "}
+              {t("settings.system.tray.featuresOpenMenuDesc", { trayLabel })}
             </li>
             <li>
-              <strong>Show or hide the window:</strong> choose &quot;Show Window&quot; or &quot;Hide
-              Window&quot; from that menu.
+              <strong>{t("settings.system.tray.featuresShowHide")}</strong>{" "}
+              {t("settings.system.tray.featuresShowHideDesc")}
             </li>
           </ul>
         </div>

@@ -1,3 +1,6 @@
+import { translate } from "../i18n/catalog";
+import type { SupportedLanguage } from "../i18n";
+
 export function formatUsageCount(count: number): string {
   return `${count}×`;
 }
@@ -15,32 +18,68 @@ export function formatUsageCost(n: number): string {
   return `$${n.toFixed(4)}`;
 }
 
-// Roughly the word count of Moby-Dick (~210k words ≈ ~270k tokens).
+// Roughly the word count of Moby-Dick (~210k words — ~270k tokens).
 const MOBY_DICK_TOKENS = 270_000;
 
-// A few well-known works to cycle through for a fun comparison.
-const BOOK_COMPARISONS: Array<{ name: string; tokens: number }> = [
-  { name: "Moby-Dick", tokens: MOBY_DICK_TOKENS },
-  { name: "the Harry Potter series", tokens: 1_400_000 },
-  { name: "the Lord of the Rings trilogy", tokens: 620_000 },
-  { name: "War and Peace", tokens: 780_000 },
-  { name: "the complete works of Shakespeare", tokens: 1_100_000 },
-];
-
-function describeBookMultiple(multiple: number, bookName: string): string {
-  const rounded = multiple >= 10 ? Math.round(multiple) : Math.round(multiple * 10) / 10;
-  if (rounded === 1) return `You've used about as many tokens as ${bookName}.`;
-  if (multiple > 1) {
-    const rendered = rounded >= 10 ? String(Math.round(rounded)) : rounded.toFixed(1);
-    return `You've used ~${rendered}× as many tokens as ${bookName}.`;
-  }
-  const percent = Math.round(multiple * 100);
-  if (percent < 1) return `You've used under 1% as many tokens as ${bookName}.`;
-  return `You've used about ${percent}% as many tokens as ${bookName}.`;
+function getBookComparisons(language: SupportedLanguage): Array<{ name: string; tokens: number }> {
+  return [
+    {
+      name: translate(language, "settings.usageInsights.formatting.bookMobyDick"),
+      tokens: MOBY_DICK_TOKENS,
+    },
+    {
+      name: translate(language, "settings.usageInsights.formatting.bookHarryPotter"),
+      tokens: 1_400_000,
+    },
+    {
+      name: translate(language, "settings.usageInsights.formatting.bookLordOfTheRings"),
+      tokens: 620_000,
+    },
+    {
+      name: translate(language, "settings.usageInsights.formatting.bookWarAndPeace"),
+      tokens: 780_000,
+    },
+    {
+      name: translate(language, "settings.usageInsights.formatting.bookShakespeare"),
+      tokens: 1_100_000,
+    },
+  ];
 }
 
-export function pickBookComparison(totalTokens: number): string | null {
+function describeBookMultiple(
+  multiple: number,
+  bookName: string,
+  language: SupportedLanguage,
+): string {
+  const rounded = multiple >= 10 ? Math.round(multiple) : Math.round(multiple * 10) / 10;
+  if (rounded === 1) {
+    return translate(language, "settings.usageInsights.formatting.aboutAsMany", { bookName });
+  }
+  if (multiple > 1) {
+    const rendered = rounded >= 10 ? String(Math.round(rounded)) : rounded.toFixed(1);
+    return translate(language, "settings.usageInsights.formatting.timesAsMany", {
+      rendered,
+      bookName,
+    });
+  }
+  const percent = Math.round(multiple * 100);
+  if (percent < 1) {
+    return translate(language, "settings.usageInsights.formatting.underOnePercent", {
+      bookName,
+    });
+  }
+  return translate(language, "settings.usageInsights.formatting.aboutPercent", {
+    percent,
+    bookName,
+  });
+}
+
+export function pickBookComparison(
+  totalTokens: number,
+  language: SupportedLanguage = "en",
+): string | null {
   if (totalTokens <= 0) return null;
+  const BOOK_COMPARISONS = getBookComparisons(language);
   // Pick the book whose multiple lands closest to an impressive-but-readable number.
   let best: { name: string; multiple: number } | null = null;
   for (const book of BOOK_COMPARISONS) {
@@ -51,9 +90,10 @@ export function pickBookComparison(totalTokens: number): string | null {
     }
   }
   if (!best) {
-    best = { name: "Moby-Dick", multiple: totalTokens / MOBY_DICK_TOKENS };
+    const moby = BOOK_COMPARISONS[0];
+    best = { name: moby.name, multiple: totalTokens / MOBY_DICK_TOKENS };
   }
-  return describeBookMultiple(best.multiple, best.name);
+  return describeBookMultiple(best.multiple, best.name, language);
 }
 
 /** A missing verified denominator must leave a gap even when other units completed. */

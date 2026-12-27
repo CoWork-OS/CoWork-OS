@@ -8,6 +8,9 @@
 
 import { useState } from "react";
 import { ContextType, SecurityMode, ContextPolicy } from "../../shared/types";
+import { settingsChannelsCommonCopy } from "../i18n/settings/channels-common";
+import { settingsContextPolicyCopy } from "../i18n/settings/context-policy";
+import { useLanguage } from "../i18n/useLanguage";
 
 interface ContextPolicySettingsProps {
   /** Channel ID for the policies */
@@ -32,46 +35,49 @@ interface ContextPolicySettingsProps {
 const TOOL_GROUPS = [
   {
     id: "group:memory",
-    name: "Memory Tools",
-    description:
-      "Memory recall, remember and forget, task context recovery and knowledge graph tools, plus clipboard and chat-history access",
+    name: "memoryTools",
+    description: "memoryToolsDescription",
     defaultDeniedInGroup: true,
   },
   {
     id: "group:system",
-    name: "System Tools",
-    description: "Screenshot, app launch, system info",
+    name: "systemTools",
+    description: "systemToolsDescription",
     defaultDeniedInGroup: false,
   },
   {
     id: "group:network",
-    name: "Network Tools",
-    description: "Browser and web access",
+    name: "networkTools",
+    description: "networkToolsDescription",
     defaultDeniedInGroup: false,
   },
   {
     id: "group:destructive",
-    name: "Destructive Tools",
-    description: "File deletion and shell commands",
+    name: "destructiveTools",
+    description: "destructiveToolsDescription",
     defaultDeniedInGroup: false,
   },
-];
+] as const;
 
-const SECURITY_MODES: { value: SecurityMode; label: string; description: string }[] = [
+const SECURITY_MODES: {
+  value: SecurityMode;
+  label: "pairingRecommended" | "allowlist" | "open";
+  description: "pairingRecommendedDescription" | "allowlistDescription" | "openDescription";
+}[] = [
   {
     value: "pairing",
-    label: "Pairing (Recommended)",
-    description: "Users must enter a pairing code to connect",
+    label: "pairingRecommended",
+    description: "pairingRecommendedDescription",
   },
   {
     value: "allowlist",
-    label: "Allowlist",
-    description: "Only pre-approved users can interact",
+    label: "allowlist",
+    description: "allowlistDescription",
   },
   {
     value: "open",
-    label: "Open",
-    description: "Anyone can interact (use with caution)",
+    label: "open",
+    description: "openDescription",
   },
 ];
 
@@ -83,6 +89,9 @@ export function ContextPolicySettings({
   isSaving = false,
 }: ContextPolicySettingsProps) {
   const [activeTab, setActiveTab] = useState<ContextType>("dm");
+  const language = useLanguage();
+  const copy = settingsContextPolicyCopy[language];
+  const channelsCopy = settingsChannelsCommonCopy[language];
 
   // Get policy for current tab
   const currentPolicy = activeTab === "dm" ? policies.dm : policies.group;
@@ -115,7 +124,7 @@ export function ContextPolicySettings({
   ].includes(channelType);
 
   return (
-    <div className="context-policy-settings">
+    <div className="context-policy-settings" lang={language}>
       {/* Context Tabs */}
       {supportsGroups && (
         <div className="context-tabs">
@@ -124,24 +133,23 @@ export function ContextPolicySettings({
             onClick={() => setActiveTab("dm")}
           >
             <DMIcon />
-            Direct Messages
+            {copy.directMessages}
           </button>
           <button
             className={`tab ${activeTab === "group" ? "active" : ""}`}
             onClick={() => setActiveTab("group")}
           >
             <GroupIcon />
-            Group Chats
+            {copy.groupChats}
           </button>
         </div>
       )}
 
       {/* Security Mode */}
       <div className="settings-section">
-        <h4>Security Mode</h4>
+        <h4>{channelsCopy.securityMode}</h4>
         <p className="section-description">
-          How users are authorized to interact in{" "}
-          {activeTab === "dm" ? "direct messages" : "group chats"}
+          {copy.howUsersAuthorized(activeTab === "dm" ? copy.directMessagesIn : copy.groupChatsIn)}
         </p>
         <div className="security-mode-options">
           {SECURITY_MODES.map((mode) => (
@@ -158,8 +166,8 @@ export function ContextPolicySettings({
                 disabled={isSaving}
               />
               <div className="mode-content">
-                <span className="mode-label">{mode.label}</span>
-                <span className="mode-description">{mode.description}</span>
+                <span className="mode-label">{copy[mode.label]}</span>
+                <span className="mode-description">{copy[mode.description]}</span>
               </div>
               {securityMode === mode.value && <CheckIcon />}
             </label>
@@ -169,19 +177,15 @@ export function ContextPolicySettings({
         {securityMode === "open" && (
           <div className="warning-banner">
             <WarningIcon />
-            <span>
-              Open mode allows anyone to interact with the bot. Use only in trusted environments.
-            </span>
+            <span>{copy.openWarning}</span>
           </div>
         )}
       </div>
 
       {/* Tool Restrictions */}
       <div className="settings-section">
-        <h4>Tool Restrictions</h4>
-        <p className="section-description">
-          Restrict which tool groups are available in this context
-        </p>
+        <h4>{copy.toolRestrictions}</h4>
+        <p className="section-description">{copy.toolRestrictionsDescription}</p>
         <div className="tool-restrictions">
           {TOOL_GROUPS.map((group) => {
             const isDenied = toolRestrictions.includes(group.id);
@@ -199,10 +203,10 @@ export function ContextPolicySettings({
                   <span className="toggle-slider" />
                 </div>
                 <div className="tool-content">
-                  <span className="tool-name">{group.name}</span>
-                  <span className="tool-description">{group.description}</span>
+                  <span className="tool-name">{copy[group.name]}</span>
+                  <span className="tool-description">{copy[group.description]}</span>
                   {isDefaultDenied && !isDenied && (
-                    <span className="tool-warning">Not recommended for groups</span>
+                    <span className="tool-warning">{copy.notRecommendedForGroups}</span>
                   )}
                 </div>
               </label>
@@ -214,30 +218,32 @@ export function ContextPolicySettings({
       {/* Context Comparison */}
       {supportsGroups && (
         <div className="context-comparison">
-          <h4>Policy Comparison</h4>
+          <h4>{copy.policyComparison}</h4>
           <table>
             <thead>
               <tr>
-                <th>Setting</th>
-                <th>DMs</th>
-                <th>Groups</th>
+                <th>{copy.setting}</th>
+                <th>{copy.dms}</th>
+                <th>{copy.groups}</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td>Security Mode</td>
+                <td>{channelsCopy.securityMode}</td>
                 <td>{policies.dm?.securityMode || "pairing"}</td>
                 <td>{policies.group?.securityMode || "pairing"}</td>
               </tr>
               <tr>
-                <td>Memory Tools</td>
+                <td>{copy.memoryTools}</td>
                 <td>
-                  {policies.dm?.toolRestrictions?.includes("group:memory") ? "Denied" : "Allowed"}
+                  {policies.dm?.toolRestrictions?.includes("group:memory")
+                    ? copy.denied
+                    : copy.allowed}
                 </td>
                 <td>
                   {policies.group?.toolRestrictions?.includes("group:memory")
-                    ? "Denied"
-                    : "Allowed"}
+                    ? copy.denied
+                    : copy.allowed}
                 </td>
               </tr>
             </tbody>

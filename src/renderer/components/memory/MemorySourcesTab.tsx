@@ -2,15 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { MemorySourcesReport } from "../../../shared/memory-health-types";
 import type { MemoryHubSource } from "../../../shared/memory-hub-types";
 import { hasHostMethod } from "../../host/browser-capabilities";
+import type { SupportedLanguage } from "../../i18n";
+import type { CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import "./memory-knowledge.css";
 import "./memory-health.css";
 import { SOURCE_FILTERS } from "./MemoryKnowledgeTab";
 import { MemorySourcesLists } from "./MemorySourcesLists";
-import { SOURCE_LABELS } from "./memory-knowledge-model";
+import { SOURCE_LABEL_KEYS } from "./memory-knowledge-model";
 import {
   MEMORY_SOURCES_METHODS,
-  ORIGIN_LABELS,
-  SOURCE_EXPLANATIONS,
   errorMessage,
   storeLabel,
   type MemoryHealthApi,
@@ -18,12 +19,100 @@ import {
 
 const FILTERABLE = new Set(SOURCE_FILTERS.map((entry) => entry.value).filter(Boolean));
 
-function CountCells({ row }: { row: { workspace: number; global: number; contacts: number } }) {
+const SOURCE_EXPLANATION_KEYS: Record<MemoryHubSource, CatalogStringKey> = {
+  user_stated: "settings.memory.source.explanation.userStated",
+  user_confirmed: "settings.memory.source.explanation.userConfirmed",
+  curated: "settings.memory.source.explanation.curated",
+  inferred: "settings.memory.source.explanation.inferred",
+  import: "settings.memory.source.explanation.import",
+  third_party: "settings.memory.source.explanation.thirdParty",
+  system: "settings.memory.source.explanation.system",
+};
+
+const STORE_KEYS: Record<string, { labelKey: CatalogStringKey; explanationKey: CatalogStringKey }> =
+  {
+    memory_hub: {
+      labelKey: "settings.memory.sources.store.memoryHub.label",
+      explanationKey: "settings.memory.sources.store.memoryHub.explanation",
+    },
+    kit_file: {
+      labelKey: "settings.memory.sources.store.kitFile.label",
+      explanationKey: "settings.memory.sources.store.kitFile.explanation",
+    },
+    agent_tool: {
+      labelKey: "settings.memory.sources.store.agentTool.label",
+      explanationKey: "settings.memory.sources.store.agentTool.explanation",
+    },
+    core_candidate: {
+      labelKey: "settings.memory.sources.store.coreCandidate.label",
+      explanationKey: "settings.memory.sources.store.coreCandidate.explanation",
+    },
+    dreaming: {
+      labelKey: "settings.memory.sources.store.dreaming.label",
+      explanationKey: "settings.memory.sources.store.dreaming.explanation",
+    },
+    import: {
+      labelKey: "settings.memory.sources.store.import.label",
+      explanationKey: "settings.memory.sources.store.import.explanation",
+    },
+    mailbox: {
+      labelKey: "settings.memory.sources.store.mailbox.label",
+      explanationKey: "settings.memory.sources.store.mailbox.explanation",
+    },
+    awareness: {
+      labelKey: "settings.memory.sources.store.awareness.label",
+      explanationKey: "settings.memory.sources.store.awareness.explanation",
+    },
+    adaptive_style: {
+      labelKey: "settings.memory.sources.store.adaptiveStyle.label",
+      explanationKey: "settings.memory.sources.store.adaptiveStyle.explanation",
+    },
+    personality: {
+      labelKey: "settings.memory.sources.store.personality.label",
+      explanationKey: "settings.memory.sources.store.personality.explanation",
+    },
+    user_profile: {
+      labelKey: "settings.memory.sources.store.userProfile.label",
+      explanationKey: "settings.memory.sources.store.userProfile.explanation",
+    },
+    relationship: {
+      labelKey: "settings.memory.sources.store.relationship.label",
+      explanationKey: "settings.memory.sources.store.relationship.explanation",
+    },
+    curated: {
+      labelKey: "settings.memory.sources.store.curated.label",
+      explanationKey: "settings.memory.sources.store.curated.explanation",
+    },
+    "(none)": {
+      labelKey: "settings.memory.sources.store.none.label",
+      explanationKey: "settings.memory.sources.store.none.explanation",
+    },
+  };
+
+const ORIGIN_KEYS: Record<string, CatalogStringKey> = {
+  task: "settings.memory.sources.origin.task",
+  heartbeat: "settings.memory.sources.origin.heartbeat",
+  tool: "settings.memory.sources.origin.tool",
+  chronicle: "settings.memory.sources.origin.chronicle",
+  playbook: "settings.memory.sources.origin.playbook",
+  proactive: "settings.memory.sources.origin.proactive",
+  import: "settings.memory.sources.origin.import",
+  system: "settings.memory.sources.origin.system",
+  unknown: "settings.memory.sources.origin.unknown",
+};
+
+function CountCells({
+  row,
+  language,
+}: {
+  row: { workspace: number; global: number; contacts: number };
+  language: SupportedLanguage;
+}) {
   return (
     <>
-      <td className="memory-health-num">{row.workspace.toLocaleString()}</td>
-      <td className="memory-health-num">{row.global.toLocaleString()}</td>
-      <td className="memory-health-num">{row.contacts.toLocaleString()}</td>
+      <td className="memory-health-num">{row.workspace.toLocaleString(language)}</td>
+      <td className="memory-health-num">{row.global.toLocaleString(language)}</td>
+      <td className="memory-health-num">{row.contacts.toLocaleString(language)}</td>
     </>
   );
 }
@@ -60,14 +149,11 @@ export interface MemorySourcesViewProps {
 
 /** The Sources tab's markup, without data loading (rendered directly in tests). */
 export function MemorySourcesView(props: MemorySourcesViewProps) {
+  const { t, language } = useTranslation();
   const { report } = props;
   return (
     <div className="memory-knowledge memory-health">
-      <p className="settings-form-hint">
-        Where CoWork's memory of this workspace comes from. Facts are what CoWork knows about you
-        and the workspace; the archive keeps task history, notes, imports and screen context. Counts
-        only.
-      </p>
+      <p className="settings-form-hint">{t("settings.memory.sources.hint")}</p>
       <div className="memory-health-toolbar">
         <button
           type="button"
@@ -75,7 +161,9 @@ export function MemorySourcesView(props: MemorySourcesViewProps) {
           disabled={props.loading}
           onClick={props.onRefresh}
         >
-          {props.loading ? "Refreshing..." : "Refresh"}
+          {props.loading
+            ? t("settings.memory.sources.refreshing")
+            : t("settings.memory.sources.refresh")}
         </button>
       </div>
       {props.error && (
@@ -83,23 +171,30 @@ export function MemorySourcesView(props: MemorySourcesViewProps) {
           {props.error}
         </div>
       )}
-      {props.loading && !report ? <div className="settings-loading">Loading sources...</div> : null}
+      {props.loading && !report ? (
+        <div className="settings-loading">{t("settings.memory.sources.loading")}</div>
+      ) : null}
       {report && (
         <>
           <section className="memory-knowledge-group" data-group="facts-by-source">
             <h4>
-              Facts by source <span className="memory-knowledge-count">{report.facts.total}</span>
+              {t("settings.memory.sources.factsBySource")}{" "}
+              <span className="memory-knowledge-count">{report.facts.total}</span>
             </h4>
             {report.facts.bySource.length === 0 ? (
-              <div className="settings-empty">No facts yet.</div>
+              <div className="settings-empty">{t("settings.memory.sources.noFacts")}</div>
             ) : (
               <table className="memory-health-table">
                 <thead>
                   <tr>
-                    <th>Source</th>
-                    <th className="memory-health-num">This workspace</th>
-                    <th className="memory-health-num">Global</th>
-                    <th className="memory-health-num">Contacts</th>
+                    <th>{t("settings.memory.sources.col.source")}</th>
+                    <th className="memory-health-num">
+                      {t("settings.memory.sources.col.thisWorkspace")}
+                    </th>
+                    <th className="memory-health-num">{t("settings.memory.sources.col.global")}</th>
+                    <th className="memory-health-num">
+                      {t("settings.memory.sources.col.contacts")}
+                    </th>
                     <th />
                   </tr>
                 </thead>
@@ -107,14 +202,12 @@ export function MemorySourcesView(props: MemorySourcesViewProps) {
                   {report.facts.bySource.map((row) => (
                     <tr key={row.key} data-source={row.key}>
                       <td>
-                        <div className="memory-health-name">
-                          {SOURCE_LABELS[row.key] ?? row.key}
-                        </div>
+                        <div className="memory-health-name">{t(SOURCE_LABEL_KEYS[row.key])}</div>
                         <div className="memory-health-explain">
-                          {SOURCE_EXPLANATIONS[row.key] ?? ""}
+                          {t(SOURCE_EXPLANATION_KEYS[row.key])}
                         </div>
                       </td>
-                      <CountCells row={row} />
+                      <CountCells row={row} language={language} />
                       <td>
                         {props.onShowSource && FILTERABLE.has(row.key) && (
                           <button
@@ -122,7 +215,7 @@ export function MemorySourcesView(props: MemorySourcesViewProps) {
                             className="memory-inline-btn"
                             onClick={() => props.onShowSource?.(row.key)}
                           >
-                            Show
+                            {t("settings.memory.sources.show")}
                           </button>
                         )}
                       </td>
@@ -134,22 +227,32 @@ export function MemorySourcesView(props: MemorySourcesViewProps) {
           </section>
 
           <section className="memory-knowledge-group" data-group="facts-by-store">
-            <h4>Facts by producer</h4>
+            <h4>{t("settings.memory.sources.factsByProducer")}</h4>
             {report.facts.byStore.length === 0 ? (
-              <div className="settings-empty">No facts yet.</div>
+              <div className="settings-empty">{t("settings.memory.sources.noFacts")}</div>
             ) : (
               <table className="memory-health-table">
                 <thead>
                   <tr>
-                    <th>Written by</th>
-                    <th className="memory-health-num">This workspace</th>
-                    <th className="memory-health-num">Global</th>
-                    <th className="memory-health-num">Contacts</th>
+                    <th>{t("settings.memory.sources.col.writtenBy")}</th>
+                    <th className="memory-health-num">
+                      {t("settings.memory.sources.col.thisWorkspace")}
+                    </th>
+                    <th className="memory-health-num">{t("settings.memory.sources.col.global")}</th>
+                    <th className="memory-health-num">
+                      {t("settings.memory.sources.col.contacts")}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {report.facts.byStore.map((row) => {
-                    const store = storeLabel(row.key);
+                    const storeKeys = STORE_KEYS[row.key];
+                    const store = storeKeys
+                      ? {
+                          label: t(storeKeys.labelKey),
+                          explanation: t(storeKeys.explanationKey),
+                        }
+                      : storeLabel(row.key);
                     return (
                       <tr key={row.key} data-store={row.key}>
                         <td>
@@ -158,7 +261,7 @@ export function MemorySourcesView(props: MemorySourcesViewProps) {
                             <div className="memory-health-explain">{store.explanation}</div>
                           )}
                         </td>
-                        <CountCells row={row} />
+                        <CountCells row={row} language={language} />
                       </tr>
                     );
                   })}
@@ -169,40 +272,54 @@ export function MemorySourcesView(props: MemorySourcesViewProps) {
 
           <section className="memory-knowledge-group" data-group="archive">
             <h4>
-              Archive <span className="memory-knowledge-count">{report.archive.total}</span>
+              {t("settings.memory.sources.archive")}{" "}
+              <span className="memory-knowledge-count">{report.archive.total}</span>
             </h4>
             <p className="settings-form-hint">
-              Task history of this workspace ({report.archive.private} private). By capture origin:
+              {t("settings.memory.sources.archiveHint", { private: report.archive.private })}
             </p>
             <KeyCountList
               rows={report.archive.byOrigin}
-              label={(key) => ORIGIN_LABELS[key] ?? key}
-              empty="The archive is empty."
+              label={(key) => {
+                const originKey = ORIGIN_KEYS[key];
+                return originKey ? t(originKey) : key;
+              }}
+              empty={t("settings.memory.sources.archiveEmpty")}
             />
-            <p className="settings-form-hint">By type:</p>
+            <p className="settings-form-hint">{t("settings.memory.sources.byType")}</p>
             <KeyCountList
               rows={report.archive.byType}
               label={(key) => key.replace(/_/g, " ")}
-              empty="The archive is empty."
+              empty={t("settings.memory.sources.archiveEmpty")}
             />
           </section>
 
           <section className="memory-knowledge-group" data-group="connected">
-            <h4>Imports and connected sources</h4>
+            <h4>{t("settings.memory.sources.connected")}</h4>
             <dl className="memory-health-facts">
-              <dt>Imports (ChatGPT, pasted text)</dt>
+              <dt>{t("settings.memory.sources.imports")}</dt>
               <dd>
-                {report.imports.archiveRows} archive entries, {report.imports.facts} facts
+                {t("settings.memory.sources.importsCount", {
+                  archiveRows: report.imports.archiveRows,
+                  facts: report.imports.facts,
+                })}
               </dd>
-              <dt>Chronicle (screen context)</dt>
+              <dt>{t("settings.memory.sources.chronicle")}</dt>
               <dd>
-                {report.chronicle.enabled ? "On" : "Off"}, {report.chronicle.archiveRows} private
-                archive entries
+                {t("settings.memory.sources.chronicleCount", {
+                  state: report.chronicle.enabled
+                    ? t("settings.memory.sources.on")
+                    : t("settings.memory.sources.off"),
+                  count: report.chronicle.archiveRows,
+                })}
               </dd>
-              <dt>Knowledge graph</dt>
+              <dt>{t("settings.memory.sources.knowledgeGraph")}</dt>
               <dd>
-                {report.knowledgeGraph.entities} entities, {report.knowledgeGraph.edges}{" "}
-                relationships, {report.knowledgeGraph.observations} observations
+                {t("settings.memory.sources.knowledgeGraphCount", {
+                  entities: report.knowledgeGraph.entities,
+                  edges: report.knowledgeGraph.edges,
+                  observations: report.knowledgeGraph.observations,
+                })}
               </dd>
             </dl>
             {report.knowledgeGraph.byType.length > 0 && (
@@ -231,6 +348,7 @@ export function MemorySourcesTab({
   /** The workspace permits deleting memory (imported memories). */
   canDelete?: boolean;
 }) {
+  const { t } = useTranslation();
   const [report, setReport] = useState<MemorySourcesReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -247,11 +365,11 @@ export function MemorySourcesTab({
       setError(null);
     } catch (loadError) {
       if (current !== generation.current) return;
-      setError(errorMessage(loadError, "Failed to load memory sources."));
+      setError(errorMessage(loadError, t("settings.memory.sources.loadFailed")));
     } finally {
       if (current === generation.current) setLoading(false);
     }
-  }, [api, workspaceId]);
+  }, [api, workspaceId, t]);
 
   useEffect(() => {
     if (!available) return;
@@ -269,9 +387,7 @@ export function MemorySourcesTab({
           onShowSource={onShowSource}
         />
       ) : (
-        <p className="settings-form-hint">
-          Memory sources are not connected to this browser host yet.
-        </p>
+        <p className="settings-form-hint">{t("settings.memory.sources.notConnected")}</p>
       )}
       <MemorySourcesLists workspaceId={workspaceId} canDelete={canDelete} />
     </>

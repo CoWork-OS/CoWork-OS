@@ -1,8 +1,50 @@
 import { describe, expect, it } from "vitest";
 
-import { findSettingsSidebarSearchEntry, sidebarSearchEntries } from "../Settings";
+import { appearanceSectionLabels, translate } from "../../i18n/catalog";
+import {
+  findSettingsSidebarSearchEntry,
+  settingsSidebarItems,
+  sidebarSearchEntries,
+} from "../Settings";
+
+// Localized appearance search terms, composed the same way SettingsSidebar composes them.
+const spanishAppearanceTerms = (): string[] => [
+  ...appearanceSectionLabels("es-ES"),
+  ...translate("es-ES", "settings.navigation.searchTerms.appearance"),
+];
 
 describe("settings sidebar search entries", () => {
+  it("provides Spanish labels for every visible section and group", () => {
+    for (const { tab, group } of settingsSidebarItems) {
+      expect(translate("es-ES", `settings.navigation.tabs.${tab}`), tab).toBeTruthy();
+      expect(translate("es-ES", `settings.navigation.groups.${group}`), group).toBeTruthy();
+    }
+  });
+
+  it("provides English labels for every visible section and group", () => {
+    for (const { tab, group, label } of settingsSidebarItems) {
+      expect(translate("en", `settings.navigation.tabs.${tab}`), tab).toBe(label);
+      expect(translate("en", `settings.navigation.groups.${group}`), group).toBe(group);
+    }
+  });
+
+  it("finds Spanish settings when accents are omitted", () => {
+    const entry = { terms: spanishAppearanceTerms(), target: { tab: "appearance" as const } };
+    expect(findSettingsSidebarSearchEntry([entry], "idioma espanol")).toEqual(entry);
+  });
+
+  it("finds the visible Appearance headings, including the language picker", () => {
+    expect(
+      findSettingsSidebarSearchEntry(
+        [{ terms: spanishAppearanceTerms() }],
+        "Registros de desarrollo",
+      ),
+    ).toBeDefined();
+    expect(
+      findSettingsSidebarSearchEntry(sidebarSearchEntries.appearance ?? [], "Language"),
+    ).toBeDefined();
+  });
+
   it("routes feature pack terms to Customize, not Integrations", () => {
     const customizeTerms = (sidebarSearchEntries.customize ?? []).flatMap((entry) => entry.terms);
     const integrationTerms = (sidebarSearchEntries.integrations ?? []).flatMap(
@@ -74,5 +116,23 @@ describe("settings sidebar search entries", () => {
       aiModelsSubTab: "search",
     });
     expect(findSettingsSidebarSearchEntry(entries, "claude video", context)).toBeUndefined();
+  });
+
+  it("keeps English model searches and routes Spanish aliases to the same subtabs", () => {
+    const entries = sidebarSearchEntries.aimodels ?? [];
+    const find = (query: string) => findSettingsSidebarSearchEntry(entries, query)?.target;
+
+    expect(find("image generation")).toEqual({ tab: "aimodels", aiModelsSubTab: "image" });
+    expect(find("modelo de ia")).toEqual({ tab: "aimodels", aiModelsSubTab: "llm" });
+    expect(find("generacion de imagenes")).toEqual({
+      tab: "aimodels",
+      aiModelsSubTab: "image",
+    });
+    expect(find("enrutado automatico de imagenes")).toEqual({
+      tab: "aimodels",
+      aiModelsSubTab: "image",
+    });
+    expect(find("modelo de video")).toEqual({ tab: "aimodels", aiModelsSubTab: "video" });
+    expect(find("busqueda web")).toEqual({ tab: "aimodels", aiModelsSubTab: "search" });
   });
 });

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { ChannelOwnerSettings } from "./ChannelOwnerSettings";
+import { useTranslation } from "../i18n/useTranslation";
 import { ChannelData, ChannelUserData, SecurityMode } from "../../shared/types";
 
 interface SignalSettingsProps {
@@ -12,6 +13,7 @@ type TrustMode = "tofu" | "always" | "manual";
 type SignalMode = "native" | "daemon";
 
 export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
+  const { t, language } = useTranslation();
   const [channel, setChannel] = useState<ChannelData | null>(null);
   const [users, setUsers] = useState<ChannelUserData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -91,7 +93,7 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
 
   const handleAddChannel = async () => {
     if (!phoneNumber.trim()) {
-      setTestResult({ success: false, error: "Phone number is required" });
+      setTestResult({ success: false, error: t("settings.channels.signal.phoneRequired") });
       return;
     }
 
@@ -163,7 +165,7 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
   const handleRemoveChannel = async () => {
     if (!channel) return;
 
-    if (!confirm("Are you sure you want to remove the Signal channel?")) {
+    if (!confirm(t("settings.channels.signal.confirmRemove"))) {
       return;
     }
 
@@ -247,31 +249,32 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading Signal settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.channels.signal.loadingSettings")}
+      </div>
+    );
   }
 
   // No channel configured yet
   if (!channel) {
     return (
-      <div className="signal-settings">
+      <div className="signal-settings" lang={language}>
         <div className="settings-section">
-          <h3>Connect Signal</h3>
-          <p className="settings-description">
-            Connect Signal to receive and send end-to-end encrypted messages. Requires signal-cli to
-            be installed and registered with your phone number.
-          </p>
+          <h3>{t("settings.channels.signal.connectHeading")}</h3>
+          <p className="settings-description">{t("settings.channels.signal.description")}</p>
 
           <div className="settings-callout info">
-            <strong>Setup Instructions:</strong>
+            <strong>{t("settings.channels.signal.setupInstructions")}</strong>
             <ol style={{ margin: "8px 0 0 0", paddingLeft: "20px" }}>
               <li style={{ marginBottom: "8px" }}>
-                <strong>Install signal-cli:</strong>
+                <strong>{t("settings.channels.signal.installSignalCli")}</strong>
                 <br />
                 <code style={{ display: "inline-block", marginTop: "4px" }}>
                   brew install signal-cli
                 </code>
                 <span style={{ fontSize: "13px", display: "block", marginTop: "4px" }}>
-                  Or download from{" "}
+                  {t("settings.channels.signal.downloadFrom")}{" "}
                   <a
                     href="https://github.com/AsamK/signal-cli"
                     target="_blank"
@@ -282,7 +285,7 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
                 </span>
               </li>
               <li style={{ marginBottom: "8px" }}>
-                <strong>Register your phone number:</strong>
+                <strong>{t("settings.channels.signal.registerPhone")}</strong>
                 <br />
                 <code style={{ display: "inline-block", marginTop: "4px" }}>
                   signal-cli -u +1YOURNUMBER register
@@ -293,30 +296,32 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
                 </code>
               </li>
               <li style={{ marginBottom: "8px" }}>
-                <strong>Or link to existing device:</strong>
+                <strong>{t("settings.channels.signal.orLinkDevice")}</strong>
                 <br />
                 <code style={{ display: "inline-block", marginTop: "4px" }}>
                   signal-cli link -n "CoWork OS"
                 </code>
                 <br />
-                <span style={{ fontSize: "13px" }}>Scan the QR code with your Signal app</span>
+                <span style={{ fontSize: "13px" }}>{t("settings.channels.signal.scanQr")}</span>
               </li>
             </ol>
           </div>
 
           <div className="settings-field">
-            <label>Channel Name</label>
+            <label>{t("settings.channels.signal.channelName")}</label>
             <input
               type="text"
               className="settings-input"
-              placeholder="My Signal"
+              placeholder={t("settings.channels.signal.channelNamePlaceholder")}
               value={channelName}
               onChange={(e) => setChannelName(e.target.value)}
             />
           </div>
 
           <div className="settings-field">
-            <label>Phone Number *</label>
+            <label>
+              {t("settings.channels.signal.phoneNumber")} {t("settings.channels.common.required")}
+            </label>
             <input
               type="text"
               className="settings-input"
@@ -324,102 +329,98 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
               value={phoneNumber}
               onChange={(e) => setPhoneNumber(e.target.value)}
             />
-            <p className="settings-hint">
-              Your registered Signal phone number in E.164 format (with + prefix)
-            </p>
+            <p className="settings-hint">{t("settings.channels.signal.phoneHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Security Mode</label>
+            <label>{t("settings.channels.signal.securityMode")}</label>
             <select
               className="settings-select"
               value={securityMode}
               onChange={(e) => setSecurityMode(e.target.value as SecurityMode)}
             >
-              <option value="open">Open (anyone can message)</option>
-              <option value="allowlist">Allowlist (specific numbers only)</option>
-              <option value="pairing">Pairing (require code to connect)</option>
+              <option value="open">{t("settings.channels.common.securityOpen")}</option>
+              <option value="allowlist">{t("settings.channels.common.securityAllowlist")}</option>
+              <option value="pairing">{t("settings.channels.common.securityPairing")}</option>
             </select>
-            <p className="settings-hint">Controls who can interact with your bot via Signal</p>
+            <p className="settings-hint">{t("settings.channels.signal.securityModeHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>DM Policy</label>
+            <label>{t("settings.channels.signal.dmPolicy")}</label>
             <select
               className="settings-select"
               value={dmPolicy}
               onChange={(e) => setDmPolicy(e.target.value as DmPolicy)}
             >
-              <option value="open">Open</option>
-              <option value="allowlist">Allowlist</option>
-              <option value="pairing">Pairing (default)</option>
-              <option value="disabled">Disabled</option>
+              <option value="open">{t("settings.channels.common.dmOpen")}</option>
+              <option value="allowlist">{t("settings.channels.common.dmAllowlist")}</option>
+              <option value="pairing">{t("settings.channels.common.dmPairing")}</option>
+              <option value="disabled">{t("settings.channels.common.dmDisabled")}</option>
             </select>
-            <p className="settings-hint">How to handle direct messages</p>
+            <p className="settings-hint">{t("settings.channels.signal.dmPolicyHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Group Policy</label>
+            <label>{t("settings.channels.signal.groupPolicy")}</label>
             <select
               className="settings-select"
               value={groupPolicy}
               onChange={(e) => setGroupPolicy(e.target.value as GroupPolicy)}
             >
-              <option value="open">Open</option>
-              <option value="allowlist">Allowlist (default)</option>
-              <option value="disabled">Disabled</option>
+              <option value="open">{t("settings.channels.common.dmOpen")}</option>
+              <option value="allowlist">{t("settings.channels.common.groupAllowlist")}</option>
+              <option value="disabled">{t("settings.channels.common.dmDisabled")}</option>
             </select>
-            <p className="settings-hint">How to handle group messages</p>
+            <p className="settings-hint">{t("settings.channels.signal.groupPolicyHint")}</p>
           </div>
 
           {(securityMode === "allowlist" ||
             dmPolicy === "allowlist" ||
             groupPolicy === "allowlist") && (
             <div className="settings-field">
-              <label>Allowed Phone Numbers</label>
+              <label>{t("settings.channels.signal.allowedPhoneNumbers")}</label>
               <input
                 type="text"
                 className="settings-input"
-                placeholder="+14155551234, +14155555678"
+                placeholder={t("settings.channels.signal.allowedNumbersPlaceholder")}
                 value={allowedNumbers}
                 onChange={(e) => setAllowedNumbers(e.target.value)}
               />
-              <p className="settings-hint">
-                Comma-separated phone numbers in E.164 format (with + prefix)
-              </p>
+              <p className="settings-hint">{t("settings.channels.signal.allowedNumbersHint")}</p>
             </div>
           )}
 
           <div className="settings-field">
-            <label>Trust Mode</label>
+            <label>{t("settings.channels.signal.trustMode")}</label>
             <select
               className="settings-select"
               value={trustMode}
               onChange={(e) => setTrustMode(e.target.value as TrustMode)}
             >
-              <option value="tofu">Trust on first use (default)</option>
-              <option value="always">Always trust</option>
-              <option value="manual">Manual verification</option>
+              <option value="tofu">{t("settings.channels.signal.trustTofu")}</option>
+              <option value="always">{t("settings.channels.signal.trustAlways")}</option>
+              <option value="manual">{t("settings.channels.signal.trustManual")}</option>
             </select>
-            <p className="settings-hint">How to handle new contact identity keys</p>
+            <p className="settings-hint">{t("settings.channels.signal.trustModeHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Communication Mode</label>
+            <label>{t("settings.channels.signal.communicationMode")}</label>
             <select
               className="settings-select"
               value={mode}
               onChange={(e) => setMode(e.target.value as SignalMode)}
             >
-              <option value="native">Native (default)</option>
-              <option value="daemon">Daemon (JSON-RPC)</option>
+              <option value="native">{t("settings.channels.signal.modeNative")}</option>
+              <option value="daemon">{t("settings.channels.signal.modeDaemon")}</option>
             </select>
-            <p className="settings-hint">How to communicate with signal-cli</p>
+            <p className="settings-hint">{t("settings.channels.signal.communicationModeHint")}</p>
           </div>
 
           <div className="settings-field">
             <div className="settings-checkbox-label">
-              <span>Send Read Receipts</span>
+              <span>{t("settings.channels.signal.sendReadReceipts")}</span>
               <label className="settings-toggle">
                 <input
                   type="checkbox"
@@ -433,7 +434,7 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
 
           <div className="settings-field">
             <div className="settings-checkbox-label">
-              <span>Send Typing Indicators</span>
+              <span>{t("settings.channels.signal.sendTypingIndicators")}</span>
               <label className="settings-toggle">
                 <input
                   type="checkbox"
@@ -446,7 +447,7 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>CLI Path (optional)</label>
+            <label>{t("settings.channels.signal.cliPath")}</label>
             <input
               type="text"
               className="settings-input"
@@ -454,13 +455,11 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
               value={cliPath}
               onChange={(e) => setCliPath(e.target.value)}
             />
-            <p className="settings-hint">
-              Path to the signal-cli executable. Leave empty to use default.
-            </p>
+            <p className="settings-hint">{t("settings.channels.signal.cliPathHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Data Directory (optional)</label>
+            <label>{t("settings.channels.signal.dataDirectory")}</label>
             <input
               type="text"
               className="settings-input"
@@ -468,14 +467,14 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
               value={dataDir}
               onChange={(e) => setDataDir(e.target.value)}
             />
-            <p className="settings-hint">
-              signal-cli data directory. Leave empty for default location.
-            </p>
+            <p className="settings-hint">{t("settings.channels.signal.dataDirectoryHint")}</p>
           </div>
 
           {testResult && (
             <div className={`settings-callout ${testResult.success ? "success" : "error"}`}>
-              {testResult.success ? "Connection successful!" : testResult.error}
+              {testResult.success
+                ? t("settings.channels.common.connectionSuccessfulExclamation")
+                : testResult.error}
             </div>
           )}
 
@@ -484,7 +483,9 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
             onClick={handleAddChannel}
             disabled={saving || !channelName.trim() || !phoneNumber.trim()}
           >
-            {saving ? "Connecting..." : "Connect Signal"}
+            {saving
+              ? t("settings.channels.common.loading")
+              : t("settings.channels.signal.connectHeading")}
           </button>
         </div>
       </div>
@@ -493,27 +494,27 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
 
   // Channel exists - show management UI
   return (
-    <div className="signal-settings">
+    <div className="signal-settings" lang={language}>
       <div className="settings-section">
         <h3>Signal</h3>
-        <p className="settings-description">Manage your Signal connection and access settings.</p>
+        <p className="settings-description">{t("settings.channels.signal.signalDescription")}</p>
 
         <div className="settings-status">
           <div className="status-row">
-            <span className="status-label">Status:</span>
+            <span className="status-label">{t("settings.channels.common.status")}</span>
             <span className={`status-value status-${channel.status}`}>
               {channel.status === "connected"
-                ? "Connected"
+                ? t("settings.channels.common.connected")
                 : channel.status === "connecting"
-                  ? "Connecting..."
+                  ? t("settings.channels.common.connecting")
                   : channel.status === "error"
-                    ? "Error"
-                    : "Disconnected"}
+                    ? t("settings.channels.common.error")
+                    : t("settings.channels.common.disconnected")}
             </span>
           </div>
           {channel.botUsername && (
             <div className="status-row">
-              <span className="status-label">Phone:</span>
+              <span className="status-label">{t("settings.channels.signal.phone")}</span>
               <span className="status-value">{channel.botUsername}</span>
             </div>
           )}
@@ -525,7 +526,11 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
             onClick={handleToggleEnabled}
             disabled={saving}
           >
-            {saving ? "Updating..." : channel.enabled ? "Disable" : "Enable"}
+            {saving
+              ? t("settings.channels.common.updating")
+              : channel.enabled
+                ? t("settings.channels.common.disable")
+                : t("settings.channels.common.enable")}
           </button>
 
           <button
@@ -533,7 +538,9 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
             onClick={handleTestConnection}
             disabled={testing || !channel.enabled}
           >
-            {testing ? "Testing..." : "Test Connection"}
+            {testing
+              ? t("settings.channels.common.testing")
+              : t("settings.channels.common.testConnection")}
           </button>
 
           <button
@@ -541,46 +548,46 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
             onClick={handleRemoveChannel}
             disabled={saving}
           >
-            Remove Channel
+            {t("settings.channels.common.removeChannel")}
           </button>
         </div>
 
         {testResult && (
           <div className={`settings-callout ${testResult.success ? "success" : "error"}`}>
-            {testResult.success ? "Connection test successful!" : testResult.error}
+            {testResult.success
+              ? t("settings.channels.common.connectionTestSuccessful")
+              : testResult.error}
           </div>
         )}
       </div>
 
       <div className="settings-section">
-        <h4>Security Settings</h4>
+        <h4>{t("settings.channels.signal.securitySettings")}</h4>
 
         <div className="settings-field">
-          <label>Security Mode</label>
+          <label>{t("settings.channels.signal.securityMode")}</label>
           <select
             className="settings-select"
             value={securityMode}
             onChange={(e) => handleUpdateSecurityMode(e.target.value as SecurityMode)}
           >
-            <option value="open">Open (anyone can message)</option>
-            <option value="allowlist">Allowlist (specific numbers only)</option>
-            <option value="pairing">Pairing (require code to connect)</option>
+            <option value="open">{t("settings.channels.common.securityOpen")}</option>
+            <option value="allowlist">{t("settings.channels.common.securityAllowlist")}</option>
+            <option value="pairing">{t("settings.channels.common.securityPairing")}</option>
           </select>
         </div>
 
         {securityMode === "pairing" && (
           <div className="settings-field">
-            <label>Pairing Code</label>
+            <label>{t("settings.channels.signal.pairingCode")}</label>
             {pairingCode ? (
               <div className="pairing-code">
                 <code>{pairingCode}</code>
-                <p className="settings-hint">
-                  Share this code with users who want to connect. It expires in 5 minutes.
-                </p>
+                <p className="settings-hint">{t("settings.channels.common.pairingExpiry")}</p>
               </div>
             ) : (
               <button className="settings-button" onClick={handleGeneratePairingCode}>
-                Generate DM Pairing Code
+                {t("settings.channels.common.generatePairingCode")}
               </button>
             )}
           </div>
@@ -588,65 +595,65 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
       </div>
 
       <div className="settings-section">
-        <h4>Message Settings</h4>
+        <h4>{t("settings.channels.signal.messageSettings")}</h4>
 
         <div className="settings-field">
-          <label>DM Policy</label>
+          <label>{t("settings.channels.signal.dmPolicy")}</label>
           <select
             className="settings-select"
             value={dmPolicy}
             onChange={(e) => setDmPolicy(e.target.value as DmPolicy)}
           >
-            <option value="open">Open</option>
-            <option value="allowlist">Allowlist</option>
-            <option value="pairing">Pairing</option>
-            <option value="disabled">Disabled</option>
+            <option value="open">{t("settings.channels.common.dmOpen")}</option>
+            <option value="allowlist">{t("settings.channels.common.dmAllowlist")}</option>
+            <option value="pairing">{t("settings.channels.common.dmPairingDefault")}</option>
+            <option value="disabled">{t("settings.channels.common.dmDisabled")}</option>
           </select>
         </div>
 
         <div className="settings-field">
-          <label>Group Policy</label>
+          <label>{t("settings.channels.signal.groupPolicy")}</label>
           <select
             className="settings-select"
             value={groupPolicy}
             onChange={(e) => setGroupPolicy(e.target.value as GroupPolicy)}
           >
-            <option value="open">Open</option>
-            <option value="allowlist">Allowlist</option>
-            <option value="disabled">Disabled</option>
+            <option value="open">{t("settings.channels.common.dmOpen")}</option>
+            <option value="allowlist">{t("settings.channels.common.dmAllowlist")}</option>
+            <option value="disabled">{t("settings.channels.common.dmDisabled")}</option>
           </select>
         </div>
 
         {(dmPolicy === "allowlist" || groupPolicy === "allowlist") && (
           <div className="settings-field">
-            <label>Allowed Phone Numbers</label>
+            <label>{t("settings.channels.signal.allowedPhoneNumbers")}</label>
             <input
               type="text"
               className="settings-input"
-              placeholder="+14155551234, +14155555678"
+              placeholder={t("settings.channels.signal.allowedNumbersPlaceholder")}
               value={allowedNumbers}
               onChange={(e) => setAllowedNumbers(e.target.value)}
             />
-            <p className="settings-hint">Comma-separated phone numbers in E.164 format</p>
+            <p className="settings-hint">{t("settings.channels.signal.allowedNumbersHint")}</p>
           </div>
         )}
 
         <div className="settings-field">
-          <label>Trust Mode</label>
+          <label>{t("settings.channels.signal.trustMode")}</label>
           <select
             className="settings-select"
             value={trustMode}
             onChange={(e) => setTrustMode(e.target.value as TrustMode)}
           >
-            <option value="tofu">Trust on first use</option>
-            <option value="always">Always trust</option>
-            <option value="manual">Manual verification</option>
+            <option value="tofu">{t("settings.channels.signal.trustTofu")}</option>
+            <option value="always">{t("settings.channels.signal.trustAlways")}</option>
+            <option value="manual">{t("settings.channels.signal.trustManual")}</option>
           </select>
         </div>
 
         <div className="settings-field">
           <div className="settings-checkbox-label">
-            <span>Send Read Receipts</span>
+            <span>{t("settings.channels.signal.sendReadReceipts")}</span>
             <label className="settings-toggle">
               <input
                 type="checkbox"
@@ -660,7 +667,7 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
 
         <div className="settings-field">
           <div className="settings-checkbox-label">
-            <span>Send Typing Indicators</span>
+            <span>{t("settings.channels.signal.sendTypingIndicators")}</span>
             <label className="settings-toggle">
               <input
                 type="checkbox"
@@ -673,7 +680,9 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
         </div>
 
         <button className="settings-button primary" onClick={handleUpdateConfig} disabled={saving}>
-          {saving ? "Saving..." : "Save Settings"}
+          {saving
+            ? t("settings.channels.common.saving")
+            : t("settings.channels.common.saveSettings")}
         </button>
       </div>
 
@@ -685,7 +694,7 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
 
       {users.length > 0 && (
         <div className="settings-section">
-          <h4>Authorized Users</h4>
+          <h4>{t("settings.channels.common.authorizedUsers")}</h4>
           <div className="users-list">
             {users.map((user) => (
               <div key={user.id} className="user-item">
@@ -697,7 +706,7 @@ export function SignalSettings({ onStatusChange }: SignalSettingsProps) {
                   className="settings-button small danger"
                   onClick={() => handleRevokeAccess(user.channelUserId)}
                 >
-                  Revoke All Access
+                  {t("settings.channels.common.disconnect")}
                 </button>
               </div>
             ))}

@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { PersonalityConfigV2, BehavioralRule, ExpertiseArea } from "../../../shared/types";
+import { useTranslation } from "../../i18n/useTranslation";
+import { expertiseLevelLabel, ruleTypeLabel } from "./personality-copy";
 
 interface PersonalityInstructionsTabProps {
   config: PersonalityConfigV2;
@@ -16,6 +18,7 @@ export function PersonalityInstructionsTab({
   onSave,
   saving,
 }: PersonalityInstructionsTabProps) {
+  const { t, language } = useTranslation();
   const [newRuleType, setNewRuleType] = useState<BehavioralRule["type"]>("always");
   const [newRuleText, setNewRuleText] = useState("");
   const [newExpertiseDomain, setNewExpertiseDomain] = useState("");
@@ -82,17 +85,17 @@ export function PersonalityInstructionsTab({
   };
 
   return (
-    <div className="personality-instructions-tab settings-section">
-      <h3>Instructions</h3>
-      <p className="settings-description">Custom instructions and behavioral rules.</p>
+    <div className="personality-instructions-tab settings-section" lang={language}>
+      <h3>{t("settings.personality.instructions.heading")}</h3>
+      <p className="settings-description">{t("settings.personality.instructions.description")}</p>
 
       <div className="form-group">
-        <label htmlFor="about-user">About the user</label>
-        <p className="style-hint">What should the assistant know about you?</p>
+        <label htmlFor="about-user">{t("settings.personality.instructions.aboutUser")}</label>
+        <p className="style-hint">{t("settings.personality.instructions.aboutUserHint")}</p>
         <textarea
           id="about-user"
           className="settings-textarea"
-          placeholder="e.g. Senior fullstack dev, prefers functional patterns"
+          placeholder={t("settings.personality.instructions.aboutUserPlaceholder")}
           value={config.customInstructions?.aboutUser ?? ""}
           onChange={(e) =>
             onUpdate({
@@ -107,12 +110,14 @@ export function PersonalityInstructionsTab({
       </div>
 
       <div className="form-group">
-        <label htmlFor="response-guidance">Response guidance</label>
-        <p className="style-hint">How should the assistant respond?</p>
+        <label htmlFor="response-guidance">
+          {t("settings.personality.instructions.responseGuidance")}
+        </label>
+        <p className="style-hint">{t("settings.personality.instructions.responseGuidanceHint")}</p>
         <textarea
           id="response-guidance"
           className="settings-textarea"
-          placeholder="e.g. Be opinionated. Don't hedge."
+          placeholder={t("settings.personality.instructions.responseGuidancePlaceholder")}
           value={config.customInstructions?.responseGuidance ?? ""}
           onChange={(e) =>
             onUpdate({
@@ -128,24 +133,26 @@ export function PersonalityInstructionsTab({
 
       <div className="form-group">
         <button className="button-primary" onClick={onSave} disabled={saving}>
-          {saving ? "Saving..." : "Save Instructions"}
+          {saving
+            ? t("settings.personality.instructions.saving")
+            : t("settings.personality.instructions.saveInstructions")}
         </button>
       </div>
 
       <div className="behavioral-rules">
-        <h4>Behavioral Rules</h4>
+        <h4>{t("settings.personality.instructions.behavioralRules")}</h4>
         <div className="rules-list">
           {(config.rules ?? []).map((r) => (
             <div key={r.id} className="rule-item">
               <input type="checkbox" checked={r.enabled} onChange={() => toggleRule(r.id)} />
-              <span className="rule-type">{r.type.toUpperCase()}:</span>
+              <span className="rule-type">{ruleTypeLabel(t, r.type, r.type.toUpperCase())}:</span>
               <span className="rule-text">{r.rule}</span>
               <button
                 type="button"
                 className="button-small rule-remove"
                 onClick={() => removeRule(r.id)}
               >
-                Remove
+                {t("settings.personality.instructions.remove")}
               </button>
             </div>
           ))}
@@ -155,16 +162,16 @@ export function PersonalityInstructionsTab({
             value={newRuleType}
             onChange={(e) => setNewRuleType(e.target.value as BehavioralRule["type"])}
           >
-            {RULE_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t.toUpperCase()}
+            {RULE_TYPES.map((ruleType) => (
+              <option key={ruleType} value={ruleType}>
+                {ruleTypeLabel(t, ruleType, ruleType.toUpperCase())}
               </option>
             ))}
           </select>
           <input
             type="text"
             className="settings-input"
-            placeholder="e.g. Explain your reasoning step by step"
+            placeholder={t("settings.personality.instructions.newRulePlaceholder")}
             value={newRuleText}
             onChange={(e) => setNewRuleText(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && addRule()}
@@ -175,17 +182,17 @@ export function PersonalityInstructionsTab({
             onClick={addRule}
             disabled={!newRuleText.trim()}
           >
-            Add
+            {t("settings.personality.instructions.add")}
           </button>
         </div>
       </div>
 
       <div className="expertise-tags">
-        <h4>Expertise Areas</h4>
+        <h4>{t("settings.personality.instructions.expertiseAreas")}</h4>
         <div className="expertise-tag-list">
           {(config.expertise ?? []).map((e) => (
             <span key={e.id} className="expertise-tag">
-              {e.domain} ({e.level})
+              {e.domain} ({expertiseLevelLabel(t, e.level, e.level)})
               <button type="button" className="tag-remove" onClick={() => removeExpertise(e.id)}>
                 ×
               </button>
@@ -196,7 +203,7 @@ export function PersonalityInstructionsTab({
           <input
             type="text"
             className="settings-input"
-            placeholder="e.g. TypeScript, React"
+            placeholder={t("settings.personality.instructions.expertisePlaceholder")}
             value={newExpertiseDomain}
             onChange={(e) => setNewExpertiseDomain(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && addExpertise()}
@@ -205,9 +212,9 @@ export function PersonalityInstructionsTab({
             value={newExpertiseLevel}
             onChange={(e) => setNewExpertiseLevel(e.target.value as ExpertiseArea["level"])}
           >
-            <option value="familiar">Familiar</option>
-            <option value="proficient">Proficient</option>
-            <option value="expert">Expert</option>
+            <option value="familiar">{expertiseLevelLabel(t, "familiar", "Familiar")}</option>
+            <option value="proficient">{expertiseLevelLabel(t, "proficient", "Proficient")}</option>
+            <option value="expert">{expertiseLevelLabel(t, "expert", "Expert")}</option>
           </select>
           <button
             type="button"
@@ -215,7 +222,7 @@ export function PersonalityInstructionsTab({
             onClick={addExpertise}
             disabled={!newExpertiseDomain.trim()}
           >
-            Add
+            {t("settings.personality.instructions.add")}
           </button>
         </div>
       </div>

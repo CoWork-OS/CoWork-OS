@@ -747,7 +747,7 @@ export default {
   "settings.voice.language": "Language",
   "settings.voice.vocabulary": "Vocabulary",
   "settings.voice.vocabularyDescription":
-    "Names and words speech-to-text should get right: people, products, places, jargon. One per line, up to {maxEntries}. Used by OpenAI and Azure Whisper for the message box, dictation, voice tasks and the meeting recorder.",
+    "Names and words speech-to-text should get right: people, products, places, jargon. One per line, up to {maxEntries}. Used by OpenAI and Azure for the message box, dictation, voice tasks and the meeting recorder.",
   "settings.voice.testVoiceHeading": "Test Voice",
   "settings.voice.testVoiceDescription": "Test the current voice configuration.",
   "settings.voice.testSpeech": "Test Speech",

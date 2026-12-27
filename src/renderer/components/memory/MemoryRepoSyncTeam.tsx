@@ -6,7 +6,10 @@ import {
   type TeamMemoryRepoStatus,
 } from "../../../shared/memory-repo-types";
 import type { MemoryRepoTeamRepoSetting } from "../../../shared/types";
-import { formatRelative } from "./memory-knowledge-model";
+import { translate } from "../../i18n/catalog";
+import type { SupportedLanguage } from "../../i18n/index";
+import { useTranslation } from "../../i18n/useTranslation";
+import { formatMemoryRelative } from "./memory-settings-model";
 import { SettingsBadge, SettingsFeedback } from "./SettingsRow";
 
 /**
@@ -19,48 +22,72 @@ import { SettingsBadge, SettingsFeedback } from "./SettingsRow";
 export type SectionMessage = { tone: "success" | "error"; text: string } | null;
 
 /** One line describing sync with the private remote. */
-export function memoryRepoSyncLine(input: {
-  remoteUrl: string;
-  confirmed: boolean;
-  folderReady: boolean;
-  sync: MemoryRepoSyncStatus | null | undefined;
-}): { tone: "success" | "warning" | "neutral"; text: string } {
+export function memoryRepoSyncLine(
+  input: {
+    remoteUrl: string;
+    confirmed: boolean;
+    folderReady: boolean;
+    sync: MemoryRepoSyncStatus | null | undefined;
+  },
+  language: SupportedLanguage = "en",
+): { tone: "success" | "warning" | "neutral"; text: string } {
   if (!input.remoteUrl.trim()) {
-    return { tone: "neutral", text: "Off. Add the URL of a private repository you own." };
+    return { tone: "neutral", text: translate(language, "settings.memory.sync.offNoUrl") };
   }
   if (!input.confirmed) {
-    return {
-      tone: "neutral",
-      text: "Off until you confirm the repository is private and yours.",
-    };
+    return { tone: "neutral", text: translate(language, "settings.memory.sync.offUnconfirmed") };
   }
   const sync = input.sync;
   if (!input.folderReady || !sync) {
-    return { tone: "neutral", text: "Sync starts when the memory folder is on and ready." };
+    return { tone: "neutral", text: translate(language, "settings.memory.sync.waitingFolder") };
   }
   if (sync.conflict) {
     return {
       tone: "warning",
-      text: `Paused: ${sync.conflict}. Open the folder and resolve it, then press Sync now.`,
+      text: translate(language, "settings.memory.sync.pausedConflict", {
+        conflict: sync.conflict,
+      }),
     };
   }
   const parts = [
-    `With ${sync.remoteUrl ?? "your repository"}`,
-    `last pull ${formatRelative(sync.lastPullAt)}`,
-    `last push ${formatRelative(sync.lastPushAt)}`,
+    translate(language, "settings.memory.sync.withRemote", {
+      remote: sync.remoteUrl ?? "your repository",
+    }),
+    translate(language, "settings.memory.sync.lastPull", {
+      when: formatMemoryRelative(sync.lastPullAt, language),
+    }),
+    translate(language, "settings.memory.sync.lastPush", {
+      when: formatMemoryRelative(sync.lastPushAt, language),
+    }),
   ];
-  if (sync.ahead > 0) parts.push(`${sync.ahead} to push`);
-  if (sync.behind > 0) parts.push(`${sync.behind} to pull`);
-  if (sync.lastError) parts.push(`last error: ${sync.lastError}`);
+  if (sync.ahead > 0)
+    parts.push(translate(language, "settings.memory.sync.toPush", { count: sync.ahead }));
+  if (sync.behind > 0)
+    parts.push(translate(language, "settings.memory.sync.toPull", { count: sync.behind }));
+  if (sync.lastError)
+    parts.push(translate(language, "settings.memory.sync.lastError", { error: sync.lastError }));
   return { tone: sync.lastError ? "warning" : "success", text: `${parts.join("; ")}.` };
 }
 
 /** The feedback after "Sync now". */
-export function syncNowMessage(result: MemoryRepoSyncNowResult): NonNullable<SectionMessage> {
+export function syncNowMessage(
+  result: MemoryRepoSyncNowResult,
+  language: SupportedLanguage = "en",
+): NonNullable<SectionMessage> {
   if ("error" in result) return { tone: "error", text: result.error };
-  if (result.conflict) return { tone: "error", text: `Sync paused: ${result.conflict}.` };
-  if (result.lastError) return { tone: "error", text: `Sync failed: ${result.lastError}` };
-  return { tone: "success", text: "Synced." };
+  if (result.conflict)
+    return {
+      tone: "error",
+      text: translate(language, "settings.memory.sync.paused", { conflict: result.conflict }),
+    };
+  if (result.lastError)
+    return {
+      tone: "error",
+      text: translate(language, "settings.memory.sync.failedWithError", {
+        error: result.lastError,
+      }),
+    };
+  return { tone: "success", text: translate(language, "settings.memory.sync.synced") };
 }
 
 export interface MemoryRepoSyncViewProps {
@@ -80,6 +107,7 @@ export interface MemoryRepoSyncViewProps {
 
 /** "Sync": the memory folder on several machines through a private remote the user owns. */
 export function MemoryRepoSyncView(props: MemoryRepoSyncViewProps) {
+  const { t, language } = useTranslation();
   const [draft, setDraft] = useState(props.savedRemoteUrl);
   const [lastSaved, setLastSaved] = useState(props.savedRemoteUrl);
   if (lastSaved !== props.savedRemoteUrl) {
@@ -89,14 +117,10 @@ export function MemoryRepoSyncView(props: MemoryRepoSyncViewProps) {
   }
   const active = props.folderReady && Boolean(props.sync);
   return (
-    <div className="memory-repo-sync-view">
-      <p className="settings-form-hint">
-        Syncs the memory folder with a private git repository you own, so the same memory is on each
-        of your machines. CoWork uses your own git credentials (credential helper or SSH agent) and
-        stores none. Dream review branches are never pushed.
-      </p>
+    <div className="memory-repo-sync-view" lang={language}>
+      <p className="settings-form-hint">{t("settings.memory.sync.intro")}</p>
       <div className="settings-field">
-        <label htmlFor="memory-repo-remote-url">Repository URL</label>
+        <label htmlFor="memory-repo-remote-url">{t("settings.memory.sync.repositoryUrl")}</label>
         <div className="memory-hub-stack-gap">
           <input
             id="memory-repo-remote-url"
@@ -112,13 +136,10 @@ export function MemoryRepoSyncView(props: MemoryRepoSyncViewProps) {
             disabled={props.disabled || draft.trim() === props.savedRemoteUrl.trim()}
             onClick={() => props.onSaveRemoteUrl(draft.trim())}
           >
-            Save
+            {t("settings.memory.common.save")}
           </button>
         </div>
-        <p className="settings-form-hint">
-          An https, ssh or user@host:path URL without a password or token in it. Leave empty to turn
-          sync off.
-        </p>
+        <p className="settings-form-hint">{t("settings.memory.sync.urlHint")}</p>
       </div>
       <label className="memory-knowledge-checkbox">
         <input
@@ -127,10 +148,10 @@ export function MemoryRepoSyncView(props: MemoryRepoSyncViewProps) {
           onChange={(e) => props.onConfirmChange(e.target.checked)}
           disabled={props.disabled}
         />
-        This repository is private and mine
+        {t("settings.memory.sync.privateCheckbox")}
       </label>
       {!props.confirmed && (
-        <p className="settings-form-hint">Sync stays off until this is checked.</p>
+        <p className="settings-form-hint">{t("settings.memory.sync.offUntilChecked")}</p>
       )}
       {props.canSyncNow && (
         <div className="memory-hub-row-wrap-center">
@@ -140,7 +161,7 @@ export function MemoryRepoSyncView(props: MemoryRepoSyncViewProps) {
             disabled={props.disabled || props.syncing || !active}
             onClick={props.onSyncNow}
           >
-            {props.syncing ? "Syncing..." : "Sync now"}
+            {props.syncing ? t("settings.memory.sync.syncing") : t("settings.memory.sync.syncNow")}
           </button>
         </div>
       )}
@@ -150,27 +171,49 @@ export function MemoryRepoSyncView(props: MemoryRepoSyncViewProps) {
 }
 
 /** "All" or the number of workspaces a team repo applies to. */
-export function teamRepoWorkspacesLabel(workspaceIds: readonly string[] | undefined): string {
+export function teamRepoWorkspacesLabel(
+  workspaceIds: readonly string[] | undefined,
+  language: SupportedLanguage = "en",
+): string {
   const count = workspaceIds?.length ?? 0;
-  if (count === 0) return "All workspaces";
-  return count === 1 ? "1 workspace" : `${count} workspaces`;
+  if (count === 0) return translate(language, "settings.memory.team.allWorkspaces");
+  if (count === 1) return translate(language, "settings.memory.team.oneWorkspace");
+  return translate(language, "settings.memory.team.manyWorkspaces", { count });
 }
 
 /** The status of one configured team repo, by its setting. */
-export function teamRepoStatusLine(status: TeamMemoryRepoStatus | undefined): {
+export function teamRepoStatusLine(
+  status: TeamMemoryRepoStatus | undefined,
+  language: SupportedLanguage = "en",
+): {
   tone: "success" | "warning" | "neutral";
   text: string;
 } {
-  if (!status) return { tone: "neutral", text: "Not loaded yet." };
+  if (!status)
+    return { tone: "neutral", text: translate(language, "settings.memory.team.notLoaded") };
   if (!status.ready) {
-    return { tone: "warning", text: `Not read: ${status.problem ?? "not a memory repo"}.` };
+    return {
+      tone: "warning",
+      text: translate(language, "settings.memory.team.notRead", {
+        problem: status.problem ?? translate(language, "settings.memory.team.notMemoryRepo"),
+      }),
+    };
   }
   if (status.lastPullError) {
-    return { tone: "warning", text: `Ready; last update failed: ${status.lastPullError}` };
+    return {
+      tone: "warning",
+      text: translate(language, "settings.memory.team.updateFailed", {
+        error: status.lastPullError,
+      }),
+    };
   }
   return {
     tone: "success",
-    text: status.lastPullAt ? `Ready; updated ${formatRelative(status.lastPullAt)}.` : "Ready.",
+    text: status.lastPullAt
+      ? translate(language, "settings.memory.team.updated", {
+          when: formatMemoryRelative(status.lastPullAt, language),
+        })
+      : translate(language, "settings.memory.team.ready"),
   };
 }
 
@@ -180,20 +223,23 @@ const TEAM_REPO_NAME = /^[\p{L}\p{N} ._-]+$/u;
 export function teamRepoDraftProblem(
   draft: { name: string; path: string },
   existing: readonly MemoryRepoTeamRepoSetting[],
+  language: SupportedLanguage = "en",
 ): string | null {
   const name = draft.name.trim();
   if (existing.length >= MEMORY_REPO_TEAM_REPOS_MAX) {
-    return `At most ${MEMORY_REPO_TEAM_REPOS_MAX} team repos.`;
+    return translate(language, "settings.memory.team.draft.maxRepos", {
+      max: MEMORY_REPO_TEAM_REPOS_MAX,
+    });
   }
-  if (!name) return "Give the team repo a name.";
-  if (name.length > 60) return "The name is too long (60 characters at most).";
+  if (!name) return translate(language, "settings.memory.team.draft.nameRequired");
+  if (name.length > 60) return translate(language, "settings.memory.team.draft.nameTooLong");
   if (!TEAM_REPO_NAME.test(name)) {
-    return "Use letters, digits, spaces, dots, dashes and underscores in the name.";
+    return translate(language, "settings.memory.team.draft.nameChars");
   }
   if (existing.some((repo) => repo.name.toLowerCase() === name.toLowerCase())) {
-    return "Another team repo has this name.";
+    return translate(language, "settings.memory.team.draft.duplicate");
   }
-  if (!draft.path.trim()) return "Enter the folder of the team repo.";
+  if (!draft.path.trim()) return translate(language, "settings.memory.team.draft.pathRequired");
   return null;
 }
 
@@ -217,6 +263,7 @@ export interface MemoryRepoTeamViewProps {
 
 /** "Team memory": read-only memory repos shared by a team, read next to the personal folder. */
 export function MemoryRepoTeamView(props: MemoryRepoTeamViewProps) {
+  const { t, language } = useTranslation();
   const [name, setName] = useState("");
   const [folder, setFolder] = useState("");
   const [onlyHere, setOnlyHere] = useState(false);
@@ -224,7 +271,7 @@ export function MemoryRepoTeamView(props: MemoryRepoTeamViewProps) {
   const full = props.repos.length >= MEMORY_REPO_TEAM_REPOS_MAX;
 
   const add = async () => {
-    const draftProblem = teamRepoDraftProblem({ name, path: folder }, props.repos);
+    const draftProblem = teamRepoDraftProblem({ name, path: folder }, props.repos, language);
     setProblem(draftProblem);
     if (draftProblem) return;
     const repo: MemoryRepoTeamRepoSetting = {
@@ -232,7 +279,10 @@ export function MemoryRepoTeamView(props: MemoryRepoTeamViewProps) {
       path: folder.trim(),
       ...(onlyHere && props.workspaceId ? { workspaceIds: [props.workspaceId] } : {}),
     };
-    const saved = await props.onSave([...props.repos, repo], `Team repo "${repo.name}" added.`);
+    const saved = await props.onSave(
+      [...props.repos, repo],
+      t("settings.memory.team.added", { name: repo.name }),
+    );
     if (saved) {
       setName("");
       setFolder("");
@@ -241,31 +291,27 @@ export function MemoryRepoTeamView(props: MemoryRepoTeamViewProps) {
   };
 
   return (
-    <div className="memory-repo-team-view">
-      <p className="settings-form-hint">
-        Read-only memory shared by a team: a memory folder you cloned from your team. CoWork reads
-        it next to your own memory and never writes it. A team folder with a remote is updated every
-        10 minutes when it has no local edits.
-      </p>
+    <div className="memory-repo-team-view" lang={language}>
+      <p className="settings-form-hint">{t("settings.memory.team.intro")}</p>
       {props.repos.length === 0 ? (
-        <p className="settings-form-hint">No team memory yet.</p>
+        <p className="settings-form-hint">{t("settings.memory.team.empty")}</p>
       ) : (
         <div className="memory-hub-column">
           {props.repos.map((repo) => {
-            const status = teamRepoStatusLine(teamRepoStatusFor(repo, props.statuses));
+            const status = teamRepoStatusLine(teamRepoStatusFor(repo, props.statuses), language);
             return (
               <div key={repo.name} className="memory-hub-row-center memory-hub-top-gap-sm">
                 <div className="memory-hub-grow">
                   <div className="memory-hub-text-primary">{repo.name}</div>
                   <div className="memory-hub-text-secondary">
-                    {repo.path} · {teamRepoWorkspacesLabel(repo.workspaceIds)}
+                    {repo.path} · {teamRepoWorkspacesLabel(repo.workspaceIds, language)}
                   </div>
                   <div className="settings-form-hint" role="status">
                     <SettingsBadge tone={status.tone}>
                       {status.tone === "success"
-                        ? "Ready"
+                        ? t("settings.memory.common.ready")
                         : status.tone === "warning"
-                          ? "Check"
+                          ? t("settings.memory.common.check")
                           : "..."}
                     </SettingsBadge>{" "}
                     {status.text}
@@ -274,16 +320,16 @@ export function MemoryRepoTeamView(props: MemoryRepoTeamViewProps) {
                 <button
                   type="button"
                   className="settings-button"
-                  aria-label={`Remove team repo ${repo.name}`}
+                  aria-label={t("settings.memory.team.removeAria", { name: repo.name })}
                   disabled={props.disabled}
                   onClick={() =>
                     void props.onSave(
                       props.repos.filter((other) => other.name !== repo.name),
-                      `Team repo "${repo.name}" removed.`,
+                      t("settings.memory.team.removed", { name: repo.name }),
                     )
                   }
                 >
-                  Remove
+                  {t("settings.memory.common.remove")}
                 </button>
               </div>
             );
@@ -292,18 +338,18 @@ export function MemoryRepoTeamView(props: MemoryRepoTeamViewProps) {
       )}
       {full ? (
         <p className="settings-form-hint">
-          At most {MEMORY_REPO_TEAM_REPOS_MAX} team repos; remove one to add another.
+          {t("settings.memory.team.fullHint", { max: MEMORY_REPO_TEAM_REPOS_MAX })}
         </p>
       ) : (
         <div className="settings-field memory-hub-top-gap">
-          <label htmlFor="memory-repo-team-name">Add a team repo</label>
+          <label htmlFor="memory-repo-team-name">{t("settings.memory.team.addLabel")}</label>
           <div className="memory-hub-stack-gap">
             <input
               id="memory-repo-team-name"
               className="settings-input"
               value={name}
-              placeholder="Name, e.g. Platform team"
-              aria-label="Team repo name"
+              placeholder={t("settings.memory.team.namePlaceholder")}
+              aria-label={t("settings.memory.team.nameAria")}
               onChange={(e) => setName(e.target.value)}
               disabled={props.disabled}
             />
@@ -311,7 +357,7 @@ export function MemoryRepoTeamView(props: MemoryRepoTeamViewProps) {
               className="settings-input"
               value={folder}
               placeholder="/Users/you/Team Memory"
-              aria-label="Team repo folder"
+              aria-label={t("settings.memory.team.folderAria")}
               onChange={(e) => setFolder(e.target.value)}
               disabled={props.disabled}
             />
@@ -321,7 +367,7 @@ export function MemoryRepoTeamView(props: MemoryRepoTeamViewProps) {
               disabled={props.disabled || !name.trim() || !folder.trim()}
               onClick={() => void add()}
             >
-              Add
+              {t("settings.memory.common.add")}
             </button>
           </div>
           {props.workspaceId && (
@@ -332,13 +378,10 @@ export function MemoryRepoTeamView(props: MemoryRepoTeamViewProps) {
                 onChange={(e) => setOnlyHere(e.target.checked)}
                 disabled={props.disabled}
               />
-              Only for this workspace
+              {t("settings.memory.team.onlyHere")}
             </label>
           )}
-          <p className="settings-form-hint">
-            The folder must be a memory folder (a git repository with a MEMORY.md), outside your
-            workspaces and apart from your own memory folder.
-          </p>
+          <p className="settings-form-hint">{t("settings.memory.team.folderHint")}</p>
           {problem && (
             <div role="alert" className="settings-feedback error">
               {problem}

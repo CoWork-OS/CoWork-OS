@@ -1,5 +1,9 @@
 import { ModalDialog } from "./ModalDialog";
 import { useState, useEffect, useCallback } from "react";
+import { useTranslation } from "../i18n/useTranslation";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
+import { renderRichTemplate } from "../i18n/renderRichTemplate";
 import { ChannelData } from "../../shared/types";
 import {
   MICROSOFT_EMAIL_DEFAULT_TENANT,
@@ -30,20 +34,15 @@ type EmailTestResult = { success: boolean; error?: string; message?: string };
 
 interface EmailProviderDef {
   id: EmailProvider;
-  label: string;
-  description: string;
   icon: React.ReactNode;
   protocol: "imap-smtp" | "loom";
   presets?: { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number };
-  appPasswordHint: string | null;
   authMethod?: EmailAuthMethod;
 }
 
 const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
   {
     id: "gmail",
-    label: "Gmail",
-    description: "Google personal accounts",
     protocol: "imap-smtp",
     presets: {
       imapHost: "imap.gmail.com",
@@ -51,7 +50,6 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
       smtpHost: "smtp.gmail.com",
       smtpPort: 587,
     },
-    appPasswordHint: "Use an App Password — requires 2FA to be enabled in your Google account",
     icon: (
       <svg
         width="20"
@@ -68,8 +66,6 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
   },
   {
     id: "microsoft365",
-    label: "Microsoft 365",
-    description: "Office 365 / Work accounts",
     protocol: "imap-smtp",
     presets: {
       imapHost: "outlook.office365.com",
@@ -77,7 +73,6 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
       smtpHost: "smtp.office365.com",
       smtpPort: 587,
     },
-    appPasswordHint: "You may need an App Password if your org requires MFA",
     icon: (
       <svg
         width="20"
@@ -96,8 +91,6 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
   },
   {
     id: "outlook",
-    label: "Outlook.com",
-    description: "Hotmail · Live · MSN",
     protocol: "imap-smtp",
     presets: {
       imapHost: "imap-mail.outlook.com",
@@ -105,7 +98,6 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
       smtpHost: "smtp-mail.outlook.com",
       smtpPort: 587,
     },
-    appPasswordHint: null,
     authMethod: "oauth",
     icon: (
       <svg
@@ -124,8 +116,6 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
   },
   {
     id: "yahoo",
-    label: "Yahoo Mail",
-    description: "Yahoo personal accounts",
     protocol: "imap-smtp",
     presets: {
       imapHost: "imap.mail.yahoo.com",
@@ -133,7 +123,6 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
       smtpHost: "smtp.mail.yahoo.com",
       smtpPort: 465,
     },
-    appPasswordHint: "Yahoo requires an App Password — enable it under Account Security settings",
     icon: (
       <svg
         width="20"
@@ -149,8 +138,6 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
   },
   {
     id: "icloud",
-    label: "iCloud Mail",
-    description: "Apple iCloud accounts",
     protocol: "imap-smtp",
     presets: {
       imapHost: "imap.mail.me.com",
@@ -158,7 +145,6 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
       smtpHost: "smtp.mail.me.com",
       smtpPort: 587,
     },
-    appPasswordHint: "Use an App-Specific Password generated at appleid.apple.com",
     icon: (
       <svg
         width="20"
@@ -174,8 +160,6 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
   },
   {
     id: "fastmail",
-    label: "Fastmail",
-    description: "Fastmail personal/team",
     protocol: "imap-smtp",
     presets: {
       imapHost: "imap.fastmail.com",
@@ -183,7 +167,6 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
       smtpHost: "smtp.fastmail.com",
       smtpPort: 587,
     },
-    appPasswordHint: "Generate an App Password in Fastmail → Settings → Password & Security",
     icon: (
       <svg
         width="20"
@@ -199,11 +182,8 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
   },
   {
     id: "protonmail",
-    label: "Proton Mail",
-    description: "Via Proton Mail Bridge",
     protocol: "imap-smtp",
     presets: { imapHost: "127.0.0.1", imapPort: 1143, smtpHost: "127.0.0.1", smtpPort: 1025 },
-    appPasswordHint: null,
     icon: (
       <svg
         width="20"
@@ -219,11 +199,8 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
   },
   {
     id: "custom",
-    label: "Custom IMAP",
-    description: "Any IMAP / SMTP provider",
     protocol: "imap-smtp",
     presets: undefined,
-    appPasswordHint: null,
     icon: (
       <svg
         width="20"
@@ -240,11 +217,8 @@ const EMAIL_PROVIDER_DEFS: readonly EmailProviderDef[] = [
   },
   {
     id: "loom",
-    label: "LOOM Protocol",
-    description: "Agent-native email node",
     protocol: "loom",
     presets: undefined,
-    appPasswordHint: null,
     icon: (
       <svg
         width="20"
@@ -312,6 +286,7 @@ interface EmailProviderModalProps {
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export function EmailSettings({ onStatusChange }: EmailSettingsProps) {
+  const { t, language } = useTranslation();
   const [channel, setChannel] = useState<ChannelData | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -415,7 +390,10 @@ export function EmailSettings({ onStatusChange }: EmailSettingsProps) {
   const handleAddChannel = async () => {
     if (emailProtocol === "loom") {
       if (!loomBaseUrl.trim() || !loomAccessToken.trim()) {
-        setTestResult({ success: false, error: "LOOM base URL and access token are required" });
+        setTestResult({
+          success: false,
+          error: t("settings.channels.email.loomCredentialsRequired"),
+        });
         return;
       }
     } else if (
@@ -428,8 +406,8 @@ export function EmailSettings({ onStatusChange }: EmailSettingsProps) {
         success: false,
         error:
           emailAuthMethod === "oauth"
-            ? "Email, OAuth client ID, and OAuth tokens are required"
-            : "Email, password, IMAP host, and SMTP host are required",
+            ? t("settings.channels.email.oauthCredentialsRequired")
+            : t("settings.channels.email.passwordCredentialsRequired"),
       });
       return;
     }
@@ -509,7 +487,7 @@ export function EmailSettings({ onStatusChange }: EmailSettingsProps) {
   const handleMicrosoftOAuthConnect = async (options?: { persistToChannel?: boolean }) => {
     try {
       if (!emailOauthClientId.trim()) {
-        setOauthError("Client ID is required to start Microsoft OAuth.");
+        setOauthError(t("settings.channels.email.clientIdRequired"));
         return;
       }
 
@@ -563,19 +541,24 @@ export function EmailSettings({ onStatusChange }: EmailSettingsProps) {
         await loadChannel();
         const test = await window.electronAPI.testGatewayChannel(channel.id);
         if (!test.success) {
-          throw new Error(test.error || "Microsoft Graph validation failed");
+          throw new Error(
+            test.error ||
+              translate(getLanguage(), "settings.channels.email.microsoftValidationFailed"),
+          );
         }
         setTestResult({
           success: true,
           message: refreshToken
-            ? "Microsoft account reauthenticated"
-            : "Microsoft account reauthenticated for this session",
+            ? translate(getLanguage(), "settings.channels.email.microsoftReauthenticated")
+            : translate(getLanguage(), "settings.channels.email.microsoftReauthenticatedSession"),
         });
       }
     } catch (error: Any) {
-      setOauthError(error.message || "Microsoft OAuth failed");
+      const message =
+        error.message || translate(getLanguage(), "settings.channels.email.microsoftOauthFailed");
+      setOauthError(message);
       if (options?.persistToChannel) {
-        setTestResult({ success: false, error: error.message || "Microsoft OAuth failed" });
+        setTestResult({ success: false, error: message });
       }
     } finally {
       setOauthBusy(false);
@@ -619,7 +602,7 @@ export function EmailSettings({ onStatusChange }: EmailSettingsProps) {
   const handleRemoveChannel = async () => {
     if (!channel) return;
 
-    if (!confirm("Are you sure you want to remove the Email channel?")) {
+    if (!confirm(t("settings.channels.email.confirmRemove"))) {
       return;
     }
 
@@ -696,16 +679,20 @@ export function EmailSettings({ onStatusChange }: EmailSettingsProps) {
     channel.config?.oauthProvider === "microsoft";
 
   if (loading) {
-    return <div className="settings-loading">Loading Email settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.channels.email.loadingSettings")}
+      </div>
+    );
   }
 
   // No channel configured yet — show provider grid
   if (!channel) {
     return (
-      <div className="email-settings">
+      <div className="email-settings" lang={language}>
         <div className="settings-section">
-          <h3>Connect Email</h3>
-          <p className="settings-description">Select your email provider to get started.</p>
+          <h3>{t("settings.channels.common.connectHeading", { channel: "Email" })}</h3>
+          <p className="settings-description">{t("settings.channels.email.selectProvider")}</p>
           <div className="email-provider-grid">
             {EMAIL_PROVIDER_DEFS.map((def) => (
               <button
@@ -715,8 +702,12 @@ export function EmailSettings({ onStatusChange }: EmailSettingsProps) {
               >
                 <div className="email-provider-card-icon">{def.icon}</div>
                 <div className="email-provider-card-info">
-                  <span className="email-provider-card-name">{def.label}</span>
-                  <span className="email-provider-card-desc">{def.description}</span>
+                  <span className="email-provider-card-name">
+                    {t(`settings.channels.email.providers.${def.id}.label`)}
+                  </span>
+                  <span className="email-provider-card-desc">
+                    {t(`settings.channels.email.providers.${def.id}.description`)}
+                  </span>
                 </div>
               </button>
             ))}
@@ -777,7 +768,7 @@ export function EmailSettings({ onStatusChange }: EmailSettingsProps) {
 
   // Channel is configured
   return (
-    <div className="email-settings">
+    <div className="email-settings" lang={language}>
       <div className="settings-section">
         <div className="channel-header">
           <div className="channel-info">
@@ -801,7 +792,9 @@ export function EmailSettings({ onStatusChange }: EmailSettingsProps) {
                 onClick={() => handleMicrosoftOAuthConnect({ persistToChannel: true })}
                 disabled={oauthBusy || saving}
               >
-                {oauthBusy ? "Reauthenticating..." : "Reauthenticate"}
+                {oauthBusy
+                  ? t("settings.channels.email.reauthenticating")
+                  : t("settings.channels.email.reauthenticate")}
               </button>
             )}
             <button
@@ -809,17 +802,19 @@ export function EmailSettings({ onStatusChange }: EmailSettingsProps) {
               onClick={handleToggleEnabled}
               disabled={saving}
             >
-              {channel.enabled ? "Disable" : "Enable"}
+              {channel.enabled
+                ? t("settings.channels.email.disable")
+                : t("settings.channels.email.enable")}
             </button>
             <button
               className="button-secondary"
               onClick={handleTestConnection}
               disabled={testing || !channel.enabled}
             >
-              {testing ? "Testing..." : "Test"}
+              {testing ? t("settings.channels.common.testing") : t("settings.channels.email.test")}
             </button>
             <button className="button-danger" onClick={handleRemoveChannel} disabled={saving}>
-              Remove
+              {t("settings.channels.email.remove")}
             </button>
           </div>
         </div>
@@ -827,7 +822,7 @@ export function EmailSettings({ onStatusChange }: EmailSettingsProps) {
         {testResult && (
           <div className={`test-result ${testResult.success ? "success" : "error"}`}>
             {testResult.success ? (
-              <>✓ {testResult.message || "Connection successful"}</>
+              <>✓ {testResult.message || t("settings.channels.common.connectionSuccessful")}</>
             ) : (
               <>✗ {testResult.error}</>
             )}
@@ -886,8 +881,18 @@ function EmailProviderModal({
   onClose,
   onSubmit,
 }: EmailProviderModalProps) {
+  const { t, language } = useTranslation();
   const isLoom = def.protocol === "loom";
   const isMicrosoftOAuth = !isLoom && emailAuthMethod === "oauth";
+  const providerId = def.id;
+  const appPasswordHint =
+    providerId === "gmail" ||
+    providerId === "microsoft365" ||
+    providerId === "yahoo" ||
+    providerId === "icloud" ||
+    providerId === "fastmail"
+      ? t(`settings.channels.email.providers.${providerId}.appPasswordHint`)
+      : null;
 
   const canSubmit = isLoom
     ? Boolean(loomBaseUrl.trim() && loomAccessToken.trim())
@@ -896,19 +901,23 @@ function EmailProviderModal({
       : Boolean(email.trim() && password.trim() && imapHost.trim() && smtpHost.trim());
 
   return (
-    <div className="mcp-modal-overlay" onClick={onClose}>
+    <div className="mcp-modal-overlay" onClick={onClose} lang={language}>
       <ModalDialog
         onClose={onClose}
-        aria-label="Email provider settings"
+        aria-label={t("settings.channels.email.providerSettingsAria")}
         className="mcp-modal email-provider-modal"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mcp-modal-header">
           <div className="email-modal-header-content">
             <div className="email-modal-header-icon">{def.icon}</div>
-            <h3>{def.label}</h3>
+            <h3>{t(`settings.channels.email.providers.${def.id}.label`)}</h3>
           </div>
-          <button className="mcp-modal-close" onClick={onClose} aria-label="Close">
+          <button
+            className="mcp-modal-close"
+            onClick={onClose}
+            aria-label={t("settings.channels.email.close")}
+          >
             <svg
               width="16"
               height="16"
@@ -925,11 +934,11 @@ function EmailProviderModal({
         <div className="mcp-modal-content">
           {/* Channel name */}
           <div className="settings-field">
-            <label>Channel Name</label>
+            <label>{t("settings.channels.common.channelName")}</label>
             <input
               type="text"
               className="settings-input"
-              placeholder="My Email Bot"
+              placeholder={t("settings.channels.email.channelNamePlaceholder")}
               value={channelName}
               onChange={(e) => setChannelName(e.target.value)}
             />
@@ -939,7 +948,7 @@ function EmailProviderModal({
           {!isLoom && (
             <>
               <div className="settings-field">
-                <label>Email Address *</label>
+                <label>{t("settings.channels.email.emailAddressRequired")}</label>
                 <input
                   type="email"
                   className="settings-input"
@@ -953,63 +962,62 @@ function EmailProviderModal({
               <div className="settings-field">
                 {isMicrosoftOAuth ? (
                   <>
-                    <label>Microsoft OAuth Client ID *</label>
+                    <label>{t("settings.channels.email.microsoftClientIdRequired")}</label>
                     <input
                       type="text"
                       className="settings-input"
-                      placeholder="Microsoft Entra app client ID"
+                      placeholder={t("settings.channels.email.microsoftClientIdPlaceholder")}
                       value={emailOauthClientId}
                       onChange={(e) => setEmailOauthClientId(e.target.value)}
                     />
-                    <p className="settings-hint">
-                      Outlook.com, Hotmail, Live, and MSN accounts need your own Microsoft Entra app
-                      registration before OAuth can work.
-                    </p>
+                    <p className="settings-hint">{t("settings.channels.email.outlookOauthHint")}</p>
                     <details style={{ marginTop: "8px" }}>
-                      <summary>Outlook.com setup checklist</summary>
+                      <summary>{t("settings.channels.email.outlookChecklistTitle")}</summary>
                       <ol className="settings-hint">
-                        <li>Create a Microsoft Entra app registration in Azure.</li>
-                        <li>Under Supported account types, allow personal Microsoft accounts.</li>
+                        <li>{t("settings.channels.email.checklistCreateApp")}</li>
+                        <li>{t("settings.channels.email.checklistAccountTypes")}</li>
                         <li>
-                          Under Authentication, add the{" "}
-                          <strong>Mobile and desktop applications</strong> platform with redirect
-                          URI <code>http://localhost</code>.
+                          {t("settings.channels.email.checklistAuthPrefix")}{" "}
+                          <strong>{t("settings.channels.email.checklistAuthPlatform")}</strong>{" "}
+                          {t("settings.channels.email.checklistAuthSuffix")}{" "}
+                          <code>http://localhost</code>.
                         </li>
                         <li>
-                          If Azure shows <strong>Allow public client flows</strong>, enable it for a
-                          native/public client PKCE app.
+                          {t("settings.channels.email.checklistPublicClientPrefix")}{" "}
+                          <strong>{t("settings.channels.email.checklistPublicClient")}</strong>
+                          {t("settings.channels.email.checklistPublicClientSuffix")}
                         </li>
                         <li>
-                          Under API permissions, grant delegated Microsoft Graph{" "}
-                          <code>Mail.ReadWrite</code>.
+                          {renderRichTemplate(t("settings.channels.email.checklistPermissions"), {
+                            permission: <code>Mail.ReadWrite</code>,
+                          })}
                         </li>
                         <li>
-                          Paste the Application (client) ID here, keep tenant{" "}
-                          <code>{MICROSOFT_EMAIL_DEFAULT_TENANT}</code> for personal accounts, then
-                          click <strong>Connect Microsoft Account</strong>.
+                          {t("settings.channels.email.checklistPasteId")}{" "}
+                          <code>{MICROSOFT_EMAIL_DEFAULT_TENANT}</code>{" "}
+                          {t("settings.channels.email.checklistKeepTenant")}{" "}
+                          <strong>{t("settings.channels.email.connectMicrosoftAccount")}</strong>.
                         </li>
                       </ol>
                       <p className="settings-hint">
-                        Client secret is optional. Leave it empty for a public/native desktop app
-                        that uses PKCE.
+                        {t("settings.channels.email.clientSecretOptionalHint")}
                       </p>
                     </details>
                   </>
                 ) : (
                   <>
-                    <label>Password *</label>
+                    <label>{t("settings.channels.email.passwordRequired")}</label>
                     <input
                       type="password"
                       className="settings-input"
-                      placeholder="Your password or app password"
+                      placeholder={t("settings.channels.email.passwordPlaceholder")}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                     />
-                    {def.appPasswordHint && <p className="settings-hint">{def.appPasswordHint}</p>}
+                    {appPasswordHint && <p className="settings-hint">{appPasswordHint}</p>}
                     {def.id === "protonmail" && (
                       <p className="settings-hint">
-                        Requires Proton Mail Bridge to be installed and running locally. Use the
-                        Bridge password shown in the Bridge app.
+                        {t("settings.channels.email.protonBridgeHint")}
                       </p>
                     )}
                   </>
@@ -1019,21 +1027,19 @@ function EmailProviderModal({
               {isMicrosoftOAuth && (
                 <>
                   <div className="settings-field">
-                    <label>Client Secret (optional)</label>
+                    <label>{t("settings.channels.email.clientSecretLabel")}</label>
                     <input
                       type="password"
                       className="settings-input"
-                      placeholder="Microsoft client secret"
+                      placeholder={t("settings.channels.email.clientSecretPlaceholder")}
                       value={emailOauthClientSecret}
                       onChange={(e) => setEmailOauthClientSecret(e.target.value)}
                     />
-                    <p className="settings-hint">
-                      Leave empty when using a public/native client registration with PKCE.
-                    </p>
+                    <p className="settings-hint">{t("settings.channels.email.clientSecretHint")}</p>
                   </div>
 
                   <div className="settings-field">
-                    <label>Tenant</label>
+                    <label>{t("settings.channels.email.tenant")}</label>
                     <input
                       type="text"
                       className="settings-input"
@@ -1042,8 +1048,9 @@ function EmailProviderModal({
                       onChange={(e) => setEmailOauthTenant(e.target.value)}
                     />
                     <p className="settings-hint">
-                      Use <code>{MICROSOFT_EMAIL_DEFAULT_TENANT}</code> for Outlook.com, Hotmail,
-                      Live, and MSN accounts.
+                      {t("settings.channels.email.tenantHintPrefix")}{" "}
+                      <code>{MICROSOFT_EMAIL_DEFAULT_TENANT}</code>{" "}
+                      {t("settings.channels.email.tenantHintSuffix")}
                     </p>
                   </div>
 
@@ -1055,20 +1062,23 @@ function EmailProviderModal({
                       disabled={oauthBusy || !emailOauthClientId.trim()}
                     >
                       {oauthBusy
-                        ? "Connecting..."
+                        ? t("settings.channels.email.statusConnecting")
                         : oauthConnected
-                          ? "Reconnect Microsoft Account"
-                          : "Connect Microsoft Account"}
+                          ? t("settings.channels.email.reconnectMicrosoftAccount")
+                          : t("settings.channels.email.connectMicrosoftAccount")}
                     </button>
                     <p className="settings-hint">
-                      CoWork opens the Microsoft sign-in flow in your browser and stores the refresh
-                      token for Microsoft Graph mail access.
+                      {t("settings.channels.email.microsoftSignInHint")}
                     </p>
                     {oauthConnected && (
-                      <p className="settings-hint">Microsoft account authorized successfully.</p>
+                      <p className="settings-hint">
+                        {t("settings.channels.email.microsoftAuthorized")}
+                      </p>
                     )}
                     {oauthError && (
-                      <p className="settings-hint warning">OAuth error: {oauthError}</p>
+                      <p className="settings-hint warning">
+                        {t("settings.channels.email.oauthError", { error: oauthError })}
+                      </p>
                     )}
                   </div>
                 </>
@@ -1077,7 +1087,7 @@ function EmailProviderModal({
               {!isMicrosoftOAuth && (
                 <div className="email-modal-host-grid">
                   <div className="settings-field">
-                    <label>IMAP Host *</label>
+                    <label>{t("settings.channels.email.imapHostRequired")}</label>
                     <input
                       type="text"
                       className="settings-input"
@@ -1087,7 +1097,7 @@ function EmailProviderModal({
                     />
                   </div>
                   <div className="settings-field">
-                    <label>IMAP Port</label>
+                    <label>{t("settings.channels.email.imapPort")}</label>
                     <input
                       type="number"
                       className="settings-input"
@@ -1097,7 +1107,7 @@ function EmailProviderModal({
                     />
                   </div>
                   <div className="settings-field">
-                    <label>SMTP Host *</label>
+                    <label>{t("settings.channels.email.smtpHostRequired")}</label>
                     <input
                       type="text"
                       className="settings-input"
@@ -1107,7 +1117,7 @@ function EmailProviderModal({
                     />
                   </div>
                   <div className="settings-field">
-                    <label>SMTP Port</label>
+                    <label>{t("settings.channels.email.smtpPort")}</label>
                     <input
                       type="number"
                       className="settings-input"
@@ -1120,7 +1130,7 @@ function EmailProviderModal({
               )}
 
               <div className="settings-field">
-                <label>Subject Filter (optional)</label>
+                <label>{t("settings.channels.email.subjectFilterLabel")}</label>
                 <input
                   type="text"
                   className="settings-input"
@@ -1128,9 +1138,7 @@ function EmailProviderModal({
                   value={subjectFilter}
                   onChange={(e) => setSubjectFilter(e.target.value)}
                 />
-                <p className="settings-hint">
-                  Only process emails containing this text in the subject
-                </p>
+                <p className="settings-hint">{t("settings.channels.email.subjectFilterHint")}</p>
               </div>
             </>
           )}
@@ -1139,7 +1147,7 @@ function EmailProviderModal({
           {isLoom && (
             <>
               <div className="settings-field">
-                <label>LOOM Base URL *</label>
+                <label>{t("settings.channels.email.loomBaseUrlRequired")}</label>
                 <input
                   type="url"
                   className="settings-input"
@@ -1151,18 +1159,18 @@ function EmailProviderModal({
               </div>
 
               <div className="settings-field">
-                <label>LOOM Access Token *</label>
+                <label>{t("settings.channels.email.loomAccessTokenRequired")}</label>
                 <input
                   type="password"
                   className="settings-input"
-                  placeholder="Bearer access token"
+                  placeholder={t("settings.channels.email.loomAccessTokenPlaceholder")}
                   value={loomAccessToken}
                   onChange={(e) => setLoomAccessToken(e.target.value)}
                 />
               </div>
 
               <div className="settings-field">
-                <label>LOOM Identity (optional)</label>
+                <label>{t("settings.channels.email.loomIdentityLabel")}</label>
                 <input
                   type="text"
                   className="settings-input"
@@ -1174,7 +1182,7 @@ function EmailProviderModal({
 
               <div className="email-modal-host-grid">
                 <div className="settings-field">
-                  <label>Mailbox Folder</label>
+                  <label>{t("settings.channels.email.mailboxFolder")}</label>
                   <input
                     type="text"
                     className="settings-input"
@@ -1184,7 +1192,7 @@ function EmailProviderModal({
                   />
                 </div>
                 <div className="settings-field">
-                  <label>Poll Interval (ms)</label>
+                  <label>{t("settings.channels.email.pollInterval")}</label>
                   <input
                     type="number"
                     className="settings-input"
@@ -1199,21 +1207,21 @@ function EmailProviderModal({
 
           {/* Shared optional fields */}
           <div className="settings-field">
-            <label>Display Name (optional)</label>
+            <label>{t("settings.channels.email.displayNameLabel")}</label>
             <input
               type="text"
               className="settings-input"
-              placeholder="CoWork Bot"
+              placeholder={t("settings.channels.email.displayNamePlaceholder")}
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
             />
-            <p className="settings-hint">Name shown in outgoing messages</p>
+            <p className="settings-hint">{t("settings.channels.email.displayNameHint")}</p>
           </div>
 
           {testResult && (
             <div className={`test-result ${testResult.success ? "success" : "error"}`}>
               {testResult.success ? (
-                <>✓ {testResult.message || "Channel added successfully"}</>
+                <>✓ {testResult.message || t("settings.channels.email.channelAdded")}</>
               ) : (
                 <>✗ {testResult.error}</>
               )}
@@ -1223,10 +1231,10 @@ function EmailProviderModal({
 
         <div className="email-modal-footer">
           <button className="button-secondary" onClick={onClose} disabled={saving}>
-            Cancel
+            {t("settings.channels.email.cancel")}
           </button>
           <button className="button-primary" onClick={onSubmit} disabled={saving || !canSubmit}>
-            {saving ? "Adding..." : "Add Email"}
+            {saving ? t("settings.channels.email.adding") : t("settings.channels.email.addEmail")}
           </button>
         </div>
       </ModalDialog>

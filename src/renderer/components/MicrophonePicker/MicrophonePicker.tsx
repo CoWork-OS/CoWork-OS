@@ -1,17 +1,28 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { listMicrophoneLabels, normalizeMicrophoneLabel } from "../../../shared/microphone-choice";
 import { hasHostMethod } from "../../host/browser-capabilities";
+import { translate } from "../../i18n/catalog";
+import { getLanguage, type SupportedLanguage } from "../../i18n";
+import { useTranslation } from "../../i18n/useTranslation";
 
 /** What the picker offers: the system default, the connected microphones, and the saved one. */
 export function microphonePickerOptions(
   connected: readonly string[],
   saved: string | undefined,
+  language: SupportedLanguage = "en",
 ): { value: string; label: string }[] {
-  const options = [{ value: "", label: "System default" }];
+  const options = [
+    { value: "", label: translate(language, "settings.voice.microphone.systemDefault") },
+  ];
   for (const label of connected) options.push({ value: label, label });
   const chosen = normalizeMicrophoneLabel(saved);
   if (chosen && !connected.includes(chosen)) {
-    options.push({ value: chosen, label: `${chosen} (not connected)` });
+    options.push({
+      value: chosen,
+      label: translate(language, "settings.voice.microphone.notConnected", {
+        name: chosen,
+      }),
+    });
   }
   return options;
 }
@@ -26,6 +37,7 @@ async function listConnected(): Promise<{ labels: string[]; namesHidden: boolean
  * recorder. Saved in the voice settings by name; the same setting wherever this is shown.
  */
 export function MicrophonePicker({ compact = false }: { compact?: boolean }) {
+  const { t, language } = useTranslation();
   const selectId = useId();
   const available = hasHostMethod("getVoiceSettings") && hasHostMethod("saveVoiceSettings");
   const [saved, setSaved] = useState<string | undefined>(undefined);
@@ -73,7 +85,7 @@ export function MicrophonePicker({ compact = false }: { compact?: boolean }) {
       for (const track of stream.getTracks()) track.stop();
       await refreshDevices();
     } catch {
-      setError("CoWork can't use the microphone. Allow it in System Settings, then try again.");
+      setError(translate(getLanguage(), "settings.voice.microphone.useError"));
     }
   };
 
@@ -87,19 +99,19 @@ export function MicrophonePicker({ compact = false }: { compact?: boolean }) {
       setSaved(normalizeMicrophoneLabel(updated?.microphoneLabel));
     } catch {
       setSaved(previous);
-      setError("Couldn't save the microphone. Try again.");
+      setError(translate(getLanguage(), "settings.voice.microphone.saveError"));
     }
   };
 
   if (!available || !loaded) return null;
 
-  const options = microphonePickerOptions(connected, saved);
+  const options = microphonePickerOptions(connected, saved, language);
   const missing = Boolean(saved) && !connected.includes(saved as string) && !namesHidden;
 
   return (
-    <div className={`microphone-picker${compact ? " is-compact" : ""}`}>
+    <div className={`microphone-picker${compact ? " is-compact" : ""}`} lang={language}>
       <label className="microphone-picker-label" htmlFor={selectId}>
-        Microphone
+        {t("settings.voice.microphone.label")}
       </label>
       <div className="microphone-picker-row">
         <select
@@ -120,19 +132,18 @@ export function MicrophonePicker({ compact = false }: { compact?: boolean }) {
             className="microphone-picker-names"
             onClick={() => void showNames()}
           >
-            Show microphones
+            {t("settings.voice.microphone.show")}
           </button>
         )}
       </div>
       {missing && (
         <p className="settings-hint microphone-picker-hint">
-          It isn't connected now, so the system default is used until it is.
+          {t("settings.voice.microphone.missing")}
         </p>
       )}
       {!compact && !missing && (
         <p className="settings-hint microphone-picker-hint">
-          Used by the message box, dictation, voice tasks and the meeting recorder. When the message
-          box uses System speech recognition, it listens on the system default.
+          {t("settings.voice.microphone.description")}
         </p>
       )}
       {error && <p className="settings-hint microphone-picker-error">{error}</p>}

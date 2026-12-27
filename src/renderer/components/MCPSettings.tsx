@@ -23,6 +23,14 @@ import { WorkdayAgentSetupModal } from "./WorkdayAgentSetupModal";
 import type { WorkdayAdminDisplay } from "./workday-agent-setup-model";
 import { McpServerToolsList, nextDisabledTools } from "./McpServerTools/McpServerToolsList";
 import { ConnectorRulesField } from "./McpServerTools/ConnectorRulesField";
+import { useTranslation } from "../i18n/useTranslation";
+import {
+  currentMcpErrorTranslations,
+  mcpToolsRefreshFailedNotice,
+  mcpToolsRefreshedNotice,
+} from "./mcp-notices";
+import { translate } from "../i18n/catalog";
+import { getLanguage } from "../i18n";
 
 // Types (matching preload types)
 type MCPTransportType = "stdio" | "sse" | "websocket" | "streamable-http";
@@ -187,6 +195,176 @@ export function MCPSettings({
 }: {
   initialSelection?: AddToolsSelection;
 } = {}) {
+  const { language, t } = useTranslation();
+  const emit = (key: string, params?: Record<string, string | number>) =>
+    (translate as (l: string, k: string, p?: Record<string, string | number>) => string)(
+      getLanguage(),
+      key,
+      params,
+    );
+  const copy = {
+    addAndSignIn: t("settings.mcp.addAndSignIn"),
+    addFolder: t("settings.mcp.addFolder"),
+    addServer: t("settings.mcp.addServer"),
+    addServerButton: t("settings.mcp.addServerButton"),
+    addServerHeading: t("settings.mcp.addServerHeading"),
+    addTunnel: t("settings.mcp.addTunnel"),
+    addTunnelButton: t("settings.mcp.addTunnelButton"),
+    addTunnelHeading: t("settings.mcp.addTunnelHeading"),
+    adding: t("settings.mcp.adding"),
+    agentGatewayRegion: t("settings.mcp.agentGatewayRegion"),
+    agentGatewayRegionHint: t("settings.mcp.agentGatewayRegionHint"),
+    agentSetup: t("settings.mcp.agentSetup"),
+    agentSetupTitle: t("settings.mcp.agentSetupTitle"),
+    agentUserLabel: t("settings.mcp.agentUserLabel"),
+    allToolsAllowed: t("settings.mcp.allToolsAllowed"),
+    allowedPaths: t("settings.mcp.allowedPaths"),
+    allowedPathsDescription: t("settings.mcp.allowedPathsDescription"),
+    allowedTools: t("settings.mcp.allowedTools"),
+    allowedToolsPlaceholder: t("settings.mcp.allowedToolsPlaceholder"),
+    approvalApprove: t("settings.mcp.approvalApprove"),
+    approvalAuto: t("settings.mcp.approvalAuto"),
+    approvalHint: t("settings.mcp.approvalHint"),
+    approvalPrompt: t("settings.mcp.approvalPrompt"),
+    approvalWrites: t("settings.mcp.approvalWrites"),
+    argumentsHint: t("settings.mcp.argumentsHint"),
+    argumentsLabel: t("settings.mcp.argumentsLabel"),
+    argumentsPlaceholder: t("settings.mcp.argumentsPlaceholder"),
+    authorizationUrl: t("settings.mcp.authorizationUrl"),
+    autoConnectLabel: t("settings.mcp.autoConnectLabel"),
+    blockedByAdministrator: t("settings.mcp.blockedByAdministrator"),
+    browserHostHint: t("settings.mcp.browserHostHint"),
+    callerToken: t("settings.mcp.callerToken"),
+    callerTokenPlaceholder: t("settings.mcp.callerTokenPlaceholder"),
+    cancel: t("settings.mcp.cancel"),
+    checkForUpdates: t("settings.mcp.checkForUpdates"),
+    checkingUpdates: t("settings.mcp.checkingUpdates"),
+    clientId: t("settings.mcp.clientId"),
+    clientSecretLabel: t("settings.mcp.clientSecretLabel"),
+    clientToken: t("settings.mcp.clientToken"),
+    clientTokenPlaceholder: t("settings.mcp.clientTokenPlaceholder"),
+    closeTools: t("settings.mcp.closeTools"),
+    commandArguments: t("settings.mcp.commandArguments"),
+    commandArgumentsDescription: t("settings.mcp.commandArgumentsDescription"),
+    commandArgumentsPlaceholder: t("settings.mcp.commandArgumentsPlaceholder"),
+    commandHint: t("settings.mcp.commandHint"),
+    commandLabel: t("settings.mcp.commandLabel"),
+    commandPlaceholder: t("settings.mcp.commandPlaceholder"),
+    configurationHeading: t("settings.mcp.configurationHeading"),
+    configurationUnreadable: t("settings.mcp.configurationUnreadable"),
+    configure: t("settings.mcp.configure"),
+    configureMcpServerLabel: t("settings.mcp.configureMcpServerLabel"),
+    configureServerHeading: t("settings.mcp.configureServerHeading"),
+    configureTitle: t("settings.mcp.configureTitle"),
+    confirmRemoveServer: t("settings.mcp.confirmRemoveServer"),
+    confirmRemoveTunnel: t("settings.mcp.confirmRemoveTunnel"),
+    connect: t("settings.mcp.connect"),
+    connecting: t("settings.mcp.connecting"),
+    connectionFailed: t("settings.mcp.connectionFailed"),
+    couldNotChangeTool: t("settings.mcp.couldNotChangeTool"),
+    couldNotLoadTools: t("settings.mcp.couldNotLoadTools"),
+    couldNotRefreshTools: t("settings.mcp.couldNotRefreshTools"),
+    couldNotSaveRules: t("settings.mcp.couldNotSaveRules"),
+    customOAuthOption: t("settings.mcp.customOAuthOption"),
+    disconnectFailed: t("settings.mcp.disconnectFailed"),
+    disconnecting: t("settings.mcp.disconnecting"),
+    discoverFromServer: t("settings.mcp.discoverFromServer"),
+    dismiss: t("settings.mcp.dismiss"),
+    editServerButton: t("settings.mcp.editServerButton"),
+    editSignInSettingsTitle: t("settings.mcp.editSignInSettingsTitle"),
+    environmentLabel: t("settings.mcp.environmentLabel"),
+    environmentVariables: t("settings.mcp.environmentVariables"),
+    environmentVariablesDescription: t("settings.mcp.environmentVariablesDescription"),
+    identityAgentKeyOption: t("settings.mcp.identityAgentKeyOption"),
+    identityChangeHint: t("settings.mcp.identityChangeHint"),
+    identityDelegateOption: t("settings.mcp.identityDelegateOption"),
+    identityLabel: t("settings.mcp.identityLabel"),
+    keepSavedSecretHint: t("settings.mcp.keepSavedSecretHint"),
+    loadingSettings: t("settings.mcp.loadingSettings"),
+    loadingTools: t("settings.mcp.loadingTools"),
+    localCommandMode: t("settings.mcp.localCommandMode"),
+    maxReconnectAttempts: t("settings.mcp.maxReconnectAttempts"),
+    maxReconnectAttemptsHint: t("settings.mcp.maxReconnectAttemptsHint"),
+    mcpUrl: t("settings.mcp.mcpUrl"),
+    navBrowseRegistry: t("settings.mcp.navBrowseRegistry"),
+    navInstalled: t("settings.mcp.navInstalled"),
+    navSecureTunnels: t("settings.mcp.navSecureTunnels"),
+    navSettings: t("settings.mcp.navSettings"),
+    noOAuthMetadata: t("settings.mcp.noOAuthMetadata"),
+    noPathsConfigured: t("settings.mcp.noPathsConfigured"),
+    noToolsAvailable: t("settings.mcp.noToolsAvailable"),
+    noTunnels: t("settings.mcp.noTunnels"),
+    privateKeyHint: t("settings.mcp.privateKeyHint"),
+    privateKeyKeepHint: t("settings.mcp.privateKeyKeepHint"),
+    privateKeyLabel: t("settings.mcp.privateKeyLabel"),
+    providerLabel: t("settings.mcp.providerLabel"),
+    readOnlyMode: t("settings.mcp.readOnlyMode"),
+    readOnlySuffix: t("settings.mcp.readOnlySuffix"),
+    reconnectDelay: t("settings.mcp.reconnectDelay"),
+    reconnectDelayHint: t("settings.mcp.reconnectDelayHint"),
+    reconnecting: t("settings.mcp.reconnecting"),
+    redirectUri: t("settings.mcp.redirectUri"),
+    refreshTools: t("settings.mcp.refreshTools"),
+    registryDescription: t("settings.mcp.registryDescription"),
+    registryHeading: t("settings.mcp.registryHeading"),
+    relayUrl: t("settings.mcp.relayUrl"),
+    remoteOAuthMode: t("settings.mcp.remoteOAuthMode"),
+    removePath: t("settings.mcp.removePath"),
+    removeServer: t("settings.mcp.removeServer"),
+    reviewedToolsHint: t("settings.mcp.reviewedToolsHint"),
+    reviewedToolsLabel: t("settings.mcp.reviewedToolsLabel"),
+    saveAndSignIn: t("settings.mcp.saveAndSignIn"),
+    saveConfiguration: t("settings.mcp.saveConfiguration"),
+    savedListUnavailable: t("settings.mcp.savedListUnavailable"),
+    savedSecretPlaceholder: t("settings.mcp.savedSecretPlaceholder"),
+    scopesLabel: t("settings.mcp.scopesLabel"),
+    serverFallbackLabel: t("settings.mcp.serverFallbackLabel"),
+    serverName: t("settings.mcp.serverName"),
+    serverNamePlaceholder: t("settings.mcp.serverNamePlaceholder"),
+    serverTypeLabel: t("settings.mcp.serverTypeLabel"),
+    serverUpdated: t("settings.mcp.serverUpdated"),
+    serversDescription: t("settings.mcp.serversDescription"),
+    serversHeading: t("settings.mcp.serversHeading"),
+    setup: t("settings.mcp.setup"),
+    signIn: t("settings.mcp.signIn"),
+    signInAgain: t("settings.mcp.signInAgain"),
+    signInAgainTitle: t("settings.mcp.signInAgainTitle"),
+    signInFailed: t("settings.mcp.signInFailed"),
+    signingIn: t("settings.mcp.signingIn"),
+    startTunnel: t("settings.mcp.startTunnel"),
+    statusError: t("settings.mcp.statusError"),
+    stopTunnel: t("settings.mcp.stopTunnel"),
+    targetCoworkHost: t("settings.mcp.targetCoworkHost"),
+    targetLabel: t("settings.mcp.targetLabel"),
+    targetPrivateHttp: t("settings.mcp.targetPrivateHttp"),
+    targetUrl: t("settings.mcp.targetUrl"),
+    tenantName: t("settings.mcp.tenantName"),
+    tenantPlaceholder: t("settings.mcp.tenantPlaceholder"),
+    test: t("settings.mcp.test"),
+    tokenUrl: t("settings.mcp.tokenUrl"),
+    toolApprovals: t("settings.mcp.toolApprovals"),
+    toolNamePrefix: t("settings.mcp.toolNamePrefix"),
+    tryAgain: t("settings.mcp.tryAgain"),
+    tunnelName: t("settings.mcp.tunnelName"),
+    tunnelsDescription: t("settings.mcp.tunnelsDescription"),
+    tunnelsHeading: t("settings.mcp.tunnelsHeading"),
+    unreadableWarning: t("settings.mcp.unreadableWarning"),
+    updateBadge: t("settings.mcp.updateBadge"),
+    updating: t("settings.mcp.updating"),
+    viewTools: t("settings.mcp.viewTools"),
+    workdayOption: t("settings.mcp.workdayOption"),
+  };
+  // Error translations are resolved in the language current when the async request fails.
+  const common = {
+    connected: t("settings.connectors.connected"),
+    disconnected: t("settings.connectors.disconnected"),
+    saving: t("settings.mcp.actions.saving"),
+    save: t("settings.mcp.actions.save"),
+    testing: t("settings.mcp.actions.testing"),
+    disconnect: t("settings.mcp.actions.disconnect"),
+    testConnection: t("settings.mcp.actions.testConnection"),
+    saveSettings: t("settings.mcp.actions.saveSettings"),
+  };
   const isBrowserHost = window.coworkBrowserHost === true;
   const [settings, setSettings] = useState<MCPSettingsData | null>(null);
   const [serverStatuses, setServerStatuses] = useState<MCPServerStatus[]>([]);
@@ -385,7 +563,7 @@ export function MCPSettings({
       await loadData();
     } catch (error: Any) {
       console.error("Failed to add server:", error);
-      alert(`Failed to add server: ${error.message}`);
+      alert(emit("settings.mcp.failedToAddServer", { message: error.message }));
     } finally {
       setSaving(false);
     }
@@ -418,7 +596,7 @@ export function MCPSettings({
       setNewTunnelCallerToken("");
       await loadData();
     } catch (error: Any) {
-      alert(`Failed to add tunnel: ${error.message}`);
+      alert(emit("settings.mcp.failedToAddTunnel", { message: error.message }));
     } finally {
       setSaving(false);
     }
@@ -430,7 +608,7 @@ export function MCPSettings({
       await window.electronAPI.startSecureMcpTunnel(tunnelId);
       await loadData();
     } catch (error: Any) {
-      alert(`Failed to start tunnel: ${error.message}`);
+      alert(emit("settings.mcp.failedToStartTunnel", { message: error.message }));
     } finally {
       setSaving(false);
     }
@@ -442,31 +620,31 @@ export function MCPSettings({
       await window.electronAPI.stopSecureMcpTunnel(tunnelId);
       await loadData();
     } catch (error: Any) {
-      alert(`Failed to stop tunnel: ${error.message}`);
+      alert(emit("settings.mcp.failedToStopTunnel", { message: error.message }));
     } finally {
       setSaving(false);
     }
   };
 
   const handleRemoveTunnel = async (tunnelId: string) => {
-    if (!confirm("Remove this secure MCP tunnel?")) return;
+    if (!confirm(copy.confirmRemoveTunnel)) return;
     try {
       await window.electronAPI.deleteSecureMcpTunnel(tunnelId);
       await loadData();
     } catch (error: Any) {
-      alert(`Failed to remove tunnel: ${error.message}`);
+      alert(emit("settings.mcp.failedToRemoveTunnel", { message: error.message }));
     }
   };
 
   const handleRemoveServer = async (serverId: string) => {
-    if (!confirm("Are you sure you want to remove this server?")) return;
+    if (!confirm(copy.confirmRemoveServer)) return;
 
     try {
       await invokeMcpApi("removeMCPServer", serverId);
       await loadData();
     } catch (error: Any) {
       console.error("Failed to remove server:", error);
-      alert(`Failed to remove server: ${error.message}`);
+      alert(emit("settings.mcp.failedToRemoveServer", { message: error.message }));
     }
   };
 
@@ -483,7 +661,11 @@ export function MCPSettings({
     } catch (error: Any) {
       setConnectionErrors((prev) => ({
         ...prev,
-        [serverId]: mcpErrorMessage(error, "Sign-in failed"),
+        [serverId]: mcpErrorMessage(
+          error,
+          emit("settings.mcp.signInFailed"),
+          currentMcpErrorTranslations(),
+        ),
       }));
     } finally {
       setAuthorizingServers((prev) => {
@@ -553,7 +735,11 @@ export function MCPSettings({
         serverId = (await invokeMcpApi<{ id: string }>("addRemoteOAuthMCPServer", request)).id;
       }
     } catch (error: Any) {
-      alert(`Failed to ${editingRemoteId ? "save" : "add"} server: ${error.message}`);
+      alert(
+        editingRemoteId
+          ? emit("settings.mcp.failedToSaveServer", { message: error.message })
+          : emit("settings.mcp.failedToAddServer", { message: error.message }),
+      );
       return;
     } finally {
       setSaving(false);
@@ -579,7 +765,11 @@ export function MCPSettings({
       // Store error in state for inline display
       setConnectionErrors((prev) => ({
         ...prev,
-        [serverId]: mcpErrorMessage(error, "Connection failed"),
+        [serverId]: mcpErrorMessage(
+          error,
+          emit("settings.mcp.connectionFailed"),
+          currentMcpErrorTranslations(),
+        ),
       }));
     } finally {
       setConnectingServer(null);
@@ -600,7 +790,11 @@ export function MCPSettings({
       console.error("Failed to disconnect server:", error);
       setConnectionErrors((prev) => ({
         ...prev,
-        [serverId]: mcpErrorMessage(error, "Disconnect failed"),
+        [serverId]: mcpErrorMessage(
+          error,
+          emit("settings.mcp.disconnectFailed"),
+          currentMcpErrorTranslations(),
+        ),
       }));
     } finally {
       setConnectingServer(null);
@@ -617,7 +811,11 @@ export function MCPSettings({
       );
       setTestResult({ serverId, ...result });
     } catch (error: Any) {
-      setTestResult({ serverId, success: false, error: error.message });
+      setTestResult({
+        serverId,
+        success: false,
+        error: mcpErrorMessage(error, "", currentMcpErrorTranslations()),
+      });
     } finally {
       setTestingServer(null);
     }
@@ -634,7 +832,11 @@ export function MCPSettings({
       result = {
         server,
         status: "error",
-        message: mcpErrorMessage(error, "Could not load tools for this server."),
+        message: mcpErrorMessage(
+          error,
+          emit("settings.mcp.couldNotLoadTools"),
+          currentMcpErrorTranslations(),
+        ),
       };
     }
     setToolsDialog((current) => (current === request ? result : current));
@@ -667,7 +869,13 @@ export function MCPSettings({
           : current,
       );
     } catch (error) {
-      setToolsNotice(mcpErrorMessage(error, "Could not change that tool."));
+      setToolsNotice(
+        mcpErrorMessage(
+          error,
+          emit("settings.mcp.couldNotChangeTool"),
+          currentMcpErrorTranslations(),
+        ),
+      );
     } finally {
       setToolToggleBusy(null);
     }
@@ -688,7 +896,13 @@ export function MCPSettings({
           : current,
       );
     } catch (error) {
-      setToolsNotice(mcpErrorMessage(error, "Could not save the rules."));
+      setToolsNotice(
+        mcpErrorMessage(
+          error,
+          emit("settings.mcp.couldNotSaveRules"),
+          currentMcpErrorTranslations(),
+        ),
+      );
     }
   };
 
@@ -697,9 +911,9 @@ export function MCPSettings({
     try {
       const tools = await invokeMcpApi<MCPTool[]>("refreshMCPServerTools", server.id);
       setToolsDialog({ server, status: "ready", tools });
-      setToolsNotice(`Asked ${server.name} again: ${tools.length} tools.`);
+      setToolsNotice(mcpToolsRefreshedNotice(server.name, tools.length));
     } catch (error) {
-      setToolsNotice(mcpErrorMessage(error, "Could not refresh the tools."));
+      setToolsNotice(mcpToolsRefreshFailedNotice(error));
     }
   };
 
@@ -822,7 +1036,7 @@ export function MCPSettings({
       await loadData();
     } catch (error: Any) {
       console.error("Failed to update server:", error);
-      alert(`Failed to update server: ${error.message}`);
+      alert(emit("settings.mcp.failedToUpdateServer", { message: error.message }));
     }
   };
 
@@ -849,7 +1063,7 @@ export function MCPSettings({
       await invokeMcpApi("saveMCPSettings", settings);
     } catch (error: Any) {
       console.error("Failed to save settings:", error);
-      alert(`Failed to save settings: ${error.message}`);
+      alert(emit("settings.mcp.failedToSaveSettings", { message: error.message }));
     } finally {
       setSaving(false);
     }
@@ -880,11 +1094,11 @@ export function MCPSettings({
       const updates = await invokeMcpApi<MCPUpdateInfo[]>("checkMCPUpdates");
       setAvailableUpdates(updates);
       if (updates.length === 0) {
-        alert("All MCP servers are up to date!");
+        alert(emit("settings.mcp.allServersUpToDate"));
       }
     } catch (error: Any) {
       console.error("Failed to check for updates:", error);
-      alert(`Failed to check for updates: ${error.message}`);
+      alert(emit("settings.mcp.failedToCheckUpdates", { message: error.message }));
     } finally {
       setCheckingUpdates(false);
     }
@@ -906,10 +1120,10 @@ export function MCPSettings({
       setAvailableUpdates((prev) => prev.filter((u) => u.serverId !== serverId));
       // Reload data
       await loadData();
-      alert("Server updated successfully!");
+      alert(emit("settings.mcp.serverUpdated"));
     } catch (error: Any) {
       console.error("Failed to update server:", error);
-      alert(`Failed to update server: ${error.message}`);
+      alert(emit("settings.mcp.failedToUpdateServer", { message: error.message }));
     } finally {
       setUpdatingServer(null);
     }
@@ -924,10 +1138,10 @@ export function MCPSettings({
       setPendingUpdate(null);
       setAvailableUpdates((prev) => prev.filter((update) => update.serverId !== serverId));
       await loadData();
-      alert("Server updated successfully!");
+      alert(emit("settings.mcp.serverUpdated"));
     } catch (error: Any) {
       setPendingUpdate(null);
-      alert(`Failed to update server: ${error.message}`);
+      alert(emit("settings.mcp.failedToUpdateServer", { message: error.message }));
     } finally {
       setUpdatingServer(null);
     }
@@ -954,20 +1168,35 @@ export function MCPSettings({
   const getStatusText = (status: MCPConnectionStatus): string => {
     switch (status) {
       case "connected":
-        return "Connected";
+        return t("settings.connectors.connected");
       case "connecting":
-        return "Connecting...";
+        return copy.connecting;
       case "reconnecting":
-        return "Reconnecting...";
+        return copy.reconnecting;
       case "error":
-        return "Error";
+        return copy.statusError;
       default:
-        return "Disconnected";
+        return t("settings.connectors.disconnected");
     }
   };
 
   const getTunnelStatus = (tunnelId: string): SecureMcpTunnelStatus | undefined => {
     return secureTunnelStatuses.find((status) => status.tunnelId === tunnelId);
+  };
+
+  const tunnelStateLabel = (state: SecureMcpTunnelState): string => {
+    switch (state) {
+      case "connected":
+        return t("settings.mcp.tunnelStateConnected");
+      case "connecting":
+        return t("settings.mcp.tunnelStateConnecting");
+      case "reconnecting":
+        return t("settings.mcp.tunnelStateReconnecting");
+      case "error":
+        return t("settings.mcp.tunnelStateError");
+      default:
+        return t("settings.mcp.tunnelStateStopped");
+    }
   };
 
   const getTunnelStatusColor = (state: SecureMcpTunnelState): string => {
@@ -985,45 +1214,48 @@ export function MCPSettings({
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading MCP settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {copy.loadingSettings}
+      </div>
+    );
   }
 
   return (
-    <div className="mcp-settings">
+    <div className="mcp-settings" lang={language}>
       {/* Sub-navigation */}
       <div className="mcp-settings-nav">
         <button
           className={`mcp-nav-button ${activeView === "servers" ? "active" : ""}`}
           onClick={() => setActiveView("servers")}
         >
-          Installed
+          {copy.navInstalled}
         </button>
         <button
           className={`mcp-nav-button ${activeView === "registry" ? "active" : ""}`}
           onClick={() => setActiveView("registry")}
         >
-          Browse Registry
+          {copy.navBrowseRegistry}
         </button>
         {!isBrowserHost && (
           <button
             className={`mcp-nav-button ${activeView === "tunnels" ? "active" : ""}`}
             onClick={() => setActiveView("tunnels")}
           >
-            Secure Tunnels
+            {copy.navSecureTunnels}
           </button>
         )}
         <button
           className={`mcp-nav-button ${activeView === "settings" ? "active" : ""}`}
           onClick={() => setActiveView("settings")}
         >
-          Settings
+          {copy.navSettings}
         </button>
       </div>
 
       {mcpSettingsUnreadable && (
         <p className="settings-hint warning" role="alert">
-          MCP server settings could not be read safely. Existing encrypted data is preserved; server
-          changes are paused until access is restored or settings are recovered.
+          {copy.unreadableWarning}
         </p>
       )}
 
@@ -1031,14 +1263,14 @@ export function MCPSettings({
         <>
           <div className="settings-section">
             <div className="settings-section-header">
-              <h3>MCP Servers</h3>
+              <h3>{copy.serversHeading}</h3>
               <div className="mcp-header-actions">
                 <button
                   className="button-small button-secondary"
                   onClick={handleCheckUpdates}
                   disabled={checkingUpdates}
                 >
-                  {checkingUpdates ? "Checking..." : "Check for Updates"}
+                  {checkingUpdates ? copy.checkingUpdates : copy.checkForUpdates}
                 </button>
                 {!isBrowserHost && (
                   <button
@@ -1046,30 +1278,26 @@ export function MCPSettings({
                     onClick={handleToggleAddForm}
                     disabled={mcpSettingsUnreadable}
                   >
-                    {showAddForm ? "Cancel" : "+ Add Server"}
+                    {showAddForm ? copy.cancel : copy.addServer}
                   </button>
                 )}
               </div>
             </div>
-            <p className="settings-description">
-              Connect to MCP servers to extend CoWork with additional tools. Tools from connected
-              servers will be available to the AI agent.
-            </p>
+            <p className="settings-description">{copy.serversDescription}</p>
 
-            {isBrowserHost && (
-              <p className="settings-hint">
-                Add custom local servers and configure their credentials in the desktop app. You can
-                install servers here after reviewing their registry launch plan.
-              </p>
-            )}
+            {isBrowserHost && <p className="settings-hint">{copy.browserHostHint}</p>}
 
             {!isBrowserHost && showAddForm && (
               <div className="mcp-add-form" ref={addFormRef}>
                 <h4>
-                  {editingRemoteId ? `Edit ${remote.name || "server"}` : "Add New MCP Server"}
+                  {editingRemoteId
+                    ? t("settings.mcp.editServerHeading", {
+                        name: remote.name || copy.serverFallbackLabel,
+                      })
+                    : copy.addServerHeading}
                 </h4>
                 {!editingRemoteId && (
-                  <div className="mcp-add-mode" role="radiogroup" aria-label="Server type">
+                  <div className="mcp-add-mode" role="radiogroup" aria-label={copy.serverTypeLabel}>
                     {(["local", "remote"] as const).map((mode) => (
                       <button
                         key={mode}
@@ -1079,7 +1307,7 @@ export function MCPSettings({
                         className={`button-small ${addMode === mode ? "button-primary" : "button-secondary"}`}
                         onClick={() => setAddMode(mode)}
                       >
-                        {mode === "local" ? "Local command" : "Remote (OAuth)"}
+                        {mode === "local" ? copy.localCommandMode : copy.remoteOAuthMode}
                       </button>
                     ))}
                   </div>
@@ -1087,7 +1315,7 @@ export function MCPSettings({
                 {addMode === "remote" ? (
                   <>
                     <div className="settings-field">
-                      <label>Provider</label>
+                      <label>{copy.providerLabel}</label>
                       <select
                         className="settings-select"
                         value={remote.kind}
@@ -1098,12 +1326,12 @@ export function MCPSettings({
                           })
                         }
                       >
-                        <option value="workday">Workday Agent-Ready Tools</option>
-                        <option value="custom">Other OAuth 2.1 MCP server</option>
+                        <option value="workday">{copy.workdayOption}</option>
+                        <option value="custom">{copy.customOAuthOption}</option>
                       </select>
                     </div>
                     <div className="settings-field">
-                      <label>Server Name</label>
+                      <label>{copy.serverName}</label>
                       <input
                         type="text"
                         className="settings-input"
@@ -1114,7 +1342,7 @@ export function MCPSettings({
                     {remote.kind === "workday" ? (
                       <>
                         <div className="settings-field">
-                          <label>Agent gateway region</label>
+                          <label>{copy.agentGatewayRegion}</label>
                           <input
                             type="text"
                             className="settings-input"
@@ -1122,17 +1350,14 @@ export function MCPSettings({
                             value={remote.region}
                             onChange={(e) => updateRemote({ region: e.target.value })}
                           />
-                          <p className="settings-hint">
-                            The subdomain of your agent gateway, e.g. us for us.agent.workday.com.
-                            Workday Developer tenants use odp.
-                          </p>
+                          <p className="settings-hint">{copy.agentGatewayRegionHint}</p>
                         </div>
                         <div className="settings-field">
-                          <label>Tenant name</label>
+                          <label>{copy.tenantName}</label>
                           <input
                             type="text"
                             className="settings-input"
-                            placeholder="e.g. acme_dev1"
+                            placeholder={copy.tenantPlaceholder}
                             value={remote.tenant}
                             onChange={(e) => updateRemote({ tenant: e.target.value })}
                           />
@@ -1141,7 +1366,7 @@ export function MCPSettings({
                     ) : (
                       <>
                         <div className="settings-field">
-                          <label>MCP URL</label>
+                          <label>{copy.mcpUrl}</label>
                           <input
                             type="url"
                             className="settings-input"
@@ -1151,7 +1376,7 @@ export function MCPSettings({
                           />
                         </div>
                         <div className="settings-field">
-                          <label>Authorization URL</label>
+                          <label>{copy.authorizationUrl}</label>
                           <input
                             type="url"
                             className="settings-input"
@@ -1160,7 +1385,7 @@ export function MCPSettings({
                           />
                         </div>
                         <div className="settings-field">
-                          <label>Token URL</label>
+                          <label>{copy.tokenUrl}</label>
                           <input
                             type="url"
                             className="settings-input"
@@ -1178,8 +1403,7 @@ export function MCPSettings({
                                   tokenUrl?: string;
                                   scopes?: string[];
                                 }>("discoverMCPOAuth", remote.url.trim());
-                                if (!found.tokenUrl)
-                                  alert("The server publishes no OAuth metadata.");
+                                if (!found.tokenUrl) alert(emit("settings.mcp.noOAuthMetadata"));
                                 updateRemote({
                                   authorizationUrl:
                                     found.authorizationUrl || remote.authorizationUrl,
@@ -1187,17 +1411,25 @@ export function MCPSettings({
                                   scopes: found.scopes?.join(" ") || remote.scopes,
                                 });
                               } catch (error: Any) {
-                                alert(`Discovery failed: ${error.message}`);
+                                alert(
+                                  emit("settings.mcp.discoveryFailed", {
+                                    message: mcpErrorMessage(
+                                      error,
+                                      "",
+                                      currentMcpErrorTranslations(),
+                                    ),
+                                  }),
+                                );
                               }
                             }}
                           >
-                            Discover from server
+                            {copy.discoverFromServer}
                           </button>
                         </div>
                       </>
                     )}
                     <div className="settings-field">
-                      <label>Identity</label>
+                      <label>{copy.identityLabel}</label>
                       <select
                         className="settings-select"
                         value={remote.grant}
@@ -1207,16 +1439,12 @@ export function MCPSettings({
                           })
                         }
                       >
-                        <option value="authorization_code">
-                          Sign in as a person (delegate; acts with that user's permissions)
-                        </option>
-                        <option value="jwt_bearer">
-                          Agent key (ambient; JWT bearer, runs fully headless)
-                        </option>
+                        <option value="authorization_code">{copy.identityDelegateOption}</option>
+                        <option value="jwt_bearer">{copy.identityAgentKeyOption}</option>
                       </select>
                     </div>
                     <div className="settings-field">
-                      <label>Client ID</label>
+                      <label>{copy.clientId}</label>
                       <input
                         type="text"
                         className="settings-input"
@@ -1225,26 +1453,26 @@ export function MCPSettings({
                       />
                     </div>
                     <div className="settings-field">
-                      <label>Client secret (optional for public clients)</label>
+                      <label>{copy.clientSecretLabel}</label>
                       <input
                         type="password"
                         className="settings-input"
                         autoComplete="off"
                         placeholder={
                           editingRemoteId && storedRemoteSecrets.clientSecret
-                            ? "Saved secret"
+                            ? copy.savedSecretPlaceholder
                             : undefined
                         }
                         value={remote.clientSecret}
                         onChange={(e) => updateRemote({ clientSecret: e.target.value })}
                       />
                       {editingRemoteId && storedRemoteSecrets.clientSecret && (
-                        <p className="settings-hint">Leave blank to keep the saved secret.</p>
+                        <p className="settings-hint">{copy.keepSavedSecretHint}</p>
                       )}
                     </div>
                     {remote.grant === "authorization_code" ? (
                       <div className="settings-field">
-                        <label>Redirect URI</label>
+                        <label>{copy.redirectUri}</label>
                         <input
                           type="url"
                           className="settings-input"
@@ -1253,17 +1481,15 @@ export function MCPSettings({
                           onChange={(e) => updateRemote({ redirectUri: e.target.value })}
                         />
                         <p className="settings-hint">
-                          Register exactly this address with the provider. Leave empty for{" "}
-                          {remote.kind === "workday" ? "https" : "http"}
-                          ://127.0.0.1:18768/oauth/callback. An https loopback address is supported
-                          and Workday requires it; your browser then shows a certificate warning for
-                          127.0.0.1 once per sign-in, which you accept to finish signing in.
+                          {t("settings.mcp.redirectUriHint", {
+                            protocol: remote.kind === "workday" ? "https" : "http",
+                          })}
                         </p>
                       </div>
                     ) : (
                       <>
                         <div className="settings-field">
-                          <label>Agent user (JWT subject)</label>
+                          <label>{copy.agentUserLabel}</label>
                           <input
                             type="text"
                             className="settings-input"
@@ -1272,7 +1498,7 @@ export function MCPSettings({
                           />
                         </div>
                         <div className="settings-field">
-                          <label>Private key (PEM)</label>
+                          <label>{copy.privateKeyLabel}</label>
                           <textarea
                             className="settings-textarea"
                             rows={4}
@@ -1282,14 +1508,14 @@ export function MCPSettings({
                           />
                           <p className="settings-hint">
                             {editingRemoteId && storedRemoteSecrets.privateKey
-                              ? "Leave blank to keep the saved key. Stored encrypted on this device."
-                              : "Stored encrypted on this device."}
+                              ? copy.privateKeyKeepHint
+                              : copy.privateKeyHint}
                           </p>
                         </div>
                       </>
                     )}
                     <div className="settings-field">
-                      <label>Scopes (space-separated, optional)</label>
+                      <label>{copy.scopesLabel}</label>
                       <input
                         type="text"
                         className="settings-input"
@@ -1297,12 +1523,7 @@ export function MCPSettings({
                         onChange={(e) => updateRemote({ scopes: e.target.value })}
                       />
                     </div>
-                    {editingRemoteId && (
-                      <p className="settings-hint">
-                        Changing the identity, endpoints or client signs this server out; sign in
-                        again to use the new settings.
-                      </p>
-                    )}
+                    {editingRemoteId && <p className="settings-hint">{copy.identityChangeHint}</p>}
                     <div className="mcp-form-actions">
                       {editingRemoteId ? (
                         <>
@@ -1311,17 +1532,17 @@ export function MCPSettings({
                             onClick={() => handleSubmitRemoteServer(false)}
                             disabled={!remoteFormReady || saving || mcpSettingsUnreadable}
                           >
-                            {saving ? "Saving..." : "Save"}
+                            {saving ? common.saving : common.save}
                           </button>
                           <button
                             className="button-primary"
                             onClick={() => handleSubmitRemoteServer(true)}
                             disabled={!remoteFormReady || saving || mcpSettingsUnreadable}
                           >
-                            Save and sign in
+                            {copy.saveAndSignIn}
                           </button>
                           <button className="button-secondary" onClick={handleToggleAddForm}>
-                            Cancel
+                            {copy.cancel}
                           </button>
                         </>
                       ) : (
@@ -1330,7 +1551,7 @@ export function MCPSettings({
                           onClick={() => handleSubmitRemoteServer(true)}
                           disabled={!remoteFormReady || saving || mcpSettingsUnreadable}
                         >
-                          {saving ? "Adding..." : "Add and sign in"}
+                          {saving ? copy.adding : copy.addAndSignIn}
                         </button>
                       )}
                     </div>
@@ -1338,41 +1559,39 @@ export function MCPSettings({
                 ) : (
                   <>
                     <div className="settings-field">
-                      <label>Server Name</label>
+                      <label>{copy.serverName}</label>
                       <input
                         type="text"
                         className="settings-input"
-                        placeholder="e.g., Filesystem Server"
+                        placeholder={copy.serverNamePlaceholder}
                         value={newServerName}
                         onChange={(e) => setNewServerName(e.target.value)}
                       />
                     </div>
                     <div className="settings-field">
-                      <label>Command</label>
+                      <label>{copy.commandLabel}</label>
                       <input
                         type="text"
                         className="settings-input"
-                        placeholder="e.g., npx -y @modelcontextprotocol/server-filesystem"
+                        placeholder={copy.commandPlaceholder}
                         value={newServerCommand}
                         onChange={(e) => setNewServerCommand(e.target.value)}
                       />
-                      <p className="settings-hint">The command to start the MCP server</p>
+                      <p className="settings-hint">{copy.commandHint}</p>
                     </div>
                     <div className="settings-field">
-                      <label>Arguments</label>
+                      <label>{copy.argumentsLabel}</label>
                       <input
                         type="text"
                         className="settings-input"
-                        placeholder={'e.g., "/Users/me/My Documents"'}
+                        placeholder={copy.argumentsPlaceholder}
                         value={newServerArgs}
                         onChange={(e) => setNewServerArgs(e.target.value)}
                       />
-                      <p className="settings-hint">
-                        Separate arguments with spaces. Put one that contains spaces in quotes.
-                      </p>
+                      <p className="settings-hint">{copy.argumentsHint}</p>
                     </div>
                     <div className="settings-field">
-                      <label>Environment Variables (KEY=value, one per line)</label>
+                      <label>{copy.environmentLabel}</label>
                       <textarea
                         className="settings-textarea"
                         placeholder="API_KEY=xxx&#10;DEBUG=true"
@@ -1389,7 +1608,7 @@ export function MCPSettings({
                           !newServerName || !newServerCommand || saving || mcpSettingsUnreadable
                         }
                       >
-                        {saving ? "Adding..." : "Add Server"}
+                        {saving ? copy.adding : copy.addServerButton}
                       </button>
                     </div>
                   </>
@@ -1401,13 +1620,17 @@ export function MCPSettings({
               <div className="mcp-empty-state">
                 <p>
                   {mcpSettingsUnreadable
-                    ? "Saved MCP server list is unavailable."
-                    : agentContext.getUiCopy("mcpEmptyTitle")}
+                    ? copy.savedListUnavailable
+                    : language === "en"
+                      ? agentContext.getUiCopy("mcpEmptyTitle")
+                      : t("settings.mcp.emptyTitle")}
                 </p>
                 <p className="settings-hint">
                   {mcpSettingsUnreadable
-                    ? "The encrypted configuration is preserved but cannot be read in this app session."
-                    : agentContext.getUiCopy("mcpEmptyHint")}
+                    ? copy.configurationUnreadable
+                    : language === "en"
+                      ? agentContext.getUiCopy("mcpEmptyHint")
+                      : t("settings.mcp.emptyHint")}
                 </p>
               </div>
             ) : (
@@ -1433,9 +1656,12 @@ export function MCPSettings({
                             {updateInfo && (
                               <span
                                 className="mcp-update-badge"
-                                title={`Update available: ${updateInfo.currentVersion} → ${updateInfo.latestVersion}`}
+                                title={t("settings.mcp.updateAvailableTitle", {
+                                  current: updateInfo.currentVersion,
+                                  latest: updateInfo.latestVersion,
+                                })}
                               >
-                                Update
+                                {copy.updateBadge}
                               </span>
                             )}
                             <span
@@ -1455,7 +1681,7 @@ export function MCPSettings({
                                 }}
                               />
                               {serverStatus.blockedByPolicy
-                                ? "Blocked by administrator"
+                                ? copy.blockedByAdministrator
                                 : getStatusText(serverStatus.status)}
                             </span>
                           </div>
@@ -1500,7 +1726,7 @@ export function MCPSettings({
                                   return rest;
                                 })
                               }
-                              title="Dismiss"
+                              title={copy.dismiss}
                             >
                               ×
                             </button>
@@ -1509,8 +1735,11 @@ export function MCPSettings({
                       )}
 
                       <div className="mcp-server-tools-count">
-                        {serverStatus.tools.length} tool{serverStatus.tools.length !== 1 ? "s" : ""}{" "}
-                        available
+                        {serverStatus.tools.length === 1
+                          ? t("settings.mcp.toolsAvailable", { count: serverStatus.tools.length })
+                          : t("settings.mcp.toolsAvailableMany", {
+                              count: serverStatus.tools.length,
+                            })}
                       </div>
 
                       <div className="mcp-server-actions">
@@ -1520,7 +1749,7 @@ export function MCPSettings({
                             onClick={() => handleDisconnectServer(serverStatus.id)}
                             disabled={isConnecting}
                           >
-                            {isConnecting ? "Disconnecting..." : "Disconnect"}
+                            {isConnecting ? copy.disconnecting : common.disconnect}
                           </button>
                         ) : (
                           <button
@@ -1532,7 +1761,7 @@ export function MCPSettings({
                               serverStatus.blockedByPolicy === true
                             }
                           >
-                            {isConnecting ? "Connecting..." : "Connect"}
+                            {isConnecting ? copy.connecting : copy.connect}
                           </button>
                         )}
 
@@ -1547,15 +1776,15 @@ export function MCPSettings({
                             disabled={authorizingServers.has(serverStatus.id) || !config?.enabled}
                             title={
                               serverStatus.status === "connected"
-                                ? "Sign in again, for example after the server's tools change"
+                                ? copy.signInAgainTitle
                                 : undefined
                             }
                           >
                             {authorizingServers.has(serverStatus.id)
-                              ? "Signing in..."
+                              ? copy.signingIn
                               : serverStatus.status === "connected"
-                                ? "Sign in again"
-                                : "Sign in"}
+                                ? copy.signInAgain
+                                : copy.signIn}
                           </button>
                         )}
 
@@ -1566,7 +1795,7 @@ export function MCPSettings({
                               className="button-small button-secondary"
                               onClick={() => handleCancelSignIn(serverStatus.id)}
                             >
-                              Cancel
+                              {copy.cancel}
                             </button>
                           )}
 
@@ -1577,9 +1806,9 @@ export function MCPSettings({
                             <button
                               className="button-small button-secondary"
                               onClick={() => handleOpenEditRemote(serverStatus.id)}
-                              title="Edit the server's sign-in settings"
+                              title={copy.editSignInSettingsTitle}
                             >
-                              Edit
+                              {copy.editServerButton}
                             </button>
                           )}
 
@@ -1587,9 +1816,9 @@ export function MCPSettings({
                           <button
                             className="button-small button-secondary"
                             onClick={() => setAgentSetupFor(serverStatus.id)}
-                            title="Manage the Workday agent's skills and tools"
+                            title={copy.agentSetupTitle}
                           >
-                            Agent setup
+                            {copy.agentSetup}
                           </button>
                         )}
 
@@ -1605,7 +1834,7 @@ export function MCPSettings({
                               )
                             }
                           >
-                            Setup
+                            {copy.setup}
                           </button>
                         )}
 
@@ -1614,16 +1843,16 @@ export function MCPSettings({
                           onClick={() => void handleViewTools(serverStatus)}
                           disabled={serverStatus.status !== "connected"}
                         >
-                          View Tools
+                          {copy.viewTools}
                         </button>
 
                         {!isBrowserHost && (
                           <button
                             className="button-small button-secondary"
                             onClick={() => handleOpenEditServer(serverStatus.id)}
-                            title="Configure tool approvals, arguments and environment variables"
+                            title={copy.configureTitle}
                           >
-                            Configure
+                            {copy.configure}
                           </button>
                         )}
 
@@ -1632,7 +1861,7 @@ export function MCPSettings({
                           onClick={() => handleTestServer(serverStatus.id)}
                           disabled={isTesting}
                         >
-                          {isTesting ? "Testing..." : "Test"}
+                          {isTesting ? common.testing : copy.test}
                         </button>
 
                         {updateInfo && (
@@ -1640,9 +1869,14 @@ export function MCPSettings({
                             className="button-small button-success"
                             onClick={() => handleUpdateServer(serverStatus.id)}
                             disabled={isUpdating}
-                            title={`Update from ${updateInfo.currentVersion} to ${updateInfo.latestVersion}`}
+                            title={t("settings.mcp.updateFromToTitle", {
+                              current: updateInfo.currentVersion,
+                              latest: updateInfo.latestVersion,
+                            })}
                           >
-                            {isUpdating ? "Updating..." : `Update to ${updateInfo.latestVersion}`}
+                            {isUpdating
+                              ? copy.updating
+                              : t("settings.mcp.updateTo", { version: updateInfo.latestVersion })}
                           </button>
                         )}
 
@@ -1650,7 +1884,7 @@ export function MCPSettings({
                           className="button-small button-danger"
                           onClick={() => handleRemoveServer(serverStatus.id)}
                         >
-                          Remove
+                          {copy.removeServer}
                         </button>
                       </div>
 
@@ -1659,8 +1893,8 @@ export function MCPSettings({
                           className={`mcp-test-result ${testResult.success ? "success" : "error"}`}
                         >
                           {testResult.success
-                            ? `✓ Connection successful (${testResult.tools} tools)`
-                            : `✗ ${testResult.error}`}
+                            ? t("settings.mcp.testSucceeded", { count: testResult.tools ?? 0 })
+                            : t("settings.mcp.testFailed", { error: testResult.error ?? "" })}
                         </div>
                       )}
                     </div>
@@ -1674,11 +1908,8 @@ export function MCPSettings({
 
       {activeView === "registry" && (
         <div className="settings-section">
-          <h3>MCP Server Registry</h3>
-          <p className="settings-description">
-            Browse and install MCP servers from the official registry. Click on a server to see
-            details and install with one click.
-          </p>
+          <h3>{copy.registryHeading}</h3>
+          <p className="settings-description">{copy.registryDescription}</p>
           <MCPRegistryBrowser
             initialServerId={
               initialSelection?.source === "MCP registry" ? initialSelection.targetId : undefined
@@ -1703,24 +1934,21 @@ export function MCPSettings({
       {activeView === "tunnels" && (
         <div className="settings-section">
           <div className="settings-section-header">
-            <h3>Secure MCP Tunnels</h3>
+            <h3>{copy.tunnelsHeading}</h3>
             <button
               className="button-small button-primary"
               onClick={() => setShowAddTunnelForm(!showAddTunnelForm)}
             >
-              {showAddTunnelForm ? "Cancel" : "+ Add Tunnel"}
+              {showAddTunnelForm ? copy.cancel : copy.addTunnel}
             </button>
           </div>
-          <p className="settings-description">
-            Expose selected local MCP tools through an outbound-only CoWork relay. No public port is
-            opened on this machine.
-          </p>
+          <p className="settings-description">{copy.tunnelsDescription}</p>
 
           {showAddTunnelForm && (
             <div className="mcp-add-form">
-              <h4>Add Secure MCP Tunnel</h4>
+              <h4>{copy.addTunnelHeading}</h4>
               <div className="settings-field">
-                <label>Tunnel Name</label>
+                <label>{copy.tunnelName}</label>
                 <input
                   className="settings-input"
                   value={newTunnelName}
@@ -1728,7 +1956,7 @@ export function MCPSettings({
                 />
               </div>
               <div className="settings-field">
-                <label>Relay URL</label>
+                <label>{copy.relayUrl}</label>
                 <input
                   className="settings-input"
                   value={newTunnelRelayUrl}
@@ -1737,7 +1965,7 @@ export function MCPSettings({
                 />
               </div>
               <div className="settings-field">
-                <label>Target</label>
+                <label>{copy.targetLabel}</label>
                 <select
                   className="settings-select"
                   value={newTunnelTargetType}
@@ -1745,13 +1973,13 @@ export function MCPSettings({
                     setNewTunnelTargetType(e.target.value as SecureMcpTunnelTargetType)
                   }
                 >
-                  <option value="cowork-host">CoWork MCP host</option>
-                  <option value="http">Private HTTP MCP URL</option>
+                  <option value="cowork-host">{copy.targetCoworkHost}</option>
+                  <option value="http">{copy.targetPrivateHttp}</option>
                 </select>
               </div>
               {newTunnelTargetType === "http" && (
                 <div className="settings-field">
-                  <label>Target URL</label>
+                  <label>{copy.targetUrl}</label>
                   <input
                     className="settings-input"
                     value={newTunnelTargetUrl}
@@ -1761,33 +1989,33 @@ export function MCPSettings({
                 </div>
               )}
               <div className="settings-field">
-                <label>Client Token</label>
+                <label>{copy.clientToken}</label>
                 <input
                   type="password"
                   className="settings-input"
                   value={newTunnelClientToken}
                   onChange={(e) => setNewTunnelClientToken(e.target.value)}
-                  placeholder="Paste the relay client token"
+                  placeholder={copy.clientTokenPlaceholder}
                 />
               </div>
               <div className="settings-field">
-                <label>Caller Token</label>
+                <label>{copy.callerToken}</label>
                 <input
                   type="password"
                   className="settings-input"
                   value={newTunnelCallerToken}
                   onChange={(e) => setNewTunnelCallerToken(e.target.value)}
-                  placeholder="Optional: paste the relay caller token for local reference"
+                  placeholder={copy.callerTokenPlaceholder}
                 />
               </div>
               <div className="settings-field">
-                <label>Allowed Tools</label>
+                <label>{copy.allowedTools}</label>
                 <textarea
                   className="settings-textarea"
                   rows={4}
                   value={newTunnelAllowedTools}
                   onChange={(e) => setNewTunnelAllowedTools(e.target.value)}
-                  placeholder="One tool name per line. Leave empty to allow all."
+                  placeholder={copy.allowedToolsPlaceholder}
                 />
               </div>
               <div className="settings-field">
@@ -1797,7 +2025,7 @@ export function MCPSettings({
                     checked={newTunnelReadOnly}
                     onChange={(e) => setNewTunnelReadOnly(e.target.checked)}
                   />
-                  <span>Read-only mode</span>
+                  <span>{copy.readOnlyMode}</span>
                 </label>
               </div>
               <div className="mcp-form-actions">
@@ -1806,7 +2034,7 @@ export function MCPSettings({
                   onClick={handleAddTunnel}
                   disabled={!newTunnelName || !newTunnelRelayUrl || !newTunnelClientToken || saving}
                 >
-                  {saving ? "Adding..." : "Add Tunnel"}
+                  {saving ? copy.adding : copy.addTunnelButton}
                 </button>
               </div>
             </div>
@@ -1814,7 +2042,7 @@ export function MCPSettings({
 
           {secureTunnels.length === 0 ? (
             <div className="mcp-empty-state">
-              <p>No secure MCP tunnels configured.</p>
+              <p>{copy.noTunnels}</p>
             </div>
           ) : (
             <div className="mcp-server-list">
@@ -1838,7 +2066,7 @@ export function MCPSettings({
                               className="mcp-status-dot"
                               style={{ backgroundColor: getTunnelStatusColor(state) }}
                             />
-                            {state}
+                            {tunnelStateLabel(state)}
                           </span>
                         </div>
                         <span className="mcp-server-command">
@@ -1862,9 +2090,11 @@ export function MCPSettings({
 
                     <div className="mcp-server-tools-count">
                       {tunnel.policy.allowedTools.length > 0
-                        ? `${tunnel.policy.allowedTools.length} allowed tools`
-                        : "All MCP tools allowed"}
-                      {tunnel.policy.readOnly ? " · read-only" : ""}
+                        ? t("settings.mcp.allowedToolsCount", {
+                            count: tunnel.policy.allowedTools.length,
+                          })
+                        : copy.allToolsAllowed}
+                      {tunnel.policy.readOnly ? copy.readOnlySuffix : ""}
                     </div>
 
                     <div className="mcp-server-actions">
@@ -1876,7 +2106,7 @@ export function MCPSettings({
                           onClick={() => handleStopTunnel(tunnel.id)}
                           disabled={saving}
                         >
-                          Stop
+                          {copy.stopTunnel}
                         </button>
                       ) : (
                         <button
@@ -1884,14 +2114,14 @@ export function MCPSettings({
                           onClick={() => handleStartTunnel(tunnel.id)}
                           disabled={saving || !tunnel.hasClientToken}
                         >
-                          Start
+                          {copy.startTunnel}
                         </button>
                       )}
                       <button
                         className="button-small button-danger"
                         onClick={() => handleRemoveTunnel(tunnel.id)}
                       >
-                        Remove
+                        {copy.removeServer}
                       </button>
                     </div>
 
@@ -1919,7 +2149,7 @@ export function MCPSettings({
 
       {activeView === "settings" && settings && (
         <div className="settings-section">
-          <h3>MCP Configuration</h3>
+          <h3>{copy.configurationHeading}</h3>
 
           <div className="settings-field">
             <label className="settings-checkbox">
@@ -1929,12 +2159,12 @@ export function MCPSettings({
                 onChange={(e) => setSettings({ ...settings, autoConnect: e.target.checked })}
                 disabled={mcpSettingsUnreadable}
               />
-              <span>Auto-connect to enabled servers on startup</span>
+              <span>{copy.autoConnectLabel}</span>
             </label>
           </div>
 
           <div className="settings-field">
-            <label>Tool Name Prefix</label>
+            <label>{copy.toolNamePrefix}</label>
             <input
               type="text"
               className="settings-input"
@@ -1944,13 +2174,12 @@ export function MCPSettings({
               disabled={mcpSettingsUnreadable}
             />
             <p className="settings-hint">
-              Prefix added to MCP tool names to avoid conflicts with built-in tools. For example, a
-              tool named "read_file" becomes "{settings.toolNamePrefix || "mcp_"}read_file".
+              {t("settings.mcp.toolNamePrefixHint", { prefix: settings.toolNamePrefix || "mcp_" })}
             </p>
           </div>
 
           <div className="settings-field">
-            <label>Max Reconnect Attempts</label>
+            <label>{copy.maxReconnectAttempts}</label>
             <input
               type="number"
               className="settings-input"
@@ -1962,13 +2191,11 @@ export function MCPSettings({
                 setSettings({ ...settings, maxReconnectAttempts: parseInt(e.target.value) || 0 })
               }
             />
-            <p className="settings-hint">
-              Number of times to attempt reconnection if a server disconnects unexpectedly.
-            </p>
+            <p className="settings-hint">{copy.maxReconnectAttemptsHint}</p>
           </div>
 
           <div className="settings-field">
-            <label>Reconnect Delay (ms)</label>
+            <label>{copy.reconnectDelay}</label>
             <input
               type="number"
               className="settings-input"
@@ -1980,9 +2207,7 @@ export function MCPSettings({
                 setSettings({ ...settings, reconnectDelayMs: parseInt(e.target.value) || 1000 })
               }
             />
-            <p className="settings-hint">
-              Base delay between reconnection attempts (uses exponential backoff).
-            </p>
+            <p className="settings-hint">{copy.reconnectDelayHint}</p>
           </div>
 
           <div className="settings-actions">
@@ -1991,7 +2216,7 @@ export function MCPSettings({
               onClick={handleSaveSettings}
               disabled={saving || mcpSettingsUnreadable}
             >
-              {saving ? "Saving..." : "Save Settings"}
+              {saving ? common.saving : common.saveSettings}
             </button>
           </div>
         </div>
@@ -2007,11 +2232,13 @@ export function MCPSettings({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mcp-modal-header">
-              <h3 id="mcp-server-tools-title">Tools from {toolsDialog.server.name}</h3>
+              <h3 id="mcp-server-tools-title">
+                {t("settings.mcp.toolsFrom", { name: toolsDialog.server.name })}
+              </h3>
               <button
                 type="button"
                 className="mcp-modal-close"
-                aria-label="Close tools"
+                aria-label={copy.closeTools}
                 onClick={() => setToolsDialog(null)}
               >
                 <svg
@@ -2037,7 +2264,7 @@ export function MCPSettings({
               />
               {toolsDialog.status === "loading" ? (
                 <p className="mcp-no-tools" role="status">
-                  Loading tools…
+                  {copy.loadingTools}
                 </p>
               ) : toolsDialog.status === "error" ? (
                 <>
@@ -2049,11 +2276,11 @@ export function MCPSettings({
                     className="button-small button-secondary"
                     onClick={() => void handleViewTools(toolsDialog.server)}
                   >
-                    Try again
+                    {copy.tryAgain}
                   </button>
                 </>
               ) : toolsDialog.tools.length === 0 ? (
-                <p className="mcp-no-tools">No tools available from this server.</p>
+                <p className="mcp-no-tools">{copy.noToolsAvailable}</p>
               ) : (
                 <McpServerToolsList
                   tools={toolsDialog.tools}
@@ -2081,7 +2308,7 @@ export function MCPSettings({
                     className="button-small button-secondary"
                     onClick={() => void handleRefreshTools(toolsDialog.server)}
                   >
-                    Refresh tools
+                    {copy.refreshTools}
                   </button>
                 </div>
               )}
@@ -2095,12 +2322,12 @@ export function MCPSettings({
         <div className="mcp-modal-overlay" onClick={() => setEditingServer(null)}>
           <ModalDialog
             onClose={() => setEditingServer(null)}
-            aria-label="Configure MCP server"
+            aria-label={copy.configureMcpServerLabel}
             className="mcp-modal mcp-modal-wide"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mcp-modal-header">
-              <h3>Configure Server</h3>
+              <h3>{copy.configureServerHeading}</h3>
               <button className="mcp-modal-close" onClick={() => setEditingServer(null)}>
                 <svg
                   width="20"
@@ -2116,7 +2343,7 @@ export function MCPSettings({
             </div>
             <div className="mcp-modal-content">
               <div className="settings-field">
-                <label htmlFor="mcp-tool-approval-mode">Tool approvals</label>
+                <label htmlFor="mcp-tool-approval-mode">{copy.toolApprovals}</label>
                 <select
                   id="mcp-tool-approval-mode"
                   className="settings-select"
@@ -2125,20 +2352,15 @@ export function MCPSettings({
                     setEditApprovalMode(event.target.value as MCPToolApprovalMode)
                   }
                 >
-                  <option value="auto">Automatic</option>
-                  <option value="writes">Ask before writes</option>
-                  <option value="prompt">Ask before every call</option>
-                  <option value="approve">Allow without asking</option>
+                  <option value="auto">{copy.approvalAuto}</option>
+                  <option value="writes">{copy.approvalWrites}</option>
+                  <option value="prompt">{copy.approvalPrompt}</option>
+                  <option value="approve">{copy.approvalApprove}</option>
                 </select>
-                <p className="settings-hint">
-                  Automatic allows read-only tools and follows Full access for other calls.
-                  Workspace rules and administrator restrictions still apply.
-                </p>
+                <p className="settings-hint">{copy.approvalHint}</p>
               </div>
               <div className="settings-field">
-                <label htmlFor="mcp-reviewed-read-only-tools">
-                  Reviewed tools for Plan and Analyze
-                </label>
+                <label htmlFor="mcp-reviewed-read-only-tools">{copy.reviewedToolsLabel}</label>
                 <textarea
                   id="mcp-reviewed-read-only-tools"
                   className="settings-input"
@@ -2146,25 +2368,16 @@ export function MCPSettings({
                   value={editReviewedReadOnlyTools}
                   onChange={(event) => setEditReviewedReadOnlyTools(event.target.value)}
                 />
-                <p className="settings-hint">
-                  Enter one exact server tool name per line after verifying that it only reads data.
-                  Existing tool approvals still apply. Changes to the server launch or destination
-                  clear this list, so review the tools again after saving those changes.
-                </p>
+                <p className="settings-hint">{copy.reviewedToolsHint}</p>
               </div>
               {/* Filesystem Server: Show Allowed Paths UI */}
               {isFilesystemServer(settings?.servers.find((s) => s.id === editingServer)) && (
                 <div className="settings-field">
-                  <label>Allowed Paths</label>
-                  <p className="settings-description">
-                    The Filesystem server can only access these directories. Add folders you want to
-                    allow.
-                  </p>
+                  <label>{copy.allowedPaths}</label>
+                  <p className="settings-description">{copy.allowedPathsDescription}</p>
                   <div className="mcp-paths-list">
                     {editServerPaths.length === 0 ? (
-                      <div className="mcp-paths-empty">
-                        No paths configured. Add at least one folder.
-                      </div>
+                      <div className="mcp-paths-empty">{copy.noPathsConfigured}</div>
                     ) : (
                       editServerPaths.map((path, index) => (
                         <div key={index} className="mcp-path-item">
@@ -2184,7 +2397,7 @@ export function MCPSettings({
                           <button
                             className="mcp-path-remove"
                             onClick={() => handleRemovePath(path)}
-                            title="Remove path"
+                            title={copy.removePath}
                           >
                             <svg
                               width="16"
@@ -2215,7 +2428,7 @@ export function MCPSettings({
                     >
                       <path d="M12 5v14M5 12h14" />
                     </svg>
-                    Add Folder
+                    {copy.addFolder}
                   </button>
                 </div>
               )}
@@ -2223,22 +2436,19 @@ export function MCPSettings({
               {/* Non-Filesystem Server: Show generic args */}
               {!isFilesystemServer(settings?.servers.find((s) => s.id === editingServer)) && (
                 <div className="settings-field">
-                  <label>Command Arguments</label>
+                  <label>{copy.commandArguments}</label>
                   <input
                     type="text"
                     value={editServerArgs}
                     onChange={(e) => setEditServerArgs(e.target.value)}
-                    placeholder="e.g., postgresql://user:pass@localhost/db"
+                    placeholder={copy.commandArgumentsPlaceholder}
                   />
-                  <p className="settings-description">
-                    Arguments passed to the server command, separated by spaces. Put one that
-                    contains spaces in quotes. For PostgreSQL, enter the database URL here.
-                  </p>
+                  <p className="settings-description">{copy.commandArgumentsDescription}</p>
                 </div>
               )}
 
               <div className="settings-field">
-                <label>Environment Variables</label>
+                <label>{copy.environmentVariables}</label>
                 <textarea
                   value={editServerEnv}
                   onChange={(e) => setEditServerEnv(e.target.value)}
@@ -2246,18 +2456,15 @@ export function MCPSettings({
                   rows={5}
                   className="mcp-env-textarea"
                 />
-                <p className="settings-description">
-                  One variable per line in KEY=value format. Examples: BRAVE_API_KEY,
-                  GITHUB_PERSONAL_ACCESS_TOKEN
-                </p>
+                <p className="settings-description">{copy.environmentVariablesDescription}</p>
               </div>
 
               <div className="mcp-modal-actions">
                 <button className="button-secondary" onClick={() => setEditingServer(null)}>
-                  Cancel
+                  {copy.cancel}
                 </button>
                 <button className="button-primary" onClick={handleSaveEditServer}>
-                  Save Configuration
+                  {copy.saveConfiguration}
                 </button>
               </div>
             </div>

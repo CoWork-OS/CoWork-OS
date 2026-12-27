@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { invokeMcpApi } from "../host/browser-mcp-bridge";
+import { getLanguage, type SupportedLanguage } from "../i18n";
+import { translate, type CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import {
   ArrowLeft,
   ArrowUp,
@@ -70,10 +73,10 @@ import type {
 import {
   BUILTIN_ACCESS_PROFILE_IDS,
   BUILTIN_ACCESS_PROFILES,
-  getAccessProfileLabel,
   type AccessProfileDefinition,
   type AccessProfileId,
 } from "../../shared/access-profiles";
+import { localizedAccessProfileOptionLabel } from "../utils/access-profile-label";
 import { resolveBotMascot } from "../../shared/bot-mascots";
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
 import { scrollBehavior } from "../utils/motion";
@@ -180,16 +183,62 @@ interface AgentsHubPanelProps {
   onOpenTask?: (taskId: string) => void;
 }
 
-const TOOL_FAMILY_OPTIONS: Array<{ id: ManagedAgentToolFamily; label: string }> = [
-  { id: "communication", label: "Communication" },
-  { id: "search", label: "Search" },
-  { id: "files", label: "Files" },
-  { id: "documents", label: "Documents" },
-  { id: "memory", label: "Memory" },
-  { id: "browser", label: "Browser" },
-  { id: "computer-use", label: "Computer Use" },
-  { id: "images", label: "Images" },
+const TOOL_FAMILY_OPTIONS: Array<{ id: ManagedAgentToolFamily; labelKey: CatalogStringKey }> = [
+  { id: "communication", labelKey: "bots.hub.toolFamily.communication" },
+  { id: "search", labelKey: "bots.hub.toolFamily.search" },
+  { id: "files", labelKey: "bots.hub.toolFamily.files" },
+  { id: "documents", labelKey: "bots.hub.toolFamily.documents" },
+  { id: "memory", labelKey: "bots.hub.toolFamily.memory" },
+  { id: "browser", labelKey: "bots.hub.toolFamily.browser" },
+  { id: "computer-use", labelKey: "bots.hub.toolFamily.computer-use" },
+  { id: "images", labelKey: "bots.hub.toolFamily.images" },
 ];
+
+const TOOL_FAMILY_KEYS: Record<ManagedAgentToolFamily, CatalogStringKey> = {
+  communication: "bots.hub.toolFamily.communication",
+  search: "bots.hub.toolFamily.search",
+  files: "bots.hub.toolFamily.files",
+  documents: "bots.hub.toolFamily.documents",
+  memory: "bots.hub.toolFamily.memory",
+  browser: "bots.hub.toolFamily.browser",
+  "computer-use": "bots.hub.toolFamily.computer-use",
+  shell: "bots.hub.toolFamily.shell",
+  images: "bots.hub.toolFamily.images",
+};
+
+const APPROVAL_ACTION_KEYS: Record<(typeof APPROVAL_ACTION_OPTIONS)[number], CatalogStringKey> = {
+  "send email": "bots.hub.approvalAction.sendEmail",
+  "post message": "bots.hub.approvalAction.postMessage",
+  "edit spreadsheet": "bots.hub.approvalAction.editSpreadsheet",
+  "create calendar event": "bots.hub.approvalAction.createCalendarEvent",
+  "file external ticket": "bots.hub.approvalAction.fileExternalTicket",
+};
+
+const TEMPLATE_CATEGORY_KEYS: Record<string, CatalogStringKey> = {
+  support: "bots.hub.templateCategory.support",
+  planning: "bots.hub.templateCategory.planning",
+  engineering: "bots.hub.templateCategory.engineering",
+  operations: "bots.hub.templateCategory.operations",
+  research: "bots.hub.templateCategory.research",
+  finance: "bots.hub.templateCategory.finance",
+};
+
+const MEMORY_MODE_KEYS: Record<ManagedAgentMemoryConfig["mode"], CatalogStringKey> = {
+  default: "bots.hub.studio.memoryMode.default",
+  focused: "bots.hub.studio.memoryMode.focused",
+  disabled: "bots.hub.studio.memoryMode.disabled",
+};
+
+const SHARING_VISIBILITY_KEYS: Record<string, CatalogStringKey> = {
+  private: "bots.hub.sharing.private",
+  team: "bots.hub.sharing.team",
+  workspace: "bots.hub.sharing.workspace",
+};
+
+function approvalActionLabel(action: string, language: SupportedLanguage): string {
+  const key = APPROVAL_ACTION_KEYS[action as keyof typeof APPROVAL_ACTION_KEYS];
+  return key ? translate(language, key) : action;
+}
 
 const APPROVAL_ACTION_OPTIONS = [
   "send email",
@@ -208,22 +257,22 @@ const APPROVAL_ACTION_RUNTIME_TYPE: Record<(typeof APPROVAL_ACTION_OPTIONS)[numb
     "file external ticket": "external_service",
   };
 
-const APPROVAL_TYPE_LABELS: Record<ApprovalType, string> = {
-  workspace_write: "Workspace write",
-  delete_file: "Delete file",
-  delete_multiple: "Delete multiple",
-  memory_delete: "Forget a memory",
-  bulk_rename: "Bulk rename",
-  network_access: "Network access",
-  external_file_access: "External file access",
-  data_export: "Data export",
-  external_service: "External service",
-  run_command: "Run command",
-  risk_gate: "Risk gate",
-  computer_use: "Computer use",
-  browser: "Browser action",
-  location_access: "Location access",
-  protected_credential: "Protected credential",
+const APPROVAL_TYPE_KEYS: Record<ApprovalType, CatalogStringKey> = {
+  workspace_write: "bots.hub.approvalType.workspaceWrite",
+  delete_file: "bots.hub.approvalType.deleteFile",
+  delete_multiple: "bots.hub.approvalType.deleteMultiple",
+  memory_delete: "bots.hub.approvalType.memoryDelete",
+  bulk_rename: "bots.hub.approvalType.bulkRename",
+  network_access: "bots.hub.approvalType.networkAccess",
+  external_file_access: "bots.hub.approvalType.externalFileAccess",
+  data_export: "bots.hub.approvalType.dataExport",
+  external_service: "bots.hub.approvalType.externalService",
+  run_command: "bots.hub.approvalType.runCommand",
+  risk_gate: "bots.hub.approvalType.riskGate",
+  computer_use: "bots.hub.approvalType.computerUse",
+  browser: "bots.hub.approvalType.browser",
+  location_access: "bots.hub.approvalType.locationAccess",
+  protected_credential: "bots.hub.approvalType.protectedCredential",
 };
 
 const TOOL_APPROVAL_BEHAVIOR_ORDER: Record<
@@ -290,31 +339,38 @@ function getStudioConfig(version?: ManagedAgentVersion): ManagedAgentStudioConfi
   return studio as ManagedAgentStudioConfig;
 }
 
-function sessionStatusLabel(session: ManagedSession): string {
-  if (session.status === "partial_success") return "Partly done";
-  if (session.status === "needs_user_action") return "Needs attention";
+function sessionStatusLabel(session: ManagedSession, language: SupportedLanguage = "en"): string {
+  if (session.status === "partial_success") {
+    return translate(language, "bots.hub.sessionStatus.partialSuccess");
+  }
+  if (session.status === "needs_user_action") {
+    return translate(language, "bots.hub.sessionStatus.needsAttention");
+  }
   return session.status.replace(/_/g, " ");
 }
 
-function formatRelative(timestamp?: number): string {
+function formatRelative(timestamp?: number, language: SupportedLanguage = "en"): string {
   if (!timestamp) return "";
   const diffMs = Date.now() - timestamp;
   const diffMinutes = Math.max(1, Math.round(diffMs / 60000));
-  if (diffMinutes < 60) return `${diffMinutes}m ago`;
+  if (diffMinutes < 60)
+    return translate(language, "bots.hub.time.minutesAgo", { count: diffMinutes });
   const diffHours = Math.round(diffMinutes / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
+  if (diffHours < 24) return translate(language, "bots.hub.time.hoursAgo", { count: diffHours });
   const diffDays = Math.round(diffHours / 24);
-  return `${diffDays}d ago`;
+  return translate(language, "bots.hub.time.daysAgo", { count: diffDays });
 }
 
-function formatCountLabel(count: number, singular: string, plural = `${singular}s`): string {
-  return `${count} ${count === 1 ? singular : plural}`;
-}
-
-function formatSharingLabel(sharing?: ManagedAgentSharingConfig): string {
+function formatSharingLabel(
+  sharing: ManagedAgentSharingConfig | undefined,
+  language: SupportedLanguage = "en",
+): string {
   if (sharing?.ownerLabel) return sharing.ownerLabel;
-  if (sharing?.visibility) return sharing.visibility;
-  return "Sharing not configured";
+  if (sharing?.visibility) {
+    const key = SHARING_VISIBILITY_KEYS[sharing.visibility];
+    if (key) return translate(language, key);
+  }
+  return translate(language, "bots.hub.sharing.notConfigured");
 }
 
 function parseNumberedInstructionList(
@@ -474,7 +530,10 @@ export function getMissionControlActiveAgentRoles<T extends AgentsHubAgentRole>(
   );
 }
 
-function extractManagedSessionContentText(content: unknown): string | undefined {
+function extractManagedSessionContentText(
+  content: unknown,
+  language: SupportedLanguage = "en",
+): string | undefined {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return undefined;
   const text = content
@@ -483,7 +542,7 @@ function extractManagedSessionContentText(content: unknown): string | undefined 
       const record = item as Record<string, unknown>;
       if (record.type === "text" && typeof record.text === "string") return record.text;
       if (record.type === "file" && typeof record.artifactId === "string") {
-        return `Attached file ${record.artifactId}`;
+        return translate(language, "bots.hub.attachedFile", { id: record.artifactId });
       }
       return "";
     })
@@ -492,10 +551,13 @@ function extractManagedSessionContentText(content: unknown): string | undefined 
   return text || undefined;
 }
 
-export function getManagedSessionEventText(event: ManagedSessionEvent): string {
+export function getManagedSessionEventText(
+  event: ManagedSessionEvent,
+  language: SupportedLanguage = "en",
+): string {
   const payload = event.payload as Record<string, unknown> | undefined;
   const fromMessage = typeof payload?.message === "string" ? payload.message : undefined;
-  const fromContent = extractManagedSessionContentText(payload?.content);
+  const fromContent = extractManagedSessionContentText(payload?.content, language);
   const fromSummary = typeof payload?.summary === "string" ? payload.summary : undefined;
   const fromName = typeof payload?.name === "string" ? payload.name : undefined;
   const fromStatus = typeof payload?.status === "string" ? payload.status : undefined;
@@ -514,6 +576,7 @@ export function getManagedSessionEventText(event: ManagedSessionEvent): string {
 export function buildDraftFromTemplate(
   template: AgentTemplate,
   workspaces: Workspace[],
+  language: SupportedLanguage = "en",
 ): AgentDraft {
   const defaultWorkspaceId = workspaces[0]?.id || "";
   return {
@@ -563,7 +626,7 @@ export function buildDraftFromTemplate(
     defaultEnvironmentId: template.studio?.defaultEnvironmentId,
     routines: [
       {
-        name: `${template.name} manual run`,
+        name: translate(language, "bots.hub.routine.manualRunName", { name: template.name }),
         description: template.description,
         enabled: true,
         trigger: { type: "manual", enabled: true },
@@ -639,11 +702,14 @@ export function buildDraftFromAgent(
   };
 }
 
-export function makeBlankDraft(workspaces: Workspace[]): AgentDraft {
+export function makeBlankDraft(
+  workspaces: Workspace[],
+  language: SupportedLanguage = "en",
+): AgentDraft {
   return {
     workflowBrief: "",
-    name: "New Agent",
-    subtitle: "Private in CoWork OS",
+    name: translate(language, "bots.hub.blank.name"),
+    subtitle: translate(language, "bots.hub.blank.subtitle"),
     description: "",
     icon: "🤖",
     color: "#1570ef",
@@ -678,7 +744,7 @@ export function makeBlankDraft(workspaces: Workspace[]): AgentDraft {
     enableComputerUse: false,
     routines: [
       {
-        name: "Manual run",
+        name: translate(language, "bots.hub.blank.manualRun"),
         enabled: true,
         trigger: { type: "manual", enabled: true },
       },
@@ -690,11 +756,12 @@ export function buildDraftFromWorkflowBrief(
   workflowBrief: string,
   templates: AgentTemplate[],
   workspaces: Workspace[],
+  language: SupportedLanguage = "en",
 ): AgentDraft {
   const suggestedTemplate = suggestTemplateFromWorkflowBrief(workflowBrief, templates);
   const baseDraft = suggestedTemplate
-    ? buildDraftFromTemplate(suggestedTemplate, workspaces)
-    : makeBlankDraft(workspaces);
+    ? buildDraftFromTemplate(suggestedTemplate, workspaces, language)
+    : makeBlankDraft(workspaces, language);
   const trimmed = workflowBrief.trim();
   const derivedName = titleizeWorkflowName(trimmed) || baseDraft.name;
 
@@ -712,6 +779,7 @@ export function buildDraftFromWorkflowBrief(
 export function buildDraftFromBuilderPlan(
   plan: AgentBuilderPlan,
   workspaces: Workspace[],
+  language: SupportedLanguage = "en",
 ): AgentDraft {
   return {
     workflowBrief: plan.workflowBrief || plan.sourcePrompt,
@@ -742,7 +810,7 @@ export function buildDraftFromBuilderPlan(
     channelTargets: [],
     audioSummaryEnabled: false,
     audioSummaryStyle: "executive-briefing",
-    sharing: { visibility: "private", ownerLabel: "You" },
+    sharing: { visibility: "private", ownerLabel: translate(language, "bots.hub.studio.role.you") },
     approvalPolicy: plan.approvalPolicy || {
       autoApproveReadOnly: true,
       requireApprovalFor: [],
@@ -756,7 +824,7 @@ export function buildDraftFromBuilderPlan(
     routines: (
       plan.routines || [
         {
-          name: `${plan.name} manual run`,
+          name: translate(language, "bots.hub.routine.manualRunName", { name: plan.name }),
           enabled: true,
           trigger: { type: "manual" as const, enabled: true },
         },
@@ -800,8 +868,9 @@ function buildDraftFromTemplateWithRoles(
   template: AgentTemplate,
   workspaces: Workspace[],
   agentRoles: AgentsHubAgentRole[],
+  language: SupportedLanguage = "en",
 ): AgentDraft {
-  const draft = buildDraftFromTemplate(template, workspaces);
+  const draft = buildDraftFromTemplate(template, workspaces, language);
   if (draft.executionMode !== "team" || draft.teamTemplate) return draft;
   return {
     ...draft,
@@ -812,36 +881,53 @@ function buildDraftFromTemplateWithRoles(
 export function getEffectiveApprovalPreview(
   approvalPolicy?: ManagedAgentApprovalPolicy,
   deployment?: ManagedAgentDeploymentConfig,
+  language: SupportedLanguage = "en",
 ) {
   const autoApproveReadOnly = approvalPolicy?.autoApproveReadOnly !== false;
   const requiredActions = approvalPolicy?.requireApprovalFor || [];
   const surfaces = deployment?.surfaces || ["chatgpt"];
-  const autoApproved = autoApproveReadOnly ? ["read-only web and knowledge lookups"] : [];
+  const autoApproved = autoApproveReadOnly
+    ? [translate(language, "bots.hub.approvalPreview.autoApprovedReadOnly")]
+    : [];
   const gatedActions =
     requiredActions.length > 0
-      ? requiredActions
-      : ["send email", "post message", "edit spreadsheet", "create calendar event"];
+      ? requiredActions.map((action) => approvalActionLabel(action, language))
+      : (["send email", "post message", "edit spreadsheet", "create calendar event"] as const).map(
+          (action) => translate(language, APPROVAL_ACTION_KEYS[action]),
+        );
 
-  const sharedSummary = autoApproveReadOnly
-    ? "Read-only lookup work can keep moving without a prompt."
-    : "Even read-only lookup work will wait when the runtime marks it as approval-worthy.";
+  const sharedSummary = translate(
+    language,
+    autoApproveReadOnly
+      ? "bots.hub.approvalPreview.sharedSummaryAuto"
+      : "bots.hub.approvalPreview.sharedSummaryGated",
+  );
 
   return {
     autoApproved,
     gatedActions,
     sharedSummary,
-    chatgptSummary: autoApproveReadOnly
-      ? "In CoWork OS, the agent can research and gather context on its own, then pause for sensitive follow-through."
-      : "In CoWork OS, the agent will pause more often and rely on explicit approvals before continuing.",
+    chatgptSummary: translate(
+      language,
+      autoApproveReadOnly
+        ? "bots.hub.approvalPreview.chatgptSummaryAuto"
+        : "bots.hub.approvalPreview.chatgptSummaryGated",
+    ),
     slackSummary: surfaces.includes("slack")
-      ? autoApproveReadOnly
-        ? "In Slack, the agent can answer quickly from trusted context, but sensitive follow-through still pauses for approval."
-        : "In Slack, the agent can respond, but actions remain tightly gated and will pause for approval."
-      : "Slack deployment is off, so approvals only affect direct managed runs for now.",
+      ? translate(
+          language,
+          autoApproveReadOnly
+            ? "bots.hub.approvalPreview.slackSummaryAuto"
+            : "bots.hub.approvalPreview.slackSummaryGated",
+        )
+      : translate(language, "bots.hub.approvalPreview.slackSummaryOff"),
   };
 }
 
-export function getApprovalRuntimeMatrix(approvalPolicy?: ManagedAgentApprovalPolicy): Array<{
+export function getApprovalRuntimeMatrix(
+  approvalPolicy?: ManagedAgentApprovalPolicy,
+  language: SupportedLanguage = "en",
+): Array<{
   semanticAction: string;
   runtimeType: ApprovalType;
   runtimeLabel: string;
@@ -857,18 +943,18 @@ export function getApprovalRuntimeMatrix(approvalPolicy?: ManagedAgentApprovalPo
   const autoApproveReadOnly = approvalPolicy?.autoApproveReadOnly !== false;
 
   rows.push({
-    semanticAction: "Read-only research and documentation lookup",
+    semanticAction: translate(language, "bots.hub.approvalMatrix.readOnlyLookup"),
     runtimeType: "network_access",
-    runtimeLabel: APPROVAL_TYPE_LABELS.network_access,
+    runtimeLabel: translate(language, APPROVAL_TYPE_KEYS.network_access),
     behavior: autoApproveReadOnly ? "auto_approve" : "require_approval",
   });
 
   for (const action of APPROVAL_ACTION_OPTIONS) {
     const runtimeType = APPROVAL_ACTION_RUNTIME_TYPE[action];
     rows.push({
-      semanticAction: action,
+      semanticAction: translate(language, APPROVAL_ACTION_KEYS[action]),
       runtimeType,
-      runtimeLabel: APPROVAL_TYPE_LABELS[runtimeType],
+      runtimeLabel: translate(language, APPROVAL_TYPE_KEYS[runtimeType]),
       behavior: requiredActions.has(action) ? "require_approval" : "auto_approve",
     });
   }
@@ -894,22 +980,25 @@ export function sortRuntimeToolCatalogEntries(
 
 function makeBlankRoutine(
   type: ManagedAgentRoutineTriggerConfig["type"] = "manual",
+  language: SupportedLanguage = "en",
 ): AgentDraft["routines"][number] {
   return {
-    name:
+    name: translate(
+      language,
       type === "schedule"
-        ? "Scheduled run"
+        ? "bots.hub.routine.default.scheduled"
         : type === "api"
-          ? "API trigger"
+          ? "bots.hub.routine.default.api"
           : type === "channel_event"
-            ? "Channel event"
+            ? "bots.hub.routine.default.channel"
             : type === "mailbox_event"
-              ? "Mailbox event"
+              ? "bots.hub.routine.default.mailbox"
               : type === "github_event"
-                ? "GitHub event"
+                ? "bots.hub.routine.default.github"
                 : type === "connector_event"
-                  ? "Connector event"
-                  : "Manual run",
+                  ? "bots.hub.routine.default.connector"
+                  : "bots.hub.blank.manualRun",
+    ),
     enabled: true,
     trigger:
       type === "schedule"
@@ -1033,7 +1122,7 @@ export function AgentTestActionButton({
       disabled={disabled}
     >
       <Play size={16} />
-      Test this agent
+      {translate(getLanguage(), "bots.hub.testAgent")}
     </button>
   );
 }
@@ -1045,6 +1134,7 @@ export function AgentsHubPanel({
   onOpenSettings,
   onOpenTask,
 }: AgentsHubPanelProps) {
+  const { t, language } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1118,9 +1208,9 @@ export function AgentsHubPanel({
     (workspace) => workspace.id === studioDraft?.workspaceId,
   );
   const agentFileUploadUnavailableReason = !hasAgentFileUpload
-    ? "File attachments are unavailable on this host."
+    ? t("bots.hub.error.fileAttachmentsUnavailable")
     : window.coworkBrowserHost === true && selectedDraftWorkspace?.permissions?.write !== true
-      ? "Choose a project where you can add files."
+      ? t("bots.hub.error.chooseProjectForFiles")
       : undefined;
   const canImportAgentFiles = !agentFileUploadUnavailableReason;
   const canCreateImageProfile = hasHostMethod("createImageGenProfile");
@@ -1136,7 +1226,7 @@ export function AgentsHubPanel({
       onOpenSettings(targetTab);
       return;
     }
-    const message = `Connect ${connection.label} from Settings or Integrations.`;
+    const message = t("bots.hub.error.connectRequirement", { label: connection.label });
     if (isCreateComposerOpen) {
       setBuilderError(message);
     } else {
@@ -1264,7 +1354,11 @@ export function AgentsHubPanel({
       }
       setError(null);
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Failed to load agents");
+      setError(
+        loadError instanceof Error
+          ? loadError.message
+          : translate(getLanguage(), "bots.hub.error.loadAgents"),
+      );
     } finally {
       setLoading(false);
     }
@@ -1301,7 +1395,9 @@ export function AgentsHubPanel({
         setRuntimeCatalogErrors((current) => ({
           ...current,
           [selectedAgentId]:
-            catalogError instanceof Error ? catalogError.message : "Failed to load runtime tools",
+            catalogError instanceof Error
+              ? catalogError.message
+              : translate(getLanguage(), "bots.hub.error.loadRuntimeTools"),
         }));
       })
       .finally(() => {
@@ -1554,7 +1650,11 @@ export function AgentsHubPanel({
       });
       setError(null);
     } catch (fileError) {
-      setError(fileError instanceof Error ? fileError.message : "Could not add files.");
+      setError(
+        fileError instanceof Error
+          ? fileError.message
+          : translate(getLanguage(), "bots.hub.error.addFiles"),
+      );
     }
   };
 
@@ -1582,7 +1682,7 @@ export function AgentsHubPanel({
   const handleCreateImageProfile = async () => {
     if (!newProfileName.trim()) return;
     if (!hasHostMethod("createImageGenProfile")) {
-      setError("Image profile creation is available in the desktop app.");
+      setError(translate(getLanguage(), "bots.hub.error.imageProfileDesktop"));
       return;
     }
     try {
@@ -1605,7 +1705,9 @@ export function AgentsHubPanel({
       setError(null);
     } catch (profileError) {
       setError(
-        profileError instanceof Error ? profileError.message : "Could not add image profile.",
+        profileError instanceof Error
+          ? profileError.message
+          : translate(getLanguage(), "bots.hub.error.imageProfileAdd"),
       );
     }
   };
@@ -1614,7 +1716,7 @@ export function AgentsHubPanel({
     const trimmed = workflowComposer.trim();
     if (!trimmed) return;
     setIsCreateComposerOpen(false);
-    const draft = buildDraftFromWorkflowBrief(trimmed, templates, workspaces);
+    const draft = buildDraftFromWorkflowBrief(trimmed, templates, workspaces, getLanguage());
     setStudioDraft(
       draft.executionMode === "team" && !draft.teamTemplate
         ? {
@@ -1641,7 +1743,9 @@ export function AgentsHubPanel({
       setBuilderStage("plan");
     } catch (planError) {
       setBuilderError(
-        planError instanceof Error ? planError.message : "Failed to generate agent plan",
+        planError instanceof Error
+          ? planError.message
+          : translate(getLanguage(), "bots.hub.error.generatePlan"),
       );
       setBuilderStage("idle");
     }
@@ -1665,7 +1769,9 @@ export function AgentsHubPanel({
       setBuilderPlan(null);
     } catch (createError) {
       setBuilderError(
-        createError instanceof Error ? createError.message : "Failed to create agent",
+        createError instanceof Error
+          ? createError.message
+          : translate(getLanguage(), "bots.hub.error.createAgent"),
       );
       setBuilderStage("plan");
     }
@@ -1674,7 +1780,7 @@ export function AgentsHubPanel({
   const handleEditBuilderPlan = () => {
     if (!builderPlan) return;
     setIsCreateComposerOpen(false);
-    setStudioDraft(buildDraftFromBuilderPlan(builderPlan, workspaces));
+    setStudioDraft(buildDraftFromBuilderPlan(builderPlan, workspaces, getLanguage()));
   };
 
   const handleOpenCreateComposer = () => {
@@ -1687,7 +1793,7 @@ export function AgentsHubPanel({
   const persistStudioDraft = async (): Promise<PersistStudioDraftResult | null> => {
     if (!studioDraft) return null;
     const environmentPayload = {
-      name: `${studioDraft.name} Environment`,
+      name: translate(getLanguage(), "bots.hub.environmentName", { name: studioDraft.name }),
       config: {
         workspaceId: studioDraft.workspaceId,
         accessProfileId:
@@ -1707,7 +1813,7 @@ export function AgentsHubPanel({
           ...environmentPayload,
         })
       : await window.electronAPI.createManagedEnvironment(environmentPayload);
-    if (!environment) throw new Error("Failed to save managed environment");
+    if (!environment) throw new Error(translate(getLanguage(), "bots.hub.error.saveEnvironment"));
 
     const studioMetadata: ManagedAgentStudioConfig = {
       templateId: studioDraft.templateId,
@@ -1815,7 +1921,7 @@ export function AgentsHubPanel({
     }
 
     if (!savedAgentId) {
-      throw new Error("Failed to save managed agent");
+      throw new Error(translate(getLanguage(), "bots.hub.error.saveManagedAgent"));
     }
 
     const [detail, refreshedRoutines, refreshedEnvironments, refreshedWorkspaces] =
@@ -1852,7 +1958,11 @@ export function AgentsHubPanel({
       await persistStudioDraft();
       setStudioDraft(null);
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Failed to save agent");
+      setError(
+        saveError instanceof Error
+          ? saveError.message
+          : translate(getLanguage(), "bots.hub.error.saveAgent"),
+      );
     } finally {
       setSaving(false);
     }
@@ -1867,11 +1977,15 @@ export function AgentsHubPanel({
       setStudioTestRunning(true);
       setStudioTestError(null);
       const persisted = await persistStudioDraft();
-      if (!persisted) throw new Error("Failed to save the agent before testing");
+      if (!persisted) {
+        throw new Error(translate(getLanguage(), "bots.hub.error.saveBeforeTesting"));
+      }
       const session = await window.electronAPI.createManagedSession({
         agentId: persisted.agentId,
         environmentId: persisted.environmentId,
-        title: `${studioDraft.name} preview`,
+        title: translate(getLanguage(), "bots.hub.runTitle.preview", {
+          name: studioDraft.name,
+        }),
         surface: "studio_preview",
         initialEvent: {
           type: "user.message",
@@ -1889,7 +2003,11 @@ export function AgentsHubPanel({
       setStudioSessionEvents((current) => ({ ...current, [session.id]: events }));
       setSessionWorkpapers((current) => ({ ...current, [session.id]: workpaper }));
     } catch (testError) {
-      setStudioTestError(testError instanceof Error ? testError.message : "Failed to test agent");
+      setStudioTestError(
+        testError instanceof Error
+          ? testError.message
+          : translate(getLanguage(), "bots.hub.error.testAgent"),
+      );
       setStudioTestRunning(false);
     } finally {
       setSaving(false);
@@ -1900,7 +2018,7 @@ export function AgentsHubPanel({
     const trimmedPrompt = prompt.trim();
     if (!trimmedPrompt) return;
     if (agent.status === "suspended") {
-      setAgentRunError("This agent is suspended. Publish it again before running it.");
+      setAgentRunError(translate(getLanguage(), "bots.hub.error.suspended"));
       return;
     }
 
@@ -1910,9 +2028,7 @@ export function AgentsHubPanel({
       const studio = getStudioConfig(agentDetails[agent.id]);
       const environmentId = studio?.defaultEnvironmentId;
       if (!environmentId) {
-        throw new Error(
-          "This agent does not have a default environment yet. Edit it and save first.",
-        );
+        throw new Error(translate(getLanguage(), "bots.hub.error.noDefaultEnvironment"));
       }
 
       const session = await window.electronAPI.createManagedSession({
@@ -1933,11 +2049,13 @@ export function AgentsHubPanel({
       if (session.backingTaskId) {
         onOpenTask?.(session.backingTaskId);
       } else {
-        setAgentRunError("The agent run started, but no backing task was returned.");
+        setAgentRunError(translate(getLanguage(), "bots.hub.error.noBackingTask"));
       }
     } catch (panelError) {
       setAgentRunError(
-        panelError instanceof Error ? panelError.message : "Failed to run this agent",
+        panelError instanceof Error
+          ? panelError.message
+          : translate(getLanguage(), "bots.hub.error.runAgent"),
       );
     } finally {
       setAgentRunSubmitting(false);
@@ -1946,7 +2064,7 @@ export function AgentsHubPanel({
 
   const handleConvertAgentRole = async (agentRoleId: string) => {
     if (!hasHostMethod("convertAgentRoleToManagedAgent")) {
-      setError("Agent persona conversion is available in the desktop app.");
+      setError(translate(getLanguage(), "bots.hub.error.personaConversionDesktop"));
       return;
     }
     try {
@@ -1958,14 +2076,14 @@ export function AgentsHubPanel({
       setError(
         conversionError instanceof Error
           ? conversionError.message
-          : "Failed to convert agent persona",
+          : translate(getLanguage(), "bots.hub.error.convertPersona"),
       );
     }
   };
 
   const handleConvertAutomationProfile = async (automationProfileId: string) => {
     if (!hasHostMethod("convertAutomationProfileToManagedAgent")) {
-      setError("Automation profile conversion is available in the desktop app.");
+      setError(translate(getLanguage(), "bots.hub.error.automationConversionDesktop"));
       return;
     }
     try {
@@ -1979,7 +2097,7 @@ export function AgentsHubPanel({
       setError(
         conversionError instanceof Error
           ? conversionError.message
-          : "Failed to convert automation profile",
+          : translate(getLanguage(), "bots.hub.error.convertAutomation"),
       );
     }
   };
@@ -1998,8 +2116,9 @@ export function AgentsHubPanel({
     const approvalPreview = getEffectiveApprovalPreview(
       studioDraft.approvalPolicy,
       studioDraft.deployment,
+      language,
     );
-    const approvalRuntimeMatrix = getApprovalRuntimeMatrix(studioDraft.approvalPolicy);
+    const approvalRuntimeMatrix = getApprovalRuntimeMatrix(studioDraft.approvalPolicy, language);
     const selectableAccessProfiles = Array.from(
       new Map(
         [...BUILTIN_ACCESS_PROFILES, ...accessProfiles].map((profile) => [profile.id, profile]),
@@ -2031,15 +2150,15 @@ export function AgentsHubPanel({
       ? sessionWorkpapers[studioTestSessionId]
       : undefined;
     return (
-      <div className="agents-studio">
+      <div className="agents-studio" lang={language}>
         <div className="agents-toolbar">
           <button className="agents-link-btn" onClick={() => setStudioDraft(null)}>
             <ChevronLeft size={16} />
-            Back to Agents
+            {t("bots.hub.studio.back")}
           </button>
           <button className="agents-primary-btn" onClick={handleSaveDraft} disabled={saving}>
             <Save size={16} />
-            {saving ? "Saving..." : "Save Agent"}
+            {saving ? t("bots.hub.studio.saving") : t("bots.hub.studio.saveAgent")}
           </button>
         </div>
         {error ? (
@@ -2049,8 +2168,9 @@ export function AgentsHubPanel({
         ) : null}
         {draftPermissions ? (
           <div className="agents-inline-permission-note">
-            Your workspace role is <strong>{draftPermissions.role}</strong>. Builders can edit
-            drafts and environments; publishers can publish and manage triggers.
+            {t("bots.hub.studio.rolePrefix")}
+            <strong>{draftPermissions.role}</strong>
+            {t("bots.hub.studio.roleSuffix")}
           </div>
         ) : null}
 
@@ -2058,16 +2178,16 @@ export function AgentsHubPanel({
           <section className="agents-section-card agents-studio-test-surface">
             <div className="agents-section-head">
               <div>
-                <h3>Preview & Test</h3>
-                <span>Run the agent from the studio before you publish it.</span>
+                <h3>{t("bots.hub.studio.previewTitle")}</h3>
+                <span>{t("bots.hub.studio.previewSubtitle")}</span>
               </div>
               {studioTestSession ? (
                 <span>
-                  {sessionStatusLabel(studioTestSession)} ·{" "}
-                  {formatRelative(studioTestSession.updatedAt)}
+                  {sessionStatusLabel(studioTestSession, language)} ·{" "}
+                  {formatRelative(studioTestSession.updatedAt, language)}
                 </span>
               ) : (
-                <span>Save-once preview from the current draft</span>
+                <span>{t("bots.hub.studio.saveOncePreview")}</span>
               )}
             </div>
             <div className="agents-studio-test-grid">
@@ -2093,22 +2213,19 @@ export function AgentsHubPanel({
                         >
                           <span className="agents-studio-test-bubble-role">
                             {isAssistant
-                              ? "Agent"
+                              ? t("bots.hub.studio.role.agent")
                               : isUser
-                                ? "You"
+                                ? t("bots.hub.studio.role.you")
                                 : event.type.replace(/\./g, " ")}
                           </span>
-                          <p>{getManagedSessionEventText(event)}</p>
+                          <p>{getManagedSessionEventText(event, language)}</p>
                         </div>
                       );
                     })
                   ) : (
                     <div className="agents-studio-test-empty">
-                      <strong>Test the current draft</strong>
-                      <p>
-                        Save the agent and run a prompt here to verify instructions, tools,
-                        approvals, and deployment posture before publishing.
-                      </p>
+                      <strong>{t("bots.hub.studio.testCurrentDraft")}</strong>
+                      <p>{t("bots.hub.studio.testCurrentDraftHint")}</p>
                     </div>
                   )}
                 </div>
@@ -2116,7 +2233,7 @@ export function AgentsHubPanel({
                   <textarea
                     rows={3}
                     value={studioTestPrompt}
-                    placeholder="Ask the agent to handle a realistic request, for example: Review this software request, check policy, and draft the next step."
+                    placeholder={t("bots.hub.studio.testPromptPlaceholder")}
                     onChange={(event) => setStudioTestPrompt(event.target.value)}
                   />
                   <button
@@ -2125,7 +2242,9 @@ export function AgentsHubPanel({
                     disabled={saving || studioTestRunning}
                   >
                     <Play size={16} />
-                    {studioTestRunning ? "Running..." : "Run preview"}
+                    {studioTestRunning
+                      ? t("bots.hub.studio.running")
+                      : t("bots.hub.studio.runPreview")}
                   </button>
                 </div>
                 {studioTestError ? (
@@ -2134,7 +2253,7 @@ export function AgentsHubPanel({
               </div>
               <div className="agents-studio-test-summary">
                 <div className="agents-studio-test-summary-card">
-                  <span>Channels</span>
+                  <span>{t("bots.hub.studio.channels")}</span>
                   <strong>
                     {(studioDraft.deployment.surfaces || ["chatgpt"])
                       .map((surface) => (surface === "chatgpt" ? "CoWork OS" : "Slack"))
@@ -2142,26 +2261,53 @@ export function AgentsHubPanel({
                   </strong>
                   <p>
                     {studioDraft.channelTargets.length > 0
-                      ? `${studioDraft.channelTargets.length} Slack deployment target(s) configured.`
-                      : "No Slack deployment configured yet."}
+                      ? studioDraft.channelTargets.length === 1
+                        ? t("bots.hub.studio.slackTargets.one")
+                        : t("bots.hub.studio.slackTargets.many", {
+                            count: studioDraft.channelTargets.length,
+                          })
+                      : t("bots.hub.studio.noSlackDeployment")}
                   </p>
                 </div>
                 <div className="agents-studio-test-summary-card">
-                  <span>Tools & skills</span>
+                  <span>{t("bots.hub.studio.toolsSkills")}</span>
                   <strong>
-                    {studioDraft.selectedToolFamilies.length} tool families ·{" "}
-                    {studioDraft.selectedSkills.length} skills
+                    {studioDraft.selectedToolFamilies.length === 1
+                      ? t("bots.hub.studio.toolFamilies.one")
+                      : t("bots.hub.studio.toolFamilies.many", {
+                          count: studioDraft.selectedToolFamilies.length,
+                        })}{" "}
+                    ·{" "}
+                    {studioDraft.selectedSkills.length === 1
+                      ? t("bots.hub.studio.skills.one")
+                      : t("bots.hub.studio.skills.many", {
+                          count: studioDraft.selectedSkills.length,
+                        })}
                   </strong>
                   <p>
                     {studioDraft.selectedToolFamilies.length > 0
-                      ? studioDraft.selectedToolFamilies.join(", ")
-                      : "No built-in tool families selected yet."}
+                      ? studioDraft.selectedToolFamilies
+                          .map((family) => t(TOOL_FAMILY_KEYS[family]))
+                          .join(", ")
+                      : t("bots.hub.studio.noToolFamilies")}
                   </p>
                 </div>
                 <div className="agents-studio-test-summary-card">
-                  <span>Memory & files</span>
+                  <span>{t("bots.hub.studio.memoryFiles")}</span>
                   <strong>
-                    {studioDraft.memoryConfig.mode} memory · {studioDraft.fileRefs.length} files
+                    {studioDraft.fileRefs.length === 1
+                      ? t("bots.hub.studio.memorySummary.one", {
+                          mode: t(
+                            MEMORY_MODE_KEYS[studioDraft.memoryConfig.mode],
+                          ).toLocaleLowerCase(),
+                          count: 1,
+                        })
+                      : t("bots.hub.studio.memorySummary.many", {
+                          mode: t(
+                            MEMORY_MODE_KEYS[studioDraft.memoryConfig.mode],
+                          ).toLocaleLowerCase(),
+                          count: studioDraft.fileRefs.length,
+                        })}
                   </strong>
                   <p>
                     {studioDraft.fileRefs.length > 0
@@ -2169,21 +2315,34 @@ export function AgentsHubPanel({
                           .map((file) => file.name)
                           .slice(0, 3)
                           .join(", ")
-                      : "No reference files attached yet."}
+                      : t("bots.hub.studio.noReferenceFiles")}
                   </p>
                 </div>
                 <div className="agents-studio-test-summary-card">
-                  <span>Instructions</span>
-                  <strong>{studioDraft.name || "Untitled agent"}</strong>
-                  <p>{studioDraft.description || studioDraft.workflowBrief || "No summary yet."}</p>
+                  <span>{t("bots.hub.studio.instructions")}</span>
+                  <strong>{studioDraft.name || t("bots.hub.studio.untitledAgent")}</strong>
+                  <p>
+                    {studioDraft.description ||
+                      studioDraft.workflowBrief ||
+                      t("bots.hub.studio.noSummary")}
+                  </p>
                 </div>
                 {studioTestWorkpaper ? (
                   <div className="agents-studio-test-workpaper">
-                    <strong>Latest preview summary</strong>
+                    <strong>{t("bots.hub.studio.latestPreviewSummary")}</strong>
                     <p>{studioTestWorkpaper.summary}</p>
                     <span>
-                      {studioTestWorkpaper.approvals.length} approvals ·{" "}
-                      {studioTestWorkpaper.artifacts.length} artifacts
+                      {studioTestWorkpaper.approvals.length === 1
+                        ? t("bots.hub.studio.approvals.one")
+                        : t("bots.hub.studio.approvals.many", {
+                            count: studioTestWorkpaper.approvals.length,
+                          })}{" "}
+                      ·{" "}
+                      {studioTestWorkpaper.artifacts.length === 1
+                        ? t("bots.hub.studio.artifacts.one")
+                        : t("bots.hub.studio.artifacts.many", {
+                            count: studioTestWorkpaper.artifacts.length,
+                          })}
                     </span>
                   </div>
                 ) : null}
@@ -2192,23 +2351,19 @@ export function AgentsHubPanel({
           </section>
 
           <section className="agents-section-card agents-hero-card">
-            <div className="agents-studio-badge">Agent Studio</div>
-            <h2>Turn a team workflow into a shared operator</h2>
-            <p>
-              Start from the workflow itself, then shape tools, approvals, deployment surfaces,
-              memory, and governance in one place. Mission Control remains available in parallel as
-              a legacy ops surface.
-            </p>
+            <div className="agents-studio-badge">{t("bots.hub.studio.badge")}</div>
+            <h2>{t("bots.hub.studio.heroTitle")}</h2>
+            <p>{t("bots.hub.studio.heroBody")}</p>
           </section>
 
           <section className="agents-section-card">
-            <h3>Workflow</h3>
+            <h3>{t("bots.hub.studio.workflow")}</h3>
             <label>
-              <span>What job should this agent handle?</span>
+              <span>{t("bots.hub.studio.workflowQuestion")}</span>
               <textarea
                 rows={5}
                 value={studioDraft.workflowBrief}
-                placeholder="Example: Triage software requests from Slack, check policy, ask for approval for paid tools, and file an IT ticket with next steps."
+                placeholder={t("bots.hub.studio.workflowPlaceholder")}
                 onChange={(event) =>
                   setStudioDraft({ ...studioDraft, workflowBrief: event.target.value })
                 }
@@ -2217,17 +2372,17 @@ export function AgentsHubPanel({
           </section>
 
           <section className="agents-section-card">
-            <h3>Identity</h3>
+            <h3>{t("bots.hub.studio.identity")}</h3>
             <div className="agents-field-grid">
               <label>
-                <span>Name</span>
+                <span>{t("bots.hub.studio.name")}</span>
                 <input
                   value={studioDraft.name}
                   onChange={(event) => setStudioDraft({ ...studioDraft, name: event.target.value })}
                 />
               </label>
               <label>
-                <span>Icon</span>
+                <span>{t("bots.hub.studio.icon")}</span>
                 <input
                   value={studioDraft.icon}
                   onChange={(event) => setStudioDraft({ ...studioDraft, icon: event.target.value })}
@@ -2235,7 +2390,7 @@ export function AgentsHubPanel({
               </label>
             </div>
             <label>
-              <span>Description</span>
+              <span>{t("bots.hub.studio.description")}</span>
               <input
                 value={studioDraft.description}
                 onChange={(event) =>
@@ -2246,9 +2401,9 @@ export function AgentsHubPanel({
           </section>
 
           <section className="agents-section-card">
-            <h3>Instructions</h3>
+            <h3>{t("bots.hub.studio.instructions")}</h3>
             <label>
-              <span>System prompt</span>
+              <span>{t("bots.hub.studio.systemPrompt")}</span>
               <textarea
                 rows={8}
                 value={studioDraft.systemPrompt}
@@ -2258,7 +2413,7 @@ export function AgentsHubPanel({
               />
             </label>
             <label>
-              <span>Operating notes</span>
+              <span>{t("bots.hub.studio.operatingNotes")}</span>
               <textarea
                 rows={4}
                 value={studioDraft.operatingNotes}
@@ -2270,7 +2425,7 @@ export function AgentsHubPanel({
           </section>
 
           <section className="agents-section-card" id="agent-skills-section">
-            <h3>Skills</h3>
+            <h3>{t("bots.hub.studio.skills")}</h3>
             <div className="agents-chip-grid">
               {skills.slice(0, 24).map((skill) => (
                 <button
@@ -2288,9 +2443,9 @@ export function AgentsHubPanel({
           </section>
 
           <section className="agents-section-card" id="agent-tools-section">
-            <h3>Apps & Tools</h3>
+            <h3>{t("bots.hub.studio.appsTools")}</h3>
             <label>
-              <span>MCP servers</span>
+              <span>{t("bots.hub.studio.mcpServers")}</span>
               <div className="agents-chip-grid">
                 {mcpServerIds.map((server) => (
                   <button
@@ -2315,7 +2470,7 @@ export function AgentsHubPanel({
               </div>
             </label>
             <label>
-              <span>Built-in tool families</span>
+              <span>{t("bots.hub.studio.builtInToolFamilies")}</span>
               <div className="agents-chip-grid">
                 {TOOL_FAMILY_OPTIONS.map((option) => (
                   <button
@@ -2326,7 +2481,7 @@ export function AgentsHubPanel({
                     }`}
                     onClick={() => toggleToolFamily(option.id)}
                   >
-                    {option.label}
+                    {t(option.labelKey)}
                   </button>
                 ))}
               </div>
@@ -2334,7 +2489,7 @@ export function AgentsHubPanel({
           </section>
 
           <section className="agents-section-card" id="agent-files-section">
-            <h3>Files</h3>
+            <h3>{t("bots.hub.studio.files")}</h3>
             <button
               className="agents-secondary-btn"
               onClick={() => void handleSelectFiles()}
@@ -2342,7 +2497,9 @@ export function AgentsHubPanel({
               title={agentFileUploadUnavailableReason}
             >
               <FileText size={16} />
-              {canImportAgentFiles ? "Add files" : "Files unavailable"}
+              {canImportAgentFiles
+                ? t("bots.hub.studio.addFiles")
+                : t("bots.hub.studio.filesUnavailable")}
             </button>
             <div className="agents-list">
               {studioDraft.fileRefs.map((file) => (
@@ -2357,20 +2514,20 @@ export function AgentsHubPanel({
                       })
                     }
                   >
-                    Remove
+                    {t("bots.hub.studio.remove")}
                   </button>
                 </div>
               ))}
               {studioDraft.fileRefs.length === 0 && (
-                <span className="agents-empty-note">No files attached yet.</span>
+                <span className="agents-empty-note">{t("bots.hub.studio.noFiles")}</span>
               )}
             </div>
           </section>
 
           <section className="agents-section-card">
-            <h3>Memory</h3>
+            <h3>{t("bots.hub.studio.memory")}</h3>
             <label>
-              <span>Memory mode</span>
+              <span>{t("bots.hub.studio.memoryMode")}</span>
               <select
                 value={studioDraft.memoryConfig.mode}
                 onChange={(event) =>
@@ -2383,13 +2540,13 @@ export function AgentsHubPanel({
                   })
                 }
               >
-                <option value="default">Default</option>
-                <option value="focused">Focused</option>
-                <option value="disabled">Disabled</option>
+                <option value="default">{t("bots.hub.studio.memoryMode.default")}</option>
+                <option value="focused">{t("bots.hub.studio.memoryMode.focused")}</option>
+                <option value="disabled">{t("bots.hub.studio.memoryMode.disabled")}</option>
               </select>
             </label>
             <label>
-              <span>Scoped sources (comma separated)</span>
+              <span>{t("bots.hub.studio.scopedSources")}</span>
               <input
                 value={(studioDraft.memoryConfig.sources || []).join(", ")}
                 onChange={(event) =>
@@ -2409,17 +2566,19 @@ export function AgentsHubPanel({
           </section>
 
           <section className="agents-section-card" id="agent-triggers-schedule">
-            <h3>Triggers & Schedule</h3>
+            <h3>{t("bots.hub.studio.triggersSchedule")}</h3>
             <div className="agents-chip-grid">
-              {[
-                ["manual", "Manual"],
-                ["schedule", "Schedule"],
-                ["api", "API"],
-                ["channel_event", "Channel"],
-                ["mailbox_event", "Mailbox"],
-                ["github_event", "GitHub"],
-                ["connector_event", "Connector"],
-              ].map(([id, label]) => (
+              {(
+                [
+                  ["manual", "bots.hub.studio.trigger.manual"],
+                  ["schedule", "bots.hub.studio.trigger.schedule"],
+                  ["api", "bots.hub.studio.trigger.api"],
+                  ["channel_event", "bots.hub.studio.trigger.channel"],
+                  ["mailbox_event", "bots.hub.studio.trigger.mailbox"],
+                  ["github_event", "bots.hub.studio.trigger.github"],
+                  ["connector_event", "bots.hub.studio.trigger.connector"],
+                ] as const
+              ).map(([id, labelKey]) => (
                 <button
                   key={id}
                   type="button"
@@ -2429,12 +2588,15 @@ export function AgentsHubPanel({
                       ...studioDraft,
                       routines: [
                         ...studioDraft.routines,
-                        makeBlankRoutine(id as ManagedAgentRoutineTriggerConfig["type"]),
+                        makeBlankRoutine(
+                          id as ManagedAgentRoutineTriggerConfig["type"],
+                          getLanguage(),
+                        ),
                       ],
                     })
                   }
                 >
-                  Add {label}
+                  {t("bots.hub.studio.addTrigger", { label: t(labelKey) })}
                 </button>
               ))}
             </div>
@@ -2446,7 +2608,7 @@ export function AgentsHubPanel({
                 >
                   <div className="agents-field-grid">
                     <label>
-                      <span>Name</span>
+                      <span>{t("bots.hub.studio.name")}</span>
                       <input
                         value={routine.name}
                         onChange={(event) =>
@@ -2460,7 +2622,7 @@ export function AgentsHubPanel({
                       />
                     </label>
                     <label>
-                      <span>Trigger type</span>
+                      <span>{t("bots.hub.studio.triggerType")}</span>
                       <select
                         value={routine.trigger.type}
                         onChange={(event) =>
@@ -2472,6 +2634,7 @@ export function AgentsHubPanel({
                                     ...makeBlankRoutine(
                                       event.target
                                         .value as ManagedAgentRoutineTriggerConfig["type"],
+                                      getLanguage(),
                                     ),
                                     id: entry.id,
                                     name: entry.name,
@@ -2481,20 +2644,28 @@ export function AgentsHubPanel({
                           })
                         }
                       >
-                        <option value="manual">Manual</option>
-                        <option value="schedule">Schedule</option>
-                        <option value="api">API</option>
-                        <option value="channel_event">Channel event</option>
-                        <option value="mailbox_event">Mailbox event</option>
-                        <option value="github_event">GitHub event</option>
-                        <option value="connector_event">Connector event</option>
+                        <option value="manual">{t("bots.hub.studio.trigger.manual")}</option>
+                        <option value="schedule">{t("bots.hub.studio.trigger.schedule")}</option>
+                        <option value="api">{t("bots.hub.studio.trigger.api")}</option>
+                        <option value="channel_event">
+                          {t("bots.hub.studio.triggerType.channelEvent")}
+                        </option>
+                        <option value="mailbox_event">
+                          {t("bots.hub.studio.triggerType.mailboxEvent")}
+                        </option>
+                        <option value="github_event">
+                          {t("bots.hub.studio.triggerType.githubEvent")}
+                        </option>
+                        <option value="connector_event">
+                          {t("bots.hub.studio.triggerType.connectorEvent")}
+                        </option>
                       </select>
                     </label>
                   </div>
                   <div className="agents-field-grid">
                     {routine.trigger.type === "schedule" ? (
                       <label>
-                        <span>Cadence minutes</span>
+                        <span>{t("bots.hub.studio.cadenceMinutes")}</span>
                         <input
                           type="number"
                           min={15}
@@ -2520,7 +2691,7 @@ export function AgentsHubPanel({
                     ) : null}
                     {routine.trigger.type === "api" ? (
                       <label>
-                        <span>Path</span>
+                        <span>{t("bots.hub.studio.path")}</span>
                         <input
                           value={routine.trigger.path || ""}
                           onChange={(event) =>
@@ -2541,7 +2712,7 @@ export function AgentsHubPanel({
                     ) : null}
                     {routine.trigger.type === "channel_event" ? (
                       <label>
-                        <span>Channel type</span>
+                        <span>{t("bots.hub.studio.channelType")}</span>
                         <select
                           value={routine.trigger.channelType || "slack"}
                           onChange={(event) =>
@@ -2568,7 +2739,7 @@ export function AgentsHubPanel({
                     ) : null}
                     {routine.trigger.type === "mailbox_event" ? (
                       <label>
-                        <span>Provider</span>
+                        <span>{t("bots.hub.studio.provider")}</span>
                         <input
                           value={routine.trigger.provider || ""}
                           onChange={(event) =>
@@ -2589,7 +2760,7 @@ export function AgentsHubPanel({
                     ) : null}
                     {routine.trigger.type === "github_event" ? (
                       <label>
-                        <span>Repository</span>
+                        <span>{t("bots.hub.studio.repository")}</span>
                         <input
                           value={routine.trigger.repository || ""}
                           onChange={(event) =>
@@ -2610,7 +2781,7 @@ export function AgentsHubPanel({
                     ) : null}
                     {routine.trigger.type === "connector_event" ? (
                       <label>
-                        <span>Connector</span>
+                        <span>{t("bots.hub.studio.connector")}</span>
                         <input
                           value={routine.trigger.connectorId || ""}
                           onChange={(event) =>
@@ -2653,7 +2824,7 @@ export function AgentsHubPanel({
                           })
                         }
                       />
-                      <span>Enabled</span>
+                      <span>{t("bots.hub.studio.enabled")}</span>
                     </label>
                     <button
                       className="agents-link-btn"
@@ -2666,7 +2837,7 @@ export function AgentsHubPanel({
                         })
                       }
                     >
-                      Remove
+                      {t("bots.hub.studio.remove")}
                     </button>
                   </div>
                 </div>
@@ -2675,7 +2846,7 @@ export function AgentsHubPanel({
           </section>
 
           <section className="agents-section-card">
-            <h3>Deploy</h3>
+            <h3>{t("bots.hub.studio.deploy")}</h3>
             <div className="agents-chip-grid">
               {[
                 { id: "chatgpt", label: "CoWork OS" },
@@ -2715,7 +2886,7 @@ export function AgentsHubPanel({
             </div>
             <button className="agents-secondary-btn" onClick={handleAddSlackTarget}>
               <MessageSquare size={16} />
-              Add Slack deployment
+              {t("bots.hub.studio.addSlackDeployment")}
             </button>
             <div className="agents-list">
               {studioDraft.channelTargets.map((target) => (
@@ -2758,9 +2929,9 @@ export function AgentsHubPanel({
                       })
                     }
                   >
-                    <option value="pairing">Pairing</option>
-                    <option value="allowlist">Allowlist</option>
-                    <option value="open">Open</option>
+                    <option value="pairing">{t("bots.hub.studio.security.pairing")}</option>
+                    <option value="allowlist">{t("bots.hub.studio.security.allowlist")}</option>
+                    <option value="open">{t("bots.hub.studio.security.open")}</option>
                   </select>
                   <select
                     value={target.progressRelayMode || "minimal"}
@@ -2778,8 +2949,8 @@ export function AgentsHubPanel({
                       })
                     }
                   >
-                    <option value="minimal">Minimal</option>
-                    <option value="curated">Curated</option>
+                    <option value="minimal">{t("bots.hub.studio.relay.minimal")}</option>
+                    <option value="curated">{t("bots.hub.studio.relay.curated")}</option>
                   </select>
                   <button
                     className="agents-link-btn"
@@ -2792,26 +2963,24 @@ export function AgentsHubPanel({
                       })
                     }
                   >
-                    Remove
+                    {t("bots.hub.studio.remove")}
                   </button>
                 </div>
               ))}
               {studioDraft.channelTargets.length === 0 && (
-                <span className="agents-empty-note">
-                  No Slack deployment configured. Add a workspace/channel to publish replies and
-                  progress where work already happens.
-                </span>
+                <span className="agents-empty-note">{t("bots.hub.studio.noSlackTargetHint")}</span>
               )}
             </div>
             <div className="agents-inline-permission-note">
-              Slack health: {draftSlackHealth.connectedCount} connected,{" "}
-              {draftSlackHealth.misconfiguredCount} misconfigured. Use Slack settings for advanced
-              connection tests and channel diagnostics.
+              {t("bots.hub.studio.slackHealth", {
+                connected: draftSlackHealth.connectedCount,
+                misconfigured: draftSlackHealth.misconfiguredCount,
+              })}
             </div>
           </section>
 
           <section className="agents-section-card">
-            <h3>Approvals</h3>
+            <h3>{t("bots.hub.studio.approvals")}</h3>
             <label className="agents-checkbox">
               <input
                 type="checkbox"
@@ -2826,7 +2995,7 @@ export function AgentsHubPanel({
                   })
                 }
               />
-              <span>Auto-approve read-only and search actions</span>
+              <span>{t("bots.hub.studio.autoApproveReadOnly")}</span>
             </label>
             <div className="agents-chip-grid">
               {APPROVAL_ACTION_OPTIONS.map((action) => (
@@ -2854,15 +3023,15 @@ export function AgentsHubPanel({
                     })
                   }
                 >
-                  {action}
+                  {t(APPROVAL_ACTION_KEYS[action])}
                 </button>
               ))}
             </div>
             <label>
-              <span>Escalation channel or owner</span>
+              <span>{t("bots.hub.studio.escalation")}</span>
               <input
                 value={studioDraft.approvalPolicy.escalationChannel || ""}
-                placeholder="e.g. #ops-approvals or Finance lead"
+                placeholder={t("bots.hub.studio.escalationPlaceholder")}
                 onChange={(event) =>
                   setStudioDraft({
                     ...studioDraft,
@@ -2876,21 +3045,21 @@ export function AgentsHubPanel({
             </label>
             <div className="agents-approval-preview">
               <div className="agents-approval-preview-card">
-                <strong>Effective posture</strong>
+                <strong>{t("bots.hub.studio.effectivePosture")}</strong>
                 <p>{approvalPreview.sharedSummary}</p>
                 <div className="agents-approval-columns">
                   <div>
-                    <span>Auto-approved</span>
+                    <span>{t("bots.hub.studio.autoApproved")}</span>
                     <ul>
                       {approvalPreview.autoApproved.length > 0 ? (
                         approvalPreview.autoApproved.map((item) => <li key={item}>{item}</li>)
                       ) : (
-                        <li>Nothing auto-approves by policy</li>
+                        <li>{t("bots.hub.studio.nothingAutoApproves")}</li>
                       )}
                     </ul>
                   </div>
                   <div>
-                    <span>Approval-gated</span>
+                    <span>{t("bots.hub.studio.approvalGated")}</span>
                     <ul>
                       {approvalPreview.gatedActions.map((item) => (
                         <li key={item}>{item}</li>
@@ -2900,21 +3069,29 @@ export function AgentsHubPanel({
                 </div>
               </div>
               <div className="agents-approval-preview-card agents-approval-matrix-card">
-                <strong>Runtime approval mapping</strong>
+                <strong>{t("bots.hub.studio.runtimeApprovalMapping")}</strong>
                 <div className="agents-approval-matrix">
                   <div className="agents-approval-matrix-header">
-                    <div className="agents-approval-matrix-head">Action</div>
-                    <div className="agents-approval-matrix-head">Runtime class</div>
-                    <div className="agents-approval-matrix-head">Behavior</div>
+                    <div className="agents-approval-matrix-head">{t("bots.hub.studio.action")}</div>
+                    <div className="agents-approval-matrix-head">
+                      {t("bots.hub.studio.runtimeClass")}
+                    </div>
+                    <div className="agents-approval-matrix-head">
+                      {t("bots.hub.studio.behavior")}
+                    </div>
                   </div>
                   {approvalRuntimeMatrix.map((row) => (
                     <div key={row.semanticAction} className="agents-approval-matrix-row">
                       <div className="agents-approval-matrix-cell">
-                        <span className="agents-approval-matrix-label">Action</span>
+                        <span className="agents-approval-matrix-label">
+                          {t("bots.hub.studio.action")}
+                        </span>
                         <span>{row.semanticAction}</span>
                       </div>
                       <div className="agents-approval-matrix-cell">
-                        <span className="agents-approval-matrix-label">Runtime class</span>
+                        <span className="agents-approval-matrix-label">
+                          {t("bots.hub.studio.runtimeClass")}
+                        </span>
                         <code className="agents-approval-runtime-code">{row.runtimeType}</code>
                       </div>
                       <div
@@ -2922,15 +3099,17 @@ export function AgentsHubPanel({
                           row.behavior === "require_approval" ? "danger" : "safe"
                         }`}
                       >
-                        <span className="agents-approval-matrix-label">Behavior</span>
+                        <span className="agents-approval-matrix-label">
+                          {t("bots.hub.studio.behavior")}
+                        </span>
                         <span
                           className={`agents-approval-behavior-pill ${
                             row.behavior === "require_approval" ? "danger" : "safe"
                           }`}
                         >
                           {row.behavior === "require_approval"
-                            ? "Requires approval"
-                            : "Auto-approves"}
+                            ? t("bots.hub.studio.requiresApproval")
+                            : t("bots.hub.studio.autoApproves")}
                         </span>
                       </div>
                     </div>
@@ -2941,9 +3120,9 @@ export function AgentsHubPanel({
           </section>
 
           <section className="agents-section-card">
-            <h3>Sharing & Governance</h3>
+            <h3>{t("bots.hub.studio.sharingGovernance")}</h3>
             <label>
-              <span>Visibility</span>
+              <span>{t("bots.hub.studio.visibility")}</span>
               <select
                 value={studioDraft.sharing.visibility || "team"}
                 onChange={(event) =>
@@ -2956,16 +3135,16 @@ export function AgentsHubPanel({
                   })
                 }
               >
-                <option value="private">Private draft</option>
-                <option value="team">Shared with team</option>
-                <option value="workspace">Workspace directory</option>
+                <option value="private">{t("bots.hub.studio.visibility.private")}</option>
+                <option value="team">{t("bots.hub.studio.visibility.team")}</option>
+                <option value="workspace">{t("bots.hub.studio.visibility.workspace")}</option>
               </select>
             </label>
             <label>
-              <span>Owner label</span>
+              <span>{t("bots.hub.studio.ownerLabel")}</span>
               <input
                 value={studioDraft.sharing.ownerLabel || ""}
-                placeholder="Revenue Ops, Engineering, Founder Office..."
+                placeholder={t("bots.hub.studio.ownerPlaceholder")}
                 onChange={(event) =>
                   setStudioDraft({
                     ...studioDraft,
@@ -2979,18 +3158,18 @@ export function AgentsHubPanel({
             </label>
             <div className="agents-surface-preview-grid">
               <div className="agents-surface-preview-card">
-                <strong>CoWork OS behavior</strong>
+                <strong>{t("bots.hub.studio.coworkBehavior")}</strong>
                 <p>{approvalPreview.chatgptSummary}</p>
               </div>
               <div className="agents-surface-preview-card">
-                <strong>Slack behavior</strong>
+                <strong>{t("bots.hub.studio.slackBehavior")}</strong>
                 <p>{approvalPreview.slackSummary}</p>
               </div>
             </div>
           </section>
 
           <section className="agents-section-card">
-            <h3>Audio Summary</h3>
+            <h3>{t("bots.hub.studio.audioSummary")}</h3>
             <label className="agents-checkbox">
               <input
                 type="checkbox"
@@ -3002,10 +3181,10 @@ export function AgentsHubPanel({
                   })
                 }
               />
-              <span>Enable audio summaries</span>
+              <span>{t("bots.hub.studio.enableAudio")}</span>
             </label>
             <label>
-              <span>Style</span>
+              <span>{t("bots.hub.studio.style")}</span>
               <select
                 value={studioDraft.audioSummaryStyle}
                 onChange={(event) =>
@@ -3015,18 +3194,18 @@ export function AgentsHubPanel({
                   })
                 }
               >
-                <option value="public-radio">Public-radio recap</option>
-                <option value="executive-briefing">Executive briefing</option>
-                <option value="study-guide">Study guide</option>
+                <option value="public-radio">{t("bots.hub.studio.audio.publicRadio")}</option>
+                <option value="executive-briefing">{t("bots.hub.studio.audio.executive")}</option>
+                <option value="study-guide">{t("bots.hub.studio.audio.study")}</option>
               </select>
             </label>
           </section>
 
           <section className="agents-section-card">
-            <h3>ImageGen likeness</h3>
+            <h3>{t("bots.hub.studio.imageGen")}</h3>
             <div className="agents-field-grid">
               <label>
-                <span>Reference profile</span>
+                <span>{t("bots.hub.studio.referenceProfile")}</span>
                 <select
                   value={studioDraft.imageGenProfileId || ""}
                   onChange={(event) =>
@@ -3036,11 +3215,11 @@ export function AgentsHubPanel({
                     })
                   }
                 >
-                  <option value="">None</option>
+                  <option value="">{t("bots.hub.studio.none")}</option>
                   {imageProfiles.map((profile) => (
                     <option key={profile.id} value={profile.id}>
                       {profile.name}
-                      {profile.isDefault ? " (Default)" : ""}
+                      {profile.isDefault ? t("bots.hub.studio.defaultSuffix") : ""}
                     </option>
                   ))}
                 </select>
@@ -3048,12 +3227,12 @@ export function AgentsHubPanel({
             </div>
             <div className="agents-inline-create">
               <input
-                placeholder="New profile name"
+                placeholder={t("bots.hub.studio.newProfileName")}
                 value={newProfileName}
                 onChange={(event) => setNewProfileName(event.target.value)}
               />
               <input
-                placeholder="Description"
+                placeholder={t("bots.hub.studio.description")}
                 value={newProfileDescription}
                 onChange={(event) => setNewProfileDescription(event.target.value)}
               />
@@ -3061,27 +3240,21 @@ export function AgentsHubPanel({
                 className="agents-secondary-btn"
                 onClick={() => void handleCreateImageProfile()}
                 disabled={!canCreateImageProfile || !newProfileName.trim()}
-                title={
-                  canCreateImageProfile
-                    ? undefined
-                    : "Image profile creation is available in the desktop app."
-                }
+                title={canCreateImageProfile ? undefined : t("bots.hub.error.imageProfileDesktop")}
               >
                 <ImageIcon size={16} />
-                Add profile
+                {t("bots.hub.studio.addProfile")}
               </button>
             </div>
             {!canCreateImageProfile ? (
-              <p className="agents-inline-note">
-                Image profile creation is available in the desktop app.
-              </p>
+              <p className="agents-inline-note">{t("bots.hub.error.imageProfileDesktop")}</p>
             ) : null}
           </section>
 
           <section className="agents-section-card">
-            <h3>Runtime</h3>
+            <h3>{t("bots.hub.studio.runtime")}</h3>
             <label>
-              <span>Workspace</span>
+              <span>{t("bots.hub.studio.workspace")}</span>
               <select
                 value={studioDraft.workspaceId}
                 onChange={(event) =>
@@ -3099,7 +3272,7 @@ export function AgentsHubPanel({
               </select>
             </label>
             <label>
-              <span>Access profile</span>
+              <span>{t("bots.hub.studio.accessProfile")}</span>
               <select
                 value={selectedAccessProfileId}
                 onChange={(event) =>
@@ -3111,12 +3284,12 @@ export function AgentsHubPanel({
               >
                 {selectableAccessProfiles.map((profile) => (
                   <option key={profile.id} value={profile.id}>
-                    {profile.label || getAccessProfileLabel(profile.id)}
+                    {localizedAccessProfileOptionLabel(language, profile)}
                   </option>
                 ))}
               </select>
               <small className="agents-inline-permission-note">
-                Command tools, filesystem access, network access, and approvals follow this profile.
+                {t("bots.hub.studio.accessProfileHint")}
               </small>
             </label>
             <div className="agents-checkbox-row">
@@ -3128,7 +3301,7 @@ export function AgentsHubPanel({
                     setStudioDraft({ ...studioDraft, enableBrowser: event.target.checked })
                   }
                 />
-                <span>Browser</span>
+                <span>{t("bots.hub.studio.browser")}</span>
               </label>
               <label className="agents-checkbox">
                 <input
@@ -3138,7 +3311,7 @@ export function AgentsHubPanel({
                     setStudioDraft({ ...studioDraft, enableComputerUse: event.target.checked })
                   }
                 />
-                <span>Computer Use</span>
+                <span>{t("bots.hub.studio.computerUse")}</span>
               </label>
             </div>
           </section>
@@ -3150,24 +3323,24 @@ export function AgentsHubPanel({
 
   if (isCreateComposerOpen) {
     return (
-      <div className="agents-panel agents-create-screen">
+      <div className="agents-panel agents-create-screen" lang={language}>
         <div className="agents-create-screen-bar">
           <button
             className="agents-link-btn agents-create-screen-back"
             onClick={() => setIsCreateComposerOpen(false)}
           >
             <ArrowLeft size={18} />
-            Back
+            {t("bots.hub.create.back")}
           </button>
           <div className="agents-create-screen-actions">
             <button
               className="agents-link-btn agents-create-screen-blank"
               onClick={() => {
                 setIsCreateComposerOpen(false);
-                setStudioDraft(makeBlankDraft(workspaces));
+                setStudioDraft(makeBlankDraft(workspaces, getLanguage()));
               }}
             >
-              Start blank
+              {t("bots.hub.create.startBlank")}
             </button>
             <button
               className="agents-link-btn agents-create-screen-blank"
@@ -3176,11 +3349,11 @@ export function AgentsHubPanel({
                   handleDraftFromWorkflow();
                 } else {
                   setIsCreateComposerOpen(false);
-                  setStudioDraft(makeBlankDraft(workspaces));
+                  setStudioDraft(makeBlankDraft(workspaces, getLanguage()));
                 }
               }}
             >
-              Skip to builder
+              {t("bots.hub.create.skipToBuilder")}
             </button>
           </div>
         </div>
@@ -3189,14 +3362,14 @@ export function AgentsHubPanel({
           <div className="agents-create-screen-icon">
             <Sparkles size={34} />
           </div>
-          <h1>What should your agent do?</h1>
+          <h1>{t("bots.hub.create.title")}</h1>
           <div className="agents-create-screen-input">
             <div className="agents-create-screen-input-leading">
               <Plus size={18} />
             </div>
             <input
               value={workflowComposer}
-              placeholder="Describe what it should do"
+              placeholder={t("bots.hub.create.placeholder")}
               onChange={(event) => setWorkflowComposer(event.target.value)}
               disabled={builderStage === "thinking" || builderStage === "creating"}
               onKeyDown={(event) => {
@@ -3214,7 +3387,7 @@ export function AgentsHubPanel({
                 builderStage === "thinking" ||
                 builderStage === "creating"
               }
-              aria-label="Generate agent plan"
+              aria-label={t("bots.hub.create.generateAria")}
             >
               <ArrowUp size={18} />
             </button>
@@ -3227,16 +3400,18 @@ export function AgentsHubPanel({
               <div className="agents-builder-progress-heading">
                 <Sparkles size={20} />
                 <strong>
-                  {builderStage === "creating" ? "Creating your agent" : "Designing your agent"}
+                  {builderStage === "creating"
+                    ? t("bots.hub.create.creatingAgent")
+                    : t("bots.hub.create.designingAgent")}
                 </strong>
               </div>
               {[
-                "Reading the request",
-                "Checking available tools, skills, and integrations",
-                "Choosing approval and privacy defaults",
+                t("bots.hub.create.step.read"),
+                t("bots.hub.create.step.check"),
+                t("bots.hub.create.step.defaults"),
                 builderStage === "creating"
-                  ? "Saving the runnable agent"
-                  : "Preparing the build plan",
+                  ? t("bots.hub.create.step.saving")
+                  : t("bots.hub.create.step.plan"),
               ].map((step, index) => (
                 <div key={step} className="agents-builder-progress-row">
                   {builderStage === "creating" || index < 3 ? (
@@ -3260,7 +3435,7 @@ export function AgentsHubPanel({
                   <BotGlyph size={28} />
                 </div>
                 <div>
-                  <span>{builderPlan.subtitle || "Private in CoWork OS"}</span>
+                  <span>{builderPlan.subtitle || t("bots.hub.blank.subtitle")}</span>
                   <h2>{builderPlan.name}</h2>
                   <p>{builderPlan.description}</p>
                 </div>
@@ -3268,18 +3443,16 @@ export function AgentsHubPanel({
 
               <div className="agents-builder-plan-pills">
                 {builderPlan.selectedToolFamilies.slice(0, 8).map((family) => (
-                  <span key={family}>
-                    {TOOL_FAMILY_OPTIONS.find((option) => option.id === family)?.label || family}
-                  </span>
+                  <span key={family}>{t(TOOL_FAMILY_KEYS[family])}</span>
                 ))}
                 {builderPlan.selectedMcpServers.map((serverId) => (
-                  <span key={serverId}>Connected: {serverId}</span>
+                  <span key={serverId}>{t("bots.hub.create.connected", { id: serverId })}</span>
                 ))}
               </div>
 
               <div className="agents-builder-plan-grid">
                 <section>
-                  <h3>Capabilities</h3>
+                  <h3>{t("bots.hub.create.capabilities")}</h3>
                   {builderPlan.capabilities.slice(0, 5).map((capability) => (
                     <div key={capability} className="agents-builder-plan-check">
                       <CheckCircle2 size={16} />
@@ -3288,14 +3461,14 @@ export function AgentsHubPanel({
                   ))}
                 </section>
                 <section>
-                  <h3>Approval defaults</h3>
+                  <h3>{t("bots.hub.create.approvalDefaults")}</h3>
                   <div className="agents-builder-plan-check">
                     <ShieldCheck size={16} />
-                    <span>Read-only and search work auto-approved</span>
+                    <span>{t("bots.hub.create.readOnlyAuto")}</span>
                   </div>
                   <div className="agents-builder-plan-check">
                     <ShieldCheck size={16} />
-                    <span>Write actions ask before running</span>
+                    <span>{t("bots.hub.create.writeAsk")}</span>
                   </div>
                   {builderPlan.scheduleSuggestion ? (
                     <div className="agents-builder-plan-check">
@@ -3308,7 +3481,7 @@ export function AgentsHubPanel({
 
               {builderPlan.selectionRequirements?.length > 0 ? (
                 <section className="agents-builder-choice-list">
-                  <h3>Choose before creating</h3>
+                  <h3>{t("bots.hub.create.chooseBefore")}</h3>
                   {builderPlan.selectionRequirements.map((requirement) => (
                     <div key={requirement.id} className="agents-builder-choice-group">
                       <div>
@@ -3342,7 +3515,7 @@ export function AgentsHubPanel({
 
               {builderPlan.missingConnections.length > 0 ? (
                 <section className="agents-builder-connect-list">
-                  <h3>Connect next</h3>
+                  <h3>{t("bots.hub.create.connectNext")}</h3>
                   {builderPlan.missingConnections.map((connection) => (
                     <div
                       key={`${connection.kind}:${connection.id}`}
@@ -3353,7 +3526,7 @@ export function AgentsHubPanel({
                         <span>{connection.reason}</span>
                       </div>
                       <button onClick={() => handleConnectionRequirementAction(connection)}>
-                        {connection.connectAction?.label || "Connect"}
+                        {connection.connectAction?.label || t("bots.hub.detail.connect")}
                       </button>
                     </div>
                   ))}
@@ -3361,7 +3534,7 @@ export function AgentsHubPanel({
               ) : null}
 
               <section className="agents-builder-starters">
-                <h3>Starter prompts</h3>
+                <h3>{t("bots.hub.create.starterPrompts")}</h3>
                 <div>
                   {builderPlan.starterPrompts.slice(0, 3).map((starter) => (
                     <button
@@ -3377,19 +3550,20 @@ export function AgentsHubPanel({
 
               <div className="agents-builder-plan-actions">
                 <button className="agents-secondary-btn" onClick={handleEditBuilderPlan}>
-                  Edit plan
+                  {t("bots.hub.create.editPlan")}
                 </button>
                 <button
                   className="agents-primary-btn"
                   onClick={() => void handleCreateFromBuilderPlan()}
                   disabled={unresolvedBuilderSelections.length > 0}
                 >
-                  Create
+                  {t("bots.hub.create.create")}
                 </button>
               </div>
               {unresolvedBuilderSelections.length > 0 ? (
                 <p className="agents-builder-plan-blocked">
-                  {unresolvedBuilderSelections[0]?.title || "Choose an option"} before creating.
+                  {unresolvedBuilderSelections[0]?.title || t("bots.hub.create.chooseOption")}{" "}
+                  {t("bots.hub.create.beforeCreating")}
                 </p>
               ) : null}
             </div>
@@ -3473,9 +3647,9 @@ export function AgentsHubPanel({
     const toolStatusNote = runtimeCatalogError
       ? runtimeCatalogError
       : runtimeCatalog === undefined
-        ? "Loading real runtime tools..."
+        ? t("bots.hub.detail.toolsLoading")
         : runtimeToolLabels.length === 0
-          ? "No runtime tools available."
+          ? t("bots.hub.detail.noRuntimeTools")
           : null;
     const deploymentHealth = normalizeSlackDeploymentHealth(
       slackHealth[selectedAgent.id],
@@ -3516,18 +3690,20 @@ export function AgentsHubPanel({
     };
 
     return (
-      <div className="agents-panel agents-agent-detail-screen">
+      <div className="agents-panel agents-agent-detail-screen" lang={language}>
         <main className="agents-agent-editor">
           <div className="agents-agent-editor-bar">
             <button className="agents-agent-back" onClick={() => setSelectedAgentId(null)}>
               <ArrowLeft size={18} />
-              Agents
+              {t("bots.hub.detail.back")}
             </button>
             <div className="agents-agent-editor-bar-actions">
               <span>
                 {latestAgentSession
-                  ? `Updated ${formatRelative(latestAgentSession.updatedAt)}`
-                  : "No runs recorded"}
+                  ? t("bots.hub.detail.updated", {
+                      when: formatRelative(latestAgentSession.updatedAt, language),
+                    })
+                  : t("bots.hub.detail.noRuns")}
               </span>
               <button
                 onClick={() => {
@@ -3537,7 +3713,7 @@ export function AgentsHubPanel({
                 disabled={!canEditSelectedAgent}
               >
                 <CalendarDays size={16} />
-                Edit schedule
+                {t("bots.hub.detail.editSchedule")}
               </button>
               <button
                 onClick={() => void handlePublishAgent(selectedAgent.id)}
@@ -3546,7 +3722,7 @@ export function AgentsHubPanel({
                   (permissions ? !permissions.canPublishAgents : false)
                 }
               >
-                Publish
+                {t("bots.hub.detail.publish")}
               </button>
               <button
                 onClick={() => void handleSuspendAgent(selectedAgent.id)}
@@ -3555,23 +3731,25 @@ export function AgentsHubPanel({
                   (permissions ? !permissions.canPublishAgents : false)
                 }
               >
-                Suspend
+                {t("bots.hub.detail.suspend")}
               </button>
               <button
                 onClick={() =>
                   void handleRunAgentInMainTask(
                     selectedAgent,
                     runAgentPrompt,
-                    `${selectedAgent.name} preview`,
+                    translate(getLanguage(), "bots.hub.runTitle.preview", {
+                      name: selectedAgent.name,
+                    }),
                   )
                 }
                 disabled={!canRunSelectedAgent || agentRunSubmitting}
               >
                 <Play size={16} />
-                Preview
+                {t("bots.hub.detail.preview")}
               </button>
               <button
-                aria-label="More agent actions"
+                aria-label={t("bots.hub.detail.moreActions")}
                 aria-haspopup="menu"
                 aria-expanded={isAgentActionMenuOpen}
                 onClick={() => setIsAgentActionMenuOpen((open) => !open)}
@@ -3588,7 +3766,7 @@ export function AgentsHubPanel({
                     }}
                     disabled={!canEditSelectedAgent}
                   >
-                    Edit agent
+                    {t("bots.hub.detail.editAgent")}
                   </button>
                   <button
                     role="menuitem"
@@ -3598,7 +3776,7 @@ export function AgentsHubPanel({
                     }}
                     disabled={!canEditSelectedAgent}
                   >
-                    Configure schedule
+                    {t("bots.hub.detail.configureSchedule")}
                   </button>
                   {onOpenMissionControl ? (
                     <button
@@ -3608,7 +3786,7 @@ export function AgentsHubPanel({
                         onOpenMissionControl();
                       }}
                     >
-                      Open Mission Control
+                      {t("bots.hub.detail.openMissionControl")}
                     </button>
                   ) : null}
                 </div>
@@ -3624,8 +3802,11 @@ export function AgentsHubPanel({
             {studio?.subtitle ? <p>{studio.subtitle}</p> : null}
           </section>
 
-          <section className="agents-agent-action-strip" aria-label="Agent actions">
-            <h2>Actions</h2>
+          <section
+            className="agents-agent-action-strip"
+            aria-label={t("bots.hub.detail.agentActions")}
+          >
+            <h2>{t("bots.hub.detail.actions")}</h2>
             <div className="agents-agent-action-buttons">
               <AgentTestActionButton
                 variant="detail"
@@ -3633,7 +3814,9 @@ export function AgentsHubPanel({
                   handleRunAgentInMainTask(
                     selectedAgent,
                     runAgentPrompt,
-                    `${selectedAgent.name} agent test`,
+                    translate(getLanguage(), "bots.hub.runTitle.agentTest", {
+                      name: selectedAgent.name,
+                    }),
                   )
                 }
                 disabled={!canRunSelectedAgent || agentRunSubmitting}
@@ -3644,14 +3827,14 @@ export function AgentsHubPanel({
                 disabled={!canEditSelectedAgent}
               >
                 <Wrench size={16} />
-                Edit agent
+                {t("bots.hub.detail.editAgent")}
               </button>
             </div>
             {agentRunError ? <p className="agents-agent-action-error">{agentRunError}</p> : null}
           </section>
 
           <section className="agents-agent-section">
-            <h2>Channels</h2>
+            <h2>{t("bots.hub.detail.channels")}</h2>
             <div className="agents-agent-channel-grid">
               <button
                 className="agents-agent-channel-card"
@@ -3660,7 +3843,7 @@ export function AgentsHubPanel({
               >
                 <MessageSquare size={20} />
                 <strong>CoWork OS</strong>
-                <span>Edit this agent</span>
+                <span>{t("bots.hub.detail.editThisAgent")}</span>
               </button>
               {(studio?.deployment?.surfaces || []).includes("slack") && slackTargets[0] ? (
                 <button
@@ -3671,7 +3854,9 @@ export function AgentsHubPanel({
                   <MessageSquare size={20} />
                   <strong>{slackTargets[0].channelName}</strong>
                   <span>
-                    {slackTargets[0].misconfigured ? "Needs attention" : "Responds to messages"}
+                    {slackTargets[0].misconfigured
+                      ? t("bots.hub.detail.needsAttention")
+                      : t("bots.hub.detail.responds")}
                   </span>
                 </button>
               ) : (
@@ -3684,8 +3869,8 @@ export function AgentsHubPanel({
                   <strong>Slack</strong>
                   <span>
                     {(studio?.deployment?.surfaces || []).includes("slack")
-                      ? "No channel selected"
-                      : "Deployment off"}
+                      ? t("bots.hub.detail.noChannelSelected")
+                      : t("bots.hub.detail.deploymentOff")}
                   </span>
                 </button>
               )}
@@ -3700,15 +3885,15 @@ export function AgentsHubPanel({
                 title={
                   hasHostMethod("addGatewayChannel")
                     ? undefined
-                    : "Channel setup is available in the desktop app."
+                    : t("bots.hub.detail.channelSetupDesktop")
                 }
               >
                 <Plus size={20} />
-                <strong>Add channel</strong>
+                <strong>{t("bots.hub.detail.addChannel")}</strong>
                 <span>
                   {hasHostMethod("addGatewayChannel")
-                    ? "Use your agent in Slack"
-                    : "Set up channels in the desktop app"}
+                    ? t("bots.hub.detail.useInSlack")
+                    : t("bots.hub.detail.setupChannelsDesktop")}
                 </span>
               </button>
             </div>
@@ -3716,7 +3901,7 @@ export function AgentsHubPanel({
 
           {starterPrompts.length > 0 ? (
             <section className="agents-agent-section">
-              <h2>Starter prompts</h2>
+              <h2>{t("bots.hub.detail.starterPrompts")}</h2>
               <div className="agents-agent-starter-grid">
                 {starterPrompts.slice(0, 4).map((starter) => (
                   <button
@@ -3726,7 +3911,10 @@ export function AgentsHubPanel({
                       void handleRunAgentInMainTask(
                         selectedAgent,
                         starter.prompt,
-                        `${selectedAgent.name} prompt: ${starter.title}`,
+                        translate(getLanguage(), "bots.hub.runTitle.starterPrompt", {
+                          name: selectedAgent.name,
+                          title: starter.title,
+                        }),
                       )
                     }
                     disabled={!canRunSelectedAgent || agentRunSubmitting}
@@ -3741,7 +3929,7 @@ export function AgentsHubPanel({
 
           {missingConnections.length > 0 ? (
             <section className="agents-agent-section">
-              <h2>Connect next</h2>
+              <h2>{t("bots.hub.create.connectNext")}</h2>
               <div className="agents-agent-connect-list">
                 {missingConnections.map((connection) => (
                   <div
@@ -3753,7 +3941,7 @@ export function AgentsHubPanel({
                       <span>{connection.reason}</span>
                     </div>
                     <button onClick={() => handleConnectionRequirementAction(connection)}>
-                      {connection.connectAction?.label || "Connect"}
+                      {connection.connectAction?.label || t("bots.hub.detail.connect")}
                     </button>
                   </div>
                 ))}
@@ -3763,7 +3951,7 @@ export function AgentsHubPanel({
 
           <section className="agents-agent-resource-list">
             <div className="agents-agent-resource-row">
-              <span>Tools</span>
+              <span>{t("bots.hub.detail.tools")}</span>
               <div>
                 {toolLabels.length > 0
                   ? toolLabels.map((tool) => (
@@ -3779,7 +3967,7 @@ export function AgentsHubPanel({
                   disabled={!canEditSelectedAgent}
                 >
                   <Plus size={15} />
-                  Add tool
+                  {t("bots.hub.detail.addTool")}
                 </button>
                 {toolStatusNote ? (
                   <span className="agents-agent-inline-note">{toolStatusNote}</span>
@@ -3787,7 +3975,7 @@ export function AgentsHubPanel({
               </div>
             </div>
             <div className="agents-agent-resource-row">
-              <span>Skills</span>
+              <span>{t("bots.hub.detail.skills")}</span>
               <div>
                 {selectedSkillLabels.length > 0 ? (
                   selectedSkillLabels.map((skill) => (
@@ -3797,7 +3985,7 @@ export function AgentsHubPanel({
                     </span>
                   ))
                 ) : (
-                  <span className="agents-agent-pill muted">No skills selected</span>
+                  <span className="agents-agent-pill muted">{t("bots.hub.detail.noSkills")}</span>
                 )}
                 <button
                   className="agents-agent-add"
@@ -3805,12 +3993,12 @@ export function AgentsHubPanel({
                   disabled={!canEditSelectedAgent}
                 >
                   <Plus size={15} />
-                  Add skill
+                  {t("bots.hub.detail.addSkill")}
                 </button>
               </div>
             </div>
             <div className="agents-agent-resource-row">
-              <span>Files</span>
+              <span>{t("bots.hub.detail.files")}</span>
               <div>
                 {fileRefs.map((file) => (
                   <span key={file.id} className="agents-agent-pill">
@@ -3821,13 +4009,15 @@ export function AgentsHubPanel({
                 {memoryMode ? (
                   <span className="agents-agent-pill">
                     <FileText size={15} />
-                    Memory: {memoryMode}
+                    {t("bots.hub.detail.memory", {
+                      mode: t(MEMORY_MODE_KEYS[memoryMode]),
+                    })}
                   </span>
                 ) : null}
                 {auditEntries.length > 0 ? (
                   <span className="agents-agent-pill">
                     <Clock3 size={15} />
-                    {auditEntries.length} audit updates
+                    {t("bots.hub.detail.auditUpdates", { count: auditEntries.length })}
                   </span>
                 ) : null}
                 <button
@@ -3836,27 +4026,29 @@ export function AgentsHubPanel({
                   disabled={!canEditSelectedAgent}
                 >
                   <Plus size={15} />
-                  Add
+                  {t("bots.hub.detail.add")}
                 </button>
                 {fileRefs.length === 0 && !memoryMode ? (
-                  <span className="agents-agent-inline-note">No files or memory configured.</span>
+                  <span className="agents-agent-inline-note">
+                    {t("bots.hub.detail.noFilesOrMemory")}
+                  </span>
                 ) : null}
               </div>
             </div>
           </section>
 
           <section className="agents-agent-instructions">
-            <span>Instructions</span>
-            <h2>Role</h2>
+            <span>{t("bots.hub.detail.instructions")}</span>
+            <h2>{t("bots.hub.detail.role")}</h2>
             {selectedAgent.description || studio?.workflowBrief ? (
               <p>{selectedAgent.description || studio?.workflowBrief}</p>
             ) : (
-              <p className="agents-agent-empty">No role description configured.</p>
+              <p className="agents-agent-empty">{t("bots.hub.detail.noRoleDescription")}</p>
             )}
             {instructionParagraphs[0] ? <p>{instructionParagraphs[0]}</p> : null}
             {instructionParagraphs.slice(1, 4).length > 0 ? (
               <>
-                <h2>What you handle</h2>
+                <h2>{t("bots.hub.detail.whatYouHandle")}</h2>
                 {instructionParagraphs.slice(1, 4).map((paragraph) => {
                   const numberedList = parseNumberedInstructionList(paragraph);
                   if (!numberedList) return <p key={paragraph}>{paragraph}</p>;
@@ -3875,7 +4067,7 @@ export function AgentsHubPanel({
                 })}
               </>
             ) : (
-              <p className="agents-agent-empty">No additional handling instructions configured.</p>
+              <p className="agents-agent-empty">{t("bots.hub.detail.noAdditionalInstructions")}</p>
             )}
           </section>
         </main>
@@ -3885,7 +4077,7 @@ export function AgentsHubPanel({
   }
 
   return (
-    <div className="agents-panel">
+    <div className="agents-panel" lang={language}>
       <BotsHome {...bots} templates={templates} />
 
       <section className="agents-workspace-section">
@@ -3896,9 +4088,9 @@ export function AgentsHubPanel({
           onClick={() => toggleWorkspaceAgents(!workspaceAgentsOpen)}
         >
           <span>
-            <strong>Workspace agents</strong>
+            <strong>{t("bots.hub.library.workspaceAgents")}</strong>
             <span>
-              Agents you share with a team or deploy to Slack
+              {t("bots.hub.library.workspaceSubtitle")}
               {loading ? "" : ` · ${visibleAgentCount}`}
             </span>
           </span>
@@ -3911,12 +4103,10 @@ export function AgentsHubPanel({
                 <div className="agents-section-head">
                   <h2>
                     {conversionPanel === "agent-role"
-                      ? "Convert Agent Persona"
-                      : "Convert automation/profile"}
+                      ? t("bots.hub.library.convertPersona")
+                      : t("bots.hub.library.convertAutomation")}
                   </h2>
-                  <span>
-                    Bring legacy assets into the managed-agent model without deleting the originals.
-                  </span>
+                  <span>{t("bots.hub.library.conversionHint")}</span>
                 </div>
                 <div className="agents-list">
                   {(conversionPanel === "agent-role" ? agentRoles : automationProfiles)
@@ -3926,7 +4116,9 @@ export function AgentsHubPanel({
                         <div>
                           <strong>{entry.displayName || entry.id}</strong>
                           <span>
-                            {entry.description || entry.profile || "No description configured."}
+                            {entry.description ||
+                              entry.profile ||
+                              t("bots.hub.library.noDescriptionConfigured")}
                           </span>
                         </div>
                         <button
@@ -3943,18 +4135,18 @@ export function AgentsHubPanel({
                           }
                           title={
                             window.coworkBrowserHost === true
-                              ? "Conversion is available in the desktop app."
+                              ? t("bots.hub.library.conversionDesktop")
                               : undefined
                           }
                         >
-                          Convert
+                          {t("bots.hub.library.convert")}
                         </button>
                       </div>
                     ))}
                 </div>
                 <div className="agents-row-actions">
                   <button className="agents-link-btn" onClick={() => setConversionPanel(null)}>
-                    Close
+                    {t("bots.hub.library.close")}
                   </button>
                 </div>
               </section>
@@ -3966,23 +4158,25 @@ export function AgentsHubPanel({
               <div className="agents-library-header">
                 <div className="agents-row-actions">
                   <button className="agents-secondary-btn" onClick={handleOpenCreateComposer}>
-                    Create agent
+                    {t("bots.hub.library.createAgent")}
                   </button>
                 </div>
                 <div className="agents-tab-row agents-tab-row-primary agents-directory-tabs">
-                  {[
-                    ["recent", "Recently used"],
-                    ["mine", "Built by me"],
-                    ["all", "All agents"],
-                    ["templates", "Templates"],
-                  ].map(([id, label]) => (
+                  {(
+                    [
+                      ["recent", "bots.hub.library.tab.recent"],
+                      ["mine", "bots.hub.library.tab.mine"],
+                      ["all", "bots.hub.library.tab.all"],
+                      ["templates", "bots.hub.library.tab.templates"],
+                    ] as const
+                  ).map(([id, labelKey]) => (
                     <button
                       key={id}
                       type="button"
                       className={`agents-tab ${libraryTab === id ? "active" : ""}`}
                       onClick={() => setLibraryTab(id as AgentsLibraryTab)}
                     >
-                      {label}
+                      {t(labelKey)}
                     </button>
                   ))}
                 </div>
@@ -4006,7 +4200,12 @@ export function AgentsHubPanel({
                         style={{ ["--template-accent" as string]: template.color }}
                         onClick={() =>
                           setStudioDraft(
-                            buildDraftFromTemplateWithRoles(template, workspaces, agentRoles),
+                            buildDraftFromTemplateWithRoles(
+                              template,
+                              workspaces,
+                              agentRoles,
+                              language,
+                            ),
                           )
                         }
                       >
@@ -4015,16 +4214,28 @@ export function AgentsHubPanel({
                           <strong>{template.name}</strong>
                           <p>{template.description}</p>
                           <div className="agents-template-meta">
-                            <span>{template.category}</span>
+                            <span>
+                              {TEMPLATE_CATEGORY_KEYS[template.category]
+                                ? t(TEMPLATE_CATEGORY_KEYS[template.category])
+                                : template.category}
+                            </span>
                             {(template.expectedArtifacts || []).slice(0, 3).map((artifact) => (
                               <span key={artifact}>{artifact}</span>
                             ))}
                             {(template.requiredConnectorIds || []).length > 0 ? (
-                              <span>{template.requiredConnectorIds?.length || 0} connectors</span>
+                              <span>
+                                {(template.requiredConnectorIds?.length || 0) === 1
+                                  ? t("bots.hub.library.connectors.one")
+                                  : t("bots.hub.library.connectors.many", {
+                                      count: template.requiredConnectorIds?.length || 0,
+                                    })}
+                              </span>
                             ) : null}
                             {missingPacks.length > 0 || missingConnectors.length > 0 ? (
                               <span className="agents-template-warning">
-                                Missing setup: {missingPacks.length + missingConnectors.length}
+                                {t("bots.hub.library.missingSetup", {
+                                  count: missingPacks.length + missingConnectors.length,
+                                })}
                               </span>
                             ) : null}
                           </div>
@@ -4034,7 +4245,7 @@ export function AgentsHubPanel({
                   })}
                 </div>
               ) : loading ? (
-                <div className="agents-panel-loading">Loading agents...</div>
+                <div className="agents-panel-loading">{t("bots.hub.library.loading")}</div>
               ) : visibleLibraryAgents.length > 0 || visibleMissionControlAgentRoles.length > 0 ? (
                 <div className="agents-library-grid">
                   {visibleLibraryAgents.map((agent) => {
@@ -4069,19 +4280,23 @@ export function AgentsHubPanel({
                         <div className="agents-library-card-copy">
                           <strong>{agent.name}</strong>
                           <p>
-                            {agent.description || studio?.workflowBrief || "No description yet."}
+                            {agent.description ||
+                              studio?.workflowBrief ||
+                              t("bots.hub.library.noDescriptionYet")}
                           </p>
                         </div>
                         <div className="agents-library-card-meta">
-                          <span>{formatSharingLabel(studio?.sharing)}</span>
+                          <span>{formatSharingLabel(studio?.sharing, language)}</span>
                           {insights ? (
                             <span className="agents-library-card-count">
                               <Play size={18} />
-                              {formatCountLabel(insights.totalRuns, "run")}
+                              {insights.totalRuns === 1
+                                ? t("bots.hub.runCount.one")
+                                : t("bots.hub.runCount.many", { count: insights.totalRuns })}
                             </span>
                           ) : (
                             <span className="agents-library-card-count muted">
-                              Stats unavailable
+                              {t("bots.hub.library.statsUnavailable")}
                             </span>
                           )}
                         </div>
@@ -4106,13 +4321,17 @@ export function AgentsHubPanel({
                         </div>
                         <div className="agents-library-card-copy">
                           <strong>{agentRole.displayName}</strong>
-                          <p>{agentRole.description || "No description configured."}</p>
+                          <p>
+                            {agentRole.description || t("bots.hub.library.noDescriptionConfigured")}
+                          </p>
                         </div>
                         <div className="agents-library-card-meta">
-                          <span>Agent Persona</span>
+                          <span>{t("bots.hub.library.agentPersona")}</span>
                           <span className="agents-library-card-count">
                             <Clock3 size={18} />
-                            {cadence ? `Every ${cadence}m` : "Heartbeat enabled"}
+                            {cadence
+                              ? t("bots.hub.library.everyCadence", { cadence })
+                              : t("bots.hub.library.heartbeatEnabled")}
                           </span>
                         </div>
                       </button>
@@ -4120,22 +4339,22 @@ export function AgentsHubPanel({
                   })}
                 </div>
               ) : (
-                <div className="agents-empty-state">No agents in this view yet.</div>
+                <div className="agents-empty-state">{t("bots.hub.library.empty")}</div>
               )}
             </section>
 
             <section className="agents-governance-strip">
               <div className="agents-governance-item">
                 <ShieldCheck size={16} />
-                <span>Approval rules for sensitive actions</span>
+                <span>{t("bots.hub.library.governanceApprovals")}</span>
               </div>
               <div className="agents-governance-item">
                 <Library size={16} />
-                <span>Share privately, with a team, or workspace-wide</span>
+                <span>{t("bots.hub.library.governanceSharing")}</span>
               </div>
               <div className="agents-governance-item">
                 <Send size={16} />
-                <span>Deploy into Slack without a separate bot flow</span>
+                <span>{t("bots.hub.library.governanceSlack")}</span>
               </div>
             </section>
           </div>

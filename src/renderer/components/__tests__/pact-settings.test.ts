@@ -26,6 +26,10 @@ describe("PactSettings", () => {
       React.createElement(PactSettingsLoadFailure, {
         message: "PACT is unavailable.",
         onRetry: () => {},
+        copy: {
+          couldNotLoad: "Could not load PACT settings: ",
+          retry: "Retry",
+        },
       }),
     );
     expect(markup).toContain('role="alert"');

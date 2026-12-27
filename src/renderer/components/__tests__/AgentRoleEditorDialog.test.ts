@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { AgentRoleData } from "../../../electron/preload";
+import { translate } from "../../i18n/catalog";
 import { agentRoleUpdate } from "../AgentRoleEditorDialog";
 
 const source = (path: string) =>
@@ -31,17 +32,19 @@ describe("Agent settings dialog", () => {
   });
 
   it("can be opened from Team and from the Bots page", () => {
-    expect(source("../team/TeamView.tsx")).toContain("Edit agent");
+    expect(source("../team/TeamView.tsx")).toContain('t("team.view.editAgent")');
     expect(source("../team/TeamView.tsx")).toContain("<AgentRoleEditorDialog");
     expect(source("../BotProfileDialog.tsx")).toContain("<AgentRoleEditorDialog");
-    expect(source("../BotFormDialog.tsx")).toContain("More settings");
+    expect(source("../BotFormDialog.tsx")).toContain('t("bots.form.moreSettings")');
   });
 
   it("calls the setting Seniority and doesn't describe it as a permission", () => {
     const editor = source("../AgentRoleEditor.tsx");
-    expect(editor).toContain("<label>Seniority</label>");
+    expect(editor).toContain('t("team.model.fact.seniority")');
     expect(editor).not.toContain("Autonomy Level");
     expect(editor).not.toContain("Requires approval for most actions");
-    expect(editor).toContain("Seniority isn't a permission.");
+    expect(translate("en", "bots.roleEditor.seniorityNote")).toContain(
+      "Seniority isn't a permission.",
+    );
   });
 });

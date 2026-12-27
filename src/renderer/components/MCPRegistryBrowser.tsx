@@ -2,7 +2,9 @@ import { ModalDialog } from "./ModalDialog";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { invokeMcpApi } from "../host/browser-mcp-bridge";
 import { MCPLaunchPlanReview } from "./MCPLaunchPlanReview";
-import { formatCount } from "../utils/plural";
+import type { CatalogStringKey, Translator } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
+import { mcpRegistryInstallFailedNotice, mcpRegistryPrepareFailedNotice } from "./mcp-notices";
 
 // Types (matching electron mcp types)
 type MCPInstallMethod = "npm" | "pip" | "binary" | "docker" | "manual";
@@ -66,6 +68,31 @@ interface RegistrySearch {
   tag: string | null;
 }
 
+/**
+ * Catalog keys for the MCP registry's known categories. The identifiers stay the source of
+ * truth for filtering; only the rendered label is localized. Unknown categories fall back
+ * to their literal identifier instead of throwing an unknown-catalog-key error.
+ */
+const REGISTRY_CATEGORY_LABEL_KEYS: Record<string, CatalogStringKey> = {
+  communication: "settings.mcp.registryBrowser.categories.communication",
+  creative: "settings.mcp.registryBrowser.categories.creative",
+  crm: "settings.mcp.registryBrowser.categories.crm",
+  database: "settings.mcp.registryBrowser.categories.database",
+  devtools: "settings.mcp.registryBrowser.categories.devtools",
+  enterprise: "settings.mcp.registryBrowser.categories.enterprise",
+  finance: "settings.mcp.registryBrowser.categories.finance",
+  legal: "settings.mcp.registryBrowser.categories.legal",
+  productivity: "settings.mcp.registryBrowser.categories.productivity",
+  reasoning: "settings.mcp.registryBrowser.categories.reasoning",
+  testing: "settings.mcp.registryBrowser.categories.testing",
+};
+
+function registryCategoryLabel(t: Translator, category: string): string {
+  return Object.hasOwn(REGISTRY_CATEGORY_LABEL_KEYS, category)
+    ? t(REGISTRY_CATEGORY_LABEL_KEYS[category])
+    : category;
+}
+
 export function MCPRegistryBrowser({
   onInstall,
   installedServerIds = [],
@@ -73,6 +100,7 @@ export function MCPRegistryBrowser({
   initialServerId,
   initialServerName,
 }: MCPRegistryBrowserProps) {
+  const { language, t } = useTranslation();
   const [registry, setRegistry] = useState<RegistryResults | null>(null);
   const [searchResult, setSearchResult] = useState<
     (RegistryResults & { request: RegistrySearch }) | null
@@ -164,8 +192,8 @@ export function MCPRegistryBrowser({
       onInstall?.(entry.id);
       setRevision((current) => current + 1);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "MCP installation failed.";
-      alert(`Failed to prepare ${entry.name}: ${message}`);
+      // Resolved in the language current when the request fails (it can change while awaiting).
+      alert(mcpRegistryPrepareFailedNotice(error, entry.name));
     } finally {
       setInstallingId(null);
     }
@@ -181,9 +209,8 @@ export function MCPRegistryBrowser({
       onInstall?.(entry.id);
       setRevision((current) => current + 1);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "MCP installation failed.";
       setPendingInstall(null);
-      alert(`Failed to install ${entry.name}: ${message}`);
+      alert(mcpRegistryInstallFailedNotice(error, entry.name));
     } finally {
       setInstallingId(null);
     }
@@ -200,12 +227,12 @@ export function MCPRegistryBrowser({
 
   const normalizeAuthor = (author?: string): string => {
     const trimmed = typeof author === "string" ? author.trim() : "";
-    if (!trimmed) return "Unknown";
+    if (!trimmed) return t("settings.mcp.registryBrowser.authorUnknown");
     return /^cowork-oss$/i.test(trimmed) ? "CoWork OS" : trimmed;
   };
 
   return (
-    <div className="mcp-registry-browser">
+    <div className="mcp-registry-browser" lang={language}>
       {/* Search and filters */}
       <div className="registry-filters">
         <div className="registry-search">
@@ -222,8 +249,8 @@ export function MCPRegistryBrowser({
           </svg>
           <input
             type="search"
-            aria-label="Search MCP servers"
-            placeholder="Search servers..."
+            aria-label={t("settings.mcp.registryBrowser.searchAria")}
+            placeholder={t("settings.mcp.registryBrowser.searchPlaceholder")}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
@@ -232,14 +259,14 @@ export function MCPRegistryBrowser({
         <div className="registry-filter-row">
           <select
             className="registry-category-select"
-            aria-label="MCP server category"
+            aria-label={t("settings.mcp.registryBrowser.categoryAria")}
             value={selectedCategory || ""}
             onChange={(e) => setSelectedCategory(e.target.value || null)}
           >
-            <option value="">All Categories</option>
+            <option value="">{t("settings.mcp.registryBrowser.allCategories")}</option>
             {categories.map((cat) => (
               <option key={cat} value={cat}>
-                {cat.charAt(0).toUpperCase() + cat.slice(1)}
+                {registryCategoryLabel(t, cat)}
               </option>
             ))}
           </select>
@@ -250,13 +277,13 @@ export function MCPRegistryBrowser({
               checked={verifiedOnly}
               onChange={(e) => setVerifiedOnly(e.target.checked)}
             />
-            <span>Verified only</span>
+            <span>{t("settings.mcp.registryBrowser.verifiedOnly")}</span>
           </label>
           {selectedTag && (
             <button
               type="button"
               className="registry-tag"
-              aria-label={`Clear tag filter for ${selectedTag}`}
+              aria-label={t("settings.mcp.registryBrowser.clearTagFilter", { tag: selectedTag })}
               onClick={() => setSelectedTag(null)}
             >
               {selectedTag} <span aria-hidden="true">×</span>
@@ -268,12 +295,16 @@ export function MCPRegistryBrowser({
       {/* Server list */}
       {!results ? (
         <div className="registry-loading" role="status">
-          {request ? "Searching MCP registry…" : "Loading MCP registry…"}
+          {request
+            ? t("settings.mcp.registryBrowser.searching")
+            : t("settings.mcp.registryBrowser.loading")}
         </div>
       ) : results.failed ? (
         <div className="registry-empty">
           <p role="alert">
-            {request ? "Could not search the MCP registry." : "Could not load the MCP registry."}
+            {request
+              ? t("settings.mcp.registryBrowser.searchFailed")
+              : t("settings.mcp.registryBrowser.loadFailed")}
           </p>
           <button
             type="button"
@@ -283,12 +314,12 @@ export function MCPRegistryBrowser({
               setRevision((current) => current + 1);
             }}
           >
-            Try again
+            {t("settings.mcp.registryBrowser.tryAgain")}
           </button>
         </div>
       ) : servers.length === 0 ? (
         <div className="registry-empty">
-          <p>No servers found matching your criteria.</p>
+          <p>{t("settings.mcp.registryBrowser.noMatches")}</p>
           <button
             className="button-secondary"
             onClick={() => {
@@ -298,7 +329,7 @@ export function MCPRegistryBrowser({
               setVerifiedOnly(false);
             }}
           >
-            Clear filters
+            {t("settings.mcp.registryBrowser.clearFilters")}
           </button>
         </div>
       ) : (
@@ -309,13 +340,20 @@ export function MCPRegistryBrowser({
                 <div className="registry-server-title">
                   <span className="registry-server-name">{entry.name}</span>
                   {entry.verified && (
-                    <span className="registry-verified-badge" title="Verified by MCP maintainers">
+                    <span
+                      className="registry-verified-badge"
+                      title={t("settings.mcp.registryBrowser.verifiedTitle")}
+                    >
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                         <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                       </svg>
                     </span>
                   )}
-                  {entry.featured && <span className="registry-featured-badge">Featured</span>}
+                  {entry.featured && (
+                    <span className="registry-featured-badge">
+                      {t("settings.mcp.registryBrowser.featured")}
+                    </span>
+                  )}
                 </div>
                 <span className="registry-server-version">v{entry.version}</span>
               </div>
@@ -323,14 +361,24 @@ export function MCPRegistryBrowser({
               <p className="registry-server-description">{entry.description}</p>
 
               <div className="registry-server-meta">
-                <span className="registry-author">by {normalizeAuthor(entry.author)}</span>
+                <span className="registry-author">
+                  {t("settings.mcp.registryBrowser.byAuthor", {
+                    author: normalizeAuthor(entry.author),
+                  })}
+                </span>
                 {/* Hosted servers list their tools only after sign-in. */}
                 {entry.tools.length > 0 && (
                   <span className="registry-tools-count">
-                    {formatCount(entry.tools.length, "tool")}
+                    {entry.tools.length === 1
+                      ? t("settings.mcp.registryBrowser.toolOne", { count: entry.tools.length })
+                      : t("settings.mcp.registryBrowser.toolsMany", { count: entry.tools.length })}
                   </span>
                 )}
-                {entry.category && <span className="registry-category">{entry.category}</span>}
+                {entry.category && (
+                  <span className="registry-category">
+                    {registryCategoryLabel(t, entry.category)}
+                  </span>
+                )}
               </div>
 
               <div className="registry-server-tags">
@@ -349,18 +397,22 @@ export function MCPRegistryBrowser({
 
               <div className="registry-server-actions">
                 {isInstalled(entry) ? (
-                  <span className="registry-installed-badge">Installed</span>
+                  <span className="registry-installed-badge">
+                    {t("settings.mcp.registryBrowser.installed")}
+                  </span>
                 ) : (
                   <button
                     className="button-primary"
                     onClick={() => handleInstall(entry)}
                     disabled={installDisabled || installingId === entry.id}
                   >
-                    {installingId === entry.id ? "Installing..." : "Install"}
+                    {installingId === entry.id
+                      ? t("settings.mcp.registryBrowser.installing")
+                      : t("settings.mcp.registryBrowser.install")}
                   </button>
                 )}
                 <button className="button-secondary" onClick={() => setViewingDetails(entry)}>
-                  Details
+                  {t("settings.mcp.registryBrowser.details")}
                 </button>
                 {entry.homepage && (
                   <a
@@ -368,7 +420,9 @@ export function MCPRegistryBrowser({
                     target="_blank"
                     rel="noopener noreferrer"
                     className="registry-link"
-                    aria-label={`Open ${entry.name} homepage`}
+                    aria-label={t("settings.mcp.registryBrowser.openHomepage", {
+                      name: entry.name,
+                    })}
                     onClick={(e) => {
                       e.preventDefault();
                       window.electronAPI.openExternal(entry.homepage!);
@@ -399,7 +453,7 @@ export function MCPRegistryBrowser({
         <div className="mcp-modal-overlay" onClick={() => setViewingDetails(null)}>
           <ModalDialog
             onClose={() => setViewingDetails(null)}
-            aria-label="MCP server details"
+            aria-label={t("settings.mcp.registryBrowser.detailsAria")}
             className="mcp-modal registry-details-modal"
             onClick={(e) => e.stopPropagation()}
           >
@@ -411,14 +465,14 @@ export function MCPRegistryBrowser({
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
                       <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
                     </svg>
-                    Verified
+                    {t("settings.mcp.registryBrowser.verified")}
                   </span>
                 )}
               </div>
               <button
                 type="button"
                 className="mcp-modal-close"
-                aria-label="Close server details"
+                aria-label={t("settings.mcp.registryBrowser.closeDetails")}
                 onClick={() => setViewingDetails(null)}
               >
                 <svg
@@ -439,34 +493,47 @@ export function MCPRegistryBrowser({
 
                 <div className="registry-details-info">
                   <div className="registry-detail-row">
-                    <span className="registry-detail-label">Version:</span>
+                    <span className="registry-detail-label">
+                      {t("settings.mcp.registryBrowser.versionLabel")}
+                    </span>
                     <span className="registry-detail-value">{viewingDetails.version}</span>
                   </div>
                   <div className="registry-detail-row">
-                    <span className="registry-detail-label">Author:</span>
+                    <span className="registry-detail-label">
+                      {t("settings.mcp.registryBrowser.authorLabel")}
+                    </span>
                     <span className="registry-detail-value">
                       {normalizeAuthor(viewingDetails.author)}
                     </span>
                   </div>
                   <div className="registry-detail-row">
-                    <span className="registry-detail-label">License:</span>
+                    <span className="registry-detail-label">
+                      {t("settings.mcp.registryBrowser.licenseLabel")}
+                    </span>
                     <span className="registry-detail-value">
-                      {viewingDetails.license || "Not specified"}
+                      {viewingDetails.license ||
+                        t("settings.mcp.registryBrowser.licenseNotSpecified")}
                     </span>
                   </div>
                   <div className="registry-detail-row">
-                    <span className="registry-detail-label">Transport:</span>
+                    <span className="registry-detail-label">
+                      {t("settings.mcp.registryBrowser.transportLabel")}
+                    </span>
                     <span className="registry-detail-value">{viewingDetails.transport}</span>
                   </div>
                   <div className="registry-detail-row">
-                    <span className="registry-detail-label">Install Method:</span>
+                    <span className="registry-detail-label">
+                      {t("settings.mcp.registryBrowser.installMethodLabel")}
+                    </span>
                     <span className="registry-detail-value">{viewingDetails.installMethod}</span>
                   </div>
                 </div>
 
                 {viewingDetails.defaultCommand && (
                   <div className="registry-details-command">
-                    <span className="registry-detail-label">Command:</span>
+                    <span className="registry-detail-label">
+                      {t("settings.mcp.registryBrowser.commandLabel")}
+                    </span>
                     <code>
                       {viewingDetails.defaultCommand} {viewingDetails.defaultArgs?.join(" ")}
                     </code>
@@ -475,12 +542,16 @@ export function MCPRegistryBrowser({
 
                 {viewingDetails.defaultEnv && Object.keys(viewingDetails.defaultEnv).length > 0 && (
                   <div className="registry-details-env">
-                    <span className="registry-detail-label">Required Environment Variables:</span>
+                    <span className="registry-detail-label">
+                      {t("settings.mcp.registryBrowser.requiredEnvLabel")}
+                    </span>
                     <ul>
                       {Object.entries(viewingDetails.defaultEnv).map(([key, value]) => (
                         <li key={key}>
                           <code>{key}</code>
-                          {value && <span> (default: {value})</span>}
+                          {value && (
+                            <span> {t("settings.mcp.registryBrowser.envDefault", { value })}</span>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -490,7 +561,11 @@ export function MCPRegistryBrowser({
 
               {viewingDetails.tools.length > 0 && (
                 <div className="registry-details-section">
-                  <h4>Available Tools ({viewingDetails.tools.length})</h4>
+                  <h4>
+                    {t("settings.mcp.registryBrowser.availableTools", {
+                      count: viewingDetails.tools.length,
+                    })}
+                  </h4>
                   <div className="registry-tools-list">
                     {viewingDetails.tools.map((tool) => (
                       <div key={tool.name} className="registry-tool-item">
@@ -514,7 +589,9 @@ export function MCPRegistryBrowser({
 
               <div className="registry-details-actions">
                 {isInstalled(viewingDetails) ? (
-                  <span className="registry-installed-badge">Already Installed</span>
+                  <span className="registry-installed-badge">
+                    {t("settings.mcp.registryBrowser.alreadyInstalled")}
+                  </span>
                 ) : (
                   <button
                     className="button-primary"
@@ -524,7 +601,9 @@ export function MCPRegistryBrowser({
                     }}
                     disabled={installDisabled || installingId === viewingDetails.id}
                   >
-                    {installingId === viewingDetails.id ? "Installing..." : "Install Server"}
+                    {installingId === viewingDetails.id
+                      ? t("settings.mcp.registryBrowser.installing")
+                      : t("settings.mcp.registryBrowser.installServer")}
                   </button>
                 )}
                 {viewingDetails.repository && (
@@ -532,7 +611,7 @@ export function MCPRegistryBrowser({
                     className="button-secondary"
                     onClick={() => window.electronAPI.openExternal(viewingDetails.repository!)}
                   >
-                    View Source
+                    {t("settings.mcp.registryBrowser.viewSource")}
                   </button>
                 )}
               </div>

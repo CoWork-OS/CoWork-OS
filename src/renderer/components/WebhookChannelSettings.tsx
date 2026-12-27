@@ -9,6 +9,8 @@ import {
   WebhookChannelHealth,
 } from "../../shared/types";
 import { PairingCodeDisplay } from "./PairingCodeDisplay";
+import { useTranslation } from "../i18n/useTranslation";
+import { channelStatusLabel } from "./channel-status-copy";
 
 export interface WebhookChannelField {
   /** Field name in the add-channel request */
@@ -37,10 +39,6 @@ interface WebhookChannelSettingsProps {
 
 const HEALTH_REFRESH_MS = 15_000;
 
-function formatTime(value?: number): string {
-  return value ? new Date(value).toLocaleString() : "never";
-}
-
 function toRequestValue(field: WebhookChannelField, raw: string): string | number {
   return field.type === "number" ? Number.parseInt(raw, 10) : raw;
 }
@@ -55,6 +53,9 @@ export function WebhookChannelSettings({
   validate,
   onStatusChange,
 }: WebhookChannelSettingsProps) {
+  const { t, language } = useTranslation();
+  const formatTime = (value?: number): string =>
+    value ? new Date(value).toLocaleString() : t("settings.channels.webhook.never");
   const [channel, setChannel] = useState<ChannelData | null>(null);
   const [users, setUsers] = useState<ChannelUserData[]>([]);
   const [health, setHealth] = useState<WebhookChannelHealth | null>(null);
@@ -223,7 +224,7 @@ export function WebhookChannelSettings({
 
   const handleRemoveChannel = async () => {
     if (!channel) return;
-    if (!confirm(`Remove the ${title} channel? Stored credentials are deleted.`)) return;
+    if (!confirm(t("settings.channels.webhook.confirmRemove", { title }))) return;
     await runChannelAction(async () => {
       await window.electronAPI.removeGatewayChannel(channel.id);
       setChannel(null);
@@ -274,23 +275,31 @@ export function WebhookChannelSettings({
 
   const testStatus = testResult && (
     <div className={`settings-status ${testResult.success ? "success" : "error"}`}>
-      {testResult.success ? `Connected as ${testResult.botUsername || "bot"}` : testResult.error}
+      {testResult.success
+        ? t("settings.channels.webhook.connectedAs", {
+            username: testResult.botUsername || t("settings.channels.webhook.botFallback"),
+          })
+        : testResult.error}
     </div>
   );
 
   if (loading) {
-    return <div className="settings-loading">Loading {title} settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.channels.webhook.loadingSettings", { title })}
+      </div>
+    );
   }
 
   if (!channel) {
     return (
-      <div className="googlechat-settings">
+      <div className="googlechat-settings" lang={language}>
         <div className="settings-section">
-          <h3>Connect {title}</h3>
+          <h3>{t("settings.channels.common.connectHeading", { channel: title })}</h3>
           <p className="settings-description">{description}</p>
 
           <div className="settings-field">
-            <label>Channel Name</label>
+            <label>{t("settings.channels.common.channelName")}</label>
             <input
               className="settings-input"
               value={channelName}
@@ -302,7 +311,7 @@ export function WebhookChannelSettings({
             <div className="settings-field" key={field.key}>
               <label>
                 {field.label}
-                {field.required ? "" : " (Optional)"}
+                {field.required ? "" : ` ${t("settings.channels.common.optional")}`}
               </label>
               {renderInput(field, values, (key, value) =>
                 setValues((prev) => ({ ...prev, [key]: value })),
@@ -312,20 +321,21 @@ export function WebhookChannelSettings({
           ))}
 
           <div className="settings-field">
-            <label>Security Mode</label>
+            <label>{t("settings.channels.common.securityMode")}</label>
             <select
               className="settings-select"
               value={securityMode}
               onChange={(e) => setSecurityMode(e.target.value as SecurityMode)}
             >
-              <option value="pairing">Pairing code required</option>
-              <option value="allowlist">Allowlist only</option>
-              <option value="open">Open access</option>
+              <option value="pairing">
+                {t("settings.channels.webhook.securityPairingRequired")}
+              </option>
+              <option value="allowlist">
+                {t("settings.channels.webhook.securityAllowlistOnly")}
+              </option>
+              <option value="open">{t("settings.channels.webhook.securityOpenAccess")}</option>
             </select>
-            <p className="settings-hint">
-              Unknown senders get no reply. To pair, generate a code here and have the person send
-              it as a message.
-            </p>
+            <p className="settings-hint">{t("settings.channels.webhook.securityHint")}</p>
           </div>
 
           <button
@@ -333,7 +343,9 @@ export function WebhookChannelSettings({
             onClick={handleAddChannel}
             disabled={saving || missingRequired}
           >
-            {saving ? "Connecting..." : `Add ${title} Channel`}
+            {saving
+              ? t("settings.channels.webhook.connecting")
+              : t("settings.channels.webhook.addChannel", { title })}
           </button>
           {testStatus}
         </div>
@@ -344,11 +356,13 @@ export function WebhookChannelSettings({
   const deliveryEntries = Object.entries(health?.deliveryCounts || {});
 
   return (
-    <div className="googlechat-settings">
+    <div className="googlechat-settings" lang={language}>
       <div className="settings-section">
-        <h3>{title} Channel</h3>
+        <h3>{t("settings.channels.webhook.channelHeading", { title })}</h3>
         <div className="settings-status-row">
-          <span className={`settings-badge status-${channel.status}`}>{channel.status}</span>
+          <span className={`settings-badge status-${channel.status}`}>
+            {channelStatusLabel(t, channel.status)}
+          </span>
           <span className="settings-muted">{channel.botUsername || channel.name}</span>
         </div>
         {endpointHint && channel.config && (
@@ -356,10 +370,12 @@ export function WebhookChannelSettings({
         )}
         <div className="settings-actions">
           <button className="settings-button" onClick={handleTestConnection} disabled={testing}>
-            {testing ? "Testing..." : "Test connection"}
+            {testing
+              ? t("settings.channels.webhook.testing")
+              : t("settings.channels.webhook.testConnection")}
           </button>
           <button className="settings-button" onClick={startEditing} disabled={saving || editing}>
-            Update settings
+            {t("settings.channels.webhook.updateSettings")}
           </button>
           <button
             className="settings-button"
@@ -372,14 +388,16 @@ export function WebhookChannelSettings({
             }
             disabled={saving}
           >
-            {channel.enabled ? "Disable" : "Enable"}
+            {channel.enabled
+              ? t("settings.channels.webhook.disable")
+              : t("settings.channels.webhook.enable")}
           </button>
           <button
             className="settings-button settings-button-danger"
             onClick={handleRemoveChannel}
             disabled={saving}
           >
-            Remove
+            {t("settings.channels.webhook.remove")}
           </button>
         </div>
         {testStatus}
@@ -387,9 +405,9 @@ export function WebhookChannelSettings({
 
       {editing && (
         <div className="settings-section">
-          <h3>Update settings</h3>
+          <h3>{t("settings.channels.webhook.updateSettings")}</h3>
           <p className="settings-description">
-            Leave a field blank to keep its current value. Secrets are never displayed.
+            {t("settings.channels.webhook.updateSettingsDescription")}
           </p>
           {fields.map((field) => (
             <div className="settings-field" key={field.key}>
@@ -398,7 +416,9 @@ export function WebhookChannelSettings({
                 field,
                 editValues,
                 (key, value) => setEditValues((prev) => ({ ...prev, [key]: value })),
-                field.type === "password" ? "Unchanged" : field.placeholder,
+                field.type === "password"
+                  ? t("settings.channels.webhook.unchanged")
+                  : field.placeholder,
               )}
             </div>
           ))}
@@ -408,10 +428,12 @@ export function WebhookChannelSettings({
               onClick={handleSaveEdits}
               disabled={saving}
             >
-              {saving ? "Saving..." : "Save and test"}
+              {saving
+                ? t("settings.channels.common.saving")
+                : t("settings.channels.webhook.saveAndTest")}
             </button>
             <button className="settings-button" onClick={() => setEditing(false)}>
-              Cancel
+              {t("settings.channels.webhook.cancel")}
             </button>
           </div>
         </div>
@@ -419,35 +441,52 @@ export function WebhookChannelSettings({
 
       {health && (
         <div className="settings-section">
-          <h3>Webhook health</h3>
+          <h3>{t("settings.channels.webhook.webhookHealth")}</h3>
           <div className="settings-hint">
-            Last inbound message: {formatTime(health.lastInboundAt)}
+            {t("settings.channels.webhook.lastInboundMessage")} {formatTime(health.lastInboundAt)}
           </div>
           {health.rejectedWebhooks > 0 && (
             <div className="settings-status error">
-              {health.rejectedWebhooks} webhook(s) rejected, most recently{" "}
-              {formatTime(health.lastRejectedAt)}: {health.lastRejectedReason}
+              {t(
+                health.rejectedWebhooks === 1
+                  ? "settings.channels.webhook.rejectedWebhooks.one"
+                  : "settings.channels.webhook.rejectedWebhooks.many",
+                {
+                  count: health.rejectedWebhooks,
+                  time: formatTime(health.lastRejectedAt),
+                  reason: health.lastRejectedReason ?? t("settings.channels.webhook.unknown"),
+                },
+              )}
             </div>
           )}
           {health.pendingInbound > 0 && (
             <div className="settings-hint">
-              {health.pendingInbound} inbound message(s) waiting to be processed
+              {t(
+                health.pendingInbound === 1
+                  ? "settings.channels.webhook.pendingInbound.one"
+                  : "settings.channels.webhook.pendingInbound.many",
+                { count: health.pendingInbound },
+              )}
               {health.failedInbound.length > 0
-                ? ` (${health.failedInbound.length} retrying; last error: ${health.failedInbound[0].lastError || "unknown"})`
+                ? t("settings.channels.webhook.retrying", {
+                    count: health.failedInbound.length,
+                    error:
+                      health.failedInbound[0].lastError || t("settings.channels.webhook.unknown"),
+                  })
                 : ""}
               .
             </div>
           )}
           {health.heldReplies.length > 0 && (
             <div className="settings-hint">
-              Replies held until the contact writes back:{" "}
+              {t("settings.channels.webhook.repliesHeld")}{" "}
               {health.heldReplies.map((entry) => `${entry.chatId} (${entry.count})`).join(", ")}
             </div>
           )}
           <div className="settings-hint">
-            Deliveries in the last 24 hours:{" "}
+            {t("settings.channels.webhook.deliveriesLast24h")}{" "}
             {deliveryEntries.length === 0
-              ? "none reported"
+              ? t("settings.channels.webhook.noneReported")
               : deliveryEntries.map(([state, count]) => `${state} ${count}`).join(", ")}
           </div>
           {health.recentDeliveryFailures.length > 0 && (
@@ -456,11 +495,16 @@ export function WebhookChannelSettings({
                 <div key={`${failure.messageId}-${failure.at}`} className="settings-list-item">
                   <div>
                     <strong>
-                      {failure.state} to {failure.chatId}
+                      {t("settings.channels.webhook.deliveryStateTo", {
+                        state: failure.state,
+                        chatId: failure.chatId,
+                      })}
                     </strong>
                     <div className="settings-hint">
                       {formatTime(failure.at)}
-                      {failure.errorCode ? ` · error ${failure.errorCode}` : ""}
+                      {failure.errorCode
+                        ? t("settings.channels.webhook.errorDetail", { code: failure.errorCode })
+                        : ""}
                       {failure.errorMessage ? ` · ${failure.errorMessage}` : ""}
                     </div>
                   </div>
@@ -472,27 +516,33 @@ export function WebhookChannelSettings({
       )}
 
       <div className="settings-section">
-        <h3>Access Control</h3>
+        <h3>{t("settings.channels.webhook.accessControl")}</h3>
         <div className="settings-field">
-          <label>Security Mode</label>
+          <label>{t("settings.channels.common.securityMode")}</label>
           <select
             className="settings-select"
             value={securityMode}
             onChange={(e) => handleUpdateSecurityMode(e.target.value as SecurityMode)}
           >
-            <option value="pairing">Pairing code required</option>
-            <option value="allowlist">Allowlist only</option>
-            <option value="open">Open access</option>
+            <option value="pairing">
+              {t("settings.channels.webhook.securityPairingRequired")}
+            </option>
+            <option value="allowlist">
+              {t("settings.channels.webhook.securityAllowlistOnly")}
+            </option>
+            <option value="open">{t("settings.channels.webhook.securityOpenAccess")}</option>
           </select>
         </div>
         {securityMode === "pairing" && (
-          <div className="settings-field">
+          <div className="settings-field" lang={language}>
             <button
               className="settings-button"
               onClick={handleGeneratePairingCode}
               disabled={generatingCode}
             >
-              {generatingCode ? "Generating..." : "Generate DM pairing code"}
+              {generatingCode
+                ? t("settings.channels.webhook.generating")
+                : t("settings.channels.webhook.generatePairingCode")}
             </button>
             {pairingCode && (
               <PairingCodeDisplay
@@ -513,9 +563,9 @@ export function WebhookChannelSettings({
       />
 
       <div className="settings-section">
-        <h3>Authorized Users</h3>
+        <h3>{t("settings.channels.common.authorizedUsers")}</h3>
         {users.length === 0 ? (
-          <p className="settings-description">No paired users yet.</p>
+          <p className="settings-description">{t("settings.channels.webhook.noPairedUsers")}</p>
         ) : (
           <div className="settings-list">
             {users.map((user) => (
@@ -532,7 +582,7 @@ export function WebhookChannelSettings({
                     )
                   }
                 >
-                  Revoke All Access
+                  {t("settings.channels.webhook.revokeAllAccess")}
                 </button>
               </div>
             ))}

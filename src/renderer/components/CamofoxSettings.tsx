@@ -9,6 +9,8 @@ import {
   type CamofoxSettingsUpdate,
 } from "../../shared/camofox";
 import { hasHostMethods } from "../host/browser-capabilities";
+import { renderRichTemplate } from "../i18n/renderRichTemplate";
+import { useTranslation } from "../i18n/useTranslation";
 
 const CAMOFOX_METHODS = [
   "getCamofoxSettings",
@@ -29,6 +31,7 @@ function originOf(url: string | undefined): string | null {
  * are write-only; the main process reports only whether a key is stored.
  */
 export function CamofoxSettingsGroup() {
+  const { t, language } = useTranslation();
   const [settings, setSettings] = useState<CamofoxDisplaySettings>();
   const [serverUrl, setServerUrl] = useState("");
   const [proxyPort, setProxyPort] = useState("");
@@ -99,14 +102,9 @@ export function CamofoxSettingsGroup() {
   const command = settings ? camofoxStartCommand(settings.serverUrl, settings.proxyPort) : "";
 
   return (
-    <div className="settings-group" aria-label="Camofox">
+    <div className="settings-group" lang={language} aria-label="Camofox">
       <h3 className="settings-label">Camofox</h3>
-      <p className="settings-description">
-        An optional Firefox-based browser with fingerprint spoofing that you run on this Mac
-        (github.com/jo-inc/camofox-browser). CoWork uses it only when you ask for Camofox, and only
-        while its traffic goes through CoWork&apos;s network policy. Respect each site&apos;s terms
-        when you use it.
-      </p>
+      <p className="settings-description">{t("settings.browser.camofoxDescription")}</p>
       {error ? (
         <div className="settings-error" role="alert">
           {error}
@@ -114,7 +112,7 @@ export function CamofoxSettingsGroup() {
       ) : null}
       <div className="settings-field">
         <label className="settings-label" htmlFor="camofox-server-url">
-          Server URL
+          {t("settings.browser.serverUrl")}
         </label>
         <input
           id="camofox-server-url"
@@ -125,11 +123,11 @@ export function CamofoxSettingsGroup() {
           disabled={busy || !settings}
           onChange={(e) => setServerUrl(e.target.value)}
         />
-        <p className="settings-description">Must be on this Mac (127.0.0.1 or [::1]).</p>
+        <p className="settings-description">{t("settings.browser.serverUrlHint")}</p>
       </div>
       <div className="settings-field">
         <label className="settings-label" htmlFor="camofox-proxy-port">
-          Policy proxy port
+          {t("settings.browser.policyProxyPort")}
         </label>
         <input
           id="camofox-proxy-port"
@@ -141,14 +139,9 @@ export function CamofoxSettingsGroup() {
           disabled={busy || !settings}
           onChange={(e) => setProxyPort(e.target.value)}
         />
-        <p className="settings-description">
-          CoWork checks every request Camofox makes on this port. Start Camofox with:
-        </p>
+        <p className="settings-description">{t("settings.browser.proxyPortDescription")}</p>
         {command ? <pre className="browser-settings-code">{command}</pre> : null}
-        <p className="settings-description">
-          The proxy password is made by CoWork and only Camofox should know it. Copy the command to
-          get it, then fill in your access key.
-        </p>
+        <p className="settings-description">{t("settings.browser.proxyPasswordDescription")}</p>
         {canCopy ? (
           <div className="computer-use-active-actions">
             <button
@@ -163,30 +156,29 @@ export function CamofoxSettingsGroup() {
                 })
               }
             >
-              Copy start command
+              {t("settings.browser.copyStartCommand")}
             </button>
             {copied ? (
               <span className="settings-description" role="status">
-                Copied, with the proxy password.
+                {t("settings.browser.copiedWithPassword")}
               </span>
             ) : null}
           </div>
         ) : null}
       </div>
       <div className="settings-field">
-        <span className="settings-label">Loopback plugin</span>
+        <span className="settings-label">{t("settings.browser.loopbackPlugin")}</span>
         <p className="settings-description">
-          Camofox&apos;s Firefox connects to 127.0.0.1 and localhost directly, around the proxy, so
-          CoWork refuses it until you add this plugin. Save it as{" "}
-          <code>{CAMOFOX_LOOPBACK_PLUGIN_PATH}</code> in the Camofox folder, add{" "}
-          <code>{CAMOFOX_LOOPBACK_PLUGIN_CONFIG}</code> to &quot;plugins&quot; in its
-          camofox.config.json, then restart Camofox.
+          {renderRichTemplate(t("settings.browser.loopbackPluginDescription"), {
+            pluginPath: <code>{CAMOFOX_LOOPBACK_PLUGIN_PATH}</code>,
+            pluginConfig: <code>{CAMOFOX_LOOPBACK_PLUGIN_CONFIG}</code>,
+          })}
         </p>
         <pre className="browser-settings-code">{CAMOFOX_LOOPBACK_PLUGIN_SOURCE}</pre>
       </div>
       <div className="settings-field">
         <label className="settings-label" htmlFor="camofox-access-key">
-          Access key
+          {t("settings.browser.accessKey")}
         </label>
         <input
           id="camofox-access-key"
@@ -195,8 +187,8 @@ export function CamofoxSettingsGroup() {
           autoComplete="off"
           placeholder={
             settings?.accessKeyConfigured
-              ? "Saved — enter a new key to replace it"
-              : "Required: the CAMOFOX_ACCESS_KEY you start Camofox with"
+              ? t("settings.browser.savedKeyPlaceholder")
+              : t("settings.browser.accessKeyPlaceholder")
           }
           value={accessKey}
           disabled={busy || !settings}
@@ -205,7 +197,7 @@ export function CamofoxSettingsGroup() {
       </div>
       <div className="settings-field">
         <label className="settings-label" htmlFor="camofox-api-key">
-          Cookie import key (optional)
+          {t("settings.browser.cookieImportKey")}
         </label>
         <input
           id="camofox-api-key"
@@ -214,8 +206,8 @@ export function CamofoxSettingsGroup() {
           autoComplete="off"
           placeholder={
             settings?.apiKeyConfigured
-              ? "Saved — enter a new key to replace it"
-              : "CAMOFOX_API_KEY, if you set one"
+              ? t("settings.browser.savedKeyPlaceholder")
+              : t("settings.browser.apiKeyPlaceholder")
           }
           value={apiKey}
           disabled={busy || !settings}
@@ -224,7 +216,7 @@ export function CamofoxSettingsGroup() {
       </div>
       {dropsKeys ? (
         <p className="settings-description" role="status">
-          Saving a different server address removes the saved keys.
+          {t("settings.browser.dropsKeysWarning")}
         </p>
       ) : null}
       <label className="settings-description">
@@ -234,19 +226,17 @@ export function CamofoxSettingsGroup() {
           disabled={busy || !settings}
           onChange={(e) => void save({ persistentIdentity: e.target.checked })}
         />{" "}
-        Keep one Camofox identity per workspace (cookies and sign-ins carry across tasks)
+        {t("settings.browser.persistentIdentityLabel")}
       </label>
+      <p className="settings-description">{t("settings.browser.persistentIdentityDescription")}</p>
       <p className="settings-description">
-        Saved cookies you let CoWork load never go into this shared identity. They load into one for
-        that task only, so each task asks again.
-      </p>
-      <p className="settings-description">
-        Camofox keeps each identity&apos;s cookies unencrypted in ~/.camofox/profiles unless you set{" "}
-        <code>
-          &quot;persistence&quot;: {"{"} &quot;enabled&quot;: false {"}"}
-        </code>{" "}
-        in its camofox.config.json. Saved cookies you let CoWork load are deleted from there when
-        their task ends.
+        {renderRichTemplate(t("settings.browser.camofoxCookieStorageDescription"), {
+          setting: (
+            <code>
+              &quot;persistence&quot;: {"{"} &quot;enabled&quot;: false {"}"}
+            </code>
+          ),
+        })}
       </p>
       <label className="settings-description">
         <input
@@ -259,7 +249,7 @@ export function CamofoxSettingsGroup() {
           }
           onChange={(e) => void save({ enabled: e.target.checked })}
         />{" "}
-        Let CoWork use Camofox when you ask for it
+        {t("settings.browser.enableCamofox")}
       </label>
       <div className="computer-use-active-actions">
         <button
@@ -268,7 +258,7 @@ export function CamofoxSettingsGroup() {
           disabled={busy || !settings || !dirty}
           onClick={() => void save({})}
         >
-          {busy ? "Saving…" : "Save"}
+          {busy ? t("settings.browser.saving") : t("settings.browser.save")}
         </button>
         <button
           type="button"
@@ -280,7 +270,7 @@ export function CamofoxSettingsGroup() {
             })
           }
         >
-          Check connection
+          {t("settings.browser.checkConnection")}
         </button>
         {settings?.accessKeyConfigured || settings?.apiKeyConfigured ? (
           <button
@@ -289,18 +279,18 @@ export function CamofoxSettingsGroup() {
             disabled={busy}
             onClick={() => void save({ accessKey: null, apiKey: null, enabled: false })}
           >
-            Remove keys
+            {t("settings.browser.removeKeys")}
           </button>
         ) : null}
       </div>
       {test ? (
         test.reachable && test.proxied ? (
           <p className="settings-description" role="status">
-            Camofox is running and browsing through CoWork&apos;s network policy.
+            {t("settings.browser.connectionOk")}
           </p>
         ) : (
           <div className="settings-error" role="alert">
-            {test.error ?? "Camofox did not answer."}
+            {test.error ?? t("settings.browser.didNotAnswer")}
           </div>
         )
       ) : null}

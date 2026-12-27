@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MemoryCurationChange, MemoryReviewState } from "../../../shared/memory-review-types";
 import { hasHostMethod } from "../../host/browser-capabilities";
+import { useTranslation } from "../../i18n/useTranslation";
 import "./memory-knowledge.css";
 import "./memory-review.css";
 import { MemoryRepoDreamsSection } from "./MemoryRepoDreamsSection";
@@ -19,18 +20,23 @@ function ChangeRow(props: {
   canWrite: boolean;
   onUndo: () => void;
 }) {
+  const { t, language } = useTranslation();
   const { change } = props;
   return (
     <li className="memory-review-change" data-change-id={change.id}>
       <div className="memory-review-card-head">
-        <span className="settings-badge settings-badge--outline">Commitment</span>
+        <span className="settings-badge settings-badge--outline">
+          {t("settings.memory.review.commitmentBadge")}
+        </span>
         <span className="memory-review-title">{change.summary}</span>
-        <span className="memory-knowledge-count">{formatRelative(change.appliedAt)}</span>
+        <span className="memory-knowledge-count">
+          {formatRelative(change.appliedAt, undefined, language)}
+        </span>
       </div>
       <ul className="memory-review-items">
         {change.items.map((item) => (
           <li key={item.id} className="memory-review-item">
-            <span className="memory-review-role">{changeLine(item)}</span>
+            <span className="memory-review-role">{changeLine(item, language)}</span>
             <span className="memory-review-item-content">{item.content}</span>
           </li>
         ))}
@@ -38,7 +44,11 @@ function ChangeRow(props: {
       {change.rationale && <div className="memory-review-why">{change.rationale}</div>}
       <div className="memory-knowledge-actions">
         {change.undoneAt ? (
-          <span className="memory-knowledge-count">Undone {formatRelative(change.undoneAt)}</span>
+          <span className="memory-knowledge-count">
+            {t("settings.memory.common.undoneAt", {
+              when: formatRelative(change.undoneAt, undefined, language),
+            })}
+          </span>
         ) : change.canUndo ? (
           <button
             type="button"
@@ -46,10 +56,10 @@ function ChangeRow(props: {
             disabled={props.busy || !props.canWrite}
             onClick={props.onUndo}
           >
-            Undo
+            {t("settings.memory.common.undo")}
           </button>
         ) : (
-          <span className="memory-knowledge-count">Changed since; cannot be undone</span>
+          <span className="memory-knowledge-count">{t("settings.memory.review.cannotUndo")}</span>
         )}
       </div>
     </li>
@@ -69,18 +79,16 @@ export interface MemoryReviewViewProps {
 
 /** The commitments section of the Review tab, without data loading (rendered in tests). */
 export function MemoryReviewView(props: MemoryReviewViewProps) {
+  const { t } = useTranslation();
   const recent = props.state?.recent ?? [];
   return (
     <div className="memory-knowledge memory-review">
       <section className="memory-knowledge-group" data-group="recent">
         <h4>
-          Closed commitments <span className="memory-knowledge-count">{recent.length}</span>
+          {t("settings.memory.review.closedCommitments")}{" "}
+          <span className="memory-knowledge-count">{recent.length}</span>
         </h4>
-        <p className="settings-form-hint">
-          Once a day, past-due commitments are closed when later activity says they were done.
-          Commitments you made yourself are never closed automatically. Undo reopens one, and it
-          will not be closed automatically again.
-        </p>
+        <p className="settings-form-hint">{t("settings.memory.review.closedHint")}</p>
         {props.notice && (
           <div role="status" className="memory-knowledge-notice">
             {props.notice}
@@ -90,14 +98,14 @@ export function MemoryReviewView(props: MemoryReviewViewProps) {
           <div role="alert" className="memory-knowledge-error">
             {props.error}{" "}
             <button type="button" className="memory-inline-btn" onClick={props.onDismissMessage}>
-              Dismiss
+              {t("settings.memory.common.dismiss")}
             </button>
           </div>
         )}
         {props.loading && !props.state ? (
-          <div className="settings-loading">Loading changes...</div>
+          <div className="settings-loading">{t("settings.memory.review.loading")}</div>
         ) : recent.length === 0 ? (
-          <div className="settings-empty">No commitments were closed automatically.</div>
+          <div className="settings-empty">{t("settings.memory.review.empty")}</div>
         ) : (
           <ul className="memory-knowledge-list">
             {recent.map((change) => (
@@ -132,6 +140,7 @@ export function MemoryReviewTab({
   /** Called with the number of memory folder dreams waiting for review. */
   onDreamCountChange?: (count: number) => void;
 }) {
+  const { t, language } = useTranslation();
   const [state, setState] = useState<MemoryReviewState | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -150,11 +159,13 @@ export function MemoryReviewTab({
       setError(null);
     } catch (loadError) {
       if (current !== generation.current) return;
-      setError(loadError instanceof Error ? loadError.message : "Failed to load changes.");
+      setError(
+        loadError instanceof Error ? loadError.message : t("settings.memory.review.loadFailed"),
+      );
     } finally {
       if (current === generation.current) setLoading(false);
     }
-  }, [api, workspaceId]);
+  }, [api, workspaceId, t]);
 
   useEffect(() => {
     setNotice(null);
@@ -188,7 +199,7 @@ export function MemoryReviewTab({
           notice={notice}
           busyId={busyId}
           canWrite={canWrite}
-          onUndo={(id) => void apply(id, () => undoChange(api(), workspaceId, id))}
+          onUndo={(id) => void apply(id, () => undoChange(api(), workspaceId, id, language))}
           onDismissMessage={() => {
             setError(null);
             setNotice(null);

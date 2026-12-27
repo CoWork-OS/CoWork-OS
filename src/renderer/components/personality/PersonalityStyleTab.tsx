@@ -8,6 +8,13 @@ import type {
   ExplanationDepth,
 } from "../../../shared/types";
 import { ANALOGY_DOMAINS } from "../../../shared/types";
+import { useTranslation } from "../../i18n/useTranslation";
+import {
+  analogyDomainName,
+  personaDescription,
+  personaName,
+  styleOptionLabel,
+} from "./personality-copy";
 
 interface PersonalityStyleTabProps {
   config: PersonalityConfigV2;
@@ -26,6 +33,9 @@ export function PersonalityStyleTab({
 }: PersonalityStyleTabProps) {
   const style = config.style;
   const quirks = config.quirks ?? {};
+  const { t, language } = useTranslation();
+  const optionLabel = (group: string, option: string) =>
+    styleOptionLabel(t, group, option, option.charAt(0).toUpperCase() + option.slice(1));
 
   const setStyle = <K extends keyof typeof style>(key: K, value: (typeof style)[K]) => {
     onUpdate({ style: { ...style, [key]: value } });
@@ -43,13 +53,13 @@ export function PersonalityStyleTab({
   };
 
   return (
-    <div className="personality-style-tab settings-section">
-      <h3>Style</h3>
-      <p className="settings-description">Communication style and persona overlay.</p>
+    <div className="personality-style-tab settings-section" lang={language}>
+      <h3>{t("settings.personality.style.heading")}</h3>
+      <p className="settings-description">{t("settings.personality.style.description")}</p>
 
       <div className="style-controls">
         <div className="style-control">
-          <label>Emoji Usage</label>
+          <label>{t("settings.personality.style.emojiUsage")}</label>
           <div className="style-options">
             {(["none", "minimal", "moderate", "expressive"] as EmojiUsage[]).map((opt) => (
               <button
@@ -58,14 +68,14 @@ export function PersonalityStyleTab({
                 className={`style-option ${style.emojiUsage === opt ? "selected" : ""}`}
                 onClick={() => setStyle("emojiUsage", opt)}
               >
-                {opt.charAt(0).toUpperCase() + opt.slice(1)}
+                {optionLabel("emojiUsage", opt)}
               </button>
             ))}
           </div>
         </div>
 
         <div className="style-control">
-          <label>Response Length</label>
+          <label>{t("settings.personality.style.responseLength")}</label>
           <div className="style-options">
             {(["terse", "balanced", "detailed"] as ResponseLength[]).map((opt) => (
               <button
@@ -74,14 +84,14 @@ export function PersonalityStyleTab({
                 className={`style-option ${style.responseLength === opt ? "selected" : ""}`}
                 onClick={() => setStyle("responseLength", opt)}
               >
-                {opt.charAt(0).toUpperCase() + opt.slice(1)}
+                {optionLabel("responseLength", opt)}
               </button>
             ))}
           </div>
         </div>
 
         <div className="style-control">
-          <label>Code Comments</label>
+          <label>{t("settings.personality.style.codeComments")}</label>
           <div className="style-options">
             {(["minimal", "moderate", "verbose"] as CodeCommentStyle[]).map((opt) => (
               <button
@@ -90,14 +100,14 @@ export function PersonalityStyleTab({
                 className={`style-option ${style.codeCommentStyle === opt ? "selected" : ""}`}
                 onClick={() => setStyle("codeCommentStyle", opt)}
               >
-                {opt.charAt(0).toUpperCase() + opt.slice(1)}
+                {optionLabel("codeComments", opt)}
               </button>
             ))}
           </div>
         </div>
 
         <div className="style-control">
-          <label>Explanation Depth</label>
+          <label>{t("settings.personality.style.explanationDepth")}</label>
           <div className="style-options">
             {(["expert", "balanced", "teaching"] as ExplanationDepth[]).map((opt) => (
               <button
@@ -106,14 +116,14 @@ export function PersonalityStyleTab({
                 className={`style-option ${style.explanationDepth === opt ? "selected" : ""}`}
                 onClick={() => setStyle("explanationDepth", opt)}
               >
-                {opt.charAt(0).toUpperCase() + opt.slice(1)}
+                {optionLabel("explanationDepth", opt)}
               </button>
             ))}
           </div>
         </div>
 
         <div className="style-control">
-          <label>Formality</label>
+          <label>{t("settings.personality.style.formality")}</label>
           <div className="style-options">
             {(["casual", "balanced", "formal"] as const).map((opt) => (
               <button
@@ -122,14 +132,14 @@ export function PersonalityStyleTab({
                 className={`style-option ${style.formality === opt ? "selected" : ""}`}
                 onClick={() => setStyle("formality", opt)}
               >
-                {opt.charAt(0).toUpperCase() + opt.slice(1)}
+                {optionLabel("formality", opt)}
               </button>
             ))}
           </div>
         </div>
 
         <div className="style-control">
-          <label>Structure</label>
+          <label>{t("settings.personality.style.structure")}</label>
           <div className="style-options">
             {(["freeform", "bullets", "structured", "headers"] as const).map((opt) => (
               <button
@@ -138,14 +148,14 @@ export function PersonalityStyleTab({
                 className={`style-option ${style.structurePreference === opt ? "selected" : ""}`}
                 onClick={() => setStyle("structurePreference", opt)}
               >
-                {opt.charAt(0).toUpperCase() + opt.slice(1)}
+                {optionLabel("structure", opt)}
               </button>
             ))}
           </div>
         </div>
 
         <div className="style-control">
-          <label>Proactivity</label>
+          <label>{t("settings.personality.style.proactivity")}</label>
           <div className="style-options">
             {(["reactive", "balanced", "proactive"] as const).map((opt) => (
               <button
@@ -154,14 +164,14 @@ export function PersonalityStyleTab({
                 className={`style-option ${style.proactivity === opt ? "selected" : ""}`}
                 onClick={() => setStyle("proactivity", opt)}
               >
-                {opt.charAt(0).toUpperCase() + opt.slice(1)}
+                {optionLabel("proactivity", opt)}
               </button>
             ))}
           </div>
         </div>
 
         <div className="style-control">
-          <label>Error Handling</label>
+          <label>{t("settings.personality.style.errorHandling")}</label>
           <div className="style-options">
             {(["gentle", "direct", "detailed"] as const).map((opt) => (
               <button
@@ -170,7 +180,7 @@ export function PersonalityStyleTab({
                 className={`style-option ${style.errorHandling === opt ? "selected" : ""}`}
                 onClick={() => setStyle("errorHandling", opt)}
               >
-                {opt.charAt(0).toUpperCase() + opt.slice(1)}
+                {optionLabel("errorHandling", opt)}
               </button>
             ))}
           </div>
@@ -178,34 +188,34 @@ export function PersonalityStyleTab({
       </div>
 
       <details className="quirks-collapse">
-        <summary>Quirks</summary>
+        <summary>{t("settings.personality.style.quirks")}</summary>
         <div className="quirks-controls">
           <div className="form-group">
-            <label htmlFor="catchphrase">Catchphrase</label>
+            <label htmlFor="catchphrase">{t("settings.personality.style.quirksCatchphrase")}</label>
             <input
               id="catchphrase"
               type="text"
               className="settings-input"
-              placeholder='e.g. "Consider it done!"'
+              placeholder={t("settings.personality.style.quirksCatchphrasePlaceholder")}
               value={quirks.catchphrase ?? ""}
               onChange={(e) => setQuirk("catchphrase", e.target.value)}
               maxLength={100}
             />
           </div>
           <div className="form-group">
-            <label htmlFor="signoff">Signature Sign-off</label>
+            <label htmlFor="signoff">{t("settings.personality.style.quirksSignoff")}</label>
             <input
               id="signoff"
               type="text"
               className="settings-input"
-              placeholder='e.g. "Happy coding!"'
+              placeholder={t("settings.personality.style.quirksSignoffPlaceholder")}
               value={quirks.signOff ?? ""}
               onChange={(e) => setQuirk("signOff", e.target.value)}
               maxLength={100}
             />
           </div>
           <div className="form-group">
-            <label>Analogy Domain</label>
+            <label>{t("settings.personality.style.quirksAnalogyDomain")}</label>
             <div className="analogy-grid">
               {(Object.keys(ANALOGY_DOMAINS) as (keyof typeof ANALOGY_DOMAINS)[]).map((d) => (
                 <button
@@ -214,7 +224,7 @@ export function PersonalityStyleTab({
                   className={`analogy-option ${quirks.analogyDomain === d ? "selected" : ""}`}
                   onClick={() => setQuirk("analogyDomain", d)}
                 >
-                  {ANALOGY_DOMAINS[d].name}
+                  {analogyDomainName(t, d, ANALOGY_DOMAINS[d].name)}
                 </button>
               ))}
             </div>
@@ -223,7 +233,7 @@ export function PersonalityStyleTab({
       </details>
 
       <details className="persona-collapse">
-        <summary>Persona Overlay</summary>
+        <summary>{t("settings.personality.style.personaOverlay")}</summary>
         <div className="persona-grid">
           {personas.map((p) => (
             <div
@@ -236,8 +246,10 @@ export function PersonalityStyleTab({
             >
               <div className="persona-card-icon">{p.icon}</div>
               <div className="persona-card-content">
-                <div className="persona-card-name">{p.name}</div>
-                <div className="persona-card-description">{p.description}</div>
+                <div className="persona-card-name">{personaName(t, p.id, p.name)}</div>
+                <div className="persona-card-description">
+                  {personaDescription(t, p.id, p.description)}
+                </div>
               </div>
               {config.activePersona === p.id && (
                 <div className="persona-card-check">

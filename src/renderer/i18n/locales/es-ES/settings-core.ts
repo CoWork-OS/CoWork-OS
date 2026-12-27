@@ -785,7 +785,7 @@ export default {
   "settings.voice.language": "Idioma",
   "settings.voice.vocabulary": "Vocabulario",
   "settings.voice.vocabularyDescription":
-    "Nombres y palabras que el reconocimiento de voz debe acertar: personas, productos, lugares y jerga. Uno por línea, hasta {maxEntries}. OpenAI y Azure Whisper los usan en el cuadro de mensaje, el dictado, las tareas de voz y el grabador de reuniones.",
+    "Nombres y palabras que el reconocimiento de voz debe acertar: personas, productos, lugares y jerga. Uno por línea, hasta {maxEntries}. OpenAI y Azure los usan en el cuadro de mensaje, el dictado, las tareas de voz y el grabador de reuniones.",
   "settings.voice.testVoiceHeading": "Prueba de voz",
   "settings.voice.testVoiceDescription": "Prueba la configuración de voz actual.",
   "settings.voice.testSpeech": "Probar voz",

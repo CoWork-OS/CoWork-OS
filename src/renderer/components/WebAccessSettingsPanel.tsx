@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { Globe, Copy, Check, ExternalLink, Link2, LogOut } from "lucide-react";
+import { useTranslation } from "../i18n/useTranslation";
+import { renderRichTemplate } from "../i18n/renderRichTemplate";
 
 interface WebAccessConfig {
   enabled: boolean;
@@ -42,6 +44,7 @@ function secondsLeft(expiresAt: number): number {
 }
 
 export const WebAccessSettingsPanel: React.FC = () => {
+  const { t, language } = useTranslation();
   const [config, setConfig] = useState<WebAccessConfig>({
     enabled: false,
     port: 3847,
@@ -120,7 +123,7 @@ export const WebAccessSettingsPanel: React.FC = () => {
       if (saved) applyLoadedConfig(saved);
       await loadStatus();
     } catch (error) {
-      setPublicOriginError(errorMessage(error, "Could not save the public address."));
+      setPublicOriginError(errorMessage(error, t("settings.webAccess.errorSavePublicOrigin")));
     }
   };
 
@@ -151,10 +154,10 @@ export const WebAccessSettingsPanel: React.FC = () => {
     }
   };
 
-  const copySignInLink = async (link: SignInLink, lead: string) => {
+  const copySignInLink = async (link: SignInLink) => {
     await navigator.clipboard.writeText(link.url);
     setNotice(
-      `${lead} It works once, for the next ${secondsLeft(link.expiresAt)} seconds. Paste it into a browser's address bar.`,
+      t("settings.webAccess.signInLinkCopiedNotice", { seconds: secondsLeft(link.expiresAt) }),
     );
   };
 
@@ -164,18 +167,18 @@ export const WebAccessSettingsPanel: React.FC = () => {
         window as Any
       ).electronAPI.openWebAccessBrowserApp();
       if (result.opened) {
-        setNotice("Opened CoWork OS in your browser.");
+        setNotice(t("settings.webAccess.openedInBrowser"));
         return;
       }
       // On this system other local accounts can read the command line a browser starts with.
-      await copySignInLink(result.link, "Sign-in link copied.");
-    }, "Could not open the browser app.");
+      await copySignInLink(result.link);
+    }, t("settings.webAccess.errorOpenBrowserApp"));
 
   const copyLink = () =>
     runAction(async () => {
       const link: SignInLink = await (window as Any).electronAPI.createWebAccessSignInLink();
-      await copySignInLink(link, "Sign-in link copied.");
-    }, "Could not create a sign-in link.");
+      await copySignInLink(link);
+    }, t("settings.webAccess.errorCreateSignInLink"));
 
   const signOutAll = () =>
     runAction(async () => {
@@ -184,10 +187,10 @@ export const WebAccessSettingsPanel: React.FC = () => {
       ).electronAPI.signOutWebAccessBrowsers();
       setNotice(
         result.signedOut === 1
-          ? "Signed out 1 browser."
-          : `Signed out ${result.signedOut} browsers.`,
+          ? t("settings.webAccess.signedOutBrowsers.one", { count: result.signedOut })
+          : t("settings.webAccess.signedOutBrowsers.many", { count: result.signedOut }),
       );
-    }, "Could not sign browsers out.");
+    }, t("settings.webAccess.errorSignOutBrowsers"));
 
   const createPairingCode = async () => {
     setPairingError(null);
@@ -195,32 +198,29 @@ export const WebAccessSettingsPanel: React.FC = () => {
     try {
       const result = await (window as Any).electronAPI.createWebAccessPairingCode();
       if (typeof result?.code !== "string" || !Number.isFinite(result.expiresAt)) {
-        throw new Error("The host did not return a pairing code.");
+        throw new Error(t("settings.webAccess.errorNoPairingCode"));
       }
       setPairing(result);
     } catch (error) {
-      setPairingError(errorMessage(error, "Could not create a pairing code."));
+      setPairingError(errorMessage(error, t("settings.webAccess.errorCreatePairingCode")));
     }
   };
 
   return (
-    <div className="settings-section">
+    <div className="settings-section" lang={language}>
       <h2 className="settings-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Globe size={18} />
-        Web Access
+        {t("settings.webAccess.heading")}
       </h2>
-      <p className="settings-description">
-        Use CoWork OS from a web browser. Web Access runs a listener on this computer; turn on the
-        full app to open your workspace, chats, files, Git and terminal in any browser.
-      </p>
+      <p className="settings-description">{t("settings.webAccess.description")}</p>
 
       <div className="settings-group">
         <div className="settings-section-header">
-          <span className="settings-label">Enable Web Access</span>
+          <span className="settings-label">{t("settings.webAccess.enableLabel")}</span>
           <label className="settings-toggle">
             <input
               type="checkbox"
-              aria-label="Enable Web Access"
+              aria-label={t("settings.webAccess.enableLabel")}
               checked={config.enabled}
               onChange={(e) => saveSettings({ enabled: e.target.checked })}
             />
@@ -231,7 +231,7 @@ export const WebAccessSettingsPanel: React.FC = () => {
         {config.enabled && (
           <>
             <div className="settings-field">
-              <label>Port</label>
+              <label>{t("settings.webAccess.port")}</label>
               <input
                 type="number"
                 value={config.port}
@@ -242,7 +242,7 @@ export const WebAccessSettingsPanel: React.FC = () => {
             </div>
 
             <div className="settings-field">
-              <label>Access URL</label>
+              <label>{t("settings.webAccess.accessUrl")}</label>
               <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13 }}>
                 <code
                   style={{
@@ -256,14 +256,16 @@ export const WebAccessSettingsPanel: React.FC = () => {
                   {accessUrl}
                 </code>
                 {status?.running && (
-                  <span style={{ color: "var(--color-success)", fontSize: 11 }}>Running</span>
+                  <span style={{ color: "var(--color-success)", fontSize: 11 }}>
+                    {t("settings.webAccess.running")}
+                  </span>
                 )}
               </div>
             </div>
 
             {config.token && (
               <div className="settings-field">
-                <label>Access Token</label>
+                <label>{t("settings.webAccess.accessToken")}</label>
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <code
                     style={{
@@ -282,7 +284,7 @@ export const WebAccessSettingsPanel: React.FC = () => {
                   </code>
                   <button className="settings-button small" onClick={copyToken}>
                     {copied ? <Check size={12} /> : <Copy size={12} />}
-                    {copied ? "Copied" : "Copy"}
+                    {copied ? t("settings.webAccess.copied") : t("settings.webAccess.copy")}
                   </button>
                 </div>
               </div>
@@ -290,22 +292,28 @@ export const WebAccessSettingsPanel: React.FC = () => {
 
             {status && (
               <div className="settings-field">
-                <label>Status</label>
+                <label>{t("settings.webAccess.status")}</label>
                 <div style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
-                  {status.connectedClients} connected client(s)
+                  {t("settings.webAccess.connectedClients", { count: status.connectedClients })}
                   {status.startedAt && (
-                    <> &middot; Started {new Date(status.startedAt).toLocaleTimeString()}</>
+                    <>
+                      {" "}
+                      &middot;{" "}
+                      {t("settings.webAccess.startedAt", {
+                        time: new Date(status.startedAt).toLocaleTimeString(),
+                      })}
+                    </>
                   )}
                 </div>
               </div>
             )}
 
             <div className="settings-section-header">
-              <span className="settings-label">Full app in the browser</span>
+              <span className="settings-label">{t("settings.webAccess.fullAppLabel")}</span>
               <label className="settings-toggle">
                 <input
                   type="checkbox"
-                  aria-label="Full app in the browser"
+                  aria-label={t("settings.webAccess.fullAppLabel")}
                   checked={config.browserApp}
                   onChange={(e) => saveSettings({ browserApp: e.target.checked })}
                 />
@@ -313,15 +321,16 @@ export const WebAccessSettingsPanel: React.FC = () => {
               </label>
             </div>
             <p className="settings-hint">
-              Serves the whole CoWork OS app at <code>/app/</code>. A browser signs in with a
-              one-use link from this computer, never with a password or the access token.
+              {renderRichTemplate(t("settings.webAccess.fullAppHint"), {
+                appPath: <code>/app/</code>,
+              })}
             </p>
 
             {config.browserApp && (
               <>
                 {status?.browserApplication && (
                   <div className="settings-field">
-                    <label>Browser app</label>
+                    <label>{t("settings.webAccess.browserApp")}</label>
                     <div className="web-access-actions">
                       <button
                         type="button"
@@ -330,7 +339,7 @@ export const WebAccessSettingsPanel: React.FC = () => {
                         onClick={() => void openInBrowser()}
                       >
                         <ExternalLink size={12} />
-                        Open in browser
+                        {t("settings.webAccess.openInBrowser")}
                       </button>
                       <button
                         type="button"
@@ -339,7 +348,7 @@ export const WebAccessSettingsPanel: React.FC = () => {
                         onClick={() => void copyLink()}
                       >
                         <Link2 size={12} />
-                        Copy sign-in link
+                        {t("settings.webAccess.copySignInLink")}
                       </button>
                       <button
                         type="button"
@@ -348,14 +357,18 @@ export const WebAccessSettingsPanel: React.FC = () => {
                         onClick={() => void signOutAll()}
                       >
                         <LogOut size={12} />
-                        Sign out all browsers
+                        {t("settings.webAccess.signOutAllBrowsers")}
                       </button>
                     </div>
                     <div className="web-access-app-meta">
                       <code>{appUrl}</code> &middot;{" "}
                       {signedInBrowsers === 1
-                        ? "1 browser signed in"
-                        : `${signedInBrowsers} browsers signed in`}
+                        ? t("settings.webAccess.browsersSignedIn.one", {
+                            count: signedInBrowsers,
+                          })
+                        : t("settings.webAccess.browsersSignedIn.many", {
+                            count: signedInBrowsers,
+                          })}
                     </div>
                     {notice && (
                       <p className="settings-hint" role="status">
@@ -363,23 +376,24 @@ export const WebAccessSettingsPanel: React.FC = () => {
                       </p>
                     )}
                     {actionError && <p role="alert">{actionError}</p>}
+                    <p className="settings-hint">{t("settings.webAccess.sessionHint")}</p>
                     <p className="settings-hint">
-                      A browser stays signed in across restarts: for 30 days after its last use
-                      through the public HTTPS address, and up to 24 hours on this computer.
-                    </p>
-                    <p className="settings-hint">
-                      From a terminal on this computer, <code>cowork web</code> opens it too.
+                      {renderRichTemplate(t("settings.webAccess.cliHint"), {
+                        command: <code>cowork web</code>,
+                      })}
                     </p>
                   </div>
                 )}
 
                 {status?.browserAppError && <p role="alert">{status.browserAppError}</p>}
                 {status?.running && !status.browserApplication && !status.browserAppError && (
-                  <p role="status">The browser app is starting on this listener.</p>
+                  <p role="status">{t("settings.webAccess.browserAppStarting")}</p>
                 )}
 
                 <div className="settings-field">
-                  <label htmlFor="web-access-public-origin">Public HTTPS address</label>
+                  <label htmlFor="web-access-public-origin">
+                    {t("settings.webAccess.publicOrigin")}
+                  </label>
                   <input
                     id="web-access-public-origin"
                     type="url"
@@ -396,38 +410,37 @@ export const WebAccessSettingsPanel: React.FC = () => {
                   />
                   {publicOriginError && <p role="alert">{publicOriginError}</p>}
                   <p className="settings-hint">
-                    To use the app from another device, put an HTTPS proxy on this computer in front
-                    of <code>{`http://127.0.0.1:${config.port}`}</code>, such as{" "}
-                    <code>{`tailscale serve --bg ${config.port}`}</code>, and enter its address
-                    here. The proxy must keep the Host header and send{" "}
-                    <code>X-Forwarded-Proto: https</code>. Then use Copy sign-in link and open it on
-                    the other device. Changing this address signs every browser out. Leave it empty
-                    to use the app only on this computer.
+                    {renderRichTemplate(t("settings.webAccess.publicOriginHint"), {
+                      localUrl: <code>{`http://127.0.0.1:${config.port}`}</code>,
+                      serveCommand: <code>{`tailscale serve --bg ${config.port}`}</code>,
+                      forwardedProto: <code>X-Forwarded-Proto: https</code>,
+                      copySignInLink: t("settings.webAccess.copySignInLink"),
+                    })}
                   </p>
                 </div>
 
                 {status?.browserApplication && (
                   <div className="settings-field">
-                    <label>Pairing code</label>
+                    <label>{t("settings.webAccess.pairingCode")}</label>
                     <div className="web-access-actions">
                       <button
                         type="button"
                         className="settings-button small"
                         onClick={() => void createPairingCode()}
                       >
-                        Generate pairing code
+                        {t("settings.webAccess.generatePairingCode")}
                       </button>
                     </div>
                     {pairing && (
                       <p role="status">
-                        Pairing code: <code>{pairing.code}</code> · Expires at{" "}
-                        {new Date(pairing.expiresAt).toLocaleTimeString()}
+                        {renderRichTemplate(t("settings.webAccess.pairingCodeStatus"), {
+                          code: <code>{pairing.code}</code>,
+                          time: new Date(pairing.expiresAt).toLocaleTimeString(),
+                        })}
                       </p>
                     )}
                     {pairingError && <p role="alert">{pairingError}</p>}
-                    <p className="settings-hint">
-                      For a browser that cannot open a link: type the code on its sign-in page.
-                    </p>
+                    <p className="settings-hint">{t("settings.webAccess.pairingHint")}</p>
                   </div>
                 )}
               </>

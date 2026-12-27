@@ -10,6 +10,8 @@
 
 import { useState, useEffect, useCallback } from "react";
 
+import { useTranslation } from "../i18n/useTranslation";
+
 interface PairingCodeDisplayProps {
   /** The pairing code to display */
   code: string;
@@ -40,6 +42,7 @@ export function PairingCodeDisplay({
   isRegenerating = false,
   className = "",
 }: PairingCodeDisplayProps) {
+  const { t, language } = useTranslation();
   const [copied, setCopied] = useState(false);
   const [secondsRemaining, setSecondsRemaining] = useState(0);
 
@@ -77,7 +80,7 @@ export function PairingCodeDisplay({
   const isExpiringSoon = secondsRemaining > 0 && secondsRemaining <= 60;
 
   return (
-    <div className={`pairing-code-display ${className}`}>
+    <div className={`pairing-code-display ${className}`} lang={language}>
       {/* Code Display */}
       <div
         className={`code-container ${isExpired ? "expired" : ""} ${isExpiringSoon ? "expiring-soon" : ""}`}
@@ -88,7 +91,8 @@ export function PairingCodeDisplay({
             className="copy-button"
             onClick={handleCopy}
             disabled={isExpired}
-            title={copied ? "Copied!" : "Copy to clipboard"}
+            title={copied ? t("devices.pairing.copied") : t("devices.pairing.copyToClipboard")}
+            aria-label={copied ? t("devices.pairing.copied") : t("devices.pairing.copyToClipboard")}
           >
             {copied ? <CheckIcon /> : <CopyIcon />}
           </button>
@@ -98,10 +102,10 @@ export function PairingCodeDisplay({
       {/* Timer and Status */}
       <div className="code-status">
         {isExpired ? (
-          <span className="status-expired">Code expired</span>
+          <span className="status-expired">{t("devices.pairing.expired")}</span>
         ) : (
           <span className={`status-timer ${isExpiringSoon ? "warning" : ""}`}>
-            Expires in {formatTime(secondsRemaining)}
+            {t("devices.pairing.expiresIn", { time: formatTime(secondsRemaining) })}
           </span>
         )}
       </div>
@@ -111,22 +115,19 @@ export function PairingCodeDisplay({
         {isRegenerating ? (
           <>
             <SpinnerIcon />
-            Generating...
+            {t("devices.pairing.generating")}
           </>
         ) : (
           <>
             <RefreshIcon />
-            {isExpired ? "Generate New Code" : "Regenerate"}
+            {isExpired ? t("devices.pairing.generateNewCode") : t("devices.pairing.regenerate")}
           </>
         )}
       </button>
 
       {/* Instructions */}
       <div className="pairing-instructions">
-        <p>
-          Share this code with the user who wants to connect. They should send this code as a
-          message to pair their account.
-        </p>
+        <p>{t("devices.pairing.instructions")}</p>
       </div>
 
       <style>{`

@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import type { WorktreeSetupRecipe } from "../../shared/worktree-recipe";
+import { resolveRef, type CatalogRef } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { WorktreeSetupRecipeEditor } from "./WorktreeSetupRecipe/WorktreeSetupRecipeEditor";
 
 interface WorktreeSettingsData {
@@ -13,6 +15,7 @@ interface WorktreeSettingsData {
 
 type ToggleField = "enabled" | "autoCommitOnComplete" | "autoCleanOnMerge";
 type TextField = "branchPrefix" | "commitMessagePrefix";
+type SaveMessage = string | CatalogRef;
 
 const DEFAULT_SETTINGS: WorktreeSettingsData = {
   enabled: false,
@@ -23,9 +26,10 @@ const DEFAULT_SETTINGS: WorktreeSettingsData = {
 };
 
 export function WorktreeSettings() {
+  const { t, language } = useTranslation();
   const [settings, setSettings] = useState<WorktreeSettingsData>(DEFAULT_SETTINGS);
   const [saved, setSaved] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<SaveMessage | null>(null);
 
   useEffect(() => {
     window.electronAPI.getWorktreeSettings().then((s: WorktreeSettingsData) => {
@@ -40,15 +44,19 @@ export function WorktreeSettings() {
     try {
       const result = await window.electronAPI.saveWorktreeSettings(updated);
       if (!result?.success) {
-        throw new Error(result?.error || "Failed to save settings");
+        setSettings(previous);
+        setSaved(false);
+        setSaveError(result?.error || { key: "settings.connectors.worktree.saveError" });
+        return;
       }
       setSaved(true);
       setTimeout(() => setSaved(false), 2000);
     } catch (error) {
       setSettings(previous);
       setSaved(false);
-      const message = error instanceof Error ? error.message : "Failed to save settings";
-      setSaveError(message);
+      setSaveError(
+        error instanceof Error ? error.message : { key: "settings.connectors.worktree.saveError" },
+      );
     }
   };
 
@@ -63,19 +71,16 @@ export function WorktreeSettings() {
   };
 
   return (
-    <div className="settings-panel">
+    <div className="settings-panel" lang={language}>
       <div className="settings-section">
-        <h2>Git Worktree Isolation</h2>
-        <p className="settings-description">
-          When enabled, each task gets its own isolated git branch and working directory (worktree).
-          Multiple agents can work on the same repository simultaneously without conflicts.
-        </p>
+        <h2>{t("settings.connectors.worktree.heading")}</h2>
+        <p className="settings-description">{t("settings.connectors.worktree.description")}</p>
 
         <div className="settings-field">
           <div className="settings-field-header">
-            <label>Enable Worktree Isolation</label>
+            <label>{t("settings.connectors.worktree.enableLabel")}</label>
             <p className="settings-field-description">
-              Each new task in a git repository will automatically get its own branch and worktree.
+              {t("settings.connectors.worktree.enableDescription")}
             </p>
           </div>
           <label className="toggle-switch">
@@ -90,9 +95,9 @@ export function WorktreeSettings() {
 
         <div className="settings-field">
           <div className="settings-field-header">
-            <label>Auto-Commit on Completion</label>
+            <label>{t("settings.connectors.worktree.autoCommitLabel")}</label>
             <p className="settings-field-description">
-              Automatically commit all changes when a task completes successfully.
+              {t("settings.connectors.worktree.autoCommitDescription")}
             </p>
           </div>
           <label className="toggle-switch">
@@ -108,9 +113,9 @@ export function WorktreeSettings() {
 
         <div className="settings-field">
           <div className="settings-field-header">
-            <label>Auto-Cleanup After Merge</label>
+            <label>{t("settings.connectors.worktree.autoCleanupLabel")}</label>
             <p className="settings-field-description">
-              Remove the worktree directory and branch after a successful merge.
+              {t("settings.connectors.worktree.autoCleanupDescription")}
             </p>
           </div>
           <label className="toggle-switch">
@@ -126,10 +131,9 @@ export function WorktreeSettings() {
 
         <div className="settings-field">
           <div className="settings-field-header">
-            <label>Branch Prefix</label>
+            <label>{t("settings.connectors.worktree.branchPrefixLabel")}</label>
             <p className="settings-field-description">
-              Prefix for auto-generated branch names (e.g., "cowork/" creates branches like
-              "cowork/fix-login-abc123").
+              {t("settings.connectors.worktree.branchPrefixDescription")}
             </p>
           </div>
           <input
@@ -144,8 +148,10 @@ export function WorktreeSettings() {
 
         <div className="settings-field">
           <div className="settings-field-header">
-            <label>Commit Message Prefix</label>
-            <p className="settings-field-description">Prefix for auto-generated commit messages.</p>
+            <label>{t("settings.connectors.worktree.commitPrefixLabel")}</label>
+            <p className="settings-field-description">
+              {t("settings.connectors.worktree.commitPrefixDescription")}
+            </p>
           </div>
           <input
             type="text"
@@ -169,8 +175,16 @@ export function WorktreeSettings() {
         />
       </div>
 
-      {saved && <div className="settings-save-indicator">Settings saved</div>}
-      {saveError && <div className="settings-save-indicator error">{saveError}</div>}
+      {saved && (
+        <div className="settings-save-indicator" lang={language}>
+          {t("settings.connectors.worktree.saved")}
+        </div>
+      )}
+      {saveError && (
+        <div className="settings-save-indicator error" lang={language}>
+          {typeof saveError === "string" ? saveError : resolveRef(language, saveError)}
+        </div>
+      )}
     </div>
   );
 }

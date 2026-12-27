@@ -9,12 +9,15 @@ import {
 } from "../../shared/types";
 import { ContextPolicySettings } from "./ContextPolicySettings";
 import { PairingCodeDisplay } from "./PairingCodeDisplay";
+import { useTranslation } from "../i18n/useTranslation";
+import { channelStatusLabel } from "./channel-status-copy";
 
 interface WeComSettingsProps {
   onStatusChange?: (connected: boolean) => void;
 }
 
 export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
+  const { t, language } = useTranslation();
   const [channel, setChannel] = useState<ChannelData | null>(null);
   const [users, setUsers] = useState<ChannelUserData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -156,7 +159,7 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
 
   const handleRemoveChannel = async () => {
     if (!channel) return;
-    if (!confirm("Are you sure you want to remove the WeCom channel?")) return;
+    if (!confirm(t("settings.channels.wecom.confirmRemove"))) return;
     try {
       setSaving(true);
       await window.electronAPI.removeGatewayChannel(channel.id);
@@ -222,21 +225,22 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading WeCom settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.channels.wecom.loadingSettings")}
+      </div>
+    );
   }
 
   if (!channel) {
     return (
-      <div className="teams-settings">
+      <div className="teams-settings" lang={language}>
         <div className="settings-section">
-          <h3>Connect WeCom Bot</h3>
-          <p className="settings-description">
-            Configure an enterprise application and point its callback URL to CoWork. Replies are
-            sent through the WeCom application messaging API.
-          </p>
+          <h3>{t("settings.channels.wecom.connectHeading")}</h3>
+          <p className="settings-description">{t("settings.channels.wecom.description")}</p>
 
           <div className="settings-field">
-            <label>Bot Name</label>
+            <label>{t("settings.channels.common.botName")}</label>
             <input
               className="settings-input"
               value={channelName}
@@ -245,7 +249,7 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>Corp ID</label>
+            <label>{t("settings.channels.wecom.corpId")}</label>
             <input
               className="settings-input"
               value={corpId}
@@ -254,7 +258,7 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>Agent ID</label>
+            <label>{t("settings.channels.wecom.agentId")}</label>
             <input
               className="settings-input"
               value={agentId}
@@ -263,7 +267,7 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>Secret</label>
+            <label>{t("settings.channels.wecom.secret")}</label>
             <input
               type="password"
               className="settings-input"
@@ -273,7 +277,7 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>Token</label>
+            <label>{t("settings.channels.wecom.token")}</label>
             <input
               className="settings-input"
               value={token}
@@ -282,19 +286,17 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>Encoding AES Key (Optional)</label>
+            <label>{t("settings.channels.wecom.encodingAesKeyLabel")}</label>
             <input
               className="settings-input"
               value={encodingAESKey}
               onChange={(e) => setEncodingAESKey(e.target.value)}
             />
-            <p className="settings-hint">
-              Use the 43-character callback key if encrypted callbacks are enabled.
-            </p>
+            <p className="settings-hint">{t("settings.channels.wecom.encodingAesKeyHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Webhook Port</label>
+            <label>{t("settings.channels.wecom.webhookPort")}</label>
             <input
               type="number"
               className="settings-input"
@@ -304,7 +306,7 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>Webhook Path</label>
+            <label>{t("settings.channels.wecom.webhookPath")}</label>
             <input
               className="settings-input"
               value={webhookPath}
@@ -313,15 +315,15 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
           </div>
 
           <div className="settings-field">
-            <label>Security Mode</label>
+            <label>{t("settings.channels.common.securityMode")}</label>
             <select
               className="settings-select"
               value={securityMode}
               onChange={(e) => setSecurityMode(e.target.value as SecurityMode)}
             >
-              <option value="pairing">Pairing code required</option>
-              <option value="allowlist">Allowlist only</option>
-              <option value="open">Open access</option>
+              <option value="pairing">{t("settings.channels.wecom.pairingCodeRequired")}</option>
+              <option value="allowlist">{t("settings.channels.wecom.allowlistOnly")}</option>
+              <option value="open">{t("settings.channels.wecom.openAccess")}</option>
             </select>
           </div>
 
@@ -330,13 +332,17 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
             onClick={handleAddChannel}
             disabled={saving}
           >
-            {saving ? "Connecting..." : "Add WeCom Channel"}
+            {saving
+              ? t("settings.channels.wecom.connecting")
+              : t("settings.channels.wecom.addChannel")}
           </button>
 
           {testResult && (
             <div className={`settings-status ${testResult.success ? "success" : "error"}`}>
               {testResult.success
-                ? `Connected as ${testResult.botUsername || "bot"}`
+                ? t("settings.channels.wecom.connectedAs", {
+                    name: testResult.botUsername || t("settings.channels.wecom.botFallback"),
+                  })
                 : testResult.error}
             </div>
           )}
@@ -346,60 +352,70 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
   }
 
   return (
-    <div className="teams-settings">
+    <div className="teams-settings" lang={language}>
       <div className="settings-section">
-        <h3>WeCom Channel</h3>
+        <h3>{t("settings.channels.wecom.channelHeading")}</h3>
         <div className="settings-status-row">
-          <span className={`settings-badge status-${channel.status}`}>{channel.status}</span>
+          <span className={`settings-badge status-${channel.status}`}>
+            {channelStatusLabel(t, channel.status)}
+          </span>
           <span className="settings-muted">{channel.name}</span>
         </div>
         <div className="settings-actions">
           <button className="settings-button" onClick={handleTestConnection} disabled={testing}>
-            {testing ? "Testing..." : "Test connection"}
+            {testing
+              ? t("settings.channels.common.testing")
+              : t("settings.channels.wecom.testConnection")}
           </button>
           <button className="settings-button" onClick={handleToggleEnabled} disabled={saving}>
-            {channel.enabled ? "Disable" : "Enable"}
+            {channel.enabled
+              ? t("settings.channels.wecom.disable")
+              : t("settings.channels.wecom.enable")}
           </button>
           <button
             className="settings-button settings-button-danger"
             onClick={handleRemoveChannel}
             disabled={saving}
           >
-            Remove
+            {t("settings.channels.wecom.remove")}
           </button>
         </div>
         {testResult && (
           <div className={`settings-status ${testResult.success ? "success" : "error"}`}>
             {testResult.success
-              ? `Connected as ${testResult.botUsername || "bot"}`
+              ? t("settings.channels.wecom.connectedAs", {
+                  name: testResult.botUsername || t("settings.channels.wecom.botFallback"),
+                })
               : testResult.error}
           </div>
         )}
       </div>
 
       <div className="settings-section">
-        <h3>Access Control</h3>
+        <h3>{t("settings.channels.wecom.accessControl")}</h3>
         <div className="settings-field">
-          <label>Security Mode</label>
+          <label>{t("settings.channels.common.securityMode")}</label>
           <select
             className="settings-select"
             value={securityMode}
             onChange={(e) => handleUpdateSecurityMode(e.target.value as SecurityMode)}
           >
-            <option value="pairing">Pairing code required</option>
-            <option value="allowlist">Allowlist only</option>
-            <option value="open">Open access</option>
+            <option value="pairing">{t("settings.channels.wecom.pairingCodeRequired")}</option>
+            <option value="allowlist">{t("settings.channels.wecom.allowlistOnly")}</option>
+            <option value="open">{t("settings.channels.wecom.openAccess")}</option>
           </select>
         </div>
 
         {securityMode === "pairing" && (
-          <div className="settings-field">
+          <div className="settings-field" lang={language}>
             <button
               className="settings-button"
               onClick={handleGeneratePairingCode}
               disabled={generatingCode}
             >
-              {generatingCode ? "Generating..." : "Generate DM pairing code"}
+              {generatingCode
+                ? t("settings.channels.wecom.generating")
+                : t("settings.channels.wecom.generateDmPairingCode")}
             </button>
             {pairingCode && (
               <PairingCodeDisplay
@@ -414,7 +430,7 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
       </div>
 
       <div className="settings-section">
-        <h3>Context Policies</h3>
+        <h3>{t("settings.channels.common.contextPolicies")}</h3>
         <ContextPolicySettings
           channelId={channel.id}
           channelType="wecom"
@@ -434,9 +450,9 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
       />
 
       <div className="settings-section">
-        <h3>Authorized Users</h3>
+        <h3>{t("settings.channels.common.authorizedUsers")}</h3>
         {users.length === 0 ? (
-          <p className="settings-description">No paired users yet.</p>
+          <p className="settings-description">{t("settings.channels.wecom.noPairedUsers")}</p>
         ) : (
           <div className="settings-list">
             {users.map((user) => (
@@ -449,7 +465,7 @@ export function WeComSettings({ onStatusChange }: WeComSettingsProps) {
                   className="settings-button settings-button-danger"
                   onClick={() => handleRevokeAccess(user.channelUserId)}
                 >
-                  Revoke All Access
+                  {t("settings.channels.wecom.revokeAllAccess")}
                 </button>
               </div>
             ))}

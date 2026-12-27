@@ -4,6 +4,7 @@ import {
   MAX_CONNECTOR_RULES_CHARS,
   normalizeConnectorRules,
 } from "../../../shared/connector-rules";
+import { useTranslation } from "../../i18n/useTranslation";
 
 /**
  * The person's own rules for one connector, one per line. Saved when the field loses focus.
@@ -19,6 +20,7 @@ export function ConnectorRulesField({
   rules: string;
   onSave: (rules: string) => void;
 }) {
+  const { language, t } = useTranslation();
   const [text, setText] = useState(rules);
   const [editing, setEditing] = useState(false);
   useEffect(() => {
@@ -33,14 +35,14 @@ export function ConnectorRulesField({
   };
 
   return (
-    <div className="mcp-connector-rules">
+    <div className="mcp-connector-rules" lang={language}>
       <label className="mcp-connector-rules-label" htmlFor="mcp-connector-rules">
-        Rules for {serverName}
+        {t("settings.mcp.rulesField.label", { serverName })}
       </label>
       <textarea
         id="mcp-connector-rules"
         className="settings-textarea mcp-connector-rules-field"
-        placeholder={"Never delete tickets\nOnly post in #sales"}
+        placeholder={t("settings.mcp.rulesField.placeholder")}
         rows={3}
         maxLength={MAX_CONNECTOR_RULES_CHARS * 2}
         value={text}
@@ -49,10 +51,7 @@ export function ConnectorRulesField({
         onChange={(event) => setText(event.target.value)}
         onBlur={commit}
       />
-      <p className="mcp-connector-rules-hint">
-        One per line. The agent follows them with every tool here, and anything that can change
-        something asks you first, showing these rules.
-      </p>
+      <p className="mcp-connector-rules-hint">{t("settings.mcp.rulesField.hint")}</p>
     </div>
   );
 }

@@ -9,6 +9,9 @@ import type { MCPLaunchPlanPreview } from "./MCPLaunchPlanReview";
 import { ModalDialog } from "./ModalDialog";
 import type { ConnectorProvider } from "./ConnectorSetupModal";
 import type { ConnectorEnvField } from "./ConnectorEnvModal";
+import { useTranslation } from "../i18n/useTranslation";
+import { translate } from "../i18n/catalog";
+import { getLanguage } from "../i18n";
 
 type MCPConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
 
@@ -62,18 +65,27 @@ function getStatusColor(status: MCPConnectionStatus): string {
   }
 }
 
-function getStatusText(status: MCPConnectionStatus): string {
+function getStatusText(
+  status: MCPConnectionStatus,
+  copy: {
+    connected: string;
+    connecting: string;
+    reconnecting: string;
+    error: string;
+    disconnected: string;
+  },
+): string {
   switch (status) {
     case "connected":
-      return "Connected";
+      return copy.connected;
     case "connecting":
-      return "Connecting";
+      return copy.connecting;
     case "reconnecting":
-      return "Reconnecting";
+      return copy.reconnecting;
     case "error":
-      return "Error";
+      return copy.error;
     default:
-      return "Disconnected";
+      return copy.disconnected;
   }
 }
 
@@ -143,6 +155,8 @@ export function ConnectorProfileView({
   onOpenEnvModal,
   onUpdate,
 }: ConnectorProfileViewProps) {
+  const { language, t } = useTranslation();
+  const emit = (key: string) => (translate as (l: string, k: string) => string)(getLanguage(), key);
   const profile = getConnectorProfile(connector.registryId) as ConnectorProfile | undefined;
   const isInstalled = Boolean(config);
   const serverStatus = status?.status || "disconnected";
@@ -225,12 +239,18 @@ export function ConnectorProfileView({
   const getConnectButtonLabel = () => {
     if (needsSalesforceSetup) return "Salesforce setup";
     if (!isInstalled) {
-      return installingId === connector.registryId ? "Installing..." : "Install & Connect";
+      return installingId === connector.registryId
+        ? t("settings.connectors.components.profile.installing")
+        : t("settings.connectors.components.profile.installAndConnect");
     }
     if (isConnected) {
-      return isConnecting ? "Disconnecting..." : "Disconnect";
+      return isConnecting
+        ? t("settings.connectors.components.profile.disconnecting")
+        : t("settings.connectors.components.profile.disconnect");
     }
-    return isConnecting ? "Connecting..." : "Connect";
+    return isConnecting
+      ? t("settings.connectors.components.profile.connecting")
+      : t("settings.connectors.components.profile.connect");
   };
 
   const handleUpdate = async () => {
@@ -249,7 +269,11 @@ export function ConnectorProfileView({
       setUpdateInfo(null);
       onUpdate?.(config.id);
     } catch (error) {
-      alert(error instanceof Error ? error.message : "The MCP server update failed.");
+      alert(
+        error instanceof Error
+          ? error.message
+          : emit("settings.connectors.components.profile.updateFailed"),
+      );
     } finally {
       setUpdating(false);
     }
@@ -265,7 +289,11 @@ export function ConnectorProfileView({
       await onUpdate?.(config.id);
     } catch (error) {
       setPendingUpdate(null);
-      alert(error instanceof Error ? error.message : "The MCP server update failed.");
+      alert(
+        error instanceof Error
+          ? error.message
+          : emit("settings.connectors.components.profile.updateFailed"),
+      );
     } finally {
       setUpdating(false);
     }
@@ -276,7 +304,7 @@ export function ConnectorProfileView({
   };
 
   return (
-    <div className="mcp-modal-overlay" onClick={onClose}>
+    <div className="mcp-modal-overlay" onClick={onClose} lang={language}>
       <ModalDialog
         onClose={onClose}
         aria-label={connector.name}
@@ -285,11 +313,21 @@ export function ConnectorProfileView({
       >
         {/* Top nav: Back + Close */}
         <div className="cm-profile-nav">
-          <button type="button" className="cm-profile-back" onClick={onClose} aria-label="Back">
+          <button
+            type="button"
+            className="cm-profile-back"
+            onClick={onClose}
+            aria-label={t("settings.connectors.components.profile.back")}
+          >
             <ArrowLeft size={18} strokeWidth={2} />
-            <span>Back</span>
+            <span>{t("settings.connectors.components.profile.back")}</span>
           </button>
-          <button type="button" className="mcp-modal-close" onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className="mcp-modal-close"
+            onClick={onClose}
+            aria-label={t("settings.connectors.components.profile.close")}
+          >
             ×
           </button>
         </div>
@@ -313,7 +351,9 @@ export function ConnectorProfileView({
                 onClick={handleUpdate}
                 disabled={updating}
               >
-                {updating ? "Updating..." : "Update"}
+                {updating
+                  ? t("settings.connectors.components.profile.updating")
+                  : t("settings.connectors.components.profile.update")}
               </button>
             )}
             <button
@@ -340,7 +380,9 @@ export function ConnectorProfileView({
                     onOpenSetup(connector.provider!, config!.id, config!.name, config!.env)
                   }
                 >
-                  {connector.key === "salesforce" ? "Salesforce setup" : "OAuth Setup"}
+                  {connector.key === "salesforce"
+                    ? "Salesforce setup"
+                    : t("settings.connectors.components.profile.oauthSetup")}
                 </button>
               )}
             {isInstalled &&
@@ -354,7 +396,7 @@ export function ConnectorProfileView({
                     onOpenEnvModal(config!.id, config!.name, config!.env, connector.envFields!)
                   }
                 >
-                  Configure
+                  {t("settings.connectors.components.profile.configure")}
                 </button>
               )}
           </div>
@@ -389,17 +431,26 @@ export function ConnectorProfileView({
           {examples.length > 0 &&
             !(connector.key === "salesforce" && isConnected && onStartTask) && (
               <div className="cm-profile-examples">
-                <h3 className="cm-profile-section-label">Examples</h3>
+                <h3 className="cm-profile-section-label">
+                  {t("settings.connectors.components.profile.examples")}
+                </h3>
                 <div className="cm-profile-examples-grid">
                   {examples.map((ex, i) => (
                     <div key={i} className="cm-example-card">
                       <div className="cm-example-prompt">{ex.prompt}</div>
                       <div className="cm-example-result">
                         {ex.resultImageUrl ? (
-                          <img src={ex.resultImageUrl} alt={ex.resultLabel ?? "Example output"} />
+                          <img
+                            src={ex.resultImageUrl}
+                            alt={
+                              ex.resultLabel ??
+                              t("settings.connectors.components.profile.exampleOutput")
+                            }
+                          />
                         ) : (
                           <div className="cm-example-placeholder">
-                            {ex.resultLabel ?? "Example output"}
+                            {ex.resultLabel ??
+                              t("settings.connectors.components.profile.exampleOutput")}
                           </div>
                         )}
                       </div>
@@ -417,7 +468,9 @@ export function ConnectorProfileView({
           {/* Key features */}
           {keyFeatures.length > 0 && (
             <div className="cm-profile-features">
-              <h3 className="cm-profile-section-label">Key features</h3>
+              <h3 className="cm-profile-section-label">
+                {t("settings.connectors.components.profile.keyFeatures")}
+              </h3>
               <ul className="cm-profile-features-list">
                 {keyFeatures.map((f, i) => (
                   <li key={i}>
@@ -433,7 +486,9 @@ export function ConnectorProfileView({
             <div className="cm-profile-developed-by">
               {author && (
                 <p className="cm-profile-developed-by-text">
-                  <span className="cm-profile-developed-by-label">Developed by</span>{" "}
+                  <span className="cm-profile-developed-by-label">
+                    {t("settings.connectors.components.profile.developedBy")}
+                  </span>{" "}
                   {homepage ? (
                     <a
                       href={homepage}
@@ -450,7 +505,7 @@ export function ConnectorProfileView({
                 </p>
               )}
               <p className="cm-profile-trust-warning">
-                Only use connectors from developers you trust.
+                {t("settings.connectors.components.profile.trustWarning")}
               </p>
             </div>
           )}
@@ -459,7 +514,8 @@ export function ConnectorProfileView({
           {toolNames.length > 0 && (
             <div className="cm-profile-tools">
               <h3 className="cm-profile-section-label">
-                Tools <span className="cm-profile-tools-badge">{toolNames.length}</span>
+                {t("settings.connectors.components.profile.tools")}{" "}
+                <span className="cm-profile-tools-badge">{toolNames.length}</span>
               </h3>
               <div className="cm-profile-tools-pills">
                 {toolNames.map((name) => (
@@ -474,27 +530,39 @@ export function ConnectorProfileView({
           {/* Details */}
           {(version || author || homepage || connectorUrl) && (
             <div className="cm-profile-details">
-              <h3 className="cm-profile-section-label">Details</h3>
+              <h3 className="cm-profile-section-label">
+                {t("settings.connectors.components.profile.details")}
+              </h3>
               <div className="cm-profile-details-grid">
                 <div className="cm-profile-details-col">
                   {version && (
                     <div className="cm-profile-detail-row">
-                      <span className="cm-profile-detail-label">Version</span>
+                      <span className="cm-profile-detail-label">
+                        {t("settings.connectors.components.profile.version")}
+                      </span>
                       <span className="cm-profile-detail-value">
                         {version}
                         {updateInfo && (
-                          <span className="cm-profile-update-badge">Update available</span>
+                          <span className="cm-profile-update-badge">
+                            {t("settings.connectors.components.profile.updateAvailable")}
+                          </span>
                         )}
                       </span>
                     </div>
                   )}
                   <div className="cm-profile-detail-row">
-                    <span className="cm-profile-detail-label">Capabilities</span>
-                    <span className="cm-profile-detail-value">Interactive</span>
+                    <span className="cm-profile-detail-label">
+                      {t("settings.connectors.components.profile.capabilities")}
+                    </span>
+                    <span className="cm-profile-detail-value">
+                      {t("settings.connectors.components.profile.capabilityInteractive")}
+                    </span>
                   </div>
                   {(homepage || registryEntry?.repository) && (
                     <div className="cm-profile-detail-row">
-                      <span className="cm-profile-detail-label">More info</span>
+                      <span className="cm-profile-detail-label">
+                        {t("settings.connectors.components.profile.moreInfo")}
+                      </span>
                       <span className="cm-profile-detail-links">
                         {homepage && (
                           <a
@@ -503,7 +571,7 @@ export function ConnectorProfileView({
                             rel="noopener noreferrer"
                             className="cm-profile-detail-link"
                           >
-                            Documentation
+                            {t("settings.connectors.components.profile.documentation")}
                             <ExternalLink size={12} strokeWidth={2} />
                           </a>
                         )}
@@ -514,7 +582,7 @@ export function ConnectorProfileView({
                             rel="noopener noreferrer"
                             className="cm-profile-detail-link"
                           >
-                            Support
+                            {t("settings.connectors.components.profile.support")}
                             <ExternalLink size={12} strokeWidth={2} />
                           </a>
                         )}
@@ -525,7 +593,9 @@ export function ConnectorProfileView({
                 <div className="cm-profile-details-col">
                   {author && (
                     <div className="cm-profile-detail-row">
-                      <span className="cm-profile-detail-label">Author</span>
+                      <span className="cm-profile-detail-label">
+                        {t("settings.connectors.components.profile.author")}
+                      </span>
                       <span className="cm-profile-detail-value">
                         {homepage ? (
                           <a
@@ -545,14 +615,16 @@ export function ConnectorProfileView({
                   )}
                   {connectorUrl && (
                     <div className="cm-profile-detail-row">
-                      <span className="cm-profile-detail-label">Connector URL</span>
+                      <span className="cm-profile-detail-label">
+                        {t("settings.connectors.components.profile.connectorUrl")}
+                      </span>
                       <span className="cm-profile-detail-value cm-profile-detail-url">
                         <code>{connectorUrl}</code>
                         <button
                           type="button"
                           className="cm-profile-copy-btn"
                           onClick={handleCopyUrl}
-                          aria-label="Copy URL"
+                          aria-label={t("settings.connectors.components.profile.copyUrl")}
                         >
                           <Copy size={14} strokeWidth={2} />
                         </button>
@@ -576,10 +648,26 @@ export function ConnectorProfileView({
                 className="mcp-status-dot"
                 style={{ backgroundColor: getStatusColor(isBlocked ? "error" : serverStatus) }}
               />
-              {isBlocked ? "Blocked by administrator" : getStatusText(serverStatus)}
+              {isBlocked
+                ? t("settings.connectors.blockedByAdministrator")
+                : getStatusText(serverStatus, {
+                    connected: t("settings.connectors.connected"),
+                    connecting: t("settings.connectors.statusConnecting"),
+                    reconnecting: t("settings.connectors.statusReconnecting"),
+                    error: t("settings.connectors.statusError"),
+                    disconnected: t("settings.connectors.disconnected"),
+                  })}
             </span>
             {isConnected && status?.tools && status.tools.length > 0 && (
-              <span className="cm-profile-tools-count">{status.tools.length} tools available</span>
+              <span className="cm-profile-tools-count">
+                {status.tools.length === 1
+                  ? t("settings.connectors.components.profile.toolsAvailableOne", {
+                      count: status.tools.length,
+                    })
+                  : t("settings.connectors.components.profile.toolsAvailableMany", {
+                      count: status.tools.length,
+                    })}
+              </span>
             )}
           </div>
         )}

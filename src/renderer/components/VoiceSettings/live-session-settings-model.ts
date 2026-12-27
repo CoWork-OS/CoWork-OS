@@ -10,6 +10,8 @@ import type {
 } from "../../../shared/live-session";
 import type { LiveShortcutStatus } from "../../../shared/live-session-ipc";
 import { formatLiveSessionAccelerator } from "../../../shared/live-session-accelerator";
+import { translate, type CatalogStringKey } from "../../i18n/catalog";
+import type { SupportedLanguage } from "../../i18n";
 
 export type LiveSettingsTarget = "microphone" | "accessibility" | "screenRecording";
 
@@ -21,18 +23,18 @@ export interface LiveReadinessRow {
   action?: { label: string; target: LiveSettingsTarget };
 }
 
-const PHASE_WORDS: Record<LivePhase, string> = {
-  starting: "starting",
-  listening: "listening",
-  thinking: "thinking",
-  speaking: "speaking",
-  acting: "acting",
-  done: "done",
-  paused: "paused",
-  waiting: "waiting for you",
-  ending: "ending",
-  ended: "ended",
-  error: "stopped",
+const PHASE_WORD_KEYS: Record<LivePhase, CatalogStringKey> = {
+  starting: "settings.voice.liveSession.phase.starting",
+  listening: "settings.voice.liveSession.phase.listening",
+  thinking: "settings.voice.liveSession.phase.thinking",
+  speaking: "settings.voice.liveSession.phase.speaking",
+  acting: "settings.voice.liveSession.phase.acting",
+  done: "settings.voice.liveSession.phase.done",
+  paused: "settings.voice.liveSession.phase.paused",
+  waiting: "settings.voice.liveSession.phase.waiting",
+  ending: "settings.voice.liveSession.phase.ending",
+  ended: "settings.voice.liveSession.phase.ended",
+  error: "settings.voice.liveSession.phase.error",
 };
 
 export function formatUsd(value: number): string {
@@ -44,9 +46,17 @@ export function formatUsd(value: number): string {
 export function buildLiveReadinessRows(
   readiness: LiveReadiness,
   shortcut: string,
+  language: SupportedLanguage = "en",
 ): LiveReadinessRow[] {
   if (!readiness.platformSupported) {
-    return [{ id: "platform", ok: false, label: "macOS", detail: "Live session needs macOS." }];
+    return [
+      {
+        id: "platform",
+        ok: false,
+        label: "macOS",
+        detail: translate(language, "settings.voice.liveSession.platformDetail"),
+      },
+    ];
   }
   const rows: LiveReadinessRow[] = [];
   const item = (
@@ -61,97 +71,117 @@ export function buildLiveReadinessRows(
       ok: entry.ok,
       label,
       detail: entry.ok ? undefined : entry.hint || fallback,
-      action: entry.ok || !target ? undefined : { label: "Open System Settings", target },
+      action:
+        entry.ok || !target
+          ? undefined
+          : {
+              label: translate(language, "settings.voice.liveSession.openSystemSettings"),
+              target,
+            },
     });
   };
   item(
     "microphone",
-    "Microphone",
+    translate(language, "settings.voice.microphone.label"),
     readiness.microphone,
-    "Allow CoWork in System Settings > Privacy & Security > Microphone.",
+    translate(language, "settings.voice.liveSession.microphoneFallback"),
     "microphone",
   );
   item(
     "screenRecording",
-    "Screen Recording, to see the app's window",
+    translate(language, "settings.voice.liveSession.screenRecordingLabel"),
     readiness.screenRecording,
-    "Allow CoWork in System Settings > Privacy & Security > Screen Recording.",
+    translate(language, "settings.voice.liveSession.screenRecordingFallback"),
     "screenRecording",
   );
   item(
     "accessibility",
-    "Accessibility, to act in the app",
+    translate(language, "settings.voice.liveSession.accessibilityLabel"),
     readiness.accessibility,
-    "Allow CoWork in System Settings > Privacy & Security > Accessibility.",
+    translate(language, "settings.voice.liveSession.accessibilityFallback"),
     "accessibility",
   );
   item(
     "realtimeKey",
-    "Voice model key",
+    translate(language, "settings.voice.liveSession.realtimeKeyLabel"),
     readiness.realtimeKey,
-    "Add a key for the voice model in Settings > AI Models.",
+    translate(language, "settings.voice.liveSession.realtimeKeyFallback"),
   );
   item(
     "realtimePriced",
-    "Voice model price, so spending can be capped",
+    translate(language, "settings.voice.liveSession.realtimePricedLabel"),
     readiness.realtimePriced,
-    "CoWork has no price for this model, so it can't cap spending. Pick another model.",
+    translate(language, "settings.voice.liveSession.realtimePricedFallback"),
   );
   item(
     "deciderKey",
-    "Quick-check key",
+    translate(language, "settings.voice.liveSession.deciderKeyLabel"),
     readiness.deciderKey,
-    "Add a key for the quick checks, or pick Local rules.",
+    translate(language, "settings.voice.liveSession.deciderKeyFallback"),
   );
   if (readiness.enabled) {
     item(
       "shortcut",
-      `${formatLiveSessionAccelerator(shortcut)} shortcut`,
+      translate(language, "settings.voice.liveSession.shortcutLabelWithKey", {
+        shortcut: formatLiveSessionAccelerator(shortcut),
+      }),
       readiness.shortcutRegistered,
-      "Another app is using it. Pick another shortcut below.",
+      translate(language, "settings.voice.liveSession.shortcutFallback"),
     );
   }
   const budget = readiness.budget;
   rows.push({
     id: "budget",
     ok: !budget.blocked,
-    label: `Spent so far: ${formatUsd(budget.lifetimeSpentUsd)} of ${formatUsd(budget.lifetimeCapUsd)}`,
+    label: translate(language, "settings.voice.liveSession.budgetLabel", {
+      spent: formatUsd(budget.lifetimeSpentUsd),
+      cap: formatUsd(budget.lifetimeCapUsd),
+    }),
     detail: budget.blocked
-      ? "The lifetime cap is reached. Raise it below to start new sessions."
+      ? translate(language, "settings.voice.liveSession.budgetBlockedDetail")
       : undefined,
   });
   return rows;
 }
 
-/** "Live in Numbers · listening", or null when no session is running. */
-export function liveStatusLine(status: LiveSessionStatus | null): string | null {
+/** "Live in Numbers — listening", or null when no session is running. */
+export function liveStatusLine(
+  status: LiveSessionStatus | null,
+  language: SupportedLanguage = "en",
+): string | null {
   if (!status?.active) return null;
-  const phase = status.phase ? PHASE_WORDS[status.phase] : "running";
+  const phase = status.phase
+    ? translate(language, PHASE_WORD_KEYS[status.phase])
+    : translate(language, "settings.voice.liveSession.phase.running");
   const app = status.target?.appName?.trim();
-  return app ? `Live in ${app} · ${phase}` : `Live session · ${phase}`;
+  return app
+    ? translate(language, "settings.voice.liveSession.statusInApp", { app, phase })
+    : translate(language, "settings.voice.liveSession.statusSession", { phase });
 }
 
 /** The hint under "Speak replies" for the chosen voice model. */
 export function speakRepliesHint(
   settings: Pick<LiveSessionSettings, "spokenReplies" | "realtime">,
+  language: SupportedLanguage = "en",
 ): string {
   const provider = settings.realtime.provider;
   if (settings.spokenReplies)
     return provider === "voice-pipeline"
-      ? "CoWork reads its replies aloud with the text-to-speech provider in Settings > Voice."
-      : "CoWork reads its replies aloud in the voice above.";
-  const silent =
-    "CoWork works without talking. Its few replies (an answer you asked for, a question back, or a failure) show in the pill.";
+      ? translate(language, "settings.voice.liveSession.speakRepliesOnPipeline")
+      : translate(language, "settings.voice.liveSession.speakRepliesOnVoice");
   return provider === "xai" || provider === "gemini"
-    ? `${silent} This voice model always answers in audio, so replies are still made as audio and billed, just not played.`
-    : silent;
+    ? translate(language, "settings.voice.liveSession.speakRepliesOffAlwaysAudio")
+    : translate(language, "settings.voice.liveSession.speakRepliesOff");
 }
 
 /** A plain sentence about the shortcut, or null when it is registered or turned off. */
-export function shortcutProblem(status: LiveShortcutStatus | null): string | null {
+export function shortcutProblem(
+  status: LiveShortcutStatus | null,
+  language: SupportedLanguage = "en",
+): string | null {
   if (!status) return null;
   if (status.state === "registered" || status.state === "off") return null;
-  return status.message || "The shortcut isn't working.";
+  return status.message || translate(language, "settings.voice.liveSession.shortcutInvalid");
 }
 
 /** A number typed in a field; null when it isn't one. */

@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { translate } from "../../i18n/catalog";
+import { getLanguage, type SupportedLanguage } from "../../i18n/index";
 
 /**
  * The building blocks of the Memory Hub Settings tab: a section with its scope caption,
@@ -56,11 +58,21 @@ export interface SettingsRowProps {
   /** Full-width content under the row: a status line, an opened panel. */
   below?: ReactNode;
   testId?: string;
+  /** Language of the row's translated region, when it is rendered on its own. */
+  lang?: SupportedLanguage;
 }
 
-export function SettingsRow({ label, hint, htmlFor, children, below, testId }: SettingsRowProps) {
+export function SettingsRow({
+  label,
+  hint,
+  htmlFor,
+  children,
+  below,
+  testId,
+  lang,
+}: SettingsRowProps) {
   return (
-    <div className="memory-settings-row" data-testid={testId}>
+    <div className="memory-settings-row" data-testid={testId} lang={lang}>
       <div className="memory-settings-row-main">
         <div className="memory-settings-row-text">
           {htmlFor ? (
@@ -115,7 +127,9 @@ export function DisclosureButton(props: {
   label: string;
   controls: string;
   disabled?: boolean;
+  language?: SupportedLanguage;
 }) {
+  const language = props.language ?? getLanguage();
   return (
     <button
       type="button"
@@ -125,7 +139,7 @@ export function DisclosureButton(props: {
       disabled={props.disabled}
       onClick={props.onToggle}
     >
-      {props.expanded ? "Hide" : props.label}
+      {props.expanded ? translate(language, "settings.memory.common.hide") : props.label}
     </button>
   );
 }

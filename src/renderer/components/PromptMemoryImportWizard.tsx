@@ -4,6 +4,8 @@ import {
   TEXT_MEMORY_IMPORT_CATEGORIES,
   type TextMemoryImportCategory,
 } from "../../shared/memory-import-prompt";
+import type { CatalogStringKey } from "../i18n/catalog";
+import { useTranslation } from "../i18n/useTranslation";
 import { ModalDialog } from "./ModalDialog";
 
 interface TextMemoryImportResult {
@@ -34,12 +36,12 @@ const PROVIDER_OPTIONS = [
   "Other",
 ] as const;
 
-const CATEGORY_LABELS: Record<TextMemoryImportCategory, string> = {
-  instructions: "instructions",
-  identity: "identity",
-  career: "career",
-  projects: "projects",
-  preferences: "preferences",
+const CATEGORY_LABEL_KEYS: Record<TextMemoryImportCategory, CatalogStringKey> = {
+  instructions: "settings.memory.promptImport.category.instructions",
+  identity: "settings.memory.promptImport.category.identity",
+  career: "settings.memory.promptImport.category.career",
+  projects: "settings.memory.promptImport.category.projects",
+  preferences: "settings.memory.promptImport.category.preferences",
 };
 
 export function PromptMemoryImportWizard({
@@ -47,6 +49,7 @@ export function PromptMemoryImportWizard({
   onClose,
   onImportComplete,
 }: PromptMemoryImportWizardProps) {
+  const { t } = useTranslation();
   const [provider, setProvider] = useState<string>("ChatGPT");
   const [customProvider, setCustomProvider] = useState<string>("");
   const [pastedText, setPastedText] = useState<string>("");
@@ -87,11 +90,11 @@ export function PromptMemoryImportWizard({
 
   const handleImport = async () => {
     if (!resolvedProvider) {
-      setError("Enter the name of the assistant you exported from.");
+      setError(t("settings.memory.promptImport.enterProvider"));
       return;
     }
     if (!pastedText.trim()) {
-      setError("Paste the exported memory text first.");
+      setError(t("settings.memory.promptImport.pasteFirst"));
       return;
     }
 
@@ -109,7 +112,11 @@ export function PromptMemoryImportWizard({
         onImportComplete?.();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Import failed unexpectedly.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : t("settings.memory.promptImport.importFailedUnexpectedly"),
+      );
     } finally {
       setImporting(false);
     }
@@ -130,8 +137,12 @@ export function PromptMemoryImportWizard({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mcp-modal-header">
-          <h3 id="memory-text-import-title">Import memory to CoWork</h3>
-          <button className="mcp-modal-close" onClick={onClose} aria-label="Close import popup">
+          <h3 id="memory-text-import-title">{t("settings.memory.promptImport.title")}</h3>
+          <button
+            className="mcp-modal-close"
+            onClick={onClose}
+            aria-label={t("settings.memory.promptImport.closeAria")}
+          >
             ✕
           </button>
         </div>
@@ -144,12 +155,12 @@ export function PromptMemoryImportWizard({
                 </span>
                 <div className="memory-text-import-step-body">
                   <div className="memory-text-import-step-title">
-                    Copy this prompt into a chat with your other AI provider
+                    {t("settings.memory.promptImport.step1Title")}
                   </div>
                   <div
                     className={`memory-text-import-prompt${promptExpanded ? " is-expanded" : ""}`}
                   >
-                    <pre tabIndex={0} aria-label="Memory export prompt">
+                    <pre tabIndex={0} aria-label={t("settings.memory.promptImport.promptAria")}>
                       {MEMORY_EXPORT_PROMPT}
                     </pre>
                     <div className="memory-text-import-prompt-actions">
@@ -158,16 +169,20 @@ export function PromptMemoryImportWizard({
                         className="settings-button"
                         onClick={() => setPromptExpanded((value) => !value)}
                       >
-                        {promptExpanded ? "Collapse" : "Show all"}
+                        {promptExpanded
+                          ? t("settings.memory.promptImport.collapse")
+                          : t("settings.memory.promptImport.showAll")}
                       </button>
                       <button type="button" className="settings-button" onClick={handleCopyPrompt}>
-                        {copyState === "copied" ? "Copied" : "Copy"}
+                        {copyState === "copied"
+                          ? t("settings.memory.promptImport.copied")
+                          : t("settings.memory.promptImport.copy")}
                       </button>
                     </div>
                   </div>
                   {copyState === "error" && (
                     <span className="memory-text-import-note is-error">
-                      Could not copy automatically. Select the prompt and copy it manually.
+                      {t("settings.memory.promptImport.copyManual")}
                     </span>
                   )}
                 </div>
@@ -182,18 +197,18 @@ export function PromptMemoryImportWizard({
                     className="memory-text-import-step-title"
                     htmlFor="memory-text-import-paste"
                   >
-                    Paste results below to add to CoWork's memory
+                    {t("settings.memory.promptImport.step2Title")}
                   </label>
                   <textarea
                     id="memory-text-import-paste"
                     className="memory-text-import-paste"
                     value={pastedText}
                     onChange={(e) => setPastedText(e.target.value)}
-                    placeholder="Paste your memory details here"
+                    placeholder={t("settings.memory.promptImport.pastePlaceholder")}
                   />
                   <div className="memory-text-import-options">
                     <label className="memory-text-import-option">
-                      <span>Exported from</span>
+                      <span>{t("settings.memory.promptImport.exportedFrom")}</span>
                       <select
                         className="settings-select"
                         value={provider}
@@ -201,7 +216,9 @@ export function PromptMemoryImportWizard({
                       >
                         {PROVIDER_OPTIONS.map((option) => (
                           <option key={option} value={option}>
-                            {option}
+                            {option === "Other"
+                              ? t("settings.memory.promptImport.otherOption")
+                              : option}
                           </option>
                         ))}
                       </select>
@@ -212,8 +229,8 @@ export function PromptMemoryImportWizard({
                         type="text"
                         value={customProvider}
                         onChange={(e) => setCustomProvider(e.target.value)}
-                        placeholder="Assistant name"
-                        aria-label="Assistant name"
+                        placeholder={t("settings.memory.promptImport.assistantName")}
+                        aria-label={t("settings.memory.promptImport.assistantName")}
                       />
                     )}
                     <label className="memory-text-import-option">
@@ -222,7 +239,7 @@ export function PromptMemoryImportWizard({
                         checked={forcePrivate}
                         onChange={(e) => setForcePrivate(e.target.checked)}
                       />
-                      <span>Keep private (used only in this workspace)</span>
+                      <span>{t("settings.memory.promptImport.keepPrivate")}</span>
                     </label>
                   </div>
                 </div>
@@ -235,14 +252,16 @@ export function PromptMemoryImportWizard({
           {!result && (
             <div className="memory-text-import-footer">
               <button className="chatgpt-import-btn chatgpt-import-btn-secondary" onClick={onClose}>
-                Cancel
+                {t("settings.memory.common.cancel")}
               </button>
               <button
                 className="chatgpt-import-btn chatgpt-import-btn-primary"
                 onClick={handleImport}
                 disabled={importing || !pastedText.trim()}
               >
-                {importing ? "Adding..." : "Add to memory"}
+                {importing
+                  ? t("settings.memory.promptImport.adding")
+                  : t("settings.memory.promptImport.addToMemory")}
               </button>
             </div>
           )}
@@ -253,41 +272,44 @@ export function PromptMemoryImportWizard({
                 className={`chatgpt-import-result ${hasCreatedMemories ? "chatgpt-import-result-success" : "chatgpt-import-result-error"}`}
               >
                 <h4 className="memory-text-import-result-title">
-                  {hasCreatedMemories ? "Added to memory" : "No memories added"}
+                  {hasCreatedMemories
+                    ? t("settings.memory.promptImport.added")
+                    : t("settings.memory.promptImport.noMemoriesAdded")}
                 </h4>
                 <div className="chatgpt-import-result-stats">
                   <div className="chatgpt-import-result-stat">
                     <strong>{result.entriesDetected}</strong>
-                    <span>entries detected</span>
+                    <span>{t("settings.memory.promptImport.entriesDetected")}</span>
                   </div>
                   <div className="chatgpt-import-result-stat">
                     <strong>{result.memoriesCreated}</strong>
-                    <span>memories created</span>
+                    <span>{t("settings.memory.promptImport.memoriesCreated")}</span>
                   </div>
                   {result.duplicatesSkipped > 0 && (
                     <div className="chatgpt-import-result-stat">
                       <strong>{result.duplicatesSkipped}</strong>
-                      <span>skipped (duplicate or filtered)</span>
+                      <span>{t("settings.memory.promptImport.skipped")}</span>
                     </div>
                   )}
                   {result.truncated > 0 && (
                     <div className="chatgpt-import-result-stat">
                       <strong>{result.truncated}</strong>
-                      <span>entries not imported (limit)</span>
+                      <span>{t("settings.memory.promptImport.notImportedLimit")}</span>
                     </div>
                   )}
                 </div>
                 {categoryBreakdown.length > 0 && (
                   <p className="memory-text-import-note">
                     {categoryBreakdown
-                      .map(({ category, count }) => `${count} ${CATEGORY_LABELS[category]}`)
+                      .map(({ category, count }) => `${count} ${t(CATEGORY_LABEL_KEYS[category])}`)
                       .join(" · ")}
                   </p>
                 )}
                 {result.incomplete && (
                   <p className="memory-text-import-note">
-                    {resolvedProvider} said more memories remain. Ask it to continue, then import
-                    the rest — entries already added are skipped.
+                    {t("settings.memory.promptImport.incomplete", {
+                      provider: resolvedProvider,
+                    })}
                   </p>
                 )}
                 {result.errors.length > 0 && (
@@ -297,7 +319,7 @@ export function PromptMemoryImportWizard({
 
               <div className="chatgpt-import-actions">
                 <button className="chatgpt-import-btn chatgpt-import-btn-primary" onClick={onClose}>
-                  Done
+                  {t("settings.memory.common.done")}
                 </button>
                 <button
                   className="chatgpt-import-btn chatgpt-import-btn-secondary"
@@ -307,7 +329,9 @@ export function PromptMemoryImportWizard({
                     setError(null);
                   }}
                 >
-                  {result.incomplete ? "Import the rest" : "Import another"}
+                  {result.incomplete
+                    ? t("settings.memory.promptImport.importRest")
+                    : t("settings.memory.promptImport.importAnother")}
                 </button>
               </div>
             </div>

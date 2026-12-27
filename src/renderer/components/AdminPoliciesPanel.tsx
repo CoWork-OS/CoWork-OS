@@ -1,4 +1,8 @@
 import { useState, useEffect, useCallback } from "react";
+import { settingsAdminPoliciesCopy } from "../i18n/settings/admin-policies";
+import { settingsCommonCopy } from "../i18n/settings/common";
+import { settingsSystemSecurityCopy } from "../i18n/settings/system-security";
+import { useLanguage } from "../i18n/useLanguage";
 
 interface AdminPolicies {
   version: number;
@@ -52,17 +56,6 @@ export interface ShellRuntimePolicies {
   network?: { allowShellNetwork?: boolean };
 }
 
-const SANDBOX_BACKEND_LABELS: Record<SandboxBackend, string> = {
-  macos: "macOS sandbox",
-  docker: "Docker",
-  space: "SPACE (remote Linux)",
-  none: "none (unsandboxed)",
-};
-
-function formatPolicyFlag(value: boolean | undefined): string {
-  return typeof value === "boolean" ? (value ? "On" : "Off") : "Not reported";
-}
-
 /**
  * Read-only view of the admin policies that decide whether shell commands run
  * in an OS sandbox and whether they can reach the network. They are changed
@@ -74,54 +67,42 @@ export function ShellSandboxPolicySummary({
 }: {
   runtime: ShellRuntimePolicies | undefined;
 }) {
+  const language = useLanguage();
+  const copy = settingsAdminPoliciesCopy[language];
   const sandboxTypes = runtime?.allowedSandboxTypes;
+  const formatPolicyFlag = (value: boolean | undefined): string =>
+    typeof value === "boolean" ? (value ? copy.on : copy.off) : copy.notReported;
   const rows: Array<{ label: string; value: string; effect: string }> = [
     {
-      label: "Require OS sandbox for shell commands",
+      label: copy.requireSandboxLabel,
       value: formatPolicyFlag(runtime?.requireSandboxForShell),
-      effect:
-        "On: every shell command runs inside an OS sandbox, Full access profiles fall back to " +
-        "Default for shell work, and commands are refused on a computer with no sandbox. Off: " +
-        "a Full access profile may run shell commands outside the sandbox.",
+      effect: copy.requireSandboxEffect,
     },
     {
-      label: "Allow unsandboxed shell fallback",
+      label: copy.unsandboxedFallbackLabel,
       value: formatPolicyFlag(runtime?.allowUnsandboxedShell),
-      effect:
-        "On: when no allowed OS sandbox is available, a command can run without one after you " +
-        "approve that single command (only while the sandbox is not required), or without a " +
-        "prompt under Full access when COWORK_ALLOW_UNSANDBOXED_SHELL=1 is set. Off: such " +
-        "commands are refused.",
+      effect: copy.unsandboxedFallbackEffect,
     },
     {
-      label: "Allowed sandbox backends",
+      label: copy.allowedBackendsLabel,
       value: Array.isArray(sandboxTypes)
         ? sandboxTypes.length > 0
-          ? sandboxTypes.map((type) => SANDBOX_BACKEND_LABELS[type] ?? type).join(", ")
-          : "None"
-        : "Not reported",
-      effect:
-        "Sandboxes shell commands may run in. A command whose available sandbox is not listed " +
-        "is refused unless the unsandboxed fallback applies.",
+          ? sandboxTypes.map((type) => copy.sandboxBackendLabels[type] ?? type).join(", ")
+          : copy.none
+        : copy.notReported,
+      effect: copy.allowedBackendsEffect,
     },
     {
-      label: "Allow network access from shell commands",
+      label: copy.networkLabel,
       value: formatPolicyFlag(runtime?.network?.allowShellNetwork),
-      effect:
-        "On: shell commands may use the network when the workspace allows network access, the " +
-        "access profile has no domain rules, and the admin network policy is unrestricted " +
-        "(default allow, no allowed or blocked domains). Off: shell commands get no outbound " +
-        "network access.",
+      effect: copy.networkEffect,
     },
   ];
 
   return (
-    <div className="settings-section">
-      <h3>Shell Sandbox &amp; Network</h3>
-      <p className="ap-hint">
-        Read-only. Your administrator sets these in policies.json in the CoWork data folder;
-        loosening any of them asks for confirmation in a system dialog.
-      </p>
+    <div className="settings-section" lang={language}>
+      <h3>{copy.sandboxHeading}</h3>
+      <p className="ap-hint">{copy.sandboxHint}</p>
       {rows.map((row) => (
         <div className="ap-field" key={row.label}>
           <div className="ap-policy-row">
@@ -136,6 +117,10 @@ export function ShellSandboxPolicySummary({
 }
 
 export function AdminPoliciesPanel() {
+  const language = useLanguage();
+  const copy = settingsAdminPoliciesCopy[language];
+  const common = settingsCommonCopy[language];
+  const systemCopy = settingsSystemSecurityCopy[language];
   const [policies, setPolicies] = useState<AdminPolicies | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -195,7 +180,7 @@ export function AdminPoliciesPanel() {
       setAgentSecurityScheduledScan(security.scheduledScan.enabled);
       setAgentSecurityScanIntervalHours(security.scheduledScan.intervalHours);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load policies");
+      setError(err instanceof Error ? err.message : copy.failedToLoad);
     } finally {
       setLoading(false);
     }
@@ -253,10 +238,10 @@ export function AdminPoliciesPanel() {
         },
       });
       setPolicies(updated);
-      setSuccess("Policies saved successfully");
+      setSuccess(copy.savedSuccessfully);
       setTimeout(() => setSuccess(null), 3000);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to save policies");
+      setError(err instanceof Error ? err.message : copy.failedToSave);
     } finally {
       setSaving(false);
     }
@@ -264,121 +249,107 @@ export function AdminPoliciesPanel() {
 
   if (loading) {
     return (
-      <div className="settings-panel">
-        <h2>Admin Policies</h2>
-        <p className="settings-description">Loading...</p>
+      <div className="settings-panel" lang={language}>
+        <h2>{systemCopy.adminPolicies}</h2>
+        <p className="settings-description">{common.loadingShort}</p>
       </div>
     );
   }
 
   return (
-    <div className="settings-panel">
-      <h2>Admin Policies</h2>
-      <p className="settings-description">
-        Configure organization-level policies for plugin packs, connectors, and agents. These
-        policies apply to all users in the organization.
-      </p>
+    <div className="settings-panel" lang={language}>
+      <h2>{systemCopy.adminPolicies}</h2>
+      <p className="settings-description">{copy.description}</p>
 
       {error && <div className="ap-message ap-error">{error}</div>}
       {success && <div className="ap-message ap-success">{success}</div>}
 
       {/* Organization Settings */}
       <div className="settings-section">
-        <h3>Organization</h3>
+        <h3>{copy.organizationHeading}</h3>
         <div className="ap-field">
-          <label className="ap-label">Organization Name</label>
+          <label className="ap-label">{copy.organizationName}</label>
           <input
             type="text"
             className="ap-input"
             value={orgName}
             onChange={(e) => setOrgName(e.target.value)}
-            placeholder="My Organization"
+            placeholder={copy.organizationNamePlaceholder}
           />
         </div>
         <div className="ap-field">
-          <label className="ap-label">Organization Plugin Directory</label>
+          <label className="ap-label">{copy.organizationPluginDirectory}</label>
           <input
             type="text"
             className="ap-input"
             value={orgDir}
             onChange={(e) => setOrgDir(e.target.value)}
-            placeholder="/path/to/org-plugins"
+            placeholder={copy.organizationPluginDirPlaceholder}
           />
-          <span className="ap-hint">
-            Directory containing org-managed plugin packs. Packs here are loaded with scope
-            "organization".
-          </span>
+          <span className="ap-hint">{copy.organizationPluginDirHint}</span>
         </div>
       </div>
 
       {/* Pack Policies */}
       <div className="settings-section">
-        <h3>Plugin Pack Policies</h3>
+        <h3>{copy.packPoliciesHeading}</h3>
         <div className="ap-field">
-          <label className="ap-label">Blocked Packs</label>
+          <label className="ap-label">{copy.blockedPacks}</label>
           <input
             type="text"
             className="ap-input"
             value={blockedPacks}
             onChange={(e) => setBlockedPacks(e.target.value)}
-            placeholder="pack-id-1, pack-id-2"
+            placeholder={copy.packIdsPlaceholder}
           />
-          <span className="ap-hint">Comma-separated pack IDs that are blocked from use.</span>
+          <span className="ap-hint">{copy.blockedPacksHint}</span>
         </div>
         <div className="ap-field">
-          <label className="ap-label">Required Packs</label>
+          <label className="ap-label">{copy.requiredPacks}</label>
           <input
             type="text"
             className="ap-input"
             value={requiredPacks}
             onChange={(e) => setRequiredPacks(e.target.value)}
-            placeholder="pack-id-1, pack-id-2"
+            placeholder={copy.packIdsPlaceholder}
           />
-          <span className="ap-hint">
-            Comma-separated pack IDs that are auto-activated and cannot be disabled.
-          </span>
+          <span className="ap-hint">{copy.requiredPacksHint}</span>
         </div>
         <div className="ap-field">
-          <label className="ap-label">Allowed Packs (whitelist)</label>
+          <label className="ap-label">{copy.allowedPacks}</label>
           <input
             type="text"
             className="ap-input"
             value={allowedPacks}
             onChange={(e) => setAllowedPacks(e.target.value)}
-            placeholder="Leave empty to allow all"
+            placeholder={copy.allowAllPlaceholder}
           />
-          <span className="ap-hint">
-            If set, only these packs are allowed. Leave empty to allow all.
-          </span>
+          <span className="ap-hint">{copy.allowedPacksHint}</span>
         </div>
       </div>
 
       {/* Connector Policies */}
       <div className="settings-section">
-        <h3>Connector Policies</h3>
+        <h3>{copy.connectorPoliciesHeading}</h3>
         <div className="ap-field">
-          <label className="ap-label">Blocked Connectors</label>
+          <label className="ap-label">{copy.blockedConnectors}</label>
           <input
             type="text"
             className="ap-input"
             value={blockedConnectors}
             onChange={(e) => setBlockedConnectors(e.target.value)}
-            placeholder="connector-id-1, connector-id-2"
+            placeholder={copy.connectorIdsPlaceholder}
           />
-          <span className="ap-hint">
-            Comma-separated connector IDs that are blocked. Matches a connector type such as jira, a
-            registry ID, an MCP server ID, or an exact server name. Blocked connectors cannot
-            connect or run tools.
-          </span>
+          <span className="ap-hint">{copy.blockedConnectorsHint}</span>
         </div>
       </div>
 
       {/* Agent Policies */}
       <div className="settings-section">
-        <h3>Agent Policies</h3>
+        <h3>{copy.agentPoliciesHeading}</h3>
         <div className="ap-row">
           <div className="ap-field ap-field-half">
-            <label className="ap-label">Max Heartbeat Frequency (sec)</label>
+            <label className="ap-label">{copy.maxHeartbeat}</label>
             <input
               type="number"
               className="ap-input"
@@ -386,10 +357,10 @@ export function AdminPoliciesPanel() {
               min={60}
               onChange={(e) => setMaxHeartbeat(parseInt(e.target.value) || 60)}
             />
-            <span className="ap-hint">Minimum 60 seconds between heartbeats.</span>
+            <span className="ap-hint">{copy.maxHeartbeatHint}</span>
           </div>
           <div className="ap-field ap-field-half">
-            <label className="ap-label">Max Concurrent Agents</label>
+            <label className="ap-label">{copy.maxConcurrentAgents}</label>
             <input
               type="number"
               className="ap-input"
@@ -398,24 +369,24 @@ export function AdminPoliciesPanel() {
               max={50}
               onChange={(e) => setMaxAgents(parseInt(e.target.value) || 10)}
             />
-            <span className="ap-hint">Maximum agents per workspace.</span>
+            <span className="ap-hint">{copy.maxConcurrentAgentsHint}</span>
           </div>
         </div>
       </div>
 
       <div className="settings-section">
-        <h3>Agent Security Runtime</h3>
+        <h3>{copy.agentSecurityRuntimeHeading}</h3>
         <label className="ap-toggle-row">
           <input
             type="checkbox"
             checked={agentSecurityEnabled}
             onChange={(event) => setAgentSecurityEnabled(event.target.checked)}
           />
-          <span>Enable Numbat inspection for CoWork agent actions</span>
+          <span>{copy.enableInspection}</span>
         </label>
         <div className="ap-row">
           <div className="ap-field ap-field-half">
-            <label className="ap-label">Mode</label>
+            <label className="ap-label">{copy.mode}</label>
             <select
               className="ap-input"
               value={agentSecurityMode}
@@ -423,15 +394,13 @@ export function AdminPoliciesPanel() {
                 setAgentSecurityMode(event.target.value as "monitor" | "enforce")
               }
             >
-              <option value="monitor">Monitor</option>
-              <option value="enforce">Enforce</option>
+              <option value="monitor">{copy.modeMonitor}</option>
+              <option value="enforce">{copy.modeEnforce}</option>
             </select>
-            <span className="ap-hint">
-              Enforcement can only deny an action; it cannot bypass CoWork permissions.
-            </span>
+            <span className="ap-hint">{copy.modeHint}</span>
           </div>
           <div className="ap-field ap-field-half">
-            <label className="ap-label">Rule Profile</label>
+            <label className="ap-label">{copy.ruleProfile}</label>
             <select
               className="ap-input"
               value={agentSecurityRuleProfile}
@@ -441,31 +410,28 @@ export function AdminPoliciesPanel() {
                 )
               }
             >
-              <option value="recommended">CoWork recommended</option>
-              <option value="builtin">Numbat built-in</option>
-              <option value="custom">Custom directories</option>
+              <option value="recommended">{copy.ruleProfileRecommended}</option>
+              <option value="builtin">{copy.ruleProfileBuiltin}</option>
+              <option value="custom">{copy.ruleProfileCustom}</option>
             </select>
           </div>
         </div>
         {agentSecurityRuleProfile === "custom" && (
           <div className="ap-field">
-            <label className="ap-label">Custom Rule Directories</label>
+            <label className="ap-label">{copy.customRuleDirectories}</label>
             <input
               type="text"
               className="ap-input"
               value={agentSecurityCustomRuleDirs}
               onChange={(event) => setAgentSecurityCustomRuleDirs(event.target.value)}
-              placeholder="/absolute/path/to/rules"
+              placeholder={copy.customRuleDirsPlaceholder}
             />
-            <span className="ap-hint">
-              Comma-separated absolute directories. Unsafe ownership or permissions are rejected at
-              runtime.
-            </span>
+            <span className="ap-hint">{copy.customRuleDirsHint}</span>
           </div>
         )}
         <div className="ap-row">
           <div className="ap-field ap-field-half">
-            <label className="ap-label">Runtime Failure Policy</label>
+            <label className="ap-label">{copy.failurePolicy}</label>
             <select
               className="ap-input"
               value={agentSecurityFailurePolicy}
@@ -473,12 +439,12 @@ export function AdminPoliciesPanel() {
                 setAgentSecurityFailurePolicy(event.target.value as "open" | "deny_high_risk")
               }
             >
-              <option value="open">Fail open with diagnostic</option>
-              <option value="deny_high_risk">Deny high-risk actions</option>
+              <option value="open">{copy.failurePolicyOpen}</option>
+              <option value="deny_high_risk">{copy.failurePolicyDeny}</option>
             </select>
           </div>
           <div className="ap-field ap-field-half">
-            <label className="ap-label">Hook Timeout (ms)</label>
+            <label className="ap-label">{copy.hookTimeout}</label>
             <input
               type="number"
               className="ap-input"
@@ -493,7 +459,7 @@ export function AdminPoliciesPanel() {
         </div>
         <div className="ap-row">
           <div className="ap-field ap-field-half">
-            <label className="ap-label">Retention (days)</label>
+            <label className="ap-label">{copy.retention}</label>
             <input
               type="number"
               className="ap-input"
@@ -506,7 +472,7 @@ export function AdminPoliciesPanel() {
             />
           </div>
           <div className="ap-field ap-field-half">
-            <label className="ap-label">Scheduled Scan Interval (hours)</label>
+            <label className="ap-label">{copy.scheduledScanInterval}</label>
             <input
               type="number"
               className="ap-input"
@@ -524,7 +490,7 @@ export function AdminPoliciesPanel() {
                 checked={agentSecurityScheduledScan}
                 onChange={(event) => setAgentSecurityScheduledScan(event.target.checked)}
               />
-              <span>Enable scheduled scans</span>
+              <span>{copy.enableScheduledScans}</span>
             </label>
           </div>
         </div>
@@ -534,14 +500,14 @@ export function AdminPoliciesPanel() {
 
       {/* Installation Policies */}
       <div className="settings-section">
-        <h3>Installation Permissions</h3>
+        <h3>{copy.installationPermissionsHeading}</h3>
         <label className="ap-toggle-row">
           <input
             type="checkbox"
             checked={allowCustom}
             onChange={(e) => setAllowCustom(e.target.checked)}
           />
-          <span>Allow users to install custom plugin packs</span>
+          <span>{copy.allowCustomPacks}</span>
         </label>
         <label className="ap-toggle-row">
           <input
@@ -549,7 +515,7 @@ export function AdminPoliciesPanel() {
             checked={allowGit}
             onChange={(e) => setAllowGit(e.target.checked)}
           />
-          <span>Allow installation from Git repositories</span>
+          <span>{copy.allowGitInstall}</span>
         </label>
         <label className="ap-toggle-row">
           <input
@@ -557,21 +523,21 @@ export function AdminPoliciesPanel() {
             checked={allowUrl}
             onChange={(e) => setAllowUrl(e.target.checked)}
           />
-          <span>Allow installation from URLs</span>
+          <span>{copy.allowUrlInstall}</span>
         </label>
       </div>
 
       {/* Save */}
       <div className="ap-actions">
         <button type="button" className="button-primary" onClick={handleSave} disabled={saving}>
-          {saving ? "Saving..." : "Save Policies"}
+          {saving ? common.saving : copy.savePolicies}
         </button>
         <button type="button" className="button-secondary" onClick={load}>
-          Reset
+          {copy.reset}
         </button>
         {policies && (
           <span className="ap-updated">
-            Last updated: {new Date(policies.updatedAt).toLocaleString()}
+            {copy.lastUpdated(new Date(policies.updatedAt).toLocaleString())}
           </span>
         )}
       </div>

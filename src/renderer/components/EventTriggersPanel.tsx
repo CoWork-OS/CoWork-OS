@@ -4,6 +4,10 @@ import { invokeMcpApi } from "../host/browser-mcp-bridge";
 import { EventGateSettings } from "./EventGate/EventGateSettings";
 import { formatCount } from "../utils/plural";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
+import { settingsChannelsCommonCopy } from "../i18n/settings/channels-common";
+import { useTranslation } from "../i18n/useTranslation";
+import { translate, type CatalogStringKey, type Translator } from "../i18n/catalog";
+import { getLanguage } from "../i18n";
 
 interface TriggerCondition {
   field: string;
@@ -57,23 +61,23 @@ interface MCPEventOption {
 }
 
 const SOURCES = [
-  { value: "mailbox_event", label: "Mailbox Event" },
-  { value: "channel_message", label: "Channel Message" },
-  { value: "email", label: "Legacy Email" },
-  { value: "webhook", label: "Webhook" },
-  { value: "connector_event", label: "Connector Event" },
-  { value: "mcp_event", label: "MCP Event" },
-];
+  "mailbox_event",
+  "channel_message",
+  "email",
+  "webhook",
+  "connector_event",
+  "mcp_event",
+] as const;
 
 const OPERATORS = [
-  { value: "contains", label: "contains" },
-  { value: "equals", label: "equals" },
-  { value: "matches", label: "matches (regex)" },
-  { value: "starts_with", label: "starts with" },
-  { value: "ends_with", label: "ends with" },
-  { value: "not_contains", label: "does not contain" },
-  { value: "not_equals", label: "does not equal" },
-];
+  "contains",
+  "equals",
+  "matches",
+  "starts_with",
+  "ends_with",
+  "not_contains",
+  "not_equals",
+] as const;
 
 const FIELDS_BY_SOURCE: Record<string, string[]> = {
   channel_message: ["text", "senderName", "chatId", "channelType"],
@@ -134,6 +138,84 @@ const FIELDS_BY_SOURCE: Record<string, string[]> = {
   mcp_event: ["data", "eventId", "eventName"],
 };
 
+/** Maps a stable source identifier to its catalog label key (source picker). */
+const SOURCE_LABEL_KEYS: Record<string, CatalogStringKey> = {
+  mailbox_event: "settings.eventTriggers.sources.mailbox_event",
+  channel_message: "settings.eventTriggers.sources.channel_message",
+  email: "settings.eventTriggers.sources.email",
+  webhook: "settings.eventTriggers.sources.webhook",
+  connector_event: "settings.eventTriggers.sources.connector_event",
+  mcp_event: "settings.eventTriggers.sources.mcp_event",
+};
+
+/** Maps a stable source identifier to its catalog key for summary lines. */
+const SOURCE_SUMMARY_KEYS: Record<string, CatalogStringKey> = {
+  mailbox_event: "settings.eventTriggers.sourceSummary.mailbox_event",
+  channel_message: "settings.eventTriggers.sourceSummary.channel_message",
+  email: "settings.eventTriggers.sourceSummary.email",
+  webhook: "settings.eventTriggers.sourceSummary.webhook",
+  connector_event: "settings.eventTriggers.sourceSummary.connector_event",
+  mcp_event: "settings.eventTriggers.sourceSummary.mcp_event",
+};
+
+/** Maps a stable condition operator to its catalog label key. */
+const OPERATOR_LABEL_KEYS: Record<string, CatalogStringKey> = {
+  contains: "settings.eventTriggers.operators.contains",
+  equals: "settings.eventTriggers.operators.equals",
+  matches: "settings.eventTriggers.operators.matches",
+  starts_with: "settings.eventTriggers.operators.starts_with",
+  ends_with: "settings.eventTriggers.operators.ends_with",
+  not_contains: "settings.eventTriggers.operators.not_contains",
+  not_equals: "settings.eventTriggers.operators.not_equals",
+};
+
+/** Maps a stable MCP subscription status to its catalog label key. */
+const SUBSCRIPTION_STATUS_KEYS: Record<string, CatalogStringKey> = {
+  pending: "settings.eventTriggers.subscriptionStatus.pending",
+  active: "settings.eventTriggers.subscriptionStatus.active",
+  gap: "settings.eventTriggers.subscriptionStatus.gap",
+  error: "settings.eventTriggers.subscriptionStatus.error",
+  removing: "settings.eventTriggers.subscriptionStatus.removing",
+  terminated: "settings.eventTriggers.subscriptionStatus.terminated",
+};
+
+function sourceLabel(t: Translator, source: string): string {
+  const key = SOURCE_LABEL_KEYS[source];
+  return key ? t(key) : source;
+}
+
+/**
+ * Localized source name for summary lines. Unknown sources keep the legacy
+ * fallback: the identifier with its first underscore replaced by a space.
+ */
+function sourceSummary(t: Translator, source: string): string {
+  const key = SOURCE_SUMMARY_KEYS[source];
+  return key ? t(key) : source.replace("_", " ");
+}
+
+function operatorLabel(t: Translator, operator: string): string {
+  const key = OPERATOR_LABEL_KEYS[operator];
+  return key ? t(key) : operator;
+}
+
+/** Localized subscription status; unknown statuses stay verbatim. */
+function subscriptionStatusText(t: Translator, status: string): string {
+  const key = SUBSCRIPTION_STATUS_KEYS[status];
+  return key ? t(key) : status;
+}
+
+function gateDecisionText(t: Translator, decision: "act" | "ignore"): string {
+  return decision === "act"
+    ? t("settings.eventTriggers.gateDecision.act")
+    : t("settings.eventTriggers.gateDecision.ignore");
+}
+
+function firedCountText(t: Translator, count: number): string {
+  return count === 1
+    ? t("settings.eventTriggers.firedCount.one", { count })
+    : t("settings.eventTriggers.firedCount.many", { count });
+}
+
 /** Example triggers shown when empty; clicking one populates the form */
 type ExampleTrigger = {
   name: string;
@@ -145,87 +227,92 @@ type ExampleTrigger = {
   agentRoleId?: string;
 };
 
-const EXAMPLE_TRIGGERS: ExampleTrigger[] = [
+/**
+ * Stable example definitions. Localized name/title/prompt live in the catalog
+ * under settings.eventTriggers.examples.*; identifiers and values stay here.
+ */
+const EXAMPLE_TRIGGERS: Array<{
+  nameKey: CatalogStringKey;
+  actionTitleKey?: CatalogStringKey;
+  actionPromptKey: CatalogStringKey;
+  source: string;
+  conditions: TriggerCondition[];
+  actionType?: "create_task" | "wake_agent";
+  agentRoleId?: string;
+}> = [
   {
-    name: "Urgent deploy alert",
-    source: "channel_message" as const,
+    nameKey: "settings.eventTriggers.examples.urgentDeployAlert.name",
+    actionTitleKey: "settings.eventTriggers.examples.urgentDeployAlert.actionTitle",
+    actionPromptKey: "settings.eventTriggers.examples.urgentDeployAlert.actionPrompt",
+    source: "channel_message",
     conditions: [{ field: "text", operator: "contains", value: "urgent" }],
-    actionTitle: "Review deploy request",
-    actionPrompt:
-      "Someone requested an urgent deploy. Review the message and create a task to handle it. Context: {{event.text}} from {{event.senderName}}",
   },
   {
-    name: "Bug report triage",
-    source: "channel_message" as const,
+    nameKey: "settings.eventTriggers.examples.bugReportTriage.name",
+    actionTitleKey: "settings.eventTriggers.examples.bugReportTriage.actionTitle",
+    actionPromptKey: "settings.eventTriggers.examples.bugReportTriage.actionPrompt",
+    source: "channel_message",
     conditions: [{ field: "text", operator: "contains", value: "bug" }],
-    actionTitle: "Triage bug report",
-    actionPrompt:
-      "Triage this bug report and create a task with priority and steps. Message: {{event.text}}",
   },
   {
-    name: "Urgent reply needed",
-    source: "mailbox_event" as const,
+    nameKey: "settings.eventTriggers.examples.urgentReplyNeeded.name",
+    actionTitleKey: "settings.eventTriggers.examples.urgentReplyNeeded.actionTitle",
+    actionPromptKey: "settings.eventTriggers.examples.urgentReplyNeeded.actionPrompt",
+    source: "mailbox_event",
     conditions: [
       { field: "eventType", operator: "equals", value: "thread_classified" },
       { field: "needsReply", operator: "equals", value: "true" },
       { field: "subject", operator: "contains", value: "urgent" },
     ],
-    actionTitle: "Create follow-up task",
-    actionPrompt:
-      "Create a task for this inbox thread. Summarize the request, include the contact, and call out the next step.",
   },
   {
-    name: "Commitment follow-up",
-    source: "mailbox_event" as const,
+    nameKey: "settings.eventTriggers.examples.commitmentFollowUp.name",
+    actionTitleKey: "settings.eventTriggers.examples.commitmentFollowUp.actionTitle",
+    actionPromptKey: "settings.eventTriggers.examples.commitmentFollowUp.actionPrompt",
+    source: "mailbox_event",
     conditions: [
       { field: "eventType", operator: "equals", value: "commitments_extracted" },
       { field: "commitmentCount", operator: "gt", value: "0" },
     ],
-    actionTitle: "Review commitment",
-    actionPrompt:
-      "Create a follow-up review task for the extracted commitment and include the due date if present.",
   },
   {
-    name: "Stale follow-up wake",
-    source: "mailbox_event" as const,
+    nameKey: "settings.eventTriggers.examples.staleFollowUpWake.name",
+    actionPromptKey: "settings.eventTriggers.examples.staleFollowUpWake.actionPrompt",
+    source: "mailbox_event",
     conditions: [
       { field: "eventType", operator: "equals", value: "thread_classified" },
       { field: "staleFollowup", operator: "equals", value: "true" },
     ],
     actionType: "wake_agent",
     agentRoleId: "agent-founder",
-    actionPrompt:
-      "Wake the responsible agent for this stale inbox follow-up and summarize the thread context.",
   },
   {
-    name: "Webhook deploy",
-    source: "webhook" as const,
+    nameKey: "settings.eventTriggers.examples.webhookDeploy.name",
+    actionTitleKey: "settings.eventTriggers.examples.webhookDeploy.actionTitle",
+    actionPromptKey: "settings.eventTriggers.examples.webhookDeploy.actionPrompt",
+    source: "webhook",
     conditions: [{ field: "path", operator: "equals", value: "/deploy" }],
-    actionTitle: "Deploy triggered",
-    actionPrompt: "A deploy was triggered via webhook. Verify and document the deployment.",
   },
   {
-    name: "Jira issue changed",
-    source: "connector_event" as const,
+    nameKey: "settings.eventTriggers.examples.jiraIssueChanged.name",
+    actionTitleKey: "settings.eventTriggers.examples.jiraIssueChanged.actionTitle",
+    actionPromptKey: "settings.eventTriggers.examples.jiraIssueChanged.actionPrompt",
+    source: "connector_event",
     conditions: [
       { field: "connectorId", operator: "equals", value: "jira" },
       { field: "changeType", operator: "equals", value: "resource_updated" },
     ],
-    actionTitle: "Review Jira update",
-    actionPrompt:
-      "A Jira-connected MCP resource changed. Review the update and summarize what needs attention.",
   },
   {
-    name: "Google doc changed",
-    source: "connector_event" as const,
+    nameKey: "settings.eventTriggers.examples.googleDocChanged.name",
+    actionTitleKey: "settings.eventTriggers.examples.googleDocChanged.actionTitle",
+    actionPromptKey: "settings.eventTriggers.examples.googleDocChanged.actionPrompt",
+    source: "connector_event",
     conditions: [
       { field: "connectorId", operator: "equals", value: "google-workspace" },
       { field: "changeType", operator: "equals", value: "resource_updated" },
       { field: "resourceUri", operator: "contains", value: "docs.google.com" },
     ],
-    actionTitle: "Review document changes",
-    actionPrompt:
-      "A tracked Google document changed through MCP. Review the update and capture the next action.",
   },
 ];
 
@@ -233,6 +320,8 @@ export const EventTriggersPanel: React.FC<{
   workspaceId?: string;
   focusTriggerId?: string;
 }> = ({ workspaceId, focusTriggerId }) => {
+  const { t, language } = useTranslation();
+  const common = settingsChannelsCommonCopy[language];
   const [triggers, setTriggers] = useState<EventTrigger[]>([]);
   const [triggersLoaded, setTriggersLoaded] = useState(false);
   const [showForm, setShowForm] = useState(false);
@@ -268,6 +357,16 @@ export const EventTriggersPanel: React.FC<{
   const [actionAgentRoleId, setActionAgentRoleId] = useState("");
   const [runMode, setRunMode] = useState<"new_task" | "thread_follow_up">("new_task");
   const [targetTaskId, setTargetTaskId] = useState("");
+
+  const examples: ExampleTrigger[] = EXAMPLE_TRIGGERS.map((ex) => ({
+    name: t(ex.nameKey),
+    source: ex.source,
+    conditions: ex.conditions,
+    actionTitle: ex.actionTitleKey ? t(ex.actionTitleKey) : "",
+    actionPrompt: t(ex.actionPromptKey),
+    actionType: ex.actionType,
+    agentRoleId: ex.agentRoleId,
+  }));
 
   const loadTriggers = useCallback(async () => {
     try {
@@ -388,7 +487,9 @@ export const EventTriggersPanel: React.FC<{
             new RegExp(condition.value, "i");
           } catch {
             throw new Error(
-              `"${String(condition.value).slice(0, 80)}" is not a valid regular expression.`,
+              t("settings.eventTriggers.invalidRegexError", {
+                value: String(condition.value).slice(0, 80),
+              }),
             );
           }
         }
@@ -397,14 +498,14 @@ export const EventTriggersPanel: React.FC<{
       if (source === "mcp_event") {
         const selected = mcpEvents.find((event) => event.name === mcpEventName);
         if (!mcpServerId || !selected || !selected.delivery.includes(mcpMode)) {
-          throw new Error("Select a connected MCP server, event, and supported delivery mode.");
+          throw new Error(t("settings.eventTriggers.selectMcpEventError"));
         }
         const args = JSON.parse(mcpArgsJson);
         if (!args || typeof args !== "object" || Array.isArray(args)) {
-          throw new Error("Subscription arguments must be a JSON object.");
+          throw new Error(t("settings.eventTriggers.invalidSubscriptionArgsError"));
         }
         if (mcpMode === "webhook" && !mcpCallbackUrl.trim()) {
-          throw new Error("Enter a public HTTPS callback base URL.");
+          throw new Error(t("settings.eventTriggers.callbackUrlRequiredError"));
         }
         mcpEvent = {
           serverId: mcpServerId,
@@ -414,7 +515,7 @@ export const EventTriggersPanel: React.FC<{
           ...(mcpMode === "webhook" ? { callbackUrl: mcpCallbackUrl.trim() } : {}),
         };
         if (runMode === "thread_follow_up" && !targetTaskId.trim()) {
-          throw new Error("Enter the task ID to continue when this event arrives.");
+          throw new Error(t("settings.eventTriggers.targetTaskIdRequiredError"));
         }
       }
       await (window as Any).electronAPI.addTrigger({
@@ -434,7 +535,8 @@ export const EventTriggersPanel: React.FC<{
                 }
               : {
                   prompt: actionPrompt,
-                  title: actionTitle || `Trigger: ${name.trim()}`,
+                  title:
+                    actionTitle || t("automation.triggers.defaultTaskTitle", { name: name.trim() }),
                   workspaceId,
                   ...(mcpEvent ? { mcpEvent } : {}),
                   ...(source === "mcp_event" ? { runMode, targetTaskId: targetTaskId.trim() } : {}),
@@ -454,7 +556,11 @@ export const EventTriggersPanel: React.FC<{
       setTargetTaskId("");
       loadTriggers();
     } catch (err) {
-      setFormError(err instanceof Error ? ipcErrorMessage(err) : "Could not create trigger.");
+      setFormError(
+        err instanceof Error
+          ? ipcErrorMessage(err)
+          : translate(getLanguage(), "settings.eventTriggers.createTriggerFailed"),
+      );
     }
   };
 
@@ -476,7 +582,7 @@ export const EventTriggersPanel: React.FC<{
     }
   };
 
-  const applyExample = (ex: (typeof EXAMPLE_TRIGGERS)[0]) => {
+  const applyExample = (ex: ExampleTrigger) => {
     setName(ex.name);
     setSource(ex.source);
     setConditions(ex.conditions.map((c) => ({ ...c })));
@@ -522,23 +628,32 @@ export const EventTriggersPanel: React.FC<{
           marginBottom: 16,
         }}
       >
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }} lang={language}>
           <Zap size={18} style={{ color: "var(--color-accent)" }} />
           <h3 style={{ margin: 0, fontSize: 15, fontWeight: 600, color: "var(--color-text)" }}>
-            Event Triggers
+            {t("settings.eventTriggers.heading")}
           </h3>
           <span style={{ fontSize: 12, color: "var(--color-text-muted)" }}>
-            {triggers.length} trigger{triggers.length !== 1 ? "s" : ""}
+            {formatCount(
+              triggers.length,
+              t("settings.eventTriggers.triggerCount.one"),
+              t("settings.eventTriggers.triggerCount.many"),
+            )}
           </span>
         </div>
-        <button onClick={() => setShowForm(!showForm)} className="settings-button small">
-          <Plus size={14} /> Add Trigger
+        <button
+          onClick={() => setShowForm(!showForm)}
+          className="settings-button small"
+          lang={language}
+        >
+          <Plus size={14} /> {t("settings.eventTriggers.addTrigger")}
         </button>
       </div>
 
       {showForm && (
         <div
           className="event-triggers-form"
+          lang={language}
           style={{
             border: "1px solid var(--color-border)",
             borderRadius: 8,
@@ -556,14 +671,14 @@ export const EventTriggersPanel: React.FC<{
                 marginBottom: 4,
               }}
             >
-              Name
+              {t("settings.eventTriggers.nameLabel")}
             </label>
             <input
               type="text"
               className="settings-input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Urgent deploy alert"
+              placeholder={t("settings.eventTriggers.namePlaceholder")}
               style={{ marginBottom: 0 }}
             />
           </div>
@@ -577,16 +692,15 @@ export const EventTriggersPanel: React.FC<{
                 marginBottom: 4,
               }}
             >
-              When (source)
+              {t("settings.eventTriggers.sourceLabel")}
             </label>
             <select
+              aria-label={t("settings.eventTriggers.sourceLabel")}
               value={source}
               onChange={(e) => {
                 setSource(e.target.value);
                 if (e.target.value === "mcp_event" && !actionPrompt) {
-                  setActionPrompt(
-                    "When this event arrives, review its data and carry out the requested follow-up.",
-                  );
+                  setActionPrompt(t("settings.eventTriggers.mcpDefaultPrompt"));
                 }
                 setConditions([
                   {
@@ -598,9 +712,9 @@ export const EventTriggersPanel: React.FC<{
               }}
               className="settings-select event-triggers-select"
             >
-              {SOURCES.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
+              {SOURCES.map((sourceValue) => (
+                <option key={sourceValue} value={sourceValue}>
+                  {sourceLabel(t, sourceValue)}
                 </option>
               ))}
             </select>
@@ -624,14 +738,14 @@ export const EventTriggersPanel: React.FC<{
                     marginBottom: 4,
                   }}
                 >
-                  MCP server
+                  {t("settings.eventTriggers.mcpServerLabel")}
                 </label>
                 <select
                   value={getConditionValue("serverId")}
                   onChange={(e) => upsertCondition("serverId", e.target.value)}
                   className="settings-select event-triggers-select"
                 >
-                  <option value="">Any connected server</option>
+                  <option value="">{t("settings.eventTriggers.anyConnectedServer")}</option>
                   {mcpServers.map((server) => (
                     <option key={server.id} value={server.id}>
                       {server.name} ({server.status})
@@ -648,14 +762,14 @@ export const EventTriggersPanel: React.FC<{
                     marginBottom: 4,
                   }}
                 >
-                  Resource URI filter
+                  {t("settings.eventTriggers.resourceUriFilterLabel")}
                 </label>
                 <input
                   type="text"
                   className="settings-input"
                   value={getConditionValue("resourceUri")}
                   onChange={(e) => upsertCondition("resourceUri", e.target.value, "contains")}
-                  placeholder="e.g. jira://issue/PROJ-123"
+                  placeholder={t("settings.eventTriggers.resourceUriPlaceholder")}
                   style={{ marginBottom: 0 }}
                 />
               </div>
@@ -665,7 +779,7 @@ export const EventTriggersPanel: React.FC<{
           {source === "mcp_event" && (
             <div style={{ display: "grid", gap: 10, marginBottom: 12 }}>
               <label style={{ fontSize: 12 }}>
-                MCP server
+                {t("settings.eventTriggers.mcpServerLabel")}
                 <select
                   className="settings-select event-triggers-select"
                   value={mcpServerId}
@@ -674,7 +788,7 @@ export const EventTriggersPanel: React.FC<{
                     setMcpEventName("");
                   }}
                 >
-                  <option value="">Select a connected server</option>
+                  <option value="">{t("settings.eventTriggers.selectConnectedServer")}</option>
                   {mcpServers
                     .filter((server) => server.status === "connected")
                     .map((server) => (
@@ -685,7 +799,7 @@ export const EventTriggersPanel: React.FC<{
                 </select>
               </label>
               <label style={{ fontSize: 12 }}>
-                Event
+                {t("settings.eventTriggers.eventLabel")}
                 <select
                   className="settings-select event-triggers-select"
                   value={mcpEventName}
@@ -695,7 +809,7 @@ export const EventTriggersPanel: React.FC<{
                     setMcpMode(event?.delivery.includes("poll") ? "poll" : "webhook");
                   }}
                 >
-                  <option value="">Select an event</option>
+                  <option value="">{t("settings.eventTriggers.selectEvent")}</option>
                   {mcpEvents
                     .filter(
                       (event) =>
@@ -714,7 +828,7 @@ export const EventTriggersPanel: React.FC<{
                 </p>
               )}
               <label style={{ fontSize: 12 }}>
-                Subscription filters (JSON object)
+                {t("settings.eventTriggers.subscriptionFiltersLabel")}
                 <textarea
                   className="settings-input"
                   value={mcpArgsJson}
@@ -723,7 +837,7 @@ export const EventTriggersPanel: React.FC<{
                 />
               </label>
               <label style={{ fontSize: 12 }}>
-                Delivery
+                {t("settings.eventTriggers.deliveryLabel")}
                 <select
                   className="settings-select event-triggers-select"
                   value={mcpMode}
@@ -741,17 +855,17 @@ export const EventTriggersPanel: React.FC<{
               </label>
               {mcpMode === "webhook" && (
                 <label style={{ fontSize: 12 }}>
-                  Public HTTPS callback base URL
+                  {t("settings.eventTriggers.callbackUrlLabel")}
                   <input
                     className="settings-input"
                     value={mcpCallbackUrl}
                     onChange={(e) => setMcpCallbackUrl(e.target.value)}
-                    placeholder="https://your-domain.example"
+                    placeholder={t("settings.eventTriggers.callbackUrlPlaceholder")}
                   />
                   <span style={{ color: "var(--color-text-muted)" }}>
                     {mcpReceiverPort
-                      ? `Forward /mcp-events/* to 127.0.0.1:${mcpReceiverPort}. CoWork verifies signed deliveries.`
-                      : "The webhook receiver is unavailable. Resolve its port conflict before configuring callback forwarding."}
+                      ? t("settings.eventTriggers.callbackForwardHint", { port: mcpReceiverPort })
+                      : t("settings.eventTriggers.callbackReceiverUnavailable")}
                   </span>
                 </label>
               )}
@@ -768,7 +882,7 @@ export const EventTriggersPanel: React.FC<{
                   marginBottom: 4,
                 }}
               >
-                Conditions (all must match)
+                {t("settings.eventTriggers.conditionsLabel")}
               </label>
               {conditions.map((c, i) => (
                 <div
@@ -793,9 +907,9 @@ export const EventTriggersPanel: React.FC<{
                     className="settings-select event-triggers-select"
                     style={{ flex: 1 }}
                   >
-                    {OPERATORS.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {o.label}
+                    {OPERATORS.map((operator) => (
+                      <option key={operator} value={operator}>
+                        {operatorLabel(t, operator)}
                       </option>
                     ))}
                   </select>
@@ -804,14 +918,14 @@ export const EventTriggersPanel: React.FC<{
                     className="settings-input"
                     value={c.value}
                     onChange={(e) => updateCondition(i, { value: e.target.value })}
-                    placeholder="value"
+                    placeholder={t("settings.eventTriggers.valuePlaceholder")}
                     style={{ flex: 2, marginBottom: 0 }}
                   />
                   {conditions.length > 1 && (
                     <button
                       onClick={() => removeCondition(i)}
-                      aria-label="Remove condition"
-                      title="Remove condition"
+                      aria-label={t("settings.eventTriggers.removeCondition")}
+                      title={t("settings.eventTriggers.removeCondition")}
                       style={{
                         background: "none",
                         border: "none",
@@ -836,7 +950,7 @@ export const EventTriggersPanel: React.FC<{
                   padding: "2px 0",
                 }}
               >
-                + Add condition
+                {t("settings.eventTriggers.addCondition")}
               </button>
             </div>
           )}
@@ -850,9 +964,10 @@ export const EventTriggersPanel: React.FC<{
                 marginBottom: 4,
               }}
             >
-              Then (action)
+              {t("settings.eventTriggers.actionLabel")}
             </label>
             <select
+              aria-label={t("settings.eventTriggers.actionLabel")}
               value={actionType}
               onChange={(e) =>
                 setActionType(e.target.value === "wake_agent" ? "wake_agent" : "create_task")
@@ -860,8 +975,8 @@ export const EventTriggersPanel: React.FC<{
               className="settings-select event-triggers-select"
               style={{ marginBottom: 6 }}
             >
-              <option value="create_task">Create task</option>
-              <option value="wake_agent">Wake agent</option>
+              <option value="create_task">{t("settings.eventTriggers.createTask")}</option>
+              <option value="wake_agent">{t("settings.eventTriggers.wakeAgent")}</option>
             </select>
             {source === "mcp_event" && actionType === "create_task" && (
               <div style={{ display: "grid", gap: 6, marginBottom: 8 }}>
@@ -870,15 +985,17 @@ export const EventTriggersPanel: React.FC<{
                   value={runMode}
                   onChange={(e) => setRunMode(e.target.value as "new_task" | "thread_follow_up")}
                 >
-                  <option value="new_task">Start a new task</option>
-                  <option value="thread_follow_up">Continue an existing task</option>
+                  <option value="new_task">{t("settings.eventTriggers.startNewTask")}</option>
+                  <option value="thread_follow_up">
+                    {t("settings.eventTriggers.continueExistingTask")}
+                  </option>
                 </select>
                 {runMode === "thread_follow_up" && (
                   <input
                     className="settings-input"
                     value={targetTaskId}
                     onChange={(e) => setTargetTaskId(e.target.value)}
-                    placeholder="Task ID to continue"
+                    placeholder={t("settings.eventTriggers.taskIdPlaceholder")}
                   />
                 )}
               </div>
@@ -888,7 +1005,7 @@ export const EventTriggersPanel: React.FC<{
               className="settings-input"
               value={actionTitle}
               onChange={(e) => setActionTitle(e.target.value)}
-              placeholder="Task title"
+              placeholder={t("settings.eventTriggers.taskTitlePlaceholder")}
               style={{ marginBottom: 6 }}
               disabled={actionType === "wake_agent"}
             />
@@ -898,7 +1015,7 @@ export const EventTriggersPanel: React.FC<{
                 className="settings-input"
                 value={actionAgentRoleId}
                 onChange={(e) => setActionAgentRoleId(e.target.value)}
-                placeholder="Agent role ID"
+                placeholder={t("settings.eventTriggers.agentRoleIdPlaceholder")}
                 style={{ marginBottom: 6 }}
               />
             )}
@@ -906,7 +1023,7 @@ export const EventTriggersPanel: React.FC<{
               className="settings-input"
               value={actionPrompt}
               onChange={(e) => setActionPrompt(e.target.value)}
-              placeholder="Task prompt (use {{event.subject}}, {{event.threadId}}, {{event.primaryContactEmail}} for variables)"
+              placeholder={t("settings.eventTriggers.actionPromptPlaceholder")}
               rows={3}
               style={{
                 resize: "vertical",
@@ -922,21 +1039,21 @@ export const EventTriggersPanel: React.FC<{
               </span>
             )}
             <button className="settings-button" onClick={() => setShowForm(false)}>
-              Cancel
+              {t("settings.eventTriggers.cancel")}
             </button>
             <button
               onClick={handleAdd}
               disabled={!name.trim() || (actionType === "wake_agent" && !actionAgentRoleId.trim())}
               className="settings-button primary"
             >
-              Create Trigger
+              {t("settings.eventTriggers.createTrigger")}
             </button>
           </div>
         </div>
       )}
 
       {triggers.length === 0 && !showForm && (
-        <div style={{ marginBottom: 24 }}>
+        <div style={{ marginBottom: 24 }} lang={language}>
           <p
             style={{
               fontSize: 13,
@@ -944,7 +1061,7 @@ export const EventTriggersPanel: React.FC<{
               marginBottom: 16,
             }}
           >
-            No triggers configured yet. Try an example below or create your own.
+            {t("settings.eventTriggers.emptyStateDescription")}
           </p>
           <div
             style={{
@@ -953,7 +1070,7 @@ export const EventTriggersPanel: React.FC<{
               gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
             }}
           >
-            {EXAMPLE_TRIGGERS.map((ex, i) => (
+            {examples.map((ex, i) => (
               <button
                 key={i}
                 type="button"
@@ -985,7 +1102,7 @@ export const EventTriggersPanel: React.FC<{
                     color: "var(--color-text-muted)",
                   }}
                 >
-                  {ex.source.replace("_", " ")} · {ex.conditions[0].field}{" "}
+                  {sourceSummary(t, ex.source)} · {ex.conditions[0].field}{" "}
                   {ex.conditions[0].operator} "{ex.conditions[0].value}"
                 </div>
                 <div
@@ -995,7 +1112,7 @@ export const EventTriggersPanel: React.FC<{
                     marginTop: 6,
                   }}
                 >
-                  Use as template →
+                  {t("settings.eventTriggers.useAsTemplate")}
                 </div>
               </button>
             ))}
@@ -1003,12 +1120,13 @@ export const EventTriggersPanel: React.FC<{
         </div>
       )}
 
-      {triggers.map((t) => (
+      {triggers.map((trigger) => (
         <div
-          key={t.id}
+          key={trigger.id}
+          lang={language}
           style={{
             border:
-              focusTriggerId === t.id
+              focusTriggerId === trigger.id
                 ? "1px solid var(--color-accent, var(--color-primary))"
                 : "1px solid var(--color-border)",
             borderRadius: 8,
@@ -1018,14 +1136,18 @@ export const EventTriggersPanel: React.FC<{
         >
           <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px" }}>
             <button
-              onClick={() => toggleTrigger(t.id, !t.enabled)}
+              onClick={() => toggleTrigger(trigger.id, !trigger.enabled)}
               role="switch"
-              aria-checked={t.enabled}
-              aria-label={`${t.name} trigger`}
-              title={t.enabled ? "Turn off" : "Turn on"}
+              aria-checked={trigger.enabled}
+              aria-label={t("settings.eventTriggers.toggleAriaLabel", { name: trigger.name })}
+              title={
+                trigger.enabled
+                  ? t("settings.eventTriggers.turnOff")
+                  : t("settings.eventTriggers.turnOn")
+              }
               style={{ background: "none", border: "none", cursor: "pointer", padding: 0 }}
             >
-              {t.enabled ? (
+              {trigger.enabled ? (
                 <ToggleRight size={20} style={{ color: "var(--color-success)" }} />
               ) : (
                 <ToggleLeft size={20} style={{ color: "var(--color-text-muted)" }} />
@@ -1036,20 +1158,28 @@ export const EventTriggersPanel: React.FC<{
                 style={{
                   fontSize: 13,
                   fontWeight: 500,
-                  color: t.enabled ? "var(--color-text)" : "var(--color-text-muted)",
+                  color: trigger.enabled ? "var(--color-text)" : "var(--color-text-muted)",
                 }}
               >
-                {t.name}
+                {trigger.name}
               </div>
               <div style={{ fontSize: 11, color: "var(--color-text-muted)", marginTop: 2 }}>
-                {t.source === "mcp_event"
-                  ? `MCP event: ${t.action.config.mcpEvent?.name || "unknown"}`
-                  : `${t.source.replace("_", " ")} · ${formatCount(t.conditions.length, "condition")}`}
-                {` · fired ${t.fireCount}x`}
+                {trigger.source === "mcp_event"
+                  ? t("settings.eventTriggers.mcpEventSummary", {
+                      name:
+                        trigger.action.config.mcpEvent?.name ||
+                        t("settings.eventTriggers.unknownMcpEvent"),
+                    })
+                  : `${sourceSummary(t, trigger.source)} · ${formatCount(
+                      trigger.conditions.length,
+                      t("settings.eventTriggers.conditionCount.one"),
+                      t("settings.eventTriggers.conditionCount.many"),
+                    )}`}
+                {` · ${firedCountText(t, trigger.fireCount)}`}
               </div>
-              {t.source === "mcp_event" &&
+              {trigger.source === "mcp_event" &&
                 (() => {
-                  const status = subscriptionStatuses.find((item) => item.triggerId === t.id);
+                  const status = subscriptionStatuses.find((item) => item.triggerId === trigger.id);
                   return (
                     status && (
                       <div
@@ -1058,7 +1188,8 @@ export const EventTriggersPanel: React.FC<{
                           color: status.error ? "var(--color-danger)" : "var(--color-text-muted)",
                         }}
                       >
-                        Subscription: {status.status}
+                        {t("settings.eventTriggers.subscriptionLabel")}
+                        {subscriptionStatusText(t, status.status)}
                         {status.error ? ` — ${status.error}` : ""}
                       </div>
                     )
@@ -1066,10 +1197,10 @@ export const EventTriggersPanel: React.FC<{
                 })()}
             </div>
             <button
-              onClick={() => loadHistory(t.id)}
-              aria-expanded={expandedHistory === t.id}
-              aria-label={`History for ${t.name}`}
-              title="History"
+              onClick={() => loadHistory(trigger.id)}
+              aria-expanded={expandedHistory === trigger.id}
+              aria-label={t("settings.eventTriggers.historyAriaLabel", { name: trigger.name })}
+              title={t("settings.eventTriggers.history")}
               style={{
                 background: "none",
                 border: "none",
@@ -1078,12 +1209,12 @@ export const EventTriggersPanel: React.FC<{
                 padding: 4,
               }}
             >
-              {expandedHistory === t.id ? <ChevronDown size={14} /> : <History size={14} />}
+              {expandedHistory === trigger.id ? <ChevronDown size={14} /> : <History size={14} />}
             </button>
             <button
-              onClick={() => deleteTrigger(t.id)}
-              aria-label={`Delete ${t.name}`}
-              title="Delete"
+              onClick={() => deleteTrigger(trigger.id)}
+              aria-label={t("settings.eventTriggers.deleteAriaLabel", { name: trigger.name })}
+              title={common.delete}
               style={{
                 background: "none",
                 border: "none",
@@ -1096,7 +1227,7 @@ export const EventTriggersPanel: React.FC<{
             </button>
           </div>
 
-          {expandedHistory === t.id && (
+          {expandedHistory === trigger.id && (
             <div
               style={{
                 borderTop: "1px solid var(--color-border)",
@@ -1105,7 +1236,9 @@ export const EventTriggersPanel: React.FC<{
               }}
             >
               {history.length === 0 ? (
-                <div style={{ fontSize: 11, color: "var(--color-text-muted)" }}>No history yet</div>
+                <div style={{ fontSize: 11, color: "var(--color-text-muted)" }}>
+                  {t("settings.eventTriggers.noHistoryYet")}
+                </div>
               ) : (
                 history.slice(0, 10).map((h) => (
                   <div
@@ -1121,11 +1254,16 @@ export const EventTriggersPanel: React.FC<{
                     <span style={{ color: "var(--color-text-muted)" }}>
                       {new Date(h.firedAt).toLocaleString()}
                     </span>
-                    <span>{h.actionResult || "fired"}</span>
-                    {h.taskId && <span style={{ color: "var(--color-accent)" }}>→ task</span>}
+                    <span>{h.actionResult || t("settings.eventTriggers.firedFallback")}</span>
+                    {h.taskId && (
+                      <span style={{ color: "var(--color-accent)" }}>
+                        {t("settings.eventTriggers.taskLink")}
+                      </span>
+                    )}
                     {h.gateDecision && (
                       <span className="event-trigger-gate-note">
-                        gate: {h.gateDecision}
+                        {t("settings.eventTriggers.gateLabel")}
+                        {gateDecisionText(t, h.gateDecision)}
                         {h.gateReason ? ` — ${h.gateReason}` : ""}
                       </span>
                     )}

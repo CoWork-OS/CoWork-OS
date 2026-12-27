@@ -1,7 +1,10 @@
 import { GatewayContextAccessSettings } from "./GatewayContextAccessSettings";
 import { useEffect, useState } from "react";
 import type { ChannelData, ChannelUserData } from "../../shared/types";
-import { gatewayOwnerIdHint, validateGatewayOwnerIds } from "../../shared/gateway-owner-ids";
+import { validateGatewayOwnerIds } from "../../shared/gateway-owner-ids";
+import { useTranslation } from "../i18n/useTranslation";
+import { getLanguage } from "../i18n";
+import { translate } from "../i18n/catalog";
 
 interface ChannelOwnerSettingsProps {
   channel: Pick<ChannelData, "id" | "type" | "config">;
@@ -25,6 +28,7 @@ function storedOwnerIds(config: ChannelData["config"]): string[] {
  * information.
  */
 export function ChannelOwnerSettings({ channel, users = [], onSaved }: ChannelOwnerSettingsProps) {
+  const { t, language } = useTranslation();
   const saved = storedOwnerIds(channel.config);
   const savedText = saved.join("\n");
   const [text, setText] = useState(savedText);
@@ -47,7 +51,11 @@ export function ChannelOwnerSettings({ channel, users = [], onSaved }: ChannelOw
       setText(ids.join("\n"));
       onSaved?.({ ...channel.config, ownerUserIds: ids });
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Could not save account IDs.");
+      setError(
+        saveError instanceof Error
+          ? saveError.message
+          : translate(getLanguage(), "settings.channels.owner.saveFailed"),
+      );
     } finally {
       setSaving(false);
     }
@@ -82,15 +90,13 @@ export function ChannelOwnerSettings({ channel, users = [], onSaved }: ChannelOw
   return (
     <>
       <GatewayContextAccessSettings channelId={channel.id} />
-      <div className="settings-section">
-        <h4>Your Account on This Channel</h4>
-        <p className="settings-description">
-          CoWork learns about you only from your own direct messages. Messages from other people,
-          and all group messages, are kept as information about them, not about you. List your own
-          account IDs here so your direct messages count as yours.
-        </p>
+      <div className="settings-section" lang={language}>
+        <h4>{t("settings.channels.owner.heading")}</h4>
+        <p className="settings-description">{t("settings.channels.owner.description")}</p>
         <div className="settings-field">
-          <label htmlFor={`owner-ids-${channel.id}`}>Your account IDs on this channel</label>
+          <label htmlFor={`owner-ids-${channel.id}`}>
+            {t("settings.channels.owner.accountIdsLabel")}
+          </label>
           <textarea
             id={`owner-ids-${channel.id}`}
             className="settings-input"
@@ -100,9 +106,32 @@ export function ChannelOwnerSettings({ channel, users = [], onSaved }: ChannelOw
               setText(event.target.value);
               setError(null);
             }}
-            placeholder="One ID per line"
+            placeholder={t("settings.channels.owner.oneIdPerLine")}
           />
-          <p className="settings-hint">{gatewayOwnerIdHint(channel.type)}</p>
+          <p className="settings-hint">
+            {(() => {
+              switch (channel.type) {
+                case "telegram":
+                  return t("settings.channels.owner.hint.telegram");
+                case "slack":
+                  return t("settings.channels.owner.hint.slack");
+                case "discord":
+                  return t("settings.channels.owner.hint.discord");
+                case "whatsapp":
+                  return t("settings.channels.owner.hint.whatsapp");
+                case "imessage":
+                case "bluebubbles":
+                case "signal":
+                  return t("settings.channels.owner.hint.phone");
+                case "matrix":
+                  return t("settings.channels.owner.hint.matrix");
+                case "googlechat":
+                  return t("settings.channels.owner.hint.googlechat");
+                default:
+                  return t("settings.channels.owner.hint.default");
+              }
+            })()}
+          </p>
           {error ? (
             <p className="settings-error" role="alert">
               {error}
@@ -111,7 +140,9 @@ export function ChannelOwnerSettings({ channel, users = [], onSaved }: ChannelOw
         </div>
         {hasChanges ? (
           <button className="button-primary" onClick={handleSave} disabled={saving}>
-            {saving ? "Saving..." : "Save Account IDs"}
+            {saving
+              ? t("settings.channels.common.saving")
+              : t("settings.channels.owner.saveAccountIds")}
           </button>
         ) : null}
 
@@ -126,7 +157,11 @@ export function ChannelOwnerSettings({ channel, users = [], onSaved }: ChannelOw
                     <span className="user-username">
                       <code>{user.channelUserId}</code>
                     </span>
-                    {isOwner ? <span className="user-status allowed">You</span> : null}
+                    {isOwner ? (
+                      <span className="user-status allowed">
+                        {t("settings.channels.owner.you")}
+                      </span>
+                    ) : null}
                   </div>
                   <button
                     className="button-small button-secondary"
@@ -135,7 +170,9 @@ export function ChannelOwnerSettings({ channel, users = [], onSaved }: ChannelOw
                       isOwner ? removeOwner(user.channelUserId) : markAsMe(user.channelUserId)
                     }
                   >
-                    {isOwner ? "Not me" : "This is me"}
+                    {isOwner
+                      ? t("settings.channels.owner.notMe")
+                      : t("settings.channels.owner.thisIsMe")}
                   </button>
                 </div>
               );

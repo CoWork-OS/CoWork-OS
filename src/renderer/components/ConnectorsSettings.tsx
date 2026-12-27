@@ -22,6 +22,10 @@ import { ManagedAccountsPanel } from "./ManagedAccountsPanel";
 import { invokeMcpApi } from "../host/browser-mcp-bridge";
 import { MCPLaunchPlanReview } from "./MCPLaunchPlanReview";
 import type { MCPLaunchPlanPreview } from "./MCPLaunchPlanReview";
+import { getCatalog, translate } from "../i18n/catalog";
+import { getLanguage } from "../i18n";
+import { useTranslation } from "../i18n/useTranslation";
+import type { SupportedLanguage } from "../i18n";
 
 // Types (matching preload types)
 type MCPConnectionStatus = "disconnected" | "connecting" | "connected" | "reconnecting" | "error";
@@ -141,655 +145,6 @@ const SHIPPED_CONNECTOR_IDS = new Set([
   "egnyte",
 ]);
 
-const CONNECTORS: ConnectorDefinition[] = [
-  {
-    key: "salesforce",
-    name: "Salesforce",
-    registryId: "salesforce",
-    description: "Account briefs, pipeline, support cases and follow-ups.",
-    supportsOAuth: true,
-    provider: "salesforce",
-  },
-  {
-    key: "jira",
-    name: "Jira",
-    registryId: "jira",
-    description: "Issue tracking for teams.",
-    supportsOAuth: true,
-    provider: "jira",
-  },
-  {
-    key: "hubspot",
-    name: "HubSpot",
-    registryId: "hubspot",
-    description: "CRM objects for contacts, companies, deals.",
-    supportsOAuth: true,
-    provider: "hubspot",
-  },
-  {
-    key: "zendesk",
-    name: "Zendesk",
-    registryId: "zendesk",
-    description: "Support tickets and customer operations.",
-    supportsOAuth: true,
-    provider: "zendesk",
-  },
-  {
-    key: "servicenow",
-    name: "ServiceNow",
-    registryId: "servicenow",
-    description: "ITSM records and table APIs.",
-    supportsOAuth: false,
-    envFields: [
-      {
-        key: "SERVICENOW_INSTANCE_URL",
-        label: "Instance URL",
-        placeholder: "https://instance.service-now.com",
-      },
-      { key: "SERVICENOW_INSTANCE", label: "Instance Subdomain", placeholder: "dev12345" },
-      { key: "SERVICENOW_USERNAME", label: "Username" },
-      { key: "SERVICENOW_PASSWORD", label: "Password", type: "password" },
-      { key: "SERVICENOW_ACCESS_TOKEN", label: "Access Token", type: "password" },
-    ],
-  },
-  {
-    key: "linear",
-    name: "Linear",
-    registryId: "linear",
-    description: "Project and issue tracking (GraphQL).",
-    supportsOAuth: false,
-    envFields: [{ key: "LINEAR_API_KEY", label: "API Key", type: "password" }],
-  },
-  {
-    key: "asana",
-    name: "Asana",
-    registryId: "asana",
-    description: "Work management tasks and projects.",
-    supportsOAuth: false,
-    envFields: [{ key: "ASANA_ACCESS_TOKEN", label: "Access Token", type: "password" }],
-  },
-  {
-    key: "okta",
-    name: "Okta",
-    registryId: "okta",
-    description: "User and directory management.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "OKTA_BASE_URL", label: "Okta Base URL", placeholder: "https://your-org.okta.com" },
-      { key: "OKTA_API_TOKEN", label: "API Token", type: "password" },
-    ],
-  },
-  {
-    key: "resend",
-    name: "Resend",
-    registryId: "resend",
-    description: "Transactional email send + inbound webhook management.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "RESEND_API_KEY", label: "API Key", type: "password" },
-      { key: "RESEND_BASE_URL", label: "Base URL", placeholder: "https://api.resend.com" },
-    ],
-  },
-  {
-    key: "google-workspace",
-    name: "Google Workspace",
-    registryId: "google-workspace",
-    description:
-      "Single Google MCP connector for Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Chat, and optional read-only Contacts.",
-    supportsOAuth: true,
-    provider: "google-workspace",
-  },
-  {
-    key: "discord",
-    name: "Discord",
-    registryId: "discord",
-    description: "Guild management, channels, roles, messages, and webhooks.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "DISCORD_BOT_TOKEN", label: "Bot Token", type: "password" },
-      { key: "DISCORD_APPLICATION_ID", label: "Application ID" },
-      { key: "DISCORD_GUILD_ID", label: "Default Guild ID (optional)" },
-    ],
-  },
-  {
-    key: "figma",
-    name: "Figma",
-    registryId: "figma",
-    description: "Generate diagrams and better code from Figma context.",
-    supportsOAuth: false,
-    envFields: [{ key: "FIGMA_ACCESS_TOKEN", label: "Access Token", type: "password" }],
-  },
-  {
-    key: "vercel",
-    name: "Vercel",
-    registryId: "vercel",
-    description: "Analyze, debug, and manage projects and deployments.",
-    supportsOAuth: false,
-    envFields: [{ key: "VERCEL_TOKEN", label: "Token", type: "password" }],
-  },
-  {
-    key: "monday",
-    name: "monday.com",
-    registryId: "monday",
-    description: "Manage projects, boards, and workflows in monday.com.",
-    supportsOAuth: false,
-    envFields: [{ key: "MONDAY_API_TOKEN", label: "API Token", type: "password" }],
-  },
-  {
-    key: "maps",
-    name: "Maps",
-    registryId: "maps",
-    description:
-      "Nearby place search, walking routes, and timezone lookup with OSM defaults and optional Google Maps.",
-    supportsOAuth: false,
-    envFields: [
-      {
-        key: "MAPS_PROVIDER",
-        label: "Provider",
-        placeholder: "auto",
-      },
-      {
-        key: "GOOGLE_MAPS_API_KEY",
-        label: "Google Maps API Key (optional)",
-        type: "password",
-      },
-      {
-        key: "NOMINATIM_BASE_URL",
-        label: "Nominatim Base URL (optional)",
-        placeholder: "https://nominatim.openstreetmap.org",
-      },
-      {
-        key: "OSRM_BASE_URL",
-        label: "OSRM Base URL (optional)",
-        placeholder: "https://router.project-osrm.org",
-      },
-      {
-        key: "MAPS_TIMEZONE_LOOKUP",
-        label: "Timezone lookup (auto, google, open-meteo, off)",
-        placeholder: "auto",
-      },
-    ],
-  },
-  {
-    key: "home-assistant",
-    name: "Home Assistant",
-    registryId: "home-assistant",
-    description:
-      "Read device states and control allowlisted entities on your Home Assistant instance.",
-    supportsOAuth: false,
-    envFields: [
-      {
-        key: "HOME_ASSISTANT_URL",
-        label: "Instance URL",
-        placeholder: "http://homeassistant.local:8123",
-      },
-      {
-        key: "HOME_ASSISTANT_TOKEN",
-        label: "Long-lived Access Token",
-        type: "password",
-      },
-      {
-        key: "HOME_ASSISTANT_ALLOWED_DOMAINS",
-        label: "Controllable domains (blank disables service calls)",
-        placeholder: "light,switch,climate",
-      },
-      {
-        key: "HOME_ASSISTANT_ALLOWED_ENTITIES",
-        label: "Controllable entities (optional, * allowed)",
-        placeholder: "lock.front_door,switch.fan_*",
-      },
-    ],
-  },
-  {
-    key: "miro",
-    name: "Miro",
-    registryId: "miro",
-    description: "Access and create new content on Miro boards.",
-    supportsOAuth: false,
-    envFields: [{ key: "MIRO_OAUTH_TOKEN", label: "OAuth Token", type: "password" }],
-  },
-  {
-    key: "meshy",
-    name: "Meshy",
-    registryId: "meshy",
-    description: "Make 3D models, rigged characters and printable parts with Meshy AI.",
-    supportsOAuth: false,
-    envFields: [
-      {
-        key: "MESHY_API_KEY",
-        label: "Meshy API key (meshy.ai → Settings → API)",
-        type: "password",
-        placeholder: "msy_...",
-      },
-    ],
-  },
-  {
-    key: "supabase",
-    name: "Supabase",
-    registryId: "supabase",
-    description: "Manage databases, authentication, and storage.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "SUPABASE_URL", label: "Project URL", placeholder: "https://xxx.supabase.co" },
-      { key: "SUPABASE_SERVICE_ROLE_KEY", label: "Service Role Key", type: "password" },
-    ],
-  },
-  {
-    key: "excalidraw",
-    name: "Excalidraw",
-    registryId: "excalidraw",
-    description: "MCP for creating interactive hand-drawn diagrams in Excalidraw.",
-    supportsOAuth: false,
-  },
-  {
-    key: "stripe",
-    name: "Stripe",
-    registryId: "stripe",
-    description: "Payment processing and financial infrastructure tools.",
-    supportsOAuth: false,
-    envFields: [{ key: "STRIPE_SECRET_KEY", label: "Secret Key", type: "password" }],
-  },
-  {
-    key: "huggingface",
-    name: "Hugging Face",
-    registryId: "huggingface",
-    description: "Access the Hugging Face Hub and thousands of Gradio Apps.",
-    supportsOAuth: false,
-    envFields: [{ key: "HUGGINGFACE_API_KEY", label: "API Key", type: "password" }],
-  },
-  {
-    key: "ahrefs",
-    name: "Ahrefs",
-    registryId: "ahrefs",
-    description: "SEO & AI search analytics.",
-    supportsOAuth: false,
-    envFields: [{ key: "API_KEY", label: "API Key", type: "password" }],
-  },
-  {
-    key: "mermaid-chart",
-    name: "Mermaid Chart",
-    registryId: "mermaid-chart",
-    description: "Validates Mermaid syntax, renders diagrams as high-quality SVG.",
-    supportsOAuth: false,
-  },
-  {
-    key: "cloudflare",
-    name: "Cloudflare Developer Platform",
-    registryId: "cloudflare",
-    description: "Build applications with compute, storage, and AI.",
-    supportsOAuth: false,
-  },
-  {
-    key: "make",
-    name: "Make",
-    registryId: "make",
-    description: "Run Make scenarios and manage your Make account.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "MAKE_API_KEY", label: "API Key", type: "password" },
-      { key: "MAKE_TEAM_ID", label: "Team ID (optional)", placeholder: "For deployment" },
-    ],
-  },
-  {
-    key: "clinical-trials",
-    name: "Clinical Trials",
-    registryId: "clinical-trials",
-    description: "Access ClinicalTrials.gov data.",
-    supportsOAuth: false,
-  },
-  {
-    key: "smartsheet",
-    name: "Smartsheet",
-    registryId: "smartsheet",
-    description: "Analyze and manage Smartsheet data.",
-    supportsOAuth: false,
-    envFields: [{ key: "SMARTSHEET_API_KEY", label: "API Token", type: "password" }],
-  },
-  {
-    key: "netlify",
-    name: "Netlify",
-    registryId: "netlify",
-    description: "Create, deploy, manage, and secure websites on Netlify.",
-    supportsOAuth: false,
-    envFields: [
-      {
-        key: "NETLIFY_PERSONAL_ACCESS_TOKEN",
-        label: "Personal Access Token (optional)",
-        type: "password",
-      },
-    ],
-  },
-  {
-    key: "airtable",
-    name: "Airtable",
-    registryId: "airtable",
-    description: "Bring your Airtable bases into your sessions.",
-    supportsOAuth: false,
-    envFields: [{ key: "AIRTABLE_API_KEY", label: "Personal Access Token", type: "password" }],
-  },
-  {
-    key: "paypal",
-    name: "PayPal",
-    registryId: "paypal",
-    description: "Access PayPal payments platform.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "PAYPAL_ACCESS_TOKEN", label: "Access Token", type: "password" },
-      {
-        key: "PAYPAL_ENVIRONMENT",
-        label: "Environment",
-        placeholder: "SANDBOX or PRODUCTION",
-      },
-    ],
-  },
-  {
-    key: "square",
-    name: "Square",
-    registryId: "square",
-    description: "Search and manage transaction, merchant, and payment data.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "ACCESS_TOKEN", label: "Square Access Token", type: "password" },
-      { key: "SANDBOX", label: "Sandbox mode", placeholder: "true for testing" },
-    ],
-  },
-  {
-    key: "attio",
-    name: "Attio",
-    registryId: "attio",
-    description: "Search, manage, and update your Attio CRM.",
-    supportsOAuth: false,
-    envFields: [{ key: "ATTIO_API_KEY", label: "API Key", type: "password" }],
-  },
-  {
-    key: "honeycomb",
-    name: "Honeycomb",
-    registryId: "honeycomb",
-    description: "Query and explore observability data and SLOs.",
-    supportsOAuth: false,
-    envFields: [{ key: "HONEYCOMB_API_KEY", label: "API Key", type: "password" }],
-  },
-  {
-    key: "calcom",
-    name: "Cal.com",
-    registryId: "calcom",
-    description: "Manage event types, availability, and bookings.",
-    supportsOAuth: false,
-    envFields: [{ key: "CAL_API_KEY", label: "API Key", type: "password" }],
-  },
-  {
-    key: "cloudinary",
-    name: "Cloudinary",
-    registryId: "cloudinary",
-    description: "Manage, transform and deliver your images & videos.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "CLOUDINARY_CLOUD_NAME", label: "Cloud Name" },
-      { key: "CLOUDINARY_API_KEY", label: "API Key", type: "password" },
-      { key: "CLOUDINARY_API_SECRET", label: "API Secret", type: "password" },
-    ],
-  },
-  {
-    key: "tavily",
-    name: "Tavily",
-    registryId: "tavily",
-    description: "Connect your AI agents to the web. Real-time search, extract, map, and crawl.",
-    supportsOAuth: false,
-    envFields: [{ key: "TAVILY_API_KEY", label: "API Key", type: "password" }],
-  },
-  {
-    key: "tldraw",
-    name: "tldraw",
-    registryId: "tldraw",
-    description: "Sketch, draw, and diagram. Manage local .tldr canvas files.",
-    supportsOAuth: false,
-    envFields: [
-      {
-        key: "TLDRAW_DIR",
-        label: "tldraw directory",
-        placeholder: "~/.tldraw (default)",
-      },
-    ],
-  },
-  {
-    key: "amplitude",
-    name: "Amplitude",
-    registryId: "amplitude",
-    description: "Search, access, and get insights on your Amplitude analytics data.",
-    supportsOAuth: false,
-    envFields: [{ key: "AMPLITUDE_API_KEY", label: "API Key", type: "password" }],
-  },
-  {
-    key: "clerk",
-    name: "Clerk",
-    registryId: "clerk",
-    description: "Add authentication, organizations, and billing. Manage users and sessions.",
-    supportsOAuth: false,
-    envFields: [{ key: "CLERK_API_KEY", label: "Secret Key", type: "password" }],
-  },
-  {
-    key: "mem",
-    name: "Mem",
-    registryId: "mem",
-    description: "The AI notebook for everything on your mind. Notes, collections, and search.",
-    supportsOAuth: false,
-    envFields: [{ key: "MEM_API_KEY", label: "API Key", type: "password" }],
-  },
-  {
-    key: "grafana",
-    name: "Grafana",
-    registryId: "grafana",
-    description: "Access Grafana dashboards, datasources, alerting, and more.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "GRAFANA_URL", label: "Grafana URL", placeholder: "https://your-grafana.com" },
-      {
-        key: "GRAFANA_SERVICE_ACCOUNT_TOKEN",
-        label: "Service Account Token",
-        type: "password",
-      },
-    ],
-  },
-  {
-    key: "mailtrap",
-    name: "Mailtrap",
-    registryId: "mailtrap",
-    description: "Send emails and manage templates using Mailtrap.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "MAILTRAP_API_TOKEN", label: "API Token", type: "password" },
-      { key: "DEFAULT_FROM_EMAIL", label: "Default From Email" },
-      { key: "MAILTRAP_ACCOUNT_ID", label: "Account ID" },
-    ],
-  },
-  {
-    key: "socket",
-    name: "Socket",
-    registryId: "socket",
-    description:
-      "MCP server for scanning dependencies. Check security scores for npm, PyPI, and more.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "SOCKET_API_KEY", label: "API Key (optional for public)", type: "password" },
-    ],
-  },
-  {
-    key: "metabase",
-    name: "Metabase",
-    registryId: "metabase",
-    description: "High-performance MCP server for Metabase analytics data access.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "METABASE_URL", label: "Metabase URL", placeholder: "https://your-metabase.com" },
-      { key: "METABASE_API_KEY", label: "API Key", type: "password" },
-    ],
-  },
-  {
-    key: "shadcn-ui",
-    name: "Shadcn UI",
-    registryId: "shadcn-ui",
-    description: "MCP server for shadcn/ui components. Browse, search, and install components.",
-    supportsOAuth: false,
-  },
-  {
-    key: "growthbook",
-    name: "GrowthBook",
-    registryId: "growthbook",
-    description: "Feature flags and A/B testing. Create experiments, manage SDK connections.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "GB_API_KEY", label: "API Key", type: "password" },
-      { key: "GB_EMAIL", label: "Email" },
-    ],
-  },
-  {
-    key: "drafts",
-    name: "Drafts",
-    registryId: "drafts",
-    description: "MCP server for the Drafts app on macOS. Create, search, and manage drafts.",
-    supportsOAuth: false,
-  },
-  {
-    key: "fantastical",
-    name: "Fantastical",
-    registryId: "fantastical",
-    description: "Read events and tasks, create new items from Fantastical calendar (macOS).",
-    supportsOAuth: false,
-  },
-  {
-    key: "tomba",
-    name: "Tomba",
-    registryId: "tomba",
-    description: "MCP server for Tomba email finder and verification API.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "TOMBA_API_KEY", label: "API Key", type: "password" },
-      { key: "TOMBA_SECRET_KEY", label: "Secret Key", type: "password" },
-    ],
-  },
-  {
-    key: "daloopa",
-    name: "Daloopa",
-    registryId: "daloopa",
-    description: "Read-only normalized financial data and filings.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "DALOOPA_API_KEY", label: "API Key", type: "password" },
-      { key: "DALOOPA_BASE_URL", label: "Base URL" },
-    ],
-  },
-  {
-    key: "morningstar",
-    name: "Morningstar",
-    registryId: "morningstar",
-    description: "Read-only company, fund, and market data.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "MORNINGSTAR_API_KEY", label: "API Key", type: "password" },
-      { key: "MORNINGSTAR_BASE_URL", label: "Base URL" },
-    ],
-  },
-  {
-    key: "spglobal",
-    name: "S&P Global",
-    registryId: "spglobal",
-    description: "Read-only financial intelligence, ratings, and market data.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "SPGLOBAL_API_KEY", label: "API Key", type: "password" },
-      { key: "SPGLOBAL_BASE_URL", label: "Base URL" },
-    ],
-  },
-  {
-    key: "factset",
-    name: "FactSet",
-    registryId: "factset",
-    description: "Read-only financials, market data, and research context.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "FACTSET_API_KEY", label: "API Key", type: "password" },
-      { key: "FACTSET_BASE_URL", label: "Base URL" },
-    ],
-  },
-  {
-    key: "moodys",
-    name: "Moody's",
-    registryId: "moodys",
-    description: "Read-only ratings, entity, and risk documents.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "MOODYS_API_KEY", label: "API Key", type: "password" },
-      { key: "MOODYS_BASE_URL", label: "Base URL" },
-    ],
-  },
-  {
-    key: "mtnewswires",
-    name: "MT Newswires",
-    registryId: "mtnewswires",
-    description: "Read-only market news.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "MTNEWSWIRES_API_KEY", label: "API Key", type: "password" },
-      { key: "MTNEWSWIRES_BASE_URL", label: "Base URL" },
-    ],
-  },
-  {
-    key: "aiera",
-    name: "Aiera",
-    registryId: "aiera",
-    description: "Read-only events, transcripts, and filings.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "AIERA_API_KEY", label: "API Key", type: "password" },
-      { key: "AIERA_BASE_URL", label: "Base URL" },
-    ],
-  },
-  {
-    key: "lseg",
-    name: "LSEG",
-    registryId: "lseg",
-    description: "Read-only market data, news, and financial analytics.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "LSEG_API_KEY", label: "API Key", type: "password" },
-      { key: "LSEG_BASE_URL", label: "Base URL" },
-    ],
-  },
-  {
-    key: "pitchbook",
-    name: "PitchBook",
-    registryId: "pitchbook",
-    description: "Read-only private market company and deal data.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "PITCHBOOK_API_KEY", label: "API Key", type: "password" },
-      { key: "PITCHBOOK_BASE_URL", label: "Base URL" },
-    ],
-  },
-  {
-    key: "chronograph",
-    name: "Chronograph",
-    registryId: "chronograph",
-    description: "Read-only portfolio monitoring and fund data.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "CHRONOGRAPH_API_KEY", label: "API Key", type: "password" },
-      { key: "CHRONOGRAPH_BASE_URL", label: "Base URL" },
-    ],
-  },
-  {
-    key: "egnyte",
-    name: "Egnyte",
-    registryId: "egnyte",
-    description: "Read-only finance document search and retrieval.",
-    supportsOAuth: false,
-    envFields: [
-      { key: "EGNYTE_API_KEY", label: "API Key", type: "password" },
-      { key: "EGNYTE_BASE_URL", label: "Base URL" },
-    ],
-  },
-];
-
 interface IntegrationDefinition {
   key: string;
   name: string;
@@ -810,10 +165,613 @@ const INTEGRATION_COMPONENTS: Record<NativeIntegrationKey, ReactNode> = {
   pact: <PactSettings />,
 };
 
-const INTEGRATIONS: IntegrationDefinition[] = NATIVE_INTEGRATIONS.map((integration) => ({
-  ...integration,
-  component: INTEGRATION_COMPONENTS[integration.key],
-}));
+const integrationMeta = (key: NativeIntegrationKey, language: SupportedLanguage) => {
+  const prefix = `settings.storage.integration.${key}`;
+  const catalog = getCatalog(language);
+  return {
+    name: catalog[`${prefix}.name`],
+    description: catalog[`${prefix}.description`],
+  };
+};
+
+const getIntegrations = (language: SupportedLanguage): IntegrationDefinition[] =>
+  NATIVE_INTEGRATIONS.map((integration) => ({
+    key: integration.key,
+    ...integrationMeta(integration.key, language),
+    component: INTEGRATION_COMPONENTS[integration.key],
+  }));
+
+/** Field labels keyed by a stable id, so the connector list stays language-independent. */
+type ConnectorFieldSpec = {
+  key: string;
+  labelKey: string;
+  placeholderKey?: string;
+  placeholderLiteral?: string;
+  type?: "text" | "password";
+};
+
+function resolveEnvField(
+  field: ConnectorFieldSpec,
+  language: SupportedLanguage,
+): ConnectorEnvField {
+  const catalog = getCatalog(language);
+  return {
+    key: field.key,
+    label: catalog[`settings.connectors.components.field.${field.labelKey}`],
+    placeholder:
+      field.placeholderLiteral ??
+      (field.placeholderKey
+        ? catalog[`settings.connectors.components.placeholder.${field.placeholderKey}`]
+        : undefined),
+    type: field.type,
+  };
+}
+
+const f = (
+  key: string,
+  labelKey: string,
+  extra: {
+    placeholderKey?: string;
+    placeholder?: string;
+    type?: "text" | "password";
+  } = {},
+): ConnectorFieldSpec => ({
+  key,
+  labelKey,
+  placeholderKey: extra.placeholderKey,
+  placeholderLiteral: extra.placeholder,
+  type: extra.type,
+});
+
+/*
+ * The connector list keeps the stable identifier, name and description key, one field
+ * spec per environment variable, plus the category. Descriptions and field labels resolve
+ * from the catalog at render time so the list does not hold language.
+ */
+type ConnectorMeta = {
+  key: string;
+  name: string;
+  descriptionKey: string;
+  supportsOAuth: boolean;
+  provider?: ConnectorProvider;
+  envFields?: ConnectorFieldSpec[];
+};
+
+function getConnectors(language: SupportedLanguage): ConnectorDefinition[] {
+  const catalog = getCatalog(language);
+  return CONNECTORS_META.map((connector) => ({
+    key: connector.key,
+    name: connector.name,
+    registryId: connector.key,
+    description:
+      connector.key === "salesforce"
+        ? "Account briefs, pipeline, support cases and follow-ups."
+        : (catalog[`settings.connectors.components.desc.${connector.descriptionKey}`] ?? ""),
+    supportsOAuth: connector.supportsOAuth,
+    provider: connector.provider,
+    envFields: connector.envFields?.map((field) => resolveEnvField(field, language)),
+  }));
+}
+
+const CONNECTORS_META: ConnectorMeta[] = [
+  {
+    key: "salesforce",
+    name: "Salesforce",
+    descriptionKey: "salesforce",
+    supportsOAuth: true,
+    provider: "salesforce",
+  },
+  {
+    key: "jira",
+    name: "Jira",
+    descriptionKey: "jira",
+    supportsOAuth: true,
+    provider: "jira",
+  },
+  {
+    key: "hubspot",
+    name: "HubSpot",
+    descriptionKey: "hubspot",
+    supportsOAuth: true,
+    provider: "hubspot",
+  },
+  {
+    key: "zendesk",
+    name: "Zendesk",
+    descriptionKey: "zendesk",
+    supportsOAuth: true,
+    provider: "zendesk",
+  },
+  {
+    key: "servicenow",
+    name: "ServiceNow",
+    descriptionKey: "servicenow",
+    supportsOAuth: false,
+    envFields: [
+      f("SERVICENOW_INSTANCE_URL", "instanceUrl", {
+        placeholder: "https://instance.service-now.com",
+      }),
+      f("SERVICENOW_INSTANCE", "instanceSubdomain", { placeholderKey: "instanceSubdomain" }),
+      f("SERVICENOW_USERNAME", "username"),
+      f("SERVICENOW_PASSWORD", "password", { type: "password" }),
+      f("SERVICENOW_ACCESS_TOKEN", "accessToken", { type: "password" }),
+    ],
+  },
+  {
+    key: "linear",
+    name: "Linear",
+    descriptionKey: "linear",
+    supportsOAuth: false,
+    envFields: [f("LINEAR_API_KEY", "apiKey", { type: "password" })],
+  },
+  {
+    key: "asana",
+    name: "Asana",
+    descriptionKey: "asana",
+    supportsOAuth: false,
+    envFields: [f("ASANA_ACCESS_TOKEN", "accessToken", { type: "password" })],
+  },
+  {
+    key: "okta",
+    name: "Okta",
+    descriptionKey: "okta",
+    supportsOAuth: false,
+    envFields: [
+      f("OKTA_BASE_URL", "oktaBaseUrl", { placeholder: "https://your-org.okta.com" }),
+      f("OKTA_API_TOKEN", "apiToken", { type: "password" }),
+    ],
+  },
+  {
+    key: "resend",
+    name: "Resend",
+    descriptionKey: "resend",
+    supportsOAuth: false,
+    envFields: [
+      f("RESEND_API_KEY", "apiKey", { type: "password" }),
+      f("RESEND_BASE_URL", "baseUrl", { placeholder: "https://api.resend.com" }),
+    ],
+  },
+  {
+    key: "google-workspace",
+    name: "Google Workspace",
+    descriptionKey: "google-workspace",
+    supportsOAuth: true,
+    provider: "google-workspace",
+  },
+  {
+    key: "discord",
+    name: "Discord",
+    descriptionKey: "discord",
+    supportsOAuth: false,
+    envFields: [
+      f("DISCORD_BOT_TOKEN", "botToken", { type: "password" }),
+      f("DISCORD_APPLICATION_ID", "applicationId"),
+      f("DISCORD_GUILD_ID", "defaultGuildIdOptional"),
+    ],
+  },
+  {
+    key: "figma",
+    name: "Figma",
+    descriptionKey: "figma",
+    supportsOAuth: false,
+    envFields: [f("FIGMA_ACCESS_TOKEN", "accessToken", { type: "password" })],
+  },
+  {
+    key: "vercel",
+    name: "Vercel",
+    descriptionKey: "vercel",
+    supportsOAuth: false,
+    envFields: [f("VERCEL_TOKEN", "token", { type: "password" })],
+  },
+  {
+    key: "monday",
+    name: "monday.com",
+    descriptionKey: "monday",
+    supportsOAuth: false,
+    envFields: [f("MONDAY_API_TOKEN", "apiToken", { type: "password" })],
+  },
+  {
+    key: "maps",
+    name: "Maps",
+    descriptionKey: "maps",
+    supportsOAuth: false,
+    envFields: [
+      f("MAPS_PROVIDER", "provider", { placeholderKey: "auto" }),
+      f("GOOGLE_MAPS_API_KEY", "googleMapsApiKeyOptional", { type: "password" }),
+      f("NOMINATIM_BASE_URL", "nominatimBaseUrlOptional", {
+        placeholder: "https://nominatim.openstreetmap.org",
+      }),
+      f("OSRM_BASE_URL", "osrmBaseUrlOptional", {
+        placeholder: "https://router.project-osrm.org",
+      }),
+      f("MAPS_TIMEZONE_LOOKUP", "timezoneLookup", { placeholderKey: "auto" }),
+    ],
+  },
+  {
+    key: "home-assistant",
+    name: "Home Assistant",
+    descriptionKey: "home-assistant",
+    supportsOAuth: false,
+    envFields: [
+      f("HOME_ASSISTANT_URL", "instanceUrl", { placeholder: "http://homeassistant.local:8123" }),
+      f("HOME_ASSISTANT_TOKEN", "longLivedAccessToken", { type: "password" }),
+      f("HOME_ASSISTANT_ALLOWED_DOMAINS", "controllableDomains", {
+        placeholder: "light,switch,climate",
+      }),
+      f("HOME_ASSISTANT_ALLOWED_ENTITIES", "controllableEntities", {
+        placeholder: "lock.front_door,switch.fan_*",
+      }),
+    ],
+  },
+  {
+    key: "miro",
+    name: "Miro",
+    descriptionKey: "miro",
+    supportsOAuth: false,
+    envFields: [f("MIRO_OAUTH_TOKEN", "oauthToken", { type: "password" })],
+  },
+  {
+    key: "meshy",
+    name: "Meshy",
+    descriptionKey: "meshy",
+    supportsOAuth: false,
+    envFields: [
+      f("MESHY_API_KEY", "meshyApiKey", { type: "password", placeholderKey: "meshyKey" }),
+    ],
+  },
+  {
+    key: "supabase",
+    name: "Supabase",
+    descriptionKey: "supabase",
+    supportsOAuth: false,
+    envFields: [
+      f("SUPABASE_URL", "projectUrl", { placeholder: "https://xxx.supabase.co" }),
+      f("SUPABASE_SERVICE_ROLE_KEY", "serviceRoleKey", { type: "password" }),
+    ],
+  },
+  {
+    key: "excalidraw",
+    name: "Excalidraw",
+    descriptionKey: "excalidraw",
+    supportsOAuth: false,
+  },
+  {
+    key: "stripe",
+    name: "Stripe",
+    descriptionKey: "stripe",
+    supportsOAuth: false,
+    envFields: [f("STRIPE_SECRET_KEY", "secretKey", { type: "password" })],
+  },
+  {
+    key: "huggingface",
+    name: "Hugging Face",
+    descriptionKey: "huggingface",
+    supportsOAuth: false,
+    envFields: [f("HUGGINGFACE_API_KEY", "apiKey", { type: "password" })],
+  },
+  {
+    key: "ahrefs",
+    name: "Ahrefs",
+    descriptionKey: "ahrefs",
+    supportsOAuth: false,
+    envFields: [f("API_KEY", "apiKey", { type: "password" })],
+  },
+  {
+    key: "mermaid-chart",
+    name: "Mermaid Chart",
+    descriptionKey: "mermaid-chart",
+    supportsOAuth: false,
+  },
+  {
+    key: "cloudflare",
+    name: "Cloudflare Developer Platform",
+    descriptionKey: "cloudflare",
+    supportsOAuth: false,
+  },
+  {
+    key: "make",
+    name: "Make",
+    descriptionKey: "make",
+    supportsOAuth: false,
+    envFields: [
+      f("MAKE_API_KEY", "apiKey", { type: "password" }),
+      f("MAKE_TEAM_ID", "teamIdOptional", { placeholderKey: "teamIdOptional" }),
+    ],
+  },
+  {
+    key: "clinical-trials",
+    name: "Clinical Trials",
+    descriptionKey: "clinical-trials",
+    supportsOAuth: false,
+  },
+  {
+    key: "smartsheet",
+    name: "Smartsheet",
+    descriptionKey: "smartsheet",
+    supportsOAuth: false,
+    envFields: [f("SMARTSHEET_API_KEY", "apiToken", { type: "password" })],
+  },
+  {
+    key: "netlify",
+    name: "Netlify",
+    descriptionKey: "netlify",
+    supportsOAuth: false,
+    envFields: [
+      f("NETLIFY_PERSONAL_ACCESS_TOKEN", "personalAccessTokenOptional", { type: "password" }),
+    ],
+  },
+  {
+    key: "airtable",
+    name: "Airtable",
+    descriptionKey: "airtable",
+    supportsOAuth: false,
+    envFields: [f("AIRTABLE_API_KEY", "personalAccessToken", { type: "password" })],
+  },
+  {
+    key: "paypal",
+    name: "PayPal",
+    descriptionKey: "paypal",
+    supportsOAuth: false,
+    envFields: [
+      f("PAYPAL_ACCESS_TOKEN", "accessToken", { type: "password" }),
+      f("PAYPAL_ENVIRONMENT", "environment", { placeholderKey: "paypalEnvironment" }),
+    ],
+  },
+  {
+    key: "square",
+    name: "Square",
+    descriptionKey: "square",
+    supportsOAuth: false,
+    envFields: [
+      f("ACCESS_TOKEN", "squareAccessToken", { type: "password" }),
+      f("SANDBOX", "sandboxMode", { placeholderKey: "squareSandbox" }),
+    ],
+  },
+  {
+    key: "attio",
+    name: "Attio",
+    descriptionKey: "attio",
+    supportsOAuth: false,
+    envFields: [f("ATTIO_API_KEY", "apiKey", { type: "password" })],
+  },
+  {
+    key: "honeycomb",
+    name: "Honeycomb",
+    descriptionKey: "honeycomb",
+    supportsOAuth: false,
+    envFields: [f("HONEYCOMB_API_KEY", "apiKey", { type: "password" })],
+  },
+  {
+    key: "calcom",
+    name: "Cal.com",
+    descriptionKey: "calcom",
+    supportsOAuth: false,
+    envFields: [f("CAL_API_KEY", "apiKey", { type: "password" })],
+  },
+  {
+    key: "cloudinary",
+    name: "Cloudinary",
+    descriptionKey: "cloudinary",
+    supportsOAuth: false,
+    envFields: [
+      f("CLOUDINARY_CLOUD_NAME", "cloudName"),
+      f("CLOUDINARY_API_KEY", "apiKey", { type: "password" }),
+      f("CLOUDINARY_API_SECRET", "apiSecret", { type: "password" }),
+    ],
+  },
+  {
+    key: "tavily",
+    name: "Tavily",
+    descriptionKey: "tavily",
+    supportsOAuth: false,
+    envFields: [f("TAVILY_API_KEY", "apiKey", { type: "password" })],
+  },
+  {
+    key: "tldraw",
+    name: "tldraw",
+    descriptionKey: "tldraw",
+    supportsOAuth: false,
+    envFields: [f("TLDRAW_DIR", "tldrawDirectory", { placeholderKey: "tldrawDirectory" })],
+  },
+  {
+    key: "amplitude",
+    name: "Amplitude",
+    descriptionKey: "amplitude",
+    supportsOAuth: false,
+    envFields: [f("AMPLITUDE_API_KEY", "apiKey", { type: "password" })],
+  },
+  {
+    key: "clerk",
+    name: "Clerk",
+    descriptionKey: "clerk",
+    supportsOAuth: false,
+    envFields: [f("CLERK_API_KEY", "secretKey", { type: "password" })],
+  },
+  {
+    key: "mem",
+    name: "Mem",
+    descriptionKey: "mem",
+    supportsOAuth: false,
+    envFields: [f("MEM_API_KEY", "apiKey", { type: "password" })],
+  },
+  {
+    key: "grafana",
+    name: "Grafana",
+    descriptionKey: "grafana",
+    supportsOAuth: false,
+    envFields: [
+      f("GRAFANA_URL", "baseUrl", { placeholder: "https://your-grafana.com" }),
+      f("GRAFANA_SERVICE_ACCOUNT_TOKEN", "serviceAccountToken", { type: "password" }),
+    ],
+  },
+  {
+    key: "mailtrap",
+    name: "Mailtrap",
+    descriptionKey: "mailtrap",
+    supportsOAuth: false,
+    envFields: [
+      f("MAILTRAP_API_TOKEN", "apiToken", { type: "password" }),
+      f("DEFAULT_FROM_EMAIL", "defaultFromEmail"),
+      f("MAILTRAP_ACCOUNT_ID", "accountId"),
+    ],
+  },
+  {
+    key: "socket",
+    name: "Socket",
+    descriptionKey: "socket",
+    supportsOAuth: false,
+    envFields: [f("SOCKET_API_KEY", "apiKeyOptionalForPublic", { type: "password" })],
+  },
+  {
+    key: "metabase",
+    name: "Metabase",
+    descriptionKey: "metabase",
+    supportsOAuth: false,
+    envFields: [
+      f("METABASE_URL", "baseUrl", { placeholder: "https://your-metabase.com" }),
+      f("METABASE_API_KEY", "apiKey", { type: "password" }),
+    ],
+  },
+  {
+    key: "shadcn-ui",
+    name: "Shadcn UI",
+    descriptionKey: "shadcn-ui",
+    supportsOAuth: false,
+  },
+  {
+    key: "growthbook",
+    name: "GrowthBook",
+    descriptionKey: "growthbook",
+    supportsOAuth: false,
+    envFields: [f("GB_API_KEY", "apiKey", { type: "password" }), f("GB_EMAIL", "email")],
+  },
+  {
+    key: "drafts",
+    name: "Drafts",
+    descriptionKey: "drafts",
+    supportsOAuth: false,
+  },
+  {
+    key: "fantastical",
+    name: "Fantastical",
+    descriptionKey: "fantastical",
+    supportsOAuth: false,
+  },
+  {
+    key: "tomba",
+    name: "Tomba",
+    descriptionKey: "tomba",
+    supportsOAuth: false,
+    envFields: [
+      f("TOMBA_API_KEY", "apiKey", { type: "password" }),
+      f("TOMBA_SECRET_KEY", "secretKey", { type: "password" }),
+    ],
+  },
+  {
+    key: "daloopa",
+    name: "Daloopa",
+    descriptionKey: "daloopa",
+    supportsOAuth: false,
+    envFields: [
+      f("DALOOPA_API_KEY", "apiKey", { type: "password" }),
+      f("DALOOPA_BASE_URL", "baseUrl"),
+    ],
+  },
+  {
+    key: "morningstar",
+    name: "Morningstar",
+    descriptionKey: "morningstar",
+    supportsOAuth: false,
+    envFields: [
+      f("MORNINGSTAR_API_KEY", "apiKey", { type: "password" }),
+      f("MORNINGSTAR_BASE_URL", "baseUrl"),
+    ],
+  },
+  {
+    key: "spglobal",
+    name: "S&P Global",
+    descriptionKey: "spglobal",
+    supportsOAuth: false,
+    envFields: [
+      f("SPGLOBAL_API_KEY", "apiKey", { type: "password" }),
+      f("SPGLOBAL_BASE_URL", "baseUrl"),
+    ],
+  },
+  {
+    key: "factset",
+    name: "FactSet",
+    descriptionKey: "factset",
+    supportsOAuth: false,
+    envFields: [
+      f("FACTSET_API_KEY", "apiKey", { type: "password" }),
+      f("FACTSET_BASE_URL", "baseUrl"),
+    ],
+  },
+  {
+    key: "moodys",
+    name: "Moody's",
+    descriptionKey: "moodys",
+    supportsOAuth: false,
+    envFields: [
+      f("MOODYS_API_KEY", "apiKey", { type: "password" }),
+      f("MOODYS_BASE_URL", "baseUrl"),
+    ],
+  },
+  {
+    key: "mtnewswires",
+    name: "MT Newswires",
+    descriptionKey: "mtnewswires",
+    supportsOAuth: false,
+    envFields: [
+      f("MTNEWSWIRES_API_KEY", "apiKey", { type: "password" }),
+      f("MTNEWSWIRES_BASE_URL", "baseUrl"),
+    ],
+  },
+  {
+    key: "aiera",
+    name: "Aiera",
+    descriptionKey: "aiera",
+    supportsOAuth: false,
+    envFields: [f("AIERA_API_KEY", "apiKey", { type: "password" }), f("AIERA_BASE_URL", "baseUrl")],
+  },
+  {
+    key: "lseg",
+    name: "LSEG",
+    descriptionKey: "lseg",
+    supportsOAuth: false,
+    envFields: [f("LSEG_API_KEY", "apiKey", { type: "password" }), f("LSEG_BASE_URL", "baseUrl")],
+  },
+  {
+    key: "pitchbook",
+    name: "PitchBook",
+    descriptionKey: "pitchbook",
+    supportsOAuth: false,
+    envFields: [
+      f("PITCHBOOK_API_KEY", "apiKey", { type: "password" }),
+      f("PITCHBOOK_BASE_URL", "baseUrl"),
+    ],
+  },
+  {
+    key: "chronograph",
+    name: "Chronograph",
+    descriptionKey: "chronograph",
+    supportsOAuth: false,
+    envFields: [
+      f("CHRONOGRAPH_API_KEY", "apiKey", { type: "password" }),
+      f("CHRONOGRAPH_BASE_URL", "baseUrl"),
+    ],
+  },
+  {
+    key: "egnyte",
+    name: "Egnyte",
+    descriptionKey: "egnyte",
+    supportsOAuth: false,
+    envFields: [
+      f("EGNYTE_API_KEY", "apiKey", { type: "password" }),
+      f("EGNYTE_BASE_URL", "baseUrl"),
+    ],
+  },
+];
 
 const getStatusColor = (status: MCPConnectionStatus): string => {
   switch (status) {
@@ -829,18 +787,26 @@ const getStatusColor = (status: MCPConnectionStatus): string => {
   }
 };
 
-const getStatusText = (status: MCPConnectionStatus): string => {
+type StatusLabels = {
+  connected: string;
+  connecting: string;
+  reconnecting: string;
+  error: string;
+  disconnected: string;
+};
+
+const getStatusText = (status: MCPConnectionStatus, labels: StatusLabels): string => {
   switch (status) {
     case "connected":
-      return "Connected";
+      return labels.connected;
     case "connecting":
-      return "Connecting";
+      return labels.connecting;
     case "reconnecting":
-      return "Reconnecting";
+      return labels.reconnecting;
     case "error":
-      return "Error";
+      return labels.error;
     default:
-      return "Disconnected";
+      return labels.disconnected;
   }
 };
 
@@ -950,6 +916,53 @@ export function ConnectorsSettings({
   initialSelection,
   onSetupClosed,
 }: ConnectorsSettingsProps = {}) {
+  const { language, t } = useTranslation();
+  const emit = (key: string, params?: Record<string, string | number>) =>
+    (translate as (l: string, k: string, p?: Record<string, string | number>) => string)(
+      getLanguage(),
+      key,
+      params,
+    );
+  const copy = {
+    loading: t("settings.connectors.components.loading"),
+    heading: t("settings.connectors.components.heading"),
+    filterAll: t("settings.connectors.components.filterAll"),
+    filterConnected: t("settings.connectors.components.filterConnected"),
+    filterAvailable: t("settings.connectors.components.filterAvailable"),
+    searchConnectors: t("settings.connectors.components.searchConnectors"),
+    clearSearch: t("settings.connectors.components.clearSearch"),
+    allCategories: t("settings.connectors.components.allCategories"),
+    categoryProductivity: t("settings.connectors.components.categoryProductivity"),
+    categoryCommunication: t("settings.connectors.components.categoryCommunication"),
+    categoryFinance: t("settings.connectors.components.categoryFinance"),
+    categoryLegal: t("settings.connectors.components.categoryLegal"),
+    categoryDevTools: t("settings.connectors.components.categoryDevTools"),
+    customConnector: t("settings.connectors.components.customConnector"),
+    storageProductivitySection: t("settings.connectors.components.storageProductivitySection"),
+    mcpConnectorsSection: t("settings.connectors.components.mcpConnectorsSection"),
+    blockedByAdministrator: t("settings.connectors.components.blockedByAdministrator"),
+    noMatchSearch: t("settings.connectors.components.noMatchSearch"),
+    noMatchFilter: t("settings.connectors.components.noMatchFilter"),
+    connectorDetails: t("settings.connectors.components.connectorDetails"),
+    customConnectorHeading: t("settings.connectors.components.customConnectorHeading"),
+    nameLabel: t("settings.connectors.components.nameLabel"),
+    commandLabel: t("settings.connectors.components.commandLabel"),
+    argumentsLabel: t("settings.connectors.components.argumentsLabel"),
+    namePlaceholder: t("settings.connectors.components.namePlaceholder"),
+    cancel: t("settings.connectors.components.cancel"),
+    adding: t("settings.connectors.components.adding"),
+    addConnector: t("settings.connectors.components.addConnector"),
+    disconnectFailed: t("settings.connectors.components.disconnectFailed"),
+  };
+  const statusLabels: StatusLabels = {
+    connected: t("settings.connectors.components.connected"),
+    connecting: t("settings.connectors.components.statusConnecting"),
+    reconnecting: t("settings.connectors.components.statusReconnecting"),
+    error: t("settings.connectors.components.statusError"),
+    disconnected: t("settings.connectors.components.disconnected"),
+  };
+  const connectors = useMemo(() => getConnectors(language), [language]);
+  const integrations = useMemo(() => getIntegrations(language), [language]);
   const [settings, setSettings] = useState<MCPSettingsData | null>(null);
   const [serverStatuses, setServerStatuses] = useState<MCPServerStatus[]>([]);
   const [registryConnectorIds, setRegistryConnectorIds] = useState<Set<string> | null>(null);
@@ -1026,7 +1039,8 @@ export function ConnectorsSettings({
 
   const connectorRows = useMemo(() => {
     if (!settings) return [];
-    return CONNECTORS.filter((connector) => SHIPPED_CONNECTOR_IDS.has(connector.registryId))
+    return connectors
+      .filter((connector) => SHIPPED_CONNECTOR_IDS.has(connector.registryId))
       .flatMap((connector) => {
         const matches = settings.servers.filter((server) => matchConnector(server, connector));
         const salesforce = connector.key === "salesforce";
@@ -1053,7 +1067,7 @@ export function ConnectorsSettings({
         // Only advertise connectors currently available from the registry.
         return registryConnectorIds.has(connector.registryId);
       });
-  }, [settings, serverStatuses, registryConnectorIds]);
+  }, [settings, serverStatuses, registryConnectorIds, connectors]);
 
   // Sync detail view when underlying data changes (e.g. after MCP update)
   useEffect(() => {
@@ -1099,7 +1113,9 @@ export function ConnectorsSettings({
         });
       }
     } catch (error: Any) {
-      alert(`Failed to install ${connector.name}: ${error.message}`);
+      alert(
+        emit("settings.connectors.installFailed", { name: connector.name, message: error.message }),
+      );
     } finally {
       setInstallingId(null);
     }
@@ -1118,7 +1134,7 @@ export function ConnectorsSettings({
       await loadData();
     } catch (error: Any) {
       setPendingInstall(null);
-      alert(`Failed to install connector: ${error.message}`);
+      alert(emit("settings.connectors.installConnectorFailed", { message: error.message }));
     } finally {
       setInstallingId(null);
     }
@@ -1136,7 +1152,8 @@ export function ConnectorsSettings({
     } catch (error: Any) {
       setConnectionErrors((prev) => ({
         ...prev,
-        [serverId]: error.message || "Connection failed",
+        [serverId]:
+          error.message || emit("settings.connectors.components.profile.connectionFailed"),
       }));
     } finally {
       setConnectingServer(null);
@@ -1155,7 +1172,7 @@ export function ConnectorsSettings({
     } catch (error: Any) {
       setConnectionErrors((prev) => ({
         ...prev,
-        [serverId]: error.message || "Disconnect failed",
+        [serverId]: error.message || copy.disconnectFailed,
       }));
     } finally {
       setConnectingServer(null);
@@ -1184,7 +1201,7 @@ export function ConnectorsSettings({
       setCustomCommand("");
       setCustomArgs("");
     } catch (error: Any) {
-      alert(`Failed to add connector: ${error.message}`);
+      alert(emit("settings.connectors.addConnectorFailed", { message: error.message }));
     } finally {
       setCustomSaving(false);
     }
@@ -1195,7 +1212,7 @@ export function ConnectorsSettings({
   useEffect(() => {
     if (!initialSelection || handledSelection.current === initialSelection.id) return;
     const targetId = initialSelection.targetId || initialSelection.id;
-    const integration = INTEGRATIONS.find((item) => item.key === targetId);
+    const integration = integrations.find((item) => item.key === targetId);
     if (integration) {
       setIntegrationModal(integration);
       handledSelection.current = initialSelection.id;
@@ -1215,18 +1232,22 @@ export function ConnectorsSettings({
       setSearchQuery(initialSelection.name);
       handledSelection.current = initialSelection.id;
     }
-  }, [connectorRows, initialSelection, settings]);
+  }, [connectorRows, initialSelection, settings, integrations]);
 
   if (loading) {
-    return <div className="settings-loading">Loading connector settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {copy.loading}
+      </div>
+    );
   }
 
   const connectedCount = connectorRows.filter((r) => r.status?.status === "connected").length;
   // Native setup entries are also shown in All and Available, so include them
   // in those catalog totals alongside the MCP connectors.
-  const allCount = connectorRows.length + INTEGRATIONS.length;
+  const allCount = connectorRows.length + integrations.length;
   const availableCount =
-    connectorRows.filter((r) => r.status?.status !== "connected").length + INTEGRATIONS.length;
+    connectorRows.filter((r) => r.status?.status !== "connected").length + integrations.length;
   const normalizedSearchQuery = normalizeConnectorSearch(searchQuery);
 
   const filteredRows = connectorRows
@@ -1246,22 +1267,22 @@ export function ConnectorsSettings({
       );
     });
 
-  const filteredIntegrations = INTEGRATIONS.filter(
-    (_integration) => activeCategory === "" || getIntegrationCategory() === activeCategory,
-  ).filter((integration) => {
-    if (!normalizedSearchQuery) return true;
-    return [integration.name, integration.description, integration.key].some((value) =>
-      value.toLowerCase().includes(normalizedSearchQuery),
-    );
-  });
+  const filteredIntegrations = integrations
+    .filter((_integration) => activeCategory === "" || getIntegrationCategory() === activeCategory)
+    .filter((integration) => {
+      if (!normalizedSearchQuery) return true;
+      return [integration.name, integration.description, integration.key].some((value) =>
+        value.toLowerCase().includes(normalizedSearchQuery),
+      );
+    });
   const showIntegrationResults = activeFilter !== "connected" && filteredIntegrations.length > 0;
   const showConnectorEmpty = filteredRows.length === 0 && !showIntegrationResults;
   const showMcpDivider = showIntegrationResults && filteredRows.length > 0;
 
   return (
-    <div className="settings-section connector-marketplace">
+    <div className="settings-section connector-marketplace" lang={language}>
       <div className="settings-section-header">
-        <h3>Connectors</h3>
+        <h3>{copy.heading}</h3>
       </div>
 
       <ManagedAccountsPanel />
@@ -1270,9 +1291,9 @@ export function ConnectorsSettings({
         <div className="cm-filter-tabs" role="tablist">
           {(
             [
-              { key: "all", label: "All", count: allCount },
-              { key: "connected", label: "Connected", count: connectedCount },
-              { key: "available", label: "Available", count: availableCount },
+              { key: "all", label: copy.filterAll, count: allCount },
+              { key: "connected", label: copy.filterConnected, count: connectedCount },
+              { key: "available", label: copy.filterAvailable, count: availableCount },
             ] as const
           ).map(({ key, label, count }) => (
             <button
@@ -1293,8 +1314,8 @@ export function ConnectorsSettings({
             <Search size={14} strokeWidth={2} aria-hidden="true" />
             <input
               type="search"
-              aria-label="Search connectors"
-              placeholder="Search connectors"
+              aria-label={copy.searchConnectors}
+              placeholder={copy.searchConnectors}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -1302,7 +1323,7 @@ export function ConnectorsSettings({
               <button
                 type="button"
                 className="cm-search-clear"
-                aria-label="Clear connector search"
+                aria-label={copy.clearSearch}
                 onClick={() => setSearchQuery("")}
               >
                 <X size={13} strokeWidth={2} aria-hidden="true" />
@@ -1314,16 +1335,16 @@ export function ConnectorsSettings({
             value={activeCategory}
             onChange={(e) => setActiveCategory(e.target.value as ConnectorCategory)}
           >
-            <option value="">All categories</option>
+            <option value="">{copy.allCategories}</option>
             <option value="crm">CRM</option>
-            <option value="productivity">Productivity</option>
-            <option value="communication">Communication</option>
-            <option value="finance">Finance</option>
-            <option value="legal">Legal</option>
-            <option value="devtools">Dev Tools</option>
+            <option value="productivity">{copy.categoryProductivity}</option>
+            <option value="communication">{copy.categoryCommunication}</option>
+            <option value="finance">{copy.categoryFinance}</option>
+            <option value="legal">{copy.categoryLegal}</option>
+            <option value="devtools">{copy.categoryDevTools}</option>
           </select>
           <button className="button-primary button-small" onClick={() => setShowCustomForm(true)}>
-            + Custom connector
+            {copy.customConnector}
           </button>
         </div>
       </div>
@@ -1331,7 +1352,7 @@ export function ConnectorsSettings({
       {showIntegrationResults && (
         <>
           <div className="cm-section-divider">
-            <span className="cm-section-label">Storage &amp; Productivity</span>
+            <span className="cm-section-label">{copy.storageProductivitySection}</span>
           </div>
           <div className="cm-grid">
             {filteredIntegrations.map((integration) => (
@@ -1354,7 +1375,7 @@ export function ConnectorsSettings({
           </div>
           {showMcpDivider && (
             <div className="cm-section-divider">
-              <span className="cm-section-label">MCP connectors</span>
+              <span className="cm-section-label">{copy.mcpConnectorsSection}</span>
             </div>
           )}
         </>
@@ -1372,7 +1393,10 @@ export function ConnectorsSettings({
                 onClick={() => setDetailConnector({ connector, config, status })}
               >
                 {isConnected && (
-                  <span className="cm-card-connected-badge" aria-label="Connected">
+                  <span
+                    className="cm-card-connected-badge"
+                    aria-label={t("settings.connectors.connected")}
+                  >
                     ✓
                   </span>
                 )}
@@ -1395,8 +1419,8 @@ export function ConnectorsSettings({
                     }}
                     title={
                       status?.blockedByPolicy
-                        ? "Blocked by administrator"
-                        : getStatusText(serverStatus)
+                        ? copy.blockedByAdministrator
+                        : getStatusText(serverStatus, statusLabels)
                     }
                   />
                 )}
@@ -1406,9 +1430,7 @@ export function ConnectorsSettings({
 
           {showConnectorEmpty && (
             <div className="cm-empty">
-              {normalizedSearchQuery
-                ? "No connectors match this search."
-                : "No connectors match this filter."}
+              {normalizedSearchQuery ? copy.noMatchSearch : copy.noMatchFilter}
             </div>
           )}
         </div>
@@ -1427,7 +1449,7 @@ export function ConnectorsSettings({
               setIntegrationModal(null);
               onSetupClosed?.();
             }}
-            aria-label="Connector details"
+            aria-label={copy.connectorDetails}
             className="cm-integration-modal"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1498,29 +1520,29 @@ export function ConnectorsSettings({
         <div className="mcp-modal-overlay" onClick={() => setShowCustomForm(false)}>
           <ModalDialog
             onClose={() => setShowCustomForm(false)}
-            aria-label="Custom connector"
+            aria-label={copy.customConnectorHeading}
             className="cm-custom-modal"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="cm-custom-modal-header">
-              <h3>Custom connector</h3>
+              <h3>{copy.customConnectorHeading}</h3>
               <button className="mcp-modal-close" onClick={() => setShowCustomForm(false)}>
                 ×
               </button>
             </div>
             <div className="cm-custom-modal-body">
               <div className="settings-field">
-                <label className="settings-label">Name</label>
+                <label className="settings-label">{copy.nameLabel}</label>
                 <input
                   className="settings-input"
                   type="text"
-                  placeholder="My Connector"
+                  placeholder={copy.namePlaceholder}
                   value={customName}
                   onChange={(e) => setCustomName(e.target.value)}
                 />
               </div>
               <div className="settings-field">
-                <label className="settings-label">Command</label>
+                <label className="settings-label">{copy.commandLabel}</label>
                 <input
                   className="settings-input"
                   type="text"
@@ -1530,7 +1552,7 @@ export function ConnectorsSettings({
                 />
               </div>
               <div className="settings-field">
-                <label className="settings-label">Arguments (space-separated)</label>
+                <label className="settings-label">{copy.argumentsLabel}</label>
                 <input
                   className="settings-input"
                   type="text"
@@ -1545,14 +1567,14 @@ export function ConnectorsSettings({
                 className="button-secondary button-small"
                 onClick={() => setShowCustomForm(false)}
               >
-                Cancel
+                {copy.cancel}
               </button>
               <button
                 className="button-primary button-small"
                 onClick={handleSaveCustom}
                 disabled={customSaving || !customName.trim() || !customCommand.trim()}
               >
-                {customSaving ? "Adding..." : "Add connector"}
+                {customSaving ? copy.adding : copy.addConnector}
               </button>
             </div>
           </ModalDialog>

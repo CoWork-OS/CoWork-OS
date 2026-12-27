@@ -4,6 +4,8 @@ import {
   normalizeRecipeCopyFiles,
   type WorktreeSetupRecipe,
 } from "../../../shared/worktree-recipe";
+import { renderRichTemplate } from "../../i18n/renderRichTemplate";
+import { useTranslation } from "../../i18n/useTranslation";
 import "./worktree-setup-recipe.css";
 
 interface WorkspaceOption {
@@ -24,6 +26,7 @@ export function WorktreeSetupRecipeEditor({
   disabled?: boolean;
   onSave: (workspaceId: string, recipe: WorktreeSetupRecipe) => void;
 }) {
+  const { t, language } = useTranslation();
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
   const [workspaceId, setWorkspaceId] = useState("");
   const recipe = recipes[workspaceId] ?? {};
@@ -66,14 +69,16 @@ export function WorktreeSetupRecipeEditor({
   if (workspaces.length === 0) return null;
 
   return (
-    <div className="settings-field worktree-recipe">
+    <div className="settings-field worktree-recipe" lang={language}>
       <div className="settings-field-header">
-        <label htmlFor="worktree-recipe-workspace">Setup for new worktrees</label>
+        <label htmlFor="worktree-recipe-workspace">
+          {t("settings.connectors.worktree.recipeHeading")}
+        </label>
         <p className="settings-field-description">
-          For each workspace: files to copy from the main checkout into every new task worktree,
-          such as <code>.env</code>, and a command the agent runs there first, such as{" "}
-          <code>npm install</code>. The command goes through the agent's usual approvals and
-          sandbox.
+          {renderRichTemplate(t("settings.connectors.worktree.recipeDescription"), {
+            files: <code>.env</code>,
+            command: <code>npm install</code>,
+          })}
         </p>
       </div>
       <select
@@ -90,7 +95,7 @@ export function WorktreeSetupRecipeEditor({
         ))}
       </select>
       <label className="worktree-recipe-label" htmlFor="worktree-recipe-files">
-        Files to copy (one per line, relative to the repository)
+        {t("settings.connectors.worktree.recipeFilesLabel")}
       </label>
       <textarea
         id="worktree-recipe-files"
@@ -104,7 +109,7 @@ export function WorktreeSetupRecipeEditor({
         onBlur={() => save({ files })}
       />
       <label className="worktree-recipe-label" htmlFor="worktree-recipe-command">
-        Setup command
+        {t("settings.connectors.worktree.recipeCommandLabel")}
       </label>
       <input
         id="worktree-recipe-command"

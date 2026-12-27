@@ -1,6 +1,7 @@
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import { useEffect, useMemo, useState } from "react";
 import type { Task } from "../../shared/types";
+import { useTranslation } from "../i18n/useTranslation";
 
 export function isPulseFirstSuccess(task: Task): boolean {
   return (
@@ -17,6 +18,7 @@ export function isPulseFirstSuccess(task: Task): boolean {
  * while consent is still "unset"; either answer is recorded so it never appears again.
  */
 export function PulseConsentPrompt({ tasks }: { tasks: Task[] }) {
+  const { t, language } = useTranslation();
   const [consentUnset, setConsentUnset] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -55,7 +57,8 @@ export function PulseConsentPrompt({ tasks }: { tasks: Task[] }) {
   return (
     <div
       role="dialog"
-      aria-label="Help improve CoWork"
+      lang={language}
+      aria-label={t("settings.pulse.prompt.dialogLabel")}
       // Top right, where app toasts appear: at the bottom it covered the composer's Send button.
       style={{
         position: "fixed",
@@ -72,12 +75,10 @@ export function PulseConsentPrompt({ tasks }: { tasks: Task[] }) {
       }}
     >
       <strong style={{ display: "block", marginBottom: 6, fontSize: 13 }}>
-        Nice, your first task is done. Help improve CoWork?
+        {t("settings.pulse.prompt.title")}
       </strong>
       <p style={{ margin: "0 0 10px", fontSize: 12, color: "var(--color-text-secondary)" }}>
-        Share content-free daily counts (tasks started and completed, tool categories, errors).
-        Never prompts, responses, files, commands, URLs or account data. You can change this any
-        time in Settings → CoWork Pulse.
+        {t("settings.pulse.prompt.description")}
       </p>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
         <button
@@ -86,7 +87,7 @@ export function PulseConsentPrompt({ tasks }: { tasks: Task[] }) {
           disabled={saving}
           onClick={() => void answer(false)}
         >
-          No thanks
+          {t("settings.pulse.prompt.decline")}
         </button>
         <button
           type="button"
@@ -94,7 +95,7 @@ export function PulseConsentPrompt({ tasks }: { tasks: Task[] }) {
           disabled={saving}
           onClick={() => void answer(true)}
         >
-          Share counts
+          {t("settings.pulse.prompt.accept")}
         </button>
       </div>
     </div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { CuaSpaceConnectionResult, CuaSpaceDisplaySettings } from "../../shared/cua-space";
 import { hasHostMethods } from "../host/browser-capabilities";
+import { useTranslation } from "../i18n/useTranslation";
 
 function originOf(url: string | undefined): string | null {
   try {
@@ -25,6 +26,7 @@ export function CuaSpaceSettings({
 }: {
   onEnabledChange?: (enabled: boolean) => void;
 }) {
+  const { t, language } = useTranslation();
   const [settings, setSettings] = useState<CuaSpaceDisplaySettings>();
   const [url, setUrl] = useState("");
   const [token, setToken] = useState("");
@@ -90,20 +92,16 @@ export function CuaSpaceSettings({
     originOf(url) !== originOf(settings?.url);
 
   return (
-    <section className="settings-section" aria-label="Cua Space">
+    <section className="settings-section" aria-label="Cua Space" lang={language}>
       <h3>Cua Space</h3>
-      <p className="settings-description">
-        Run Computer Use inside a Cua Space instead of on this computer. Screenshots, clicks and
-        typing then happen in the Space, which you can watch from Cua Spaces. Your own windows are
-        not touched while this is on.
-      </p>
+      <p className="settings-description">{t("settings.computerUse.cuaDescription")}</p>
       {error ? (
         <div className="settings-error" role="alert">
           {error}
         </div>
       ) : null}
       <div className="settings-field">
-        <label htmlFor="cua-space-url">Space URL</label>
+        <label htmlFor="cua-space-url">{t("settings.computerUse.spaceUrl")}</label>
         <input
           id="cua-space-url"
           type="url"
@@ -115,13 +113,15 @@ export function CuaSpaceSettings({
         />
       </div>
       <div className="settings-field">
-        <label htmlFor="cua-space-token">Space token</label>
+        <label htmlFor="cua-space-token">{t("settings.computerUse.spaceToken")}</label>
         <input
           id="cua-space-token"
           type="password"
           className="settings-input"
           autoComplete="off"
-          placeholder={settings?.tokenConfigured ? "Saved — enter a new token to replace it" : ""}
+          placeholder={
+            settings?.tokenConfigured ? t("settings.computerUse.savedTokenPlaceholder") : ""
+          }
           value={token}
           disabled={busy || !settings}
           onChange={(e) => setToken(e.target.value)}
@@ -129,14 +129,10 @@ export function CuaSpaceSettings({
       </div>
       {dropsToken ? (
         <p className="settings-description" role="status">
-          Saving a different Space address removes the saved token. Enter the token for the new
-          Space.
+          {t("settings.computerUse.dropsTokenNote")}
         </p>
       ) : null}
-      <p className="settings-description">
-        A token is required unless the Space runs on this computer. Plain http is accepted only for
-        this computer and private network addresses; use https anywhere else.
-      </p>
+      <p className="settings-description">{t("settings.computerUse.tokenNote")}</p>
       <label className="settings-description">
         <input
           type="checkbox"
@@ -144,7 +140,7 @@ export function CuaSpaceSettings({
           disabled={busy || !settings || (!settings.enabled && !url.trim())}
           onChange={(e) => void save({ enabled: e.target.checked })}
         />{" "}
-        Run Computer Use in this Cua Space
+        {t("settings.computerUse.runInSpace")}
       </label>
       <div className="computer-use-active-actions">
         <button
@@ -153,7 +149,7 @@ export function CuaSpaceSettings({
           disabled={busy || !settings || !dirty}
           onClick={() => void save({})}
         >
-          {busy ? "Saving…" : "Save"}
+          {busy ? t("settings.computerUse.saving") : t("settings.computerUse.save")}
         </button>
         <button
           type="button"
@@ -161,7 +157,7 @@ export function CuaSpaceSettings({
           disabled={busy || !settings?.url || dirty}
           onClick={() => void testConnection()}
         >
-          Test connection
+          {t("settings.computerUse.testConnection")}
         </button>
         {settings?.tokenConfigured ? (
           <button
@@ -170,18 +166,18 @@ export function CuaSpaceSettings({
             disabled={busy}
             onClick={() => void save({ token: null })}
           >
-            Remove token
+            {t("settings.computerUse.removeToken")}
           </button>
         ) : null}
       </div>
       {test ? (
         test.reachable ? (
           <p className="settings-description" role="status">
-            Connected to the Space.
+            {t("settings.computerUse.connected")}
           </p>
         ) : (
           <div className="settings-error" role="alert">
-            {test.error ?? "The Space did not answer."}
+            {test.error ?? t("settings.computerUse.noAnswer")}
           </div>
         )
       ) : null}

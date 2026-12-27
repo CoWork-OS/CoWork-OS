@@ -3,6 +3,8 @@
  * rules behind its switches (tested directly).
  */
 import type { MemoryFeaturesSettings } from "../../../shared/types";
+import { translate } from "../../i18n/catalog";
+import type { SupportedLanguage } from "../../i18n/index";
 
 export type MemoryPrivacyMode = "normal" | "strict" | "disabled";
 
@@ -30,8 +32,12 @@ export const MEMORY_SETTINGS_SECTIONS = [
 export type MemorySettingsScope = { kind: "workspace"; name: string } | { kind: "all" };
 
 /** The quiet caption next to a section heading. */
-export function scopeCaption(scope: MemorySettingsScope): string {
-  return scope.kind === "all" ? "all workspaces" : `this workspace: ${scope.name}`;
+export function scopeCaption(
+  scope: MemorySettingsScope,
+  language: SupportedLanguage = "en",
+): string {
+  if (scope.kind === "all") return translate(language, "settings.memory.scope.all");
+  return translate(language, "settings.memory.scope.workspaceNamed", { name: scope.name });
 }
 
 /**
@@ -64,6 +70,29 @@ export const RETENTION_OPTIONS: ReadonlyArray<{ days: number; label: string }> =
   { days: 365, label: "1 year" },
 ];
 
+export function retentionDaysLabel(days: number, language: SupportedLanguage = "en"): string {
+  if (days === 365) return translate(language, "settings.memory.retention.oneYear");
+  return translate(language, "settings.memory.retention.days", { count: days });
+}
+
+/** Relative time for memory panels; the date fallback uses the active language. */
+export function formatMemoryRelative(
+  timestamp: number | null | undefined,
+  language: SupportedLanguage = "en",
+  now = Date.now(),
+): string {
+  if (!timestamp) return translate(language, "settings.memory.relative.never");
+  const minutes = Math.floor(Math.max(0, now - timestamp) / 60_000);
+  if (minutes < 1) return translate(language, "settings.memory.relative.justNow");
+  if (minutes < 60)
+    return translate(language, "settings.memory.relative.minutesAgo", { count: minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return translate(language, "settings.memory.relative.hoursAgo", { count: hours });
+  const days = Math.floor(hours / 24);
+  if (days < 60) return translate(language, "settings.memory.relative.daysAgo", { count: days });
+  return new Date(timestamp).toLocaleDateString(language);
+}
+
 export const STORAGE_CAP_MIN_MB = 10;
 export const STORAGE_CAP_MAX_MB = 5000;
 
@@ -77,12 +106,17 @@ export function parseStorageCapMb(raw: string): number | null {
 export const DEFAULT_COMPRESSION_DAILY_TOKEN_BUDGET = 20000;
 
 /** The cost notice shown next to the AI memory compression switch. */
-export function compressionCostNotice(dailyTokenBudget: number | null): string {
+export function compressionCostNotice(
+  dailyTokenBudget: number | null,
+  language: SupportedLanguage = "en",
+): string {
   const budget =
     typeof dailyTokenBudget === "number" && dailyTokenBudget > 0
       ? dailyTokenBudget
       : DEFAULT_COMPRESSION_DAILY_TOKEN_BUDGET;
-  return `AI memory compression uses your model provider and costs tokens (up to ${budget.toLocaleString("en-US")} tokens/day across all workspaces). Private memories are never sent. Turn it off to keep only local summaries.`;
+  return translate(language, "settings.memory.compression.costNotice", {
+    budget: budget.toLocaleString(language),
+  });
 }
 
 /** The compression budget typed into the field, kept in range; null when it is not a number. */
@@ -129,3 +163,16 @@ export const BROWSER_PENDING_FEATURES: ReadonlyArray<readonly [method: string, l
   ["getWorkspaceKitStatus", "workspace kit management"],
   ["getAwarenessConfig", "awareness"],
 ];
+
+export function browserPendingFeatureLabel(
+  method: string,
+  language: SupportedLanguage = "en",
+): string | null {
+  if (method === "getWorkspaceKitStatus") {
+    return translate(language, "settings.memory.browserFeature.workspaceKit");
+  }
+  if (method === "getAwarenessConfig") {
+    return translate(language, "settings.memory.browserFeature.awareness");
+  }
+  return null;
+}

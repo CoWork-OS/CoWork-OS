@@ -7,20 +7,22 @@ import {
   type AgentSiteRule,
   type BrowserAgentPermission,
 } from "../../../shared/browser-settings";
+import type { CatalogStringKey } from "../../i18n/catalog";
+import { useTranslation } from "../../i18n/useTranslation";
 import "./agent-site-rules.css";
 
-const CAPABILITY_LABEL: Record<AgentSiteCapability, string> = {
-  browse: "Browse",
-  act: "Act",
-  download: "Download",
-  upload: "Upload",
+const CAPABILITY_LABEL: Record<AgentSiteCapability, CatalogStringKey> = {
+  browse: "browserWorkbench.agentSites.capabilityBrowse",
+  act: "browserWorkbench.agentSites.capabilityAct",
+  download: "browserWorkbench.agentSites.capabilityDownload",
+  upload: "browserWorkbench.agentSites.capabilityUpload",
 };
 
-const CHOICES: Array<{ value: BrowserAgentPermission | ""; label: string }> = [
-  { value: "", label: "Default" },
-  { value: "allow", label: "Allow" },
-  { value: "ask", label: "Ask" },
-  { value: "block", label: "Block" },
+const CHOICES: Array<{ value: BrowserAgentPermission | ""; labelKey: CatalogStringKey }> = [
+  { value: "", labelKey: "browserWorkbench.common.default" },
+  { value: "allow", labelKey: "browserWorkbench.common.allow" },
+  { value: "ask", labelKey: "browserWorkbench.common.ask" },
+  { value: "block", labelKey: "browserWorkbench.common.block" },
 ];
 
 /** The next rules after setting one capability of one site ("" goes back to the default). */
@@ -50,13 +52,14 @@ export function AgentSiteRulesEditor({
   rules: readonly AgentSiteRule[];
   onChange: (rules: AgentSiteRule[]) => void;
 }) {
+  const { language, t } = useTranslation();
   const [draft, setDraft] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<CatalogStringKey | null>(null);
 
   const add = () => {
     const site = normalizeAgentSite(draft);
     if (!site) {
-      setError("Enter a website such as example.com.");
+      setError("browserWorkbench.agentSites.invalidSite");
       return;
     }
     setError(null);
@@ -66,27 +69,25 @@ export function AgentSiteRulesEditor({
   };
 
   return (
-    <div className="agent-sites">
+    <div className="agent-sites" lang={language}>
       <div className="agent-sites-header">
-        <span className="settings-label agent-sites-title">What CoWork may do on each site</span>
-        <p className="settings-description">
-          Browse opens and reads pages; Act clicks, types and submits; Download and Upload move
-          files. A site covers its subdomains. Default means browse and act are allowed and
-          downloads and uploads follow the settings above. Block refuses without asking.
-        </p>
+        <span className="settings-label agent-sites-title">
+          {t("browserWorkbench.agentSites.title")}
+        </span>
+        <p className="settings-description">{t("browserWorkbench.agentSites.description")}</p>
       </div>
       {rules.length > 0 && (
         <table className="agent-sites-table">
           <thead>
             <tr>
-              <th scope="col">Site</th>
+              <th scope="col">{t("browserWorkbench.agentSites.site")}</th>
               {AGENT_SITE_CAPABILITIES.map((capability) => (
                 <th key={capability} scope="col">
-                  {CAPABILITY_LABEL[capability]}
+                  {t(CAPABILITY_LABEL[capability])}
                 </th>
               ))}
               <th scope="col">
-                <span className="agent-sites-sr">Remove</span>
+                <span className="agent-sites-sr">{t("browserWorkbench.agentSites.remove")}</span>
               </th>
             </tr>
           </thead>
@@ -98,7 +99,10 @@ export function AgentSiteRulesEditor({
                   <td key={capability}>
                     <select
                       className="settings-select agent-sites-select"
-                      aria-label={`${CAPABILITY_LABEL[capability]} on ${rule.site}`}
+                      aria-label={t("browserWorkbench.agentSites.permissionAria", {
+                        capability: t(CAPABILITY_LABEL[capability]),
+                        site: rule.site,
+                      })}
                       value={rule[capability] ?? ""}
                       onChange={(event) =>
                         onChange(
@@ -113,7 +117,7 @@ export function AgentSiteRulesEditor({
                     >
                       {CHOICES.map((choice) => (
                         <option key={choice.value} value={choice.value}>
-                          {choice.label}
+                          {t(choice.labelKey)}
                         </option>
                       ))}
                     </select>
@@ -123,7 +127,9 @@ export function AgentSiteRulesEditor({
                   <button
                     type="button"
                     className="agent-sites-remove"
-                    aria-label={`Remove ${rule.site}`}
+                    aria-label={t("browserWorkbench.agentSites.removeSite", {
+                      site: rule.site,
+                    })}
                     onClick={() => onChange(rules.filter((item) => item.site !== rule.site))}
                   >
                     <X size={14} aria-hidden="true" />
@@ -144,19 +150,19 @@ export function AgentSiteRulesEditor({
         <input
           type="text"
           className="settings-input agent-sites-input"
-          aria-label="Website"
+          aria-label={t("browserWorkbench.agentSites.websiteAria")}
           placeholder="example.com"
           value={draft}
           spellCheck={false}
           onChange={(event) => setDraft(event.target.value)}
         />
         <button type="submit" className="button-small button-secondary">
-          Add site
+          {t("browserWorkbench.agentSites.addSite")}
         </button>
       </form>
       {error && (
         <p className="agent-sites-error" role="alert">
-          {error}
+          {t(error)}
         </p>
       )}
     </div>

@@ -1,6 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { translate } from "../../i18n/catalog";
 import {
   AUTOMATION_SUBTAB_METHOD_REQUIREMENTS,
   AutomationSubtabNavigation,
@@ -37,11 +38,12 @@ describe("Automation settings subtab availability", () => {
 
   it("requires the full routine read and write surface before enabling Routines", () => {
     const incomplete = routineMethods.filter((method) => method !== "updateRoutine");
-    expect(
-      getAutomationSubtabAvailability("routines", true, withMethods(...incomplete)),
-    ).toMatchObject({
+    const expectedMessage = translate("en", "automation.nav.unavailableOnBrowserHost", {
+      label: translate("en", "automation.nav.tab.routines"),
+    });
+    expect(getAutomationSubtabAvailability("routines", true, withMethods(...incomplete))).toEqual({
       available: false,
-      message: expect.stringContaining("Routines is unavailable"),
+      message: expectedMessage,
     });
   });
 
@@ -80,10 +82,21 @@ describe("Automation settings subtab availability", () => {
       }),
     );
 
+    const queueLabel = translate("en", "automation.nav.tab.queue");
+    const queueTitle = translate("en", "automation.nav.unavailableOnBrowserHost", {
+      label: queueLabel,
+    });
+    // Every gated subtab (all but Routines) is listed in the status line, in tab order.
+    const sections = (["queue", "subconscious", "scheduled", "hooks", "triggers"] as const)
+      .map((tab) => translate("en", `automation.nav.tab.${tab}`))
+      .join(", ");
+    const statusLine = translate("en", "automation.nav.browserHostRequiresDesktop", {
+      sections,
+    });
+
     expect(markup).toContain('<button type="button" class="more-channels-tab active"');
-    expect(markup).toContain('disabled="" title="Task Queue is unavailable on this browser host.');
+    expect(markup).toContain(`disabled="" title="${queueTitle}"`);
     expect(markup).toContain('role="status"');
-    expect(markup).toContain("Task Queue, Workflow Intelligence");
-    expect(markup).toContain("desktop app");
+    expect(markup).toContain(statusLine);
   });
 });

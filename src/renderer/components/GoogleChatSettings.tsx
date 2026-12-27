@@ -9,12 +9,14 @@ import {
 } from "../../shared/types";
 import { PairingCodeDisplay } from "./PairingCodeDisplay";
 import { ContextPolicySettings } from "./ContextPolicySettings";
+import { useTranslation } from "../i18n/useTranslation";
 
 interface GoogleChatSettingsProps {
   onStatusChange?: (connected: boolean) => void;
 }
 
 export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) {
+  const { t, language } = useTranslation();
   const [channel, setChannel] = useState<ChannelData | null>(null);
   const [users, setUsers] = useState<ChannelUserData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -161,7 +163,7 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
   const handleRemoveChannel = async () => {
     if (!channel) return;
 
-    if (!confirm("Are you sure you want to remove the Google Chat channel?")) {
+    if (!confirm(t("settings.channels.googlechat.confirmRemove"))) {
       return;
     }
 
@@ -241,33 +243,36 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
   };
 
   if (loading) {
-    return <div className="settings-loading">Loading Google Chat settings...</div>;
+    return (
+      <div className="settings-loading" lang={language}>
+        {t("settings.channels.googlechat.loadingSettings")}
+      </div>
+    );
   }
 
   // No channel configured yet
   if (!channel) {
     return (
-      <div className="googlechat-settings">
+      <div className="googlechat-settings" lang={language}>
         <div className="settings-section">
-          <h3>Connect Google Chat Bot</h3>
+          <h3>{t("settings.channels.googlechat.connectHeading")}</h3>
           <p className="settings-description">
-            Create a Google Cloud project with Chat API enabled and a service account, then
-            configure the webhook.
+            {t("settings.channels.googlechat.connectDescription")}
           </p>
 
           <div className="settings-field">
-            <label>Bot Name</label>
+            <label>{t("settings.channels.common.botName")}</label>
             <input
               type="text"
               className="settings-input"
-              placeholder="My CoWork Bot"
+              placeholder={t("settings.channels.googlechat.botNamePlaceholder")}
               value={channelName}
               onChange={(e) => setChannelName(e.target.value)}
             />
           </div>
 
           <div className="settings-field">
-            <label>Service Account Key File Path</label>
+            <label>{t("settings.channels.googlechat.serviceAccountKeyPath")}</label>
             <input
               type="text"
               className="settings-input"
@@ -276,12 +281,12 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
               onChange={(e) => setServiceAccountKeyPath(e.target.value)}
             />
             <p className="settings-hint">
-              Full path to the JSON key file downloaded from Google Cloud Console
+              {t("settings.channels.googlechat.serviceAccountKeyPathHint")}
             </p>
           </div>
 
           <div className="settings-field">
-            <label>Project ID (Optional)</label>
+            <label>{t("settings.channels.googlechat.projectIdLabel")}</label>
             <input
               type="text"
               className="settings-input"
@@ -289,13 +294,11 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
               value={projectId}
               onChange={(e) => setProjectId(e.target.value)}
             />
-            <p className="settings-hint">
-              Leave empty to use the project ID from the service account key
-            </p>
+            <p className="settings-hint">{t("settings.channels.googlechat.projectIdHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Webhook Port</label>
+            <label>{t("settings.channels.googlechat.webhookPort")}</label>
             <input
               type="number"
               className="settings-input"
@@ -303,13 +306,11 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
               value={webhookPort}
               onChange={(e) => setWebhookPort(e.target.value)}
             />
-            <p className="settings-hint">
-              Local port for receiving Google Chat events (default: 3979)
-            </p>
+            <p className="settings-hint">{t("settings.channels.googlechat.webhookPortHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Webhook Path</label>
+            <label>{t("settings.channels.googlechat.webhookPath")}</label>
             <input
               type="text"
               className="settings-input"
@@ -317,47 +318,52 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
               value={webhookPath}
               onChange={(e) => setWebhookPath(e.target.value)}
             />
-            <p className="settings-hint">URL path for the webhook endpoint</p>
+            <p className="settings-hint">{t("settings.channels.googlechat.webhookPathHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Webhook Secret</label>
+            <label>{t("settings.channels.googlechat.webhookSecret")}</label>
             <input
               type="password"
               className="settings-input"
-              placeholder="Shared webhook secret"
+              placeholder={t("settings.channels.googlechat.webhookSecretPlaceholder")}
               value={webhookSecret}
               onChange={(e) => setWebhookSecret(e.target.value)}
             />
-            <p className="settings-hint">
-              Require incoming Google Chat webhook requests to include this shared secret
-            </p>
+            <p className="settings-hint">{t("settings.channels.googlechat.webhookSecretHint")}</p>
           </div>
 
           <div className="settings-field">
-            <label>Security Mode</label>
+            <label>{t("settings.channels.common.securityMode")}</label>
             <select
               className="settings-select"
               value={securityMode}
               onChange={(e) => setSecurityMode(e.target.value as SecurityMode)}
             >
-              <option value="pairing">Pairing Code (Recommended)</option>
-              <option value="allowlist">Allowlist Only</option>
-              <option value="open">Open (Anyone can use)</option>
+              <option value="pairing">
+                {t("settings.channels.common.securityPairingRecommended")}
+              </option>
+              <option value="allowlist">
+                {t("settings.channels.common.securityAllowlistOnly")}
+              </option>
+              <option value="open">{t("settings.channels.common.securityOpenAnyone")}</option>
             </select>
             <p className="settings-hint">
-              {securityMode === "pairing" &&
-                "Users must enter a code generated in this app to use the bot"}
-              {securityMode === "allowlist" && "Only pre-approved Google user IDs can use the bot"}
-              {securityMode === "open" &&
-                "Anyone who messages the bot can use it (not recommended)"}
+              {securityMode === "pairing" && t("settings.channels.googlechat.securityPairingHint")}
+              {securityMode === "allowlist" &&
+                t("settings.channels.googlechat.securityAllowlistHint")}
+              {securityMode === "open" && t("settings.channels.googlechat.securityOpenHint")}
             </p>
           </div>
 
           {testResult && (
             <div className={`test-result ${testResult.success ? "success" : "error"}`}>
               {testResult.success ? (
-                <>✓ Connected as {testResult.botUsername}</>
+                <>
+                  {t("settings.channels.googlechat.connectedAs", {
+                    botUsername: testResult.botUsername || "",
+                  })}
+                </>
               ) : (
                 <>✗ {testResult.error}</>
               )}
@@ -369,15 +375,17 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
             onClick={handleAddChannel}
             disabled={saving || !serviceAccountKeyPath.trim() || !webhookSecret.trim()}
           >
-            {saving ? "Adding..." : "Add Google Chat Bot"}
+            {saving
+              ? t("settings.channels.googlechat.adding")
+              : t("settings.channels.googlechat.addChannel")}
           </button>
         </div>
 
         <div className="settings-section">
-          <h4>Setup Instructions</h4>
+          <h4>{t("settings.channels.common.setupInstructions")}</h4>
           <ol className="setup-instructions">
             <li>
-              Go to{" "}
+              {t("settings.channels.googlechat.goTo")}{" "}
               <a
                 href="https://console.cloud.google.com/apis/library/chat.googleapis.com"
                 target="_blank"
@@ -385,25 +393,26 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
               >
                 Google Cloud Console
               </a>{" "}
-              and enable the Google Chat API
+              {t("settings.channels.googlechat.enableChatApiAfter")}
             </li>
             <li>
-              Create a service account:
+              {t("settings.channels.googlechat.createServiceAccount")}
               <ul>
                 <li>
-                  Go to <strong>IAM & Admin &gt; Service Accounts</strong>
+                  {t("settings.channels.googlechat.goTo")}{" "}
+                  <strong>IAM & Admin &gt; Service Accounts</strong>
                 </li>
                 <li>
                   Click <strong>Create Service Account</strong>
                 </li>
-                <li>Create a JSON key and download it</li>
+                <li>{t("settings.channels.googlechat.createJsonKey")}</li>
               </ul>
             </li>
             <li>
-              Configure the Chat App:
+              {t("settings.channels.googlechat.configureChatApp")}
               <ul>
                 <li>
-                  Go to{" "}
+                  {t("settings.channels.googlechat.goTo")}{" "}
                   <a
                     href="https://console.cloud.google.com/apis/api/chat.googleapis.com/hangouts-chat"
                     target="_blank"
@@ -413,49 +422,52 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
                   </a>
                 </li>
                 <li>
-                  Set <strong>App Status</strong> to "Live"
+                  {t("settings.channels.googlechat.setAppStatusBefore")} <strong>App Status</strong>{" "}
+                  {t("settings.channels.googlechat.setAppStatusAfter")}
                 </li>
                 <li>
-                  Under <strong>Connection settings</strong>, select "HTTP endpoint URL"
+                  {t("settings.channels.googlechat.connectionSettingsBefore")}{" "}
+                  <strong>Connection settings</strong>
+                  {t("settings.channels.googlechat.connectionSettingsAfter")}
                 </li>
-                <li>Enter your public webhook URL (use ngrok for testing)</li>
+                <li>{t("settings.channels.googlechat.enterPublicWebhook")}</li>
               </ul>
             </li>
             <li>
-              Set up ngrok or a tunnel to expose your local webhook:
+              {t("settings.channels.googlechat.exposeWebhook")}
               <ul>
                 <li>
                   <code>ngrok http 3979</code>
                 </li>
-                <li>Use the HTTPS URL as your webhook endpoint</li>
+                <li>{t("settings.channels.googlechat.useHttpsUrl")}</li>
               </ul>
             </li>
-            <li>
-              In Google Admin Console, approve the app for your organization (if using Workspace)
-            </li>
+            <li>{t("settings.channels.googlechat.approveApp")}</li>
           </ol>
         </div>
 
         <div className="settings-section">
-          <h4>Required APIs & Permissions</h4>
-          <p className="settings-description">Enable these APIs in Google Cloud Console:</p>
-          <ul className="permissions-list">
-            <li>
-              <code>Google Chat API</code> - Core messaging functionality
-            </li>
-            <li>
-              <code>Cloud Pub/Sub API</code> - Optional, for Pub/Sub mode
-            </li>
-          </ul>
-          <p className="settings-description" style={{ marginTop: "12px" }}>
-            The service account needs these roles:
+          <h4>{t("settings.channels.googlechat.requiredApisHeading")}</h4>
+          <p className="settings-description">
+            {t("settings.channels.googlechat.requiredApisDescription")}
           </p>
           <ul className="permissions-list">
             <li>
-              <code>Chat Bots Viewer</code> - Read chat spaces
+              <code>Google Chat API</code> - {t("settings.channels.googlechat.coreMessaging")}
             </li>
             <li>
-              <code>Chat Bots Admin</code> - Send messages
+              <code>Cloud Pub/Sub API</code> - {t("settings.channels.googlechat.optionalPubSub")}
+            </li>
+          </ul>
+          <p className="settings-description" style={{ marginTop: "12px" }}>
+            {t("settings.channels.googlechat.serviceAccountRoles")}
+          </p>
+          <ul className="permissions-list">
+            <li>
+              <code>Chat Bots Viewer</code> - {t("settings.channels.googlechat.readChatSpaces")}
+            </li>
+            <li>
+              <code>Chat Bots Admin</code> - {t("settings.channels.googlechat.sendMessages")}
             </li>
           </ul>
         </div>
@@ -465,7 +477,7 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
 
   // Channel is configured
   return (
-    <div className="googlechat-settings">
+    <div className="googlechat-settings" lang={language}>
       <div className="settings-section">
         <div className="channel-header">
           <div className="channel-info">
@@ -474,10 +486,12 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
               {channel.botUsername && <span className="bot-username">@{channel.botUsername}</span>}
             </h3>
             <div className={`channel-status ${channel.status}`}>
-              {channel.status === "connected" && "● Connected"}
-              {channel.status === "connecting" && "○ Connecting..."}
-              {channel.status === "disconnected" && "○ Disconnected"}
-              {channel.status === "error" && "● Error"}
+              {channel.status === "connected" && t("settings.channels.googlechat.statusConnected")}
+              {channel.status === "connecting" &&
+                t("settings.channels.googlechat.statusConnecting")}
+              {channel.status === "disconnected" &&
+                t("settings.channels.googlechat.statusDisconnected")}
+              {channel.status === "error" && t("settings.channels.googlechat.statusError")}
             </div>
           </div>
           <div className="channel-actions">
@@ -486,46 +500,54 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
               onClick={handleToggleEnabled}
               disabled={saving}
             >
-              {channel.enabled ? "Disable" : "Enable"}
+              {channel.enabled
+                ? t("settings.channels.googlechat.disable")
+                : t("settings.channels.googlechat.enable")}
             </button>
             <button
               className="button-secondary"
               onClick={handleTestConnection}
               disabled={testing || !channel.enabled}
             >
-              {testing ? "Testing..." : "Test"}
+              {testing
+                ? t("settings.channels.common.testing")
+                : t("settings.channels.googlechat.test")}
             </button>
             <button className="button-danger" onClick={handleRemoveChannel} disabled={saving}>
-              Remove
+              {t("settings.channels.googlechat.remove")}
             </button>
           </div>
         </div>
 
         {testResult && (
           <div className={`test-result ${testResult.success ? "success" : "error"}`}>
-            {testResult.success ? <>✓ Connection successful</> : <>✗ {testResult.error}</>}
+            {testResult.success ? (
+              <>✓ {t("settings.channels.common.connectionSuccessful")}</>
+            ) : (
+              <>✗ {testResult.error}</>
+            )}
           </div>
         )}
       </div>
 
       <div className="settings-section">
-        <h4>Security Mode</h4>
+        <h4>{t("settings.channels.common.securityMode")}</h4>
         <select
           className="settings-select"
           value={securityMode}
           onChange={(e) => handleUpdateSecurityMode(e.target.value as SecurityMode)}
         >
-          <option value="pairing">Pairing Code</option>
-          <option value="allowlist">Allowlist Only</option>
-          <option value="open">Open</option>
+          <option value="pairing">{t("settings.channels.common.dmPairingDefault")}</option>
+          <option value="allowlist">{t("settings.channels.common.securityAllowlistOnly")}</option>
+          <option value="open">{t("settings.channels.common.dmOpen")}</option>
         </select>
       </div>
 
       {securityMode === "pairing" && (
-        <div className="settings-section">
-          <h4>Generate DM Pairing Code</h4>
+        <div className="settings-section" lang={language}>
+          <h4>{t("settings.channels.common.generatePairingCode")}</h4>
           <p className="settings-description">
-            Generate a one-time code for a user to enter in Google Chat to gain access.
+            {t("settings.channels.googlechat.generatePairingDescription")}
           </p>
           {pairingCode && pairingExpiresAt > 0 ? (
             <PairingCodeDisplay
@@ -540,7 +562,9 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
               onClick={handleGeneratePairingCode}
               disabled={generatingCode}
             >
-              {generatingCode ? "Generating..." : "Generate DM Code"}
+              {generatingCode
+                ? t("settings.channels.googlechat.generating")
+                : t("settings.channels.googlechat.generateDmCode")}
             </button>
           )}
         </div>
@@ -548,9 +572,9 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
 
       {/* Per-Context Security Policies (DM vs Space) */}
       <div className="settings-section">
-        <h4>Context Policies</h4>
+        <h4>{t("settings.channels.common.contextPolicies")}</h4>
         <p className="settings-description">
-          Configure different security settings for direct messages vs spaces.
+          {t("settings.channels.googlechat.contextPoliciesDescription")}
         </p>
         <ContextPolicySettings
           channelId={channel.id}
@@ -568,9 +592,9 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
       />
 
       <div className="settings-section">
-        <h4>Authorized Users</h4>
+        <h4>{t("settings.channels.common.authorizedUsers")}</h4>
         {users.length === 0 ? (
-          <p className="settings-description">No users have connected yet.</p>
+          <p className="settings-description">{t("settings.channels.common.noUsersConnected")}</p>
         ) : (
           <div className="users-list">
             {users.map((user) => (
@@ -579,7 +603,9 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
                   <span className="user-name">{user.displayName}</span>
                   {user.username && <span className="user-username">@{user.username}</span>}
                   <span className={`user-status ${user.allowed ? "allowed" : "pending"}`}>
-                    {user.allowed ? "✓ Allowed" : "○ Pending"}
+                    {user.allowed
+                      ? t("settings.channels.googlechat.allowed")
+                      : t("settings.channels.googlechat.pending")}
                   </span>
                 </div>
                 {user.allowed && (
@@ -587,7 +613,7 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
                     className="button-small button-danger"
                     onClick={() => handleRevokeAccess(user.channelUserId)}
                   >
-                    Revoke All Access
+                    {t("settings.channels.googlechat.revokeAllAccess")}
                   </button>
                 )}
               </div>
@@ -597,34 +623,34 @@ export function GoogleChatSettings({ onStatusChange }: GoogleChatSettingsProps) 
       </div>
 
       <div className="settings-section">
-        <h4>How to Use</h4>
+        <h4>{t("settings.channels.googlechat.howToUse")}</h4>
         <div className="commands-list">
           <p className="settings-description">
-            Add the bot to a Google Chat space or send a direct message to start a task.
+            {t("settings.channels.googlechat.howToUseDescription")}
           </p>
           <div className="command-item">
-            <code>/start</code> - Start the bot and get help
+            <code>/start</code> - {t("settings.channels.googlechat.commandStart")}
           </div>
           <div className="command-item">
-            <code>/help</code> - Show available commands
+            <code>/help</code> - {t("settings.channels.googlechat.commandHelp")}
           </div>
           <div className="command-item">
-            <code>/workspaces</code> - List available workspaces
+            <code>/workspaces</code> - {t("settings.channels.googlechat.commandWorkspaces")}
           </div>
           <div className="command-item">
-            <code>/workspace</code> - Select or show current workspace
+            <code>/workspace</code> - {t("settings.channels.googlechat.commandWorkspace")}
           </div>
           <div className="command-item">
-            <code>/newtask</code> - Start a fresh task/conversation
+            <code>/newtask</code> - {t("settings.channels.googlechat.commandNewTask")}
           </div>
           <div className="command-item">
-            <code>/status</code> - Check bot status
+            <code>/status</code> - {t("settings.channels.googlechat.commandStatus")}
           </div>
           <div className="command-item">
-            <code>/cancel</code> - Cancel current task
+            <code>/cancel</code> - {t("settings.channels.googlechat.commandCancel")}
           </div>
           <div className="command-item">
-            <code>/pair</code> - Pair with a pairing code
+            <code>/pair</code> - {t("settings.channels.googlechat.commandPair")}
           </div>
         </div>
       </div>

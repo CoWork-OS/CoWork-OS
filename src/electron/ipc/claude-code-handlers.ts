@@ -86,7 +86,7 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
     limits: claudeCodeUsageLimits.get(),
   });
 
-  const check = async (): Promise<ClaudeCodeStatus> => {
+  const check = async (asked = true): Promise<ClaudeCodeStatus> => {
     checking ??= checkStatus().finally(() => {
       checking = null;
     });
@@ -98,6 +98,9 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
       // Figures of one sign-in must not be shown for another.
       if (signIn !== undefined && signIn !== current) claudeCodeUsageLimits.reset();
       signIn = current;
+    } else if (!asked && status) {
+      // Nobody asked for this check. Its failure must not look like a sign-out.
+      return status;
     }
     status = next;
     return next;
@@ -175,7 +178,7 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
     if (ClaudeCodeSettingsManager.isEnabled()) {
       // Someone can switch accounts in a terminal at any time, so look before showing figures.
       const recent = status && Math.abs(Date.now() - status.checkedAt) < ACCOUNT_CHECK_INTERVAL_MS;
-      const current = status && recent ? status : await check();
+      const current = status && recent ? status : await check(false);
       if (current.supported && current.signedIn) {
         await claudeCodeUsageLimits.refresh(refresh ? "person" : "automatic");
       }

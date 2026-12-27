@@ -219,6 +219,21 @@ describe("Claude Code IPC", () => {
     expect((await call(CHANNELS.GET_STATE)).status).not.toHaveProperty("account");
   });
 
+  it("still tries to read when its own account check fails, and stays signed in", async () => {
+    store.enabled = true;
+    checkStatus.mockResolvedValue({ ...READY, checkedAt: Date.now() - 11_000 });
+    await call(CHANNELS.CHECK_STATUS);
+    const failed = { ...READY, supported: false, signedIn: false, method: "none" as const };
+    checkStatus.mockResolvedValue({ ...failed, problem: "version_unreadable" });
+    await call(CHANNELS.GET_LIMITS, { refresh: true });
+    expect(limits.refresh).toHaveBeenCalledExactlyOnceWith("person");
+    expect((await call(CHANNELS.GET_STATE)).status).toMatchObject({ signedIn: true });
+    // Someone who asks for the check sees that it failed.
+    expect((await call(CHANNELS.CHECK_STATUS)).status).toMatchObject({
+      problem: "version_unreadable",
+    });
+  });
+
   it("returns exactly the documented fields", async () => {
     store.enabled = true;
     const state = await call(CHANNELS.CHECK_STATUS);

@@ -37,6 +37,7 @@ vi.mock("../../agent/claude-code/settings", () => ({
 }));
 
 import { ClaudeCodeSettingsManager } from "../../agent/claude-code/settings";
+import type { ClaudeCodeAccountStatus } from "../../agent/claude-code/status";
 import { setupClaudeCodeHandlers } from "../claude-code-handlers";
 
 const mainFrame = {};
@@ -50,7 +51,7 @@ const READY: ClaudeCodeStatus = {
   method: "claude_account",
   checkedAt: 1,
 };
-const checkStatus = vi.fn(async () => READY);
+const checkStatus = vi.fn(async (): Promise<ClaudeCodeAccountStatus> => READY);
 const setTaskOptions = vi.fn((id: string) => ({ id }) as Task);
 const sendQueuedNow = vi.fn(async () => {});
 const authorizeTask = vi.fn(async (_event: unknown, _taskId: string): Promise<unknown> => ({}));
@@ -191,6 +192,46 @@ describe("Claude Code IPC", () => {
     checkStatus.mockResolvedValue({ ...READY, method: "api_key" });
     await call(CHANNELS.CHECK_STATUS);
     expect(limits.reset).toHaveBeenCalledOnce();
+  });
+
+  it("notices another account before it shows figures, and never sends the fingerprint", async () => {
+    store.enabled = true;
+    const signedInAs = (account: string) => ({ ...READY, account, checkedAt: Date.now() - 11_000 });
+    checkStatus.mockResolvedValue(signedInAs("a"));
+    await call(CHANNELS.GET_LIMITS, { refresh: false });
+    await call(CHANNELS.GET_LIMITS, { refresh: false });
+    expect(limits.reset).not.toHaveBeenCalled();
+    // A check that failed says nothing about the account.
+    checkStatus.mockResolvedValue({ ...READY, signedIn: false, problem: "sign_in_unreadable" });
+    await call(CHANNELS.CHECK_STATUS);
+    expect(limits.reset).not.toHaveBeenCalled();
+    limits.refresh.mockClear();
+    checkStatus.mockResolvedValue({ ...signedInAs("b"), checkedAt: Date.now() });
+    await call(CHANNELS.GET_LIMITS, { refresh: false });
+    expect(limits.reset).toHaveBeenCalledOnce();
+    expect(limits.reset.mock.invocationCallOrder[0]).toBeLessThan(
+      limits.refresh.mock.invocationCallOrder[0],
+    );
+    // Asked again within seconds, it doesn't start the program for this.
+    checkStatus.mockClear();
+    await call(CHANNELS.GET_LIMITS, { refresh: false });
+    expect(checkStatus).not.toHaveBeenCalled();
+    expect((await call(CHANNELS.GET_STATE)).status).not.toHaveProperty("account");
+  });
+
+  it("still tries to read when its own account check fails, and stays signed in", async () => {
+    store.enabled = true;
+    checkStatus.mockResolvedValue({ ...READY, checkedAt: Date.now() - 11_000 });
+    await call(CHANNELS.CHECK_STATUS);
+    const failed = { ...READY, supported: false, signedIn: false, method: "none" as const };
+    checkStatus.mockResolvedValue({ ...failed, problem: "version_unreadable" });
+    await call(CHANNELS.GET_LIMITS, { refresh: true });
+    expect(limits.refresh).toHaveBeenCalledExactlyOnceWith("person");
+    expect((await call(CHANNELS.GET_STATE)).status).toMatchObject({ signedIn: true });
+    // Someone who asks for the check sees that it failed.
+    expect((await call(CHANNELS.CHECK_STATUS)).status).toMatchObject({
+      problem: "version_unreadable",
+    });
   });
 
   it("returns exactly the documented fields", async () => {

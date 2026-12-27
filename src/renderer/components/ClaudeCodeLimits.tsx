@@ -6,7 +6,10 @@ import {
 } from "../../shared/claude-code-runtime";
 import {
   currentLimitNotice,
+  formatLimitAge,
   formatLimitTime,
+  hasReset,
+  limitsAreDue,
   summarizeClaudeCodeLimits,
 } from "../claude-code/limits-text";
 import { usePageVisible } from "../hooks/usePageVisible";
@@ -16,13 +19,16 @@ import "./claude-code.css";
 export function ClaudeCodeLimitsView({
   limits,
   busy,
+  now,
   onRefresh,
 }: {
   limits: ClaudeCodeLimits;
   busy: boolean;
+  /** From useCurrentLimits, so ages and passed reset times stay right while it is open. */
+  now: number;
   onRefresh: () => void;
 }) {
-  const notice = currentLimitNotice(limits);
+  const notice = currentLimitNotice(limits, now);
   const noticeText = notice?.usingExtraUsage
     ? "Claude Code reports that extra usage is being used. Anthropic bills it separately from your plan."
     : notice?.status === "rejected"
@@ -37,7 +43,7 @@ export function ClaudeCodeLimitsView({
         <button
           type="button"
           className="button-secondary button-small"
-          disabled={busy}
+          disabled={busy || limits.stopped}
           onClick={onRefresh}
         >
           {busy ? "Checking…" : "Refresh"}
@@ -48,27 +54,49 @@ export function ClaudeCodeLimitsView({
           {noticeText}
         </p>
       )}
-      {limits.windows.map((window) => (
-        <div className="claude-code-limit" key={`${window.kind}:${window.scope ?? ""}`}>
-          <div className="claude-code-limit-text">
-            <span>{claudeCodeLimitLabel(window)}</span>
-            <span>
-              {Math.round(window.percent)}% used
-              {window.resetsAt ? ` · resets ${formatLimitTime(window.resetsAt)}` : ""}
-            </span>
+      {limits.windows.map((window) => {
+        const key = `${window.kind}:${window.scope ?? ""}`;
+        // The figure is from before the reset. There is no right one until the next read.
+        if (hasReset(window, now)) {
+          return (
+            <div className="claude-code-limit" key={key}>
+              <div className="claude-code-limit-text">
+                <span>{claudeCodeLimitLabel(window)}</span>
+                <span>Reset {formatLimitTime(window.resetsAt!, now)} · no new figure yet</span>
+              </div>
+              <div className="claude-code-bar" aria-hidden="true" />
+            </div>
+          );
+        }
+        return (
+          <div className="claude-code-limit" key={key}>
+            <div className="claude-code-limit-text">
+              <span>{claudeCodeLimitLabel(window)}</span>
+              <span>
+                {Math.round(window.percent)}% used
+                {window.resetsAt ? ` · resets ${formatLimitTime(window.resetsAt, now)}` : ""}
+              </span>
+            </div>
+            <div
+              className={`claude-code-bar ${window.severity}`}
+              role="progressbar"
+              aria-label={claudeCodeLimitLabel(window)}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(window.percent)}
+            >
+              <span style={{ width: `${window.percent}%` }} />
+            </div>
           </div>
-          <div
-            className={`claude-code-bar ${window.severity}`}
-            role="progressbar"
-            aria-label={claudeCodeLimitLabel(window)}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(window.percent)}
-          >
-            <span style={{ width: `${window.percent}%` }} />
-          </div>
-        </div>
-      ))}
+        );
+      })}
+      {limits.unreadable ? (
+        <p className="claude-code-warning">
+          Claude Code reported {limits.unreadable} more{" "}
+          {limits.unreadable === 1 ? "limit" : "limits"} that CoWork can't read. Run /usage in
+          Claude Code to see everything.
+        </p>
+      ) : null}
       {limits.extraUsage && (
         <p className="settings-description">
           Extra usage is {limits.extraUsage.enabled ? "on" : "off"} for your account
@@ -85,7 +113,10 @@ export function ClaudeCodeLimitsView({
       )}
       {limits.state === "unavailable" && (
         <p className="settings-description">
-          Claude Code did not report readable limits. Run /usage in Claude Code to see them.
+          {limits.stopped
+            ? "This version of Claude Code would use a model call to report its limits, so CoWork stopped asking."
+            : "Claude Code did not report readable limits."}{" "}
+          Run /usage in Claude Code to see them.
         </p>
       )}
       {limits.state === "unchecked" && !busy && (
@@ -93,10 +124,20 @@ export function ClaudeCodeLimitsView({
       )}
       {limits.state === "available" && (
         <p className="settings-description">
-          Reported by Claude Code
-          {limits.checkedAt ? ` at ${formatLimitTime(limits.checkedAt)}` : ""}
-          {limits.refreshFailed ? "; the last refresh failed" : ""}. The figures cover all your use,
-          also outside CoWork, and may lag.
+          Read from Claude Code
+          {limits.checkedAt
+            ? ` ${formatLimitAge(limits.checkedAt, now)}, at ${formatLimitTime(limits.checkedAt, now)}`
+            : ""}
+          . Your use since then is not included. The figures cover all your use, also outside
+          CoWork.
+        </p>
+      )}
+      {limits.failedAt !== undefined && !limits.stopped && (
+        <p className="claude-code-warning" role="status">
+          The last refresh, at {formatLimitTime(limits.failedAt, now)}, failed.
+          {limits.retryAt !== undefined && limits.retryAt > now
+            ? ` CoWork tries again after ${formatLimitTime(limits.retryAt, now)}.`
+            : ""}
         </p>
       )}
     </div>
@@ -105,21 +146,47 @@ export function ClaudeCodeLimitsView({
 
 const RADIUS = 6;
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
-/** How often an open session asks for new figures. Each read starts the program once. */
-const READ_INTERVAL_MS = 10 * 60 * 1000;
+/** How often the figures on screen are looked at. They are read again only when that is due. */
+const LOOK_INTERVAL_MS = 60 * 1000;
 
 /**
- * Asks for the figures now and while the session stays on screen. Otherwise they come only when a turn
- * ends, so after a restart the ring would be missing for as long as the next turn takes. The main
- * process leaves at least five minutes between two reads. Returns the way to stop.
+ * Asks for the figures now, and again whenever those on screen are five minutes old or a limit has
+ * reset. Each read starts the program once; the main process keeps them apart. Returns the way to stop.
  */
-export function keepLimitsCurrent(): () => void {
-  const read = () => {
+export function keepLimitsCurrent(
+  current: () => ClaudeCodeLimits | undefined,
+  read: () => void = () => {
     void window.electronAPI.getClaudeCodeLimits?.({ refresh: false }).catch(() => {});
-  };
+  },
+): () => void {
   read();
-  const timer = window.setInterval(read, READ_INTERVAL_MS);
+  const timer = window.setInterval(() => {
+    if (limitsAreDue(current(), Date.now())) read();
+  }, LOOK_INTERVAL_MS);
   return () => window.clearInterval(timer);
+}
+
+/** Keeps shown figures current while `active` and the window is visible, and returns the time. */
+export function useCurrentLimits(
+  limits: ClaudeCodeLimits | undefined,
+  active: boolean,
+  read?: () => void,
+): number {
+  // Ages grow and reset times pass without any event, so look again now and then.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), LOOK_INTERVAL_MS / 2);
+    return () => window.clearInterval(timer);
+  }, [limits]);
+  const latest = useRef(limits);
+  latest.current = limits;
+  const shown = usePageVisible() && active;
+  useEffect(
+    () => (shown ? keepLimitsCurrent(() => latest.current, read) : undefined),
+    [shown, read],
+  );
+  return now;
 }
 
 /**
@@ -133,17 +200,8 @@ export function ClaudeCodeLimitRing({ state }: { state: ClaudeCodeState | null }
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
   useDismissable(ref, open, close);
-  // A limit's reset time passes without any event, so look again now and then.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, [state]);
-
   const signedIn = Boolean(state?.enabled && state.status?.signedIn);
-  const shown = usePageVisible() && signedIn;
-  useEffect(() => (shown ? keepLimitsCurrent() : undefined), [shown]);
+  const now = useCurrentLimits(state?.limits, signedIn);
 
   const summary = state ? summarizeClaudeCodeLimits(state.limits, now) : null;
   if (!state || !summary) return null;
@@ -198,6 +256,7 @@ export function ClaudeCodeLimitRing({ state }: { state: ClaudeCodeState | null }
           <ClaudeCodeLimitsView
             limits={state.limits}
             busy={busy}
+            now={now}
             onRefresh={() => void load(true)}
           />
           {failed && (

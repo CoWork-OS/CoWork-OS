@@ -5,6 +5,7 @@ import {
   type LLMSettingsData,
   type PersonaId,
 } from "../../shared/types";
+import { leaveClaudeCode, readFirstTaskAccess } from "../components/Onboarding/first-task-access";
 import { recommendChatGPTModelForPlan } from "../../shared/chatgpt-plan";
 import { GEMINI_DEFAULT_MODEL, OPENROUTER_FREE_MODEL_ID } from "../../shared/llm-provider-catalog";
 import { GROQ_DEFAULT_MODEL } from "../../shared/groq-models";
@@ -472,6 +473,9 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     null,
   );
 
+  // The person's own Claude Code runs their sessions, so no model provider is needed.
+  const [usesClaudeCode, setUsesClaudeCode] = useState(false);
+
   const [data, setData] = useState<OnboardingData>(INITIAL_ONBOARDING_DATA);
 
   const timeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -479,6 +483,8 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
   // Hermes / OpenClaw homes found on this machine; offered once, before provider setup.
   const importSourcesRef = useRef<string[]>([]);
   const importOfferedRef = useRef(false);
+  /** An account found on this computer was connected on the first screen. */
+  const accessChosenRef = useRef(false);
   const canPersistRef = useRef(false);
   const styleCountdownIntervalRef = useRef<number | null>(null);
   const saveOnboardingSettingsRef = useRef<() => Promise<OnboardingSaveResult>>(async () => ({
@@ -721,6 +727,11 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
           }, 900);
           break;
         }
+        if (accessChosenRef.current && !firstResultModeRef.current) {
+          setState("llm_confirmed");
+          setCurrentText(SCRIPT.llm_success);
+          break;
+        }
         {
           const mutationToken = beginAsyncMutation();
           timeoutRef.current = setTimeout(() => {
@@ -770,6 +781,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
         break;
 
       case "llm_confirmed":
+        if (!usesClaudeCode) void leaveClaudeCode();
         timeoutRef.current = setTimeout(() => {
           setState(firstResultModeRef.current ? "completion" : "recap");
           setCurrentText(
@@ -825,6 +837,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     onComplete,
     resetViewState,
     state,
+    usesClaudeCode,
   ]);
 
   // Handle user name input
@@ -987,10 +1000,9 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
       let configured = false;
       if (imported) {
         try {
-          const config = await window.electronAPI.getLLMConfigStatus();
-          configured = config.providers.some(
-            (provider) => provider.type === config.currentProvider && provider.configured,
-          );
+          const access = await readFirstTaskAccess();
+          configured = access.ready;
+          if (isActiveAsyncMutation(token)) setUsesClaudeCode("runtime" in access.route);
         } catch {
           configured = false;
         }
@@ -1024,16 +1036,12 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     clearPendingTransition();
     const token = beginAsyncMutation();
     try {
-      const config = await window.electronAPI.getLLMConfigStatus();
+      const access = await readFirstTaskAccess();
       if (!isActiveAsyncMutation(token)) return;
-      if (
-        config.providers.some(
-          (provider) => provider.type === config.currentProvider && provider.configured,
-        )
-      ) {
+      if (access.ready) {
         setState("completion");
         setCurrentText("Starting your task…");
-        return config;
+        return access.route;
       } else {
         setState("transition_setup");
         setCurrentText("Connect AI access to run your task. Your request is ready to continue.");
@@ -1519,6 +1527,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     async (provider: LLMProviderType) => {
       clearPendingTransition();
       const mutationToken = beginAsyncMutation();
+      setUsesClaudeCode(false);
       setData((d) => ({ ...d, selectedProvider: provider }));
       setCurrentText(SCRIPT.llm_selected(provider));
       setTestResult(null);
@@ -1673,20 +1682,27 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
    * sign-in already proved the credential, so there is no separate connection test.
    */
   const signInWithAccount = useCallback(
-    async (route: OnboardingAccountRoute) => {
+    async (route: OnboardingAccountRoute, options: { stay?: boolean } = {}) => {
       const { label, provider } = ONBOARDING_ACCOUNT_ROUTES[route];
+      // On the first screen the step doesn't change, so the request being written stays there.
+      const stay = options.stay === true;
       clearPendingTransition();
       const mutationToken = beginAsyncMutation();
+      // Cancelled or failed on the first screen, it leaves the choice made there as it was.
+      if (!stay) setUsesClaudeCode(false);
       setShowProviders(false);
       setShowApiInput(false);
       setTestResult(null);
       setAccountSignInError(null);
       setAccountSignInLoading(route);
-      setState("llm_testing");
-      setCurrentText(route === "chatgpt" ? SCRIPT.chatgpt_signin : SCRIPT.account_signin(label));
+      if (!stay) {
+        setState("llm_testing");
+        setCurrentText(route === "chatgpt" ? SCRIPT.chatgpt_signin : SCRIPT.account_signin(label));
+      }
 
       const fail = (error: string) => {
         setAccountSignInError(error);
+        if (stay) return;
         setState("llm_setup");
         setCurrentText(SCRIPT.llm_intro);
         setShowProviders(true);
@@ -1724,7 +1740,18 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
             } as LLMSettingsData),
           );
         }
+        if (stay && pendingLlmSettingsRef.current) {
+          await window.electronAPI.saveLLMSettings(pendingLlmSettingsRef.current);
+          pendingLlmSettingsRef.current = null;
+        }
+        if (stay) await leaveClaudeCode();
+        if (!isActiveAsyncMutation(mutationToken)) return;
         setData((d) => ({ ...d, apiKey: "", selectedProvider: provider }));
+        if (stay) {
+          setUsesClaudeCode(false);
+          accessChosenRef.current = true;
+          return;
+        }
         setTestResult({ success: true });
         setState("llm_confirmed");
         setCurrentText(SCRIPT.llm_success);
@@ -1747,11 +1774,47 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     ],
   );
 
+  const cancelAccountSignIn = useCallback(() => {
+    invalidateAsyncMutations();
+    setAccountSignInLoading(null);
+  }, [invalidateAsyncMutations]);
+
+  // Claude Code was turned on and picked. In the provider step that finishes the step.
+  const confirmClaudeCode = useCallback(() => {
+    clearPendingTransition();
+    invalidateAsyncMutations();
+    setAccountSignInError(null);
+    setAccountSignInLoading(null);
+    setUsesClaudeCode(true);
+    if (state !== "llm_setup") {
+      accessChosenRef.current = true;
+      return;
+    }
+    pendingLlmSettingsRef.current = null;
+    setData((d) => ({ ...d, apiKey: "", selectedProvider: null }));
+    setShowProviders(false);
+    setState("llm_confirmed");
+    setCurrentText(SCRIPT.llm_success);
+  }, [clearPendingTransition, invalidateAsyncMutations, state]);
+
+  /** Goes on with the ChatGPT account that is already connected. */
+  const confirmChatGPT = useCallback(() => {
+    clearPendingTransition();
+    invalidateAsyncMutations();
+    setUsesClaudeCode(false);
+    pendingLlmSettingsRef.current = null;
+    setData((d) => ({ ...d, apiKey: "", selectedProvider: "openai" }));
+    setShowProviders(false);
+    setState("llm_confirmed");
+    setCurrentText(SCRIPT.llm_success);
+  }, [clearPendingTransition, invalidateAsyncMutations]);
+
   // Use the local Ollama model found by the provider-step probe
   const acceptOllamaDetection = useCallback(async () => {
     clearPendingTransition();
     const mutationToken = beginAsyncMutation();
     setShowProviders(false);
+    setUsesClaudeCode(false);
     const modelName = data.detectedOllamaModel || "llama3.2";
     setData((d) => ({ ...d, selectedProvider: "ollama" }));
     setCurrentText(SCRIPT.llm_selected("ollama"));
@@ -1799,6 +1862,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     clearPendingTransition();
     const mutationToken = beginAsyncMutation();
     setShowProviders(false);
+    setUsesClaudeCode(false);
     const modelName = data.detectedLmStudioModel;
     setData((d) => ({ ...d, selectedProvider: "openai-compatible" }));
     setCurrentText(SCRIPT.llm_selected("openai-compatible"));
@@ -2130,6 +2194,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     testResult,
     accountSignInError,
     accountSignInLoading,
+    usesClaudeCode,
     data,
 
     // Actions
@@ -2163,6 +2228,9 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     selectProvider,
     submitApiKey,
     signInWithAccount,
+    cancelAccountSignIn,
+    confirmClaudeCode,
+    confirmChatGPT,
     skipLLMSetup,
     acceptOllamaDetection,
     acceptLmStudioDetection,

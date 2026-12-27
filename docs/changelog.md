@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The first screen lists the AI subscriptions already signed in on your computer: your own Claude Code, and ChatGPT when Codex is signed in with it. Each takes one step to use. CoWork asks those programs and never reads their credentials. See [Accounts found on this computer](first-result-onboarding.md#accounts-found-on-this-computer).
 - Run a session in your own installed Claude Code, with its own sign-in, an approval for each write, command and web request, and your plan limits shown. A message you send while it works steers it, and **⌘Enter** queues one for after the run. Off by default. See [Running a session in your own Claude Code](claude-code-runtime.md).
 - `cowork run --keep-background` leaves servers and other processes the task started in the background running after the run ends, and prints how to stop them. Without it the run still stops them, and now says so. See [Task results and exit codes](cli.md#task-results-and-exit-codes).
 - `cowork tools auto-approve run_command on|off` lets shell commands such as `rm` run without asking, for unattended runs in a disposable container. Commands that discard Git changes, force-push, publish or destroy infrastructure still need consent. See [CLI](cli.md).

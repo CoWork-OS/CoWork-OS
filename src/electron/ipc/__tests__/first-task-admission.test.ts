@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { CLAUDE_CODE_RUNTIME_CONFIG } from "../../../shared/claude-code-runtime";
 import { ONBOARDING_FIRST_TASK_OPTIONS } from "../../../shared/onboarding";
 import type { Task } from "../../../shared/types";
 import { TaskQueueManager } from "../../agent/queue-manager";
@@ -185,6 +186,31 @@ describe("first task IPC owner", () => {
       id,
       expect.objectContaining({ status: "queued" }),
     );
+  });
+
+  it("admits the person's own Claude Code, with nothing else about it changed", () => {
+    const repo = { createOnce: vi.fn() };
+    const { providerType: _provider, modelKey: _model, ...access } = config;
+    const admit = (patch: object) =>
+      admitFirstTask(
+        repo,
+        randomUUID(),
+        { ...request(randomUUID()), agentConfig: { ...access, ...patch } },
+        route,
+      );
+    const claude = { ...CLAUDE_CODE_RUNTIME_CONFIG, model: "opus" as const };
+    admit({ externalRuntime: claude });
+    expect(repo.createOnce).toHaveBeenCalledOnce();
+    for (const externalRuntime of [
+      { ...claude, agent: "codex" },
+      { ...claude, permissionMode: "approve-all" },
+      { ...claude, ttlSeconds: 60 },
+    ]) {
+      expect(() => admit({ externalRuntime })).toThrow("access settings");
+    }
+    expect(() => admit({ externalRuntime: claude, modelKey: "x" })).toThrow("access settings");
+    expect(() => admit({ externalRuntime: claude, collaborativeMode: true })).toThrow("team");
+    expect(repo.createOnce).toHaveBeenCalledOnce();
   });
 
   it("admits only text onboarding submissions from the renderer", () => {

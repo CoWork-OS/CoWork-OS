@@ -7,6 +7,28 @@ request. **Start task** submits it. **Personalize first** retains the existing
 guided setup. **Explore CoWork**, **Explore without AI** and **Skip onboarding**
 leave setup without starting any pending task.
 
+## Accounts found on this computer
+
+The opening screen and the model setup list the AI subscriptions that are already signed in on
+this computer, each with one step to use it. Nothing is listed when none is found.
+
+| Found | How CoWork knows | What the button does |
+| --- | --- | --- |
+| Claude Code | It asks the installed program for its version and whether it is signed in, as **Settings > AI & Models > Claude Code** does | **Use** shows the notice. After you accept it, Claude Code is on and picked for new sessions, and the first task runs there |
+| ChatGPT | It asks the installed Codex with `codex login status` | **Connect** opens CoWork's own Sign in with ChatGPT in the browser. The request you are writing stays |
+
+CoWork never reads the credentials of either program, and can't use Codex's sign-in as its own.
+It keeps only whether each is signed in and the kind of sign-in. A program inside one of your
+workspaces is never started. The browser app doesn't look for accounts. Tests:
+`src/electron/onboarding/__tests__/codex-sign-in.test.ts` and
+`src/renderer/components/Onboarding/__tests__/found-accounts.test.ts`.
+
+If Claude Code was picked but is signed out by the time the task starts, the task doesn't move to
+another provider: the model setup opens and you choose. Picking a provider there ends the choice
+of Claude Code for new sessions.
+
+## Model access
+
 The task-first path reuses the selected model route when configured. Otherwise it
 opens the existing model setup, preserving the request until setup succeeds. It
 does not supply a free model or install a local model runtime. Quick setup leaves

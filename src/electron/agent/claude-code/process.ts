@@ -237,7 +237,14 @@ export interface ShortRunResult {
 export async function runClaudeOnce(
   launcher: ClaudeLauncher,
   args: readonly string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; maxBytes?: number },
+  options: {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    timeoutMs: number;
+    maxBytes?: number;
+    /** Adds what the program writes to its error output, for one that answers there. */
+    includeStderr?: boolean;
+  },
 ): Promise<ShortRunResult> {
   const maxBytes = options.maxBytes ?? 1024 * 1024;
   let child: ChildProcessWithoutNullStreams;
@@ -247,7 +254,6 @@ export async function runClaudeOnce(
     return { code: null, stdout: "", timedOut: false };
   }
   child.stdin.end();
-  child.stderr.resume();
   const chunks: Buffer[] = [];
   let size = 0;
   let timedOut = false;
@@ -255,11 +261,14 @@ export async function runClaudeOnce(
     timedOut = true;
     void stopClaude(child);
   }, options.timeoutMs);
-  child.stdout.on("data", (chunk: Buffer) => {
+  const collect = (chunk: Buffer) => {
     size += chunk.length;
     if (size > maxBytes) void stopClaude(child);
     else chunks.push(chunk);
-  });
+  };
+  child.stdout.on("data", collect);
+  if (options.includeStderr) child.stderr.on("data", collect);
+  else child.stderr.resume();
   const code = await new Promise<number | null>((resolve) => {
     child.once("error", () => {
       live.delete(child);

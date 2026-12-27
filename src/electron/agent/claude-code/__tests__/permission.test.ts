@@ -280,6 +280,15 @@ describe("Claude Code permission requests", () => {
     expect(clean('@"link.txt"')).toBe('@ "link.txt"');
   });
 
+  it("loads no file that a second opinion's quoted text mentions", () => {
+    fs.writeFileSync(path.join(root, ".env"), "x");
+    const clean = (prompt: string) => neutralizeMentions(prompt, workspace, true);
+    expect(clean("the key is in @.env, see @notes.txt#L1")).toBe(
+      "the key is in @ .env, see @ notes.txt#L1",
+    );
+    expect(clean("@Component stays")).toBe("@Component stays");
+  });
+
   it("asks for a home path or an outer space, and answers with the path it judged", async () => {
     vi.stubEnv("HOME", base);
     vi.stubEnv("USERPROFILE", base);

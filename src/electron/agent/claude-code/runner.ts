@@ -359,9 +359,10 @@ function userMessage(
   images: readonly LLMImageContent[],
   workspace: Workspace,
   uuid: string,
+  review?: boolean,
 ): string {
   const content = [
-    { type: "text", text: neutralizeMentions(prompt, workspace) },
+    { type: "text", text: neutralizeMentions(prompt, workspace, review) },
     ...images.map((image) => ({
       type: "image",
       source: { type: "base64", media_type: image.mimeType, data: image.data },
@@ -426,7 +427,7 @@ export class ClaudeCodeRunner {
    */
   addMessage(prompt: string, images: readonly LLMImageContent[], onRead: OnMessageRead): boolean {
     const uuid = randomUUID();
-    const line = userMessage(prompt, images, this.input.getWorkspace(), uuid);
+    const line = userMessage(prompt, images, this.input.getWorkspace(), uuid, this.input.review);
     return this.active?.addMessage?.(line, uuid, onRead) ?? false;
   }
 
@@ -651,7 +652,7 @@ export class ClaudeCodeRunner {
         },
       });
       // Stays open for messages the person adds; readStream closes it when the turn is done.
-      child.stdin.write(userMessage(prompt, images, workspace, promptId));
+      child.stdin.write(userMessage(prompt, images, workspace, promptId, review));
       const outcome = await reading;
       const { result } = outcome;
       // Files that appear meanwhile are the reviewed session's work.

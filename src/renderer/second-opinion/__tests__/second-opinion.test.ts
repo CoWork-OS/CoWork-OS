@@ -1,6 +1,6 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { SecondOpinionView } from "../../../shared/second-opinion";
 import {
   SecondOpinionActionsContext,
@@ -8,7 +8,13 @@ import {
   type SecondOpinionActions,
 } from "../context";
 import { leavesOut, reviewFacts, reviewLine, sendsWhat } from "../labels";
-import { findReviewer, reviewerId, suggestReviewer, type ReviewerGroup } from "../reviewers";
+import {
+  findReviewer,
+  loadReviewers,
+  reviewerId,
+  suggestReviewer,
+  type ReviewerGroup,
+} from "../reviewers";
 import { SecondOpinionLines } from "../SecondOpinionLines";
 import { SecondOpinionPanel } from "../SecondOpinionPanel";
 
@@ -119,6 +125,29 @@ it("offers your own Claude Code as another view, but not first to an Anthropic s
   expect(suggestReviewer([own, groups[1]], { provider: "anthropic", model: "" }, null)).toBe(
     reviewerId("openai", "gpt-6.3-astra"),
   );
+});
+
+it("lists the connected models when the check of Claude Code hangs", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("window", {
+    setTimeout,
+    electronAPI: {
+      getLLMConfigStatus: async () => ({
+        providers: [{ type: "openai", name: "OpenAI", configured: true }],
+      }),
+      getProviderModels: async () => [{ key: "gpt-small", displayName: "Small" }],
+      getClaudeCodeState: async () => ({ enabled: true, status: null }),
+      checkClaudeCode: () => new Promise(() => {}),
+    },
+  });
+  try {
+    const loading = loadReviewers();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await loading).map(({ name }) => name)).toEqual(["OpenAI"]);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
 });
 
 describe("the words around a review", () => {

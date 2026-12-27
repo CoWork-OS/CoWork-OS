@@ -507,4 +507,27 @@ describe("AgentDaemon.forkTaskSession", () => {
     expect(result?.sideChatTurnContext).toContain("Running ping test now");
     expect(result?.sideChatTurnContext).toContain("do not use them as the current parent status");
   });
+
+  it("does not fork a review that Claude Code wrote, because the fork could never answer", async () => {
+    const createTaskRecord = vi.fn();
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: {
+        findById: () => ({
+          id: "review",
+          source: "side_chat",
+          branchFromTaskId: "task-1",
+          agentConfig: {
+            readOnlyExecution: true,
+            externalRuntime: { kind: "acpx", agent: "claude" },
+            secondOpinion: { reviewer: { runtime: "claude-code" } },
+          },
+        }),
+      },
+      createTaskRecord,
+    });
+    await expect(
+      AgentDaemon.prototype.forkTaskSession.call(daemonLike, { taskId: "review" }),
+    ).rejects.toThrow("can't be forked");
+    expect(createTaskRecord).not.toHaveBeenCalled();
+  });
 });

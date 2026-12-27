@@ -91,7 +91,7 @@ You can change the choice during a session. It applies from your next message.
 
 Only **Ask for approval** shows these cards. There is no "Always allow" here. A card that is dismissed, fails or belongs to a stopped session counts as no. Your own allow rules in Claude Code do not skip the cards, and hooks from your settings do not run. In auto mode both apply, as in your terminal, but neither can lift what CoWork refuses.
 
-Claude Code loads a file named as `@file` without asking. CoWork leaves such a mention alone only when it points into the workspace. Any other one is turned into plain text.
+Claude Code loads a file named as `@file` without asking. CoWork leaves such a mention alone only when it points into the workspace. Any other one is turned into plain text. In a second opinion every mention of a file becomes plain text, because it comes from the quoted reply and files and not from you.
 
 **There is no CoWork sandbox.** Native sessions run commands in a sandbox; here an approved command runs with your own rights. Read each command before you allow it.
 

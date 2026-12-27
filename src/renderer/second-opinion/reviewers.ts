@@ -18,11 +18,16 @@ export interface SessionModel {
 
 const REMEMBERED_KEY = "cowork:second-opinion-reviewer";
 
+const CLAUDE_CODE_WAIT_MS = 4_000;
+const wait = (ms: number) =>
+  new Promise<ReviewerGroup[]>((resolve) => window.setTimeout(() => resolve([]), ms));
+
 /** Every connected provider with its models. */
 export async function loadReviewers(): Promise<ReviewerGroup[]> {
   const [status, claudeCode] = await Promise.all([
     window.electronAPI.getLLMConfigStatus(),
-    loadClaudeCode(),
+    // The first check starts the program, which can hang. The other models don't wait for it.
+    Promise.race([loadClaudeCode(), wait(CLAUDE_CODE_WAIT_MS)]),
   ]);
   const groups = await Promise.all(
     status.providers

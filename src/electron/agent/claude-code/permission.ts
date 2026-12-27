@@ -406,8 +406,10 @@ const MENTION = /(^|[^A-Za-z0-9._%+\-`'"(])@("[^"\n]*"|[^\s"]+)/g;
  * mention is left alone only when it can't reach anything the person would be asked about: it
  * names nothing on disk, or something in the workspace that may be read. Any other one gets a
  * space after the @, which turns it into plain text; the agent can still ask to read the file.
+ * In a second opinion no file may be named this way: the text quotes a reply and files, so the
+ * person didn't choose what it mentions.
  */
-export function neutralizeMentions(prompt: string, workspace: Workspace): string {
+export function neutralizeMentions(prompt: string, workspace: Workspace, review = false): string {
   return prompt.replace(MENTION, (whole, before: string, raw: string) => {
     const bare = raw.replace(/^"|"$/g, "");
     const plain = `${before}@ ${raw}`;
@@ -416,6 +418,7 @@ export function neutralizeMentions(prompt: string, workspace: Workspace): string
     for (const candidate of candidates) {
       const file = path.resolve(workspace.path, candidate);
       if (!fs.existsSync(file)) continue;
+      if (review) return plain;
       const access = evaluateWorkspaceFilesystemAccess(workspace, file, "read");
       if (access.decision !== "allow" || access.reason !== "workspace_path") return plain;
     }

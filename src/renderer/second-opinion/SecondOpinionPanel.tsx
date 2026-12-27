@@ -196,11 +196,17 @@ function Review({ review }: { review: SecondOpinionView }) {
             {toSend.length === 0 ? "Choose a point to send" : `Send ${toSend.length} to session`}
           </button>
         )}
-        {review.chat.map((message) => (
-          <div key={message.id} className="second-opinion-chat" data-from={message.from}>
-            <MarkdownRenderer>{message.text}</MarkdownRenderer>
-          </div>
-        ))}
+        {review.chat.map((message) =>
+          message.from === "app" ? (
+            <p key={message.id} className="second-opinion-note">
+              {message.text}
+            </p>
+          ) : (
+            <div key={message.id} className="second-opinion-chat" data-from={message.from}>
+              <MarkdownRenderer>{message.text}</MarkdownRenderer>
+            </div>
+          ),
+        )}
         {review.answering && (
           <span className="second-opinion-running">
             <Loader2 size={14} className="second-opinion-spin" aria-hidden="true" />

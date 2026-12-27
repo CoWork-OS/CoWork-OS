@@ -58,6 +58,9 @@ const REVIEWER_TOOLS = [
   "parse_document",
 ];
 
+/** After these, a turn without an answer gets none. */
+const ENDED_EARLY = new Set<Task["status"]>(["failed", "cancelled", "interrupted"]);
+
 const messageOf = (event: TaskEvent): string => {
   const payload = event.payload as { message?: unknown; content?: unknown } | undefined;
   const text = payload?.message ?? payload?.content;
@@ -213,7 +216,12 @@ export class SecondOpinionService {
 
   /** The first turn is the review; every later one answers a question about it. */
   private read(task: Task) {
-    const events = this.events(task.id, ["user_message", "assistant_message", "tool_call"]);
+    const events = this.events(task.id, [
+      "user_message",
+      "assistant_message",
+      "tool_call",
+      "follow_up_failed",
+    ]);
     const turns: { question: TaskEvent; events: TaskEvent[] }[] = [];
     for (const event of events) {
       if (event.type === "user_message") turns.push({ question: event, events: [] });
@@ -223,15 +231,26 @@ export class SecondOpinionService {
       turn.events.filter(
         (event) => event.type === "assistant_message" && !isInternal(event) && messageOf(event),
       );
+    /** The reason a turn failed. Its last message then says so too, and is not an answer. */
+    const failureOf = (turn: (typeof turns)[number] | undefined) => {
+      const failed = turn?.events.find((event) => event.type === "follow_up_failed");
+      const payload = failed?.payload as { userMessage?: unknown; error?: unknown } | undefined;
+      const reason = payload?.userMessage || payload?.error;
+      if (!failed) return undefined;
+      return typeof reason === "string" ? reason : "The reviewer ended without an answer.";
+    };
     const active = this.isActive(task);
     const review = turns[0];
     const answers = review ? answersOf(review) : [];
     // Notes before a tool call are replies too: the review is the one that gives the verdict.
-    const answer =
-      [...answers].reverse().find((event) => parseSecondOpinion(messageOf(event))) ??
-      answers[answers.length - 1];
+    const verdict = [...answers].reverse().find((event) => parseSecondOpinion(messageOf(event)));
+    const failure = failureOf(review);
+    // An answer in another form counts only when the review ran to its end: one that was
+    // stopped or failed on the way leaves a note such as "I'll read the file first".
+    const ranToEnd = !failure && (turns.length > 1 || task.status === "completed");
+    const answer = verdict ?? (ranToEnd ? answers[answers.length - 1] : undefined);
     const finished = Boolean(answer) && (!active || turns.length > 1);
-    const text = finished ? messageOf(answer) : undefined;
+    const text = finished && answer ? messageOf(answer) : undefined;
     const filesRead = new Set(
       (review?.events ?? []).flatMap((event) => {
         const payload = event.payload as { tool?: unknown; input?: { path?: unknown } } | undefined;
@@ -242,16 +261,28 @@ export class SecondOpinionService {
           : [];
       }),
     ).size;
-    const chat = turns.slice(1).flatMap((turn, index, all) => {
-      const reply = answersOf(turn).pop();
+    const chat: SecondOpinionView["chat"] = turns.slice(1).flatMap((turn, index, all) => {
+      const failed = failureOf(turn);
+      const reply = failed ? undefined : answersOf(turn).pop();
       const working = active && index === all.length - 1;
       return [
         { id: turn.question.id, from: "person" as const, text: messageOf(turn.question) },
         ...(reply && !working
           ? [{ id: reply.id, from: "reviewer" as const, text: messageOf(reply) }]
           : []),
+        ...(failed && !working
+          ? [{ id: `${turn.question.id}-failed`, from: "app" as const, text: failed }]
+          : []),
       ];
     });
+    const last = chat[chat.length - 1];
+    if (last?.from === "person" && !active && ENDED_EARLY.has(task.status)) {
+      chat.push({
+        id: `${last.id}-ended`,
+        from: "app",
+        text: task.status === "failed" && task.error ? task.error : "Stopped before the answer.",
+      });
+    }
     return {
       active,
       finished,
@@ -259,8 +290,9 @@ export class SecondOpinionService {
       result: text ? parseSecondOpinion(text) : null,
       filesRead,
       chat,
+      failure,
       answering: active && turns.length > 1,
-      ...(finished && review
+      ...(finished && review && answer
         ? { durationMs: Math.max(0, answer.timestamp - review.question.timestamp) }
         : {}),
     };
@@ -268,12 +300,12 @@ export class SecondOpinionService {
 
   private async view(task: Task): Promise<SecondOpinionView> {
     const { config, sessionId } = this.review(task.id);
-    const { active, finished, ...read } = this.read(task);
+    const { active, finished, failure, ...read } = this.read(task);
     const status: SecondOpinionStatus = finished
       ? "done"
       : active
         ? "running"
-        : task.status === "failed" || task.status === "completed"
+        : failure || task.status === "failed" || task.status === "completed"
           ? "failed"
           : "stopped";
     const workspace = finished ? this.host.getWorkspace(sessionId) : undefined;
@@ -287,7 +319,7 @@ export class SecondOpinionService {
       createdAt: task.createdAt,
       status,
       ...(status === "failed"
-        ? { error: task.error || "The reviewer ended without an answer." }
+        ? { error: failure || task.error || "The reviewer ended without an answer." }
         : {}),
       ...read,
       sent: config.sent ?? [],

@@ -8,6 +8,7 @@ export interface TaskDeletionDeps<Refs> {
     findById(id: string): MaybePromise<Task | undefined>;
     isInTemporarySession(id: string): MaybePromise<boolean>;
     findStartedTaskIds(id: string): MaybePromise<string[]>;
+    findSideSessions(id: string): MaybePromise<Task[]>;
     findTemporaryTaskIds(): MaybePromise<string[]>;
     countByWorkspace(workspaceId: string): MaybePromise<number>;
     delete(id: string, options: { purgeDerivedMemory?: boolean }): MaybePromise<void>;
@@ -162,6 +163,11 @@ export function createTaskDeleter<Refs>(deps: TaskDeletionDeps<Refs>) {
 
     const inTemporarySession = existingTask ? await tasks.isInTemporarySession(id) : false;
     if (inTemporarySession) await deleteStartedTasks(id);
+
+    // Its second opinions repeat its work and are reached only through it, so they go too.
+    for (const side of await tasks.findSideSessions(id)) {
+      if (side.agentConfig?.secondOpinion) await deleteTaskCompletely(side.id);
+    }
 
     await removeStoppedTask(id, existingTask, queuedAttachmentRefs);
     if (inTemporarySession && existingTask) await emptyUnusedTempFolder(existingTask.workspaceId);

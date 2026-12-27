@@ -216,6 +216,7 @@ describe("AgentDaemon.forkTaskSession", () => {
             allowedTools: ["read_file"],
             connectorsOff: ["notes"],
             externalRuntime: { kind: "acpx", agent: "claude" },
+            secondOpinion: { eventId: "reply" },
             worktreeMode: "worktree",
             worktreeBaseBranch: "feature/base",
           },
@@ -256,6 +257,8 @@ describe("AgentDaemon.forkTaskSession", () => {
         }),
       }),
     );
+    // Beside a review opened as a thread, it is a side chat and not another review.
+    expect(createTaskRecord.mock.calls[0][0].agentConfig).not.toHaveProperty("secondOpinion");
     // The user typed the side chat's first question.
     expect(sendMessage).toHaveBeenCalledWith(
       "side-task",

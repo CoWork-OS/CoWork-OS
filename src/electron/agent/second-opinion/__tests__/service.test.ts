@@ -168,6 +168,42 @@ describe("SecondOpinionService", () => {
     expect(view.answering).toBe(false);
   });
 
+  it("does not take a note for the answer when the review was stopped or failed", async () => {
+    const first = await start();
+    add(first.id, "assistant_message", { message: "I'll read the file first." });
+    await service.stop(first.id);
+    expect((await service.list("s"))[0]).toMatchObject({ status: "stopped", result: null });
+    expect((await service.list("s"))[0].text).toBeUndefined();
+
+    const second = await start();
+    add(second.id, "assistant_message", { message: "The provider is busy." });
+    add(second.id, "follow_up_failed", { error: "529", userMessage: "The provider is busy." });
+    end(second.id);
+    expect((await service.list("s"))[1]).toMatchObject({
+      status: "failed",
+      error: "The provider is busy.",
+    });
+  });
+
+  it("says why a later question got no answer, and keeps the review", async () => {
+    const { id } = await start();
+    add(id, "assistant_message", { message: ANSWER });
+    end(id);
+    add(id, "user_message", { message: "Why the first?" });
+    add(id, "assistant_message", { message: "The provider is busy." });
+    add(id, "follow_up_failed", { error: "529", userMessage: "The provider is busy." });
+    add(id, "user_message", { message: "And now?" });
+    end(id, "cancelled");
+    const [view] = await service.list("s");
+    expect(view).toMatchObject({ status: "done", text: ANSWER });
+    expect(view.chat.map(({ from, text }) => [from, text])).toEqual([
+      ["person", "Why the first?"],
+      ["app", "The provider is busy."],
+      ["person", "And now?"],
+      ["app", "Stopped before the answer."],
+    ]);
+  });
+
   it("takes the end of a turn for the message before it", async () => {
     add("s", "task_completed", { message: "Task completed" }, "end");
     add("s", "user_message", { message: "Thanks" });

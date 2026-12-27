@@ -30,6 +30,8 @@ It is not told which model did the work. It can't change files, run commands, op
 
 Changed files that look like secrets, lie outside the folder or go over the limit of 40 are left out, and the menu says how many. Text that looks like a key or password is removed from what CoWork sends at the start. The usual rules decide what the reviewer may read after that.
 
+Deleting a session deletes its second opinions too.
+
 A review uses the reviewer's own provider and is billed there, like any other message to it.
 
 ## Where it is not offered

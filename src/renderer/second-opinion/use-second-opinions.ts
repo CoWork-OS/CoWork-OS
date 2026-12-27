@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { whyNoSecondOpinion, type SecondOpinionView } from "../../shared/second-opinion";
 import type { Task, TaskEvent } from "../../shared/types";
 import { hasHostMethods } from "../host/browser-capabilities";
+import { getEffectiveTaskEventType } from "../utils/task-event-compat";
 import type { SecondOpinionActions, SecondOpinionPanelState } from "./context";
 import type { SessionModel } from "./reviewers";
 
@@ -69,7 +70,9 @@ export function useSecondOpinions(
     const stop = window.electronAPI.onTaskEvent((event: TaskEvent) => {
       const ofReview = reviewIds.current.has(event.taskId);
       const ofSession =
-        event.taskId === taskId && reviewIds.current.size > 0 && SESSION_EVENTS.has(event.type);
+        event.taskId === taskId &&
+        reviewIds.current.size > 0 &&
+        SESSION_EVENTS.has(getEffectiveTaskEventType(event));
       if (ofReview || ofSession) refresh();
     });
     return () => {

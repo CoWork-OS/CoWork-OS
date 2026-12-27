@@ -5532,9 +5532,12 @@ export class AgentDaemon extends EventEmitter {
       params.keepPromptProvenance === true && !explicitPrompt && !forkHistory.prefillPrompt,
     );
 
+    // A branch of a second opinion is a conversation of its own, not another review.
+    const { secondOpinion: _review, ...copiedConfig } = sourceTask.agentConfig ?? {};
+    const sourceAgentConfig = sourceTask.agentConfig && copiedConfig;
     const sideChatAgentConfig: AgentConfig | undefined = params.sideChat
       ? {
-          ...sourceTask.agentConfig,
+          ...sourceAgentConfig,
           // A side chat only talks, and an outside runtime has no such mode: a connected
           // model answers instead.
           externalRuntime: undefined,
@@ -5555,7 +5558,7 @@ export class AgentDaemon extends EventEmitter {
           windowTurnCap: 2,
           lifetimeMaxTurns: 8,
         }
-      : sourceTask.agentConfig;
+      : sourceAgentConfig;
 
     const { task: forkedTask, derived } = this.createTaskRecord({
       title: `${sourceTask.title} (${branchLabel})`,

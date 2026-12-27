@@ -1385,6 +1385,11 @@ export const STORAGE_UNITS = {
     "findStartedTaskIds",
     { readonly: true },
   ),
+  task_findSideSessions: storeUnit(
+    (db: Database.Database) => new TaskStore(db),
+    "findSideSessions",
+    { readonly: true },
+  ),
   task_delete: storeUnit((db: Database.Database) => new TaskStore(db), "delete", {
     readonly: false,
   }),

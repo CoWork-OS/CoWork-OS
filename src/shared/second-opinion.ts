@@ -104,8 +104,8 @@ export interface SecondOpinionView {
   sent: number[];
   /** The files changed after the review started. */
   stale: boolean;
-  /** Questions the person asked the reviewer afterwards, and its answers. */
-  chat: { id: string; from: "person" | "reviewer"; text: string }[];
+  /** Questions the person asked the reviewer afterwards, its answers, and why one is missing. */
+  chat: { id: string; from: "person" | "reviewer" | "app"; text: string }[];
   /** It is working on one of those questions. */
   answering: boolean;
 }

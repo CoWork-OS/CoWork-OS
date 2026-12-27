@@ -5,7 +5,8 @@ import { resolveInWorkspace } from "../claude-code/turn-files";
 import { isRecord, text } from "./rpc";
 
 const MAX_EVENT_TEXT = 20_000;
-const MAX_PATHS = 50;
+/** More files than this in one action are not looked at, so such an action is refused. */
+export const MAX_PATHS = 500;
 
 export interface FileChange {
   path: string;
@@ -21,6 +22,8 @@ export interface AgentToolCall {
   status: string;
   input: Record<string, unknown>;
   command: string;
+  /** Where the command runs, when the agent names a folder. */
+  folder: string;
   url: string;
   query: string;
   /** As the agent wrote them; relative ones start at the session's folder. */
@@ -41,7 +44,11 @@ const first = (record: Update, ...keys: string[]): string => {
 };
 
 function commandOf(input: Update): string {
-  const { command } = input;
+  const { args } = input;
+  const program = first(input, "command", "cmd");
+  // With separate arguments the first part alone would hide what runs.
+  const separate = program && Array.isArray(args) && args.length > 0;
+  const command = separate ? [program, ...args] : input.command;
   if (Array.isArray(command)) {
     const words = command.map(String);
     // A shell with its script: the script is what matters.
@@ -52,7 +59,7 @@ function commandOf(input: Update): string {
       .map((word) => (/^[\w./:=@%+,-]+$/.test(word) ? word : JSON.stringify(word)))
       .join(" ");
   }
-  return first(input, "command", "cmd");
+  return program;
 }
 
 /** The latest state of each field, as later updates replace earlier ones. */
@@ -105,9 +112,10 @@ export function readToolCall(update: Update): AgentToolCall {
     status: text(update.status),
     input,
     command,
+    folder: first(input, "workdir", "working_directory", "cwd"),
     url: first(input, "url"),
     query: first(input, "query", "pattern"),
-    paths: [...new Set(paths)].slice(0, MAX_PATHS),
+    paths: [...new Set(paths)].slice(0, MAX_PATHS + 1),
     changes,
     output:
       said ||

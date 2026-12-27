@@ -8839,8 +8839,7 @@ export interface ElectronAPI {
   }) => Promise<import("../shared/onboarding").FoundProjects>;
   /** Desktop only: adds folders from the last search as projects and returns their ids. */
   addFoundProjects?: (data: { paths: string[] }) => Promise<string[]>;
-  /** Desktop only: the person's own Claude Code as a runtime. Status fields only, no account. */
-  /** Agents the person added; missing in the browser app. */
+  /** Desktop only: agents the person added. The values of their variables never come back. */
   getConnectedAgents?: () => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
   addConnectedAgent?: (data: {
     program: import("../shared/connected-agents").ConnectedAgentProgram;
@@ -8864,6 +8863,7 @@ export interface ElectronAPI {
   setTaskConnectedAgent?: (
     data: import("../shared/connected-agents").ConnectedAgentForTask,
   ) => Promise<import("../shared/types").Task>;
+  /** Desktop only: the person's own Claude Code as a runtime. Status fields only, no account. */
   getClaudeCodeState?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
   checkClaudeCode?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
   setClaudeCodeEnabled?: (

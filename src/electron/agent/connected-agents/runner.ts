@@ -196,6 +196,7 @@ export class ConnectedAgentRunner {
       throw connectedAgentErrors.agent(agent.name, "it can't take pictures. Remove them.");
     }
     if (signal.aborted) throw new RpcClosedError();
+    this.requireAgent(); // Turned off or removed while it started.
 
     const content = [
       {

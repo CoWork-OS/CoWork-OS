@@ -11,7 +11,7 @@ import { evaluateWorkspaceFilesystemAccess } from "../../security/access-profile
 import { absoluteTarget, credentialStoreUnder, NobodyAnswered } from "../claude-code/permission";
 import { redactForHistory } from "../claude-code/process";
 import { isRecord, text, type RpcParams } from "./rpc";
-import { shortPath, type AgentToolCall } from "./tool-calls";
+import { MAX_PATHS, shortPath, type AgentToolCall } from "./tool-calls";
 
 export interface AgentQuestion {
   type: ApprovalType;
@@ -44,7 +44,8 @@ async function decideCommand(
   if (GuardrailManager.isCommandBlocked(command).blocked) {
     return no("the command is on CoWork's blocked list");
   }
-  const cwd = deps.workspace.path;
+  const root = deps.workspace.path;
+  const cwd = absoluteTarget(call.folder, root) ?? root;
   const approved = await deps.ask({
     type: "run_command",
     description: `${deps.name} wants to run a command outside CoWork's sandbox.`,
@@ -64,6 +65,7 @@ async function decideCommand(
 }
 
 async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Promise<AgentVerdict> {
+  if (call.paths.length > MAX_PATHS) return no("it names too many files at once");
   const root = deps.workspace.path;
   const reads = call.kind === "read" || call.kind === "search";
   const evaluate = () =>
@@ -185,8 +187,11 @@ export async function decideAgentPermission(
     if (deps.signal.aborted) return no("the task was stopped");
     const verdict = await (() => {
       if (call.command) return decideCommand(call, deps);
-      if (call.paths.length > 0) return decideFiles(call, deps);
-      if (call.url) return decideWeb(call, deps);
+      const files = call.paths.length > 0;
+      // The path or the address that comes with these does not tell what they do.
+      const unclear = ["execute", "switch_mode"].includes(call.kind) || (files && call.url);
+      if (files && !unclear) return decideFiles(call, deps);
+      if (call.url && !unclear) return decideWeb(call, deps);
       return decideUnknown(call, deps);
     })();
     return deps.signal.aborted ? no("the task was stopped") : verdict;

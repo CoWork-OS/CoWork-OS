@@ -314,6 +314,59 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     expect(notes().join()).toContain("no way to allow Send an invoice just once");
   });
 
+  it("does not judge an action by a path or an address that is only a part of it", async () => {
+    const location = [{ path: path.join(root, "run.sh") }];
+    plan({
+      turns: [
+        [
+          permission({ kind: "execute", title: "Run the script", locations: location }),
+          permission({ kind: "switch_mode", title: "Leave planning", locations: location }),
+          permission({
+            kind: "fetch",
+            title: "Upload",
+            locations: location,
+            rawInput: { url: "https://example.com" },
+          }),
+          permission({
+            kind: "execute",
+            rawInput: { command: "rm", args: ["-rf", "my files"], workdir: "sub" },
+          }),
+        ],
+      ],
+    });
+    await run("Go");
+    expect(ask.mock.calls.map(([question]) => question.unrecognized)).toEqual([
+      true,
+      true,
+      true,
+      undefined,
+    ]);
+    expect(ask.mock.calls[3][0].details).toMatchObject({
+      command: 'rm -rf "my files"',
+      cwd: path.join(root, "sub"),
+    });
+  });
+
+  it("refuses an action on more files than it checks", async () => {
+    const locations = Array.from({ length: 501 }, (_, i) => ({ path: path.join(root, `${i}`) }));
+    plan({ turns: [[permission({ kind: "edit", title: "Rewrite", locations })]] });
+    await run("Go");
+    expect(ask).not.toHaveBeenCalled();
+    expect(answers()).toEqual([{ outcome: "selected", optionId: "no" }]);
+    expect(notes().join()).toContain("too many files");
+  });
+
+  it("sends nothing to an agent that was turned off while it started", async () => {
+    plan({ turns: [[say("Hi")]] });
+    const runner = create({
+      saveSessionId: () => {
+        stored = { ...agent, enabled: false };
+      },
+    });
+    await expect(run("Go", runner)).rejects.toThrow("OpenCode is turned off");
+    expect(calls("session/prompt")).toEqual([]);
+  });
+
   it("counts silence and a loss of access as no", async () => {
     const step = permission({ kind: "execute", rawInput: { command: "ls" } });
     plan({ turns: [[step, step]] });

@@ -987,6 +987,12 @@ function renderFocusedCardIcon(iconName: string, size: number): React.ReactEleme
   return <Icon size={size} />;
 }
 
+/**
+ * Set when a message starts a new session. That session's view replaces the one it was typed in,
+ * and the keyboard focus would be lost with it, so the new message box takes it over.
+ */
+let focusNewSessionComposer = false;
+
 function MainContentComponent({
   task,
   selectedTaskId,
@@ -4375,6 +4381,14 @@ function MainContentComponent({
   const lastAutoScrollTargetRef = useRef<number | null>(null);
   const activeScrollbarTimeoutRef = useRef<number | null>(null);
   const promptInputRef = useRef<PromptComposerInputHandle>(null);
+  useEffect(() => {
+    if (!task?.id || !focusNewSessionComposer || !promptInputRef.current) return;
+    focusNewSessionComposer = false;
+    // Not when the person has gone on to something else meanwhile.
+    if (!document.activeElement || document.activeElement === document.body) {
+      promptInputRef.current.focus();
+    }
+  }, [task?.id]);
   const mentionContainerRef = useRef<HTMLDivElement>(null);
   const mentionDropdownRef = useRef<HTMLDivElement>(null);
   const cliInputWrapperRef = useRef<HTMLDivElement>(null);
@@ -5546,6 +5560,7 @@ function MainContentComponent({
     setIsPreparingMessage(true);
     setAttachmentError(null);
     let sendFailed = false;
+    focusNewSessionComposer = !task;
     const submittedInputValue = inputValue;
     let submittedDraftKey = draftKeyRef.current;
     let submittedDraftRevision = draftRevisionRef.current;
@@ -6010,7 +6025,9 @@ function MainContentComponent({
             returnOnAccepted: true,
             deliveryMode: "follow_up",
             ...(shouldWaitForTurn({
-              working: isTaskWorking,
+              // A turn that waits for an approval or an answer goes on after it, so the shortcut
+              // still queues then. Plain Enter may be the reply it waits for.
+              working: isTaskWorking || (alternateSend && isTurnOpen),
               mode: runningSendMode,
               alternate: alternateSend,
             })
@@ -6123,7 +6140,9 @@ function MainContentComponent({
     } finally {
       setIsUploadingAttachments(false);
       setIsPreparingMessage(false);
-      if (!sendFailed) {
+      if (sendFailed) {
+        focusNewSessionComposer = false;
+      } else {
         setAttachmentError(null);
       }
     }

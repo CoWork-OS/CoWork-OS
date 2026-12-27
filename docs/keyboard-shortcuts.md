@@ -120,7 +120,7 @@ While the agent is working, a message you send can go three ways ([watch it (28 
 | Send the other way | Cmd+Enter | Ctrl+Enter |
 | Run in the background | Cmd+Shift+Enter | Ctrl+Shift+Enter |
 
-Pick which one Enter does in **Settings > Appearance > Composer**. When the agent is idle both keys simply send.
+Pick which one Enter does in **Settings > Appearance > Composer**. When the agent is idle both keys simply send. While it waits for an approval or an answer, Cmd+Enter still queues.
 
 While the agent works, the empty message box names the other way: **⌘↵ to queue** (**Ctrl+Enter to queue** on Windows and Linux), or **to steer** when Enter is set to send after the run.
 

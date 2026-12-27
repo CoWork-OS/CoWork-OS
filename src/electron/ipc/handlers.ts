@@ -560,7 +560,10 @@ import { registerTaskToolUsageHandlers } from "./task-tool-usage-handlers";
 import { setGuestEventAuthorizer } from "../security/guest-event-gate";
 import { setGuestClientLookup } from "../security/guest-ipc-gate";
 import { PrincipalCapabilityMiddleware } from "../security/PrincipalCapabilityMiddleware";
-import { prepareVideoPreviewCopy, VIDEO_PREVIEW_CACHE_DIR } from "./video-preview-transcode";
+import { prepareVideoPreviewCopy } from "./video-preview-transcode";
+import { CONVERTED_IMAGE_EXTENSIONS, prepareImagePreviewCopy } from "./image-preview-convert";
+import { PREVIEW_CACHE_DIR } from "./preview-copy";
+import { decodeText, looksLikeText, TEXT_CHECK_BYTES } from "./text-preview";
 import { YouTubeQuestionService } from "../youtube";
 import { assertYouTubeIngestionAccess, createYouTubeIngestionOptions } from "../youtube/access";
 
@@ -779,6 +782,8 @@ type FileViewerRequestOptions = {
   enableImageOcr?: boolean;
   imageOcrMaxChars?: number;
   includeImageContent?: boolean;
+  /** Only the text of a known document type is wanted: convert nothing, guess nothing. */
+  textOnly?: boolean;
   includePdfBase64?: boolean;
   presentationRenderMode?: PptxPreviewRenderMode;
 };
@@ -2776,6 +2781,7 @@ export async function setupIpcHandlers(
         enableImageOcr,
         imageOcrMaxChars,
         includeImageContent = true,
+        textOnly = false,
         includePdfBase64 = false,
         presentationRenderMode = "full",
       } = data;
@@ -2868,8 +2874,18 @@ export async function setupIpcHandlers(
           ".prettierrc",
           ".eslintrc",
         ];
-        const imageExtensions = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"];
-        const videoExtensions = [".mp4", ".mov", ".webm"];
+        const imageExtensions = [
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".gif",
+          ".webp",
+          ".avif",
+          ".svg",
+          ".bmp",
+          ".ico",
+        ];
+        const videoExtensions = [".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mpg", ".mpeg"];
         const audioExtensions = [".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac"];
 
         if (ext === ".md" || ext === ".markdown") return "markdown";
@@ -2901,7 +2917,7 @@ export async function setupIpcHandlers(
         if (ext === ".xlsx" || ext === ".xls" || ext === ".xlsm") return "xlsx";
         if (ext === ".json" || ext === ".jsonl" || ext === ".geojson") return "json";
         if (ext === ".csv" || ext === ".tsv") return "csv";
-        if (imageExtensions.includes(ext)) return "image";
+        if (imageExtensions.includes(ext) || CONVERTED_IMAGE_EXTENSIONS.has(ext)) return "image";
         if (videoExtensions.includes(ext)) return "video";
         if (audioExtensions.includes(ext)) return "audio";
         if (codeExtensions.includes(ext)) return "code";
@@ -2931,6 +2947,22 @@ export async function setupIpcHandlers(
           fileType = "json";
         }
       }
+      // Files without a known extension, such as Dockerfile, LICENSE or .gitignore, are shown
+      // when what they hold is text.
+      const isGuessedText =
+        fileType === "unsupported" && !textOnly && stats.isFile()
+          ? await (async () => {
+              const handle = await fs.open(fileReadPath, "r");
+              try {
+                const head = Buffer.alloc(Math.min(TEXT_CHECK_BYTES, stats.size));
+                const { bytesRead } = await handle.read(head, 0, head.length, 0);
+                return looksLikeText(head.subarray(0, bytesRead));
+              } finally {
+                await handle.close();
+              }
+            })()
+          : false;
+      if (isGuessedText) fileType = "code";
       const shouldAttemptImageOcr = shouldRunImageOcr({
         enableImageOcr,
         extension,
@@ -2941,7 +2973,8 @@ export async function setupIpcHandlers(
       const MAX_TEXT_SIZE = 5 * 1024 * 1024; // 5MB
       const MAX_PDF_SIZE = 75 * 1024 * 1024; // 75MB
       const MAX_PDF_BASE64_SIZE = 25 * 1024 * 1024; // 25MB for inline review surfaces
-      const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB
+      const MAX_IMAGE_SIZE = 50 * 1024 * 1024; // 50MB
+      const MAX_CONVERTED_IMAGE_SIZE = 500 * 1024 * 1024; // The copy that is shown is far smaller
       const MAX_AUDIO_SIZE = 200 * 1024 * 1024; // 200MB
       const MAX_PPTX_VIEWER_SIZE = 50 * 1024 * 1024; // 50MB before hard-stop
       const MAX_XLSX_SIZE = 20 * 1024 * 1024; // 20MB for spreadsheets
@@ -2949,10 +2982,12 @@ export async function setupIpcHandlers(
       const MAX_INLINE_VIDEO_DATA_URL_SIZE = 25 * 1024 * 1024; // 25MB for reliable in-app playback
       const MAX_INLINE_AUDIO_DATA_URL_SIZE = 25 * 1024 * 1024;
 
-      if (fileType === "image" && stats.size > MAX_IMAGE_SIZE) {
+      const convertsImage = CONVERTED_IMAGE_EXTENSIONS.has(extension);
+      const maxImageSize = convertsImage ? MAX_CONVERTED_IMAGE_SIZE : MAX_IMAGE_SIZE;
+      if (fileType === "image" && stats.size > maxImageSize) {
         return {
           success: false,
-          error: "File too large for preview (max 10MB for images)",
+          error: `File too large for preview (max ${maxImageSize / (1024 * 1024)}MB for this kind of image)`,
         };
       }
       if (fileType === "audio" && stats.size > MAX_AUDIO_SIZE) {
@@ -3029,7 +3064,9 @@ export async function setupIpcHandlers(
           case "code":
           case "text":
           case "json": {
-            content = await fs.readFile(fileReadPath, "utf-8");
+            content = isGuessedText
+              ? decodeText(await fs.readFile(fileReadPath))
+              : await fs.readFile(fileReadPath, "utf-8");
             break;
           }
 
@@ -3080,12 +3117,30 @@ export async function setupIpcHandlers(
               ".jpeg": "image/jpeg",
               ".gif": "image/gif",
               ".webp": "image/webp",
+              ".avif": "image/avif",
               ".svg": "image/svg+xml",
               ".bmp": "image/bmp",
               ".ico": "image/x-icon",
             };
 
-            if (includeImageContent) {
+            if (includeImageContent && convertsImage && !textOnly) {
+              try {
+                const copy = await prepareImagePreviewCopy(fileReadPath, stats);
+                const buffer = await fs.readFile(copy.path);
+                content = `data:${copy.mimeType};base64,${buffer.toString("base64")}`;
+              } catch (error) {
+                logger.warn(
+                  `Image preview copy failed for ${fileReadPath}: ${error instanceof Error ? error.message : String(error)}`,
+                );
+                return {
+                  success: false,
+                  error:
+                    process.platform !== "darwin" && extension.startsWith(".hei")
+                      ? "This photo can't be previewed here. HEIC photos need heif-convert on this computer."
+                      : "This picture can't be previewed here.",
+                };
+              }
+            } else if (includeImageContent && !convertsImage) {
               const buffer = await fs.readFile(fileReadPath);
               const mimeType = mimeTypes[extension] || "image/png";
               content = `data:${mimeType};base64,${buffer.toString("base64")}`;
@@ -3099,6 +3154,7 @@ export async function setupIpcHandlers(
           }
 
           case "audio": {
+            if (textOnly) break;
             mimeType =
               ((mime.lookup(fileReadPath) || undefined) as string | undefined) || undefined;
             if (!mimeType || !mimeType.startsWith("audio/")) {
@@ -3137,6 +3193,8 @@ export async function setupIpcHandlers(
           }
 
           case "video": {
+            // A message with a video attached must not wait for a conversion.
+            if (textOnly) break;
             // A MOV that plays as it is holds the same streams as an MP4, and is served as one.
             mimeType = extension === ".webm" ? "video/webm" : "video/mp4";
             if (extension !== ".webm") {
@@ -3144,15 +3202,22 @@ export async function setupIpcHandlers(
               try {
                 copyPath = await prepareVideoPreviewCopy(fileReadPath, stats);
               } catch (error) {
-                // The player then says that it can't play this file.
                 logger.warn(
                   `Video preview copy failed for ${fileReadPath}: ${error instanceof Error ? error.message : String(error)}`,
                 );
+                if (![".mp4", ".mov", ".m4v"].includes(extension)) {
+                  return {
+                    success: false,
+                    error:
+                      "This video couldn't be converted for a preview. Check that ffmpeg is installed, or open it in another app.",
+                  };
+                }
+                // The player then tries the file itself, and says so if it can't play it.
               }
               if (copyPath) {
                 playbackUrl = createLocalPreviewFileUrl({
                   resolvedPath: copyPath,
-                  rootPath: VIDEO_PREVIEW_CACHE_DIR,
+                  rootPath: PREVIEW_CACHE_DIR,
                   mimeType,
                 });
                 content = null;

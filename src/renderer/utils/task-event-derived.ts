@@ -62,6 +62,8 @@ export type RendererEventVisibility = "live" | "inspect-only" | "debug-only";
 export interface CommandOutputSession {
   id: string;
   command: string;
+  /** What the agent said the command is for. */
+  description?: string;
   output: string;
   isRunning: boolean;
   exitCode: number | null;
@@ -851,6 +853,9 @@ export function deriveCommandOutputSessions(
         session = {
           id: event.id || `command-${event.timestamp}-${syntheticIdCounter++}`,
           command: payloadCommand,
+          ...(typeof payload.description === "string" && payload.description
+            ? { description: payload.description }
+            : {}),
           output: "",
           isRunning: true,
           exitCode: null,

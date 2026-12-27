@@ -9814,6 +9814,8 @@ export class AgentDaemon extends EventEmitter {
       trustedLocalComputerUse,
       askInFullAccess: details?.askInFullAccess === true,
       startsInOwnFolder: details?.startsInOwnFolder === true,
+      ownTempFilesSince:
+        typeof details?.ownTempFilesSince === "number" ? details.ownTempFilesSince : undefined,
       trustedTaskComputer: Boolean(
         task &&
         workspace &&
@@ -10190,6 +10192,7 @@ export class AgentDaemon extends EventEmitter {
         // Only requestApproval sets this (see its option).
         askInFullAccess: undefined,
         startsInOwnFolder: undefined,
+        ownTempFilesSince: undefined,
       },
       opts.allowPersistence !== false,
     );
@@ -10977,6 +10980,7 @@ export class AgentDaemon extends EventEmitter {
     signal?: AbortSignal,
     validateDecision?: (approved: boolean, action: ApprovalResponseAction) => Promise<boolean>,
     approvalBinding?: { approvalId: string; revisionHash: string },
+    onUnanswered?: () => void,
   ): Promise<boolean> {
     if (signal?.aborted) {
       throw new Error("Approval request cancelled because tool execution ended");
@@ -11012,6 +11016,10 @@ export class AgentDaemon extends EventEmitter {
     let abortListener: (() => void) | undefined;
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
+    const answerWithinMs: number = details?.answerWithinMs ?? APPROVAL_REQUEST_TIMEOUT_MS;
+    const timeoutMessage = details?.answerWithinMs
+      ? `Nobody answered this within ${formatApprovalWindow(answerWithinMs)}, so it counted as a no. The work goes on without it.`
+      : INLINE_APPROVAL_TIMEOUT_MESSAGE;
     // The tool continues with the denial, so the task is running again.
     const resumeAfterDenial = () => {
       const currentTask = this.taskRepo.findById(taskId);
@@ -11041,8 +11049,8 @@ export class AgentDaemon extends EventEmitter {
         new Promise<never>((_, reject) => {
           timeoutHandle = setTimeout(() => {
             timedOut = true;
-            reject(new Error(INLINE_APPROVAL_TIMEOUT_MESSAGE));
-          }, APPROVAL_REQUEST_TIMEOUT_MS);
+            reject(new Error(timeoutMessage));
+          }, answerWithinMs);
         }),
       ];
       if (signal) {
@@ -11114,10 +11122,11 @@ export class AgentDaemon extends EventEmitter {
     } catch (error) {
       if (timedOut && !signal?.aborted) {
         await dismissPendingCard.call(this, taskId, error, "approval_timeout");
+        onUnanswered?.();
         runtime?.recordPermissionDenial?.(trackingKey);
         resumeAfterDenial();
         this.logEvent(taskId, "assistant_message", {
-          message: INLINE_APPROVAL_TIMEOUT_MESSAGE,
+          message: timeoutMessage,
           source: "assistant_approval_timeout",
           approvalType: type,
         });
@@ -11125,7 +11134,7 @@ export class AgentDaemon extends EventEmitter {
           assistantInput: true,
           approvalType: type,
           reason: "timeout",
-          message: INLINE_APPROVAL_TIMEOUT_MESSAGE,
+          message: timeoutMessage,
         });
         return false;
       }
@@ -11773,6 +11782,11 @@ export class AgentDaemon extends EventEmitter {
       askInFullAccess?: boolean;
       /** The caller runs the command only from inside the session's own temporary folder. */
       startsInOwnFolder?: boolean;
+      /** Full access of an external runtime: clearing its own temporary files asks nothing. */
+      clearsOwnTempFiles?: boolean;
+      /** Counts as a no when nobody answers for this long, in place of the usual window. */
+      answerWithinMs?: number;
+      onUnanswered?: () => void;
     },
   ): Promise<boolean> {
     if (opts?.signal?.aborted) {
@@ -11801,6 +11815,12 @@ export class AgentDaemon extends EventEmitter {
     // Likewise, only a caller's option lets a Full access task show and honor this card.
     delete enrichedDetails.askInFullAccess;
     delete enrichedDetails.startsInOwnFolder;
+    delete enrichedDetails.ownTempFilesSince;
+    delete enrichedDetails.answerWithinMs;
+    if (opts?.clearsOwnTempFiles === true) {
+      enrichedDetails.ownTempFilesSince = this.taskRepo.findById(taskId)?.createdAt;
+    }
+    if (opts?.answerWithinMs) enrichedDetails.answerWithinMs = opts.answerWithinMs;
     if (opts?.startsInOwnFolder === true) enrichedDetails.startsInOwnFolder = true;
     if (opts?.askInFullAccess === true) enrichedDetails.askInFullAccess = true;
     const alwaysAllowApp = computerUseAlwaysAllowCandidate(
@@ -12295,6 +12315,7 @@ export class AgentDaemon extends EventEmitter {
           opts?.signal,
           validateDecision,
           { approvalId: approval.id, revisionHash: approvalRequestRevisionHash(approval) },
+          ...(opts?.onUnanswered ? [opts.onUnanswered] : []),
         );
         // Denied, dismissed or lapsed; a cancelled request throws, and an Allow that no longer
         // held keeps its own action.

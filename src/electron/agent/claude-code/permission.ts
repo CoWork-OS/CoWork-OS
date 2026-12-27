@@ -63,10 +63,15 @@ export interface PermissionDeps {
 
 const NOT_APPROVED =
   "This was not approved. Don't try another way to do the same thing; continue without it or explain what you need.";
+const NOBODY_ANSWERED =
+  "The user is away and did not answer, so this was not done. Don't try another way to do the same thing. Go on with everything that doesn't need it, without deleting files, and say at the end what you left out.";
 const DELEGATED =
   "This run may only read files in the workspace. Report what you would change in your reply instead.";
 const ASK_IN_REPLY =
   "Ask this in your reply as plain text and end your turn; the user will answer.";
+
+/** Thrown by `ask` when the time to answer ran out, so Claude Code can be told to go on. */
+export class NobodyAnswered extends Error {}
 
 /** Outside the workspace is a question for `ask`, not a refusal. Hard limits still refuse. */
 const ASKED_FOR = { externalApprovalGranted: true } as const;
@@ -370,7 +375,8 @@ export async function decidePermission(
       }
     })();
     return deps.signal.aborted ? deny("The task was stopped.") : decision;
-  } catch {
+  } catch (error) {
+    if (error instanceof NobodyAnswered && !deps.signal.aborted) return deny(NOBODY_ANSWERED);
     return deny("CoWork could not get a decision for this, so it was not allowed.");
   }
 }

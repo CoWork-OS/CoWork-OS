@@ -10,9 +10,11 @@ import { isClaudeCodeReview } from "../../../shared/second-opinion";
 import { loadPolicies } from "../../admin/policies";
 import type { LLMImageContent, LLMImageMimeType } from "../llm/types";
 import { loadImageFromFile } from "../llm/image-utils";
+import { UNATTENDED_ANSWER_MS } from "../approval-timeouts";
 import type { AgentDaemon } from "../daemon";
 import { resolveClaudeCodeTaskAccess } from "./access";
 import { ClaudeCodeError } from "./errors";
+import { NobodyAnswered } from "./permission";
 import { ClaudeCodeRunner } from "./runner";
 import {
   earlierConversation,
@@ -87,18 +89,38 @@ export function createClaudeCodeTaskRunner(input: {
         input.getWorkspace().permissions,
         loadPolicies().runtime,
       ),
-    ask: (question, signal, access) =>
+    ask: async (question, signal, access) => {
+      // Set when the time to answer ran out, which only Full access has.
+      let unanswered = false;
       // Full access answers by the task's own permission rules: an action they allow gets no
       // card, a denied one stays denied, and one that needs consent in every profile still asks.
       // In the other profiles every action that comes here is the person's to decide.
-      daemon.requestApproval(taskId, question.type, question.description, question.details, {
-        allowAutoApprove: access === "full",
-        requireExplicitApproval: access !== "full",
-        noStandingApproval: true,
-        askInFullAccess: true,
-        startsInOwnFolder: access === "full" && question.startsInOwnFolder === true,
-        signal,
-      }),
+      const approved = await daemon.requestApproval(
+        taskId,
+        question.type,
+        question.description,
+        question.details,
+        {
+          allowAutoApprove: access === "full",
+          requireExplicitApproval: access !== "full",
+          noStandingApproval: true,
+          askInFullAccess: true,
+          startsInOwnFolder: access === "full" && question.startsInOwnFolder === true,
+          ...(access === "full"
+            ? {
+                clearsOwnTempFiles: true,
+                answerWithinMs: UNATTENDED_ANSWER_MS,
+                onUnanswered: () => {
+                  unanswered = true;
+                },
+              }
+            : {}),
+          signal,
+        },
+      );
+      if (unanswered) throw new NobodyAnswered();
+      return approved;
+    },
     askQuestions,
     loadSessionId: () =>
       // A conversation from before the session left Claude Code lacks everything said since.

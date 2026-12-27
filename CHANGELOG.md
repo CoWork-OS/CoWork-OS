@@ -43,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A Claude Code session in **Full access** no longer stands still for hours when nobody answers an approval. After 15 minutes the step counts as not allowed, and the work goes on without it. See [Full access while you are away](docs/claude-code-runtime.md#full-access-while-you-are-away).
+- Fewer needless approvals: a variable named `dd` or the word "format" in a script is no longer taken for a command that erases a disk. In Full access, Claude Code may also delete temporary files made since the session began, and Python's cache folders, without asking.
 - Side Chat works beside a session that runs in Claude Code. It failed before; now your default connected model answers it.
 - A session started without a folder no longer loses its files when the computer restarts. Its folder was in the system's temporary folder, which a restart empties; it is now in CoWork's data folder and counts under **Settings > Storage**. Folders of existing sessions stay where they are. A session whose folder has gone says so and goes on in an empty one, instead of failing. Leaving a **Temporary** session also deletes the files it made there.
 - Going to another session and back no longer turns the pictures and file previews of a session into "Preview unavailable". They were looked up in the other session's folder and never tried again.

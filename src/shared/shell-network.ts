@@ -607,13 +607,17 @@ const DD_READ_OPERAND =
 // `"$@"` and `"${list[@]}"` expand to several words even inside quotes.
 const MULTI_WORD_EXPANSION = /\$\{?@|\[@\]/;
 
+// The output of a whole group goes to a file: `(dd if=a) >b`, `{ dd if=a; } >b`, `done >b`.
+const GROUP_OUTPUT =
+  /(?:[)}]|\b(?:done|fi|esac))\s*(?:\d*<?>|&>)(?!&[12]|>?\s*\/dev\/null(?![\w./-]))/;
+
 /**
  * The `dd` word of each `dd` that writes no file: no `of=`, no output redirected to a file, and
  * nothing in its arguments that could turn into either. Such a `dd` only prints what it reads,
  * as `cat` does.
  */
 function readOnlyDdSpans(command: string): Array<[number, number]> {
-  if (!/\bdd\b/.test(command)) return [];
+  if (!/\bdd\b/.test(command) || GROUP_OUTPUT.test(command)) return [];
   // `skip=$((offset + 6))` is always one number. Same length, so offsets still fit.
   const text = command.replace(/\$\(\([\w\s+*/%$-]*\)\)/g, (match) => "0".repeat(match.length));
   const tokens = tokenizeShell(text);
@@ -865,6 +869,75 @@ export function plainRelativeDeletes(command: string): {
   return deletes.length > 0 ? { deletes, folders } : null;
 }
 
+/** Folders that Python and its tools fill again by themselves. */
+const CACHE_FOLDER = /(?:^|\/)(?:__pycache__|\.(?:pytest|mypy|ruff)_cache)$/;
+const PLAIN_PATH = /^[\w@%+=,./-]+$/;
+const ASSIGNMENT = /^([A-Za-z_]\w*)=([\w@%+,./-]*)$/;
+
+/**
+ * Each `rm` whose paths are written out in full or only end in a cache folder, with those paths.
+ * They mean the same wherever the command runs, so `cd` does not matter here. A variable counts
+ * when the command sets it once, to a plain value, before anything that could skip that.
+ * `movesFiles` is set when the command could bring in files from elsewhere first.
+ */
+export function literalDeletes(command: string): {
+  deletes: Array<{ start: number; end: number; caches: boolean; targets: string[] }>;
+  movesFiles: boolean;
+} | null {
+  if (!/\brm\b/.test(command)) return null;
+  const text = withoutHeredocBodies(command);
+  const tokens = text === null ? null : tokenizeShell(text);
+  if (text === null || !tokens) return null;
+  if (mayRedefineCommands(tokens, splitSegments(tokens, text.length))) return null;
+  const commands = simpleCommands(tokens);
+  const variables = new Map<string, string>();
+  for (const { words, before, after } of commands) {
+    const parts = words.map((word) => ASSIGNMENT.exec(word.text));
+    if (words.length === 0 || !parts.every((part) => part !== null)) continue;
+    if (![before, after].every((mark) => mark === undefined || /^(?:;|\n)+$/.test(mark))) continue;
+    if (
+      /[({]|\b(?:if|for|while|until|select|case|function)\b/.test(text.slice(0, words[0].start))
+    ) {
+      continue;
+    }
+    for (const part of parts) {
+      const [, name, value] = part;
+      const mentions = text.match(new RegExp(String.raw`(?<!\$|\$\{|\w)${name}\b`, "g"));
+      if (mentions?.length === 1) variables.set(name, value);
+    }
+  }
+  const setBefore = (name: string, index: number) =>
+    text.search(new RegExp(String.raw`(?<!\$|\$\{|\w)${name}=`)) < index;
+  const deletes = commands.flatMap(({ words: all, after }) => {
+    const words = withoutReservedWords(all);
+    if (words[0]?.text !== "rm" || after === "(" || after === "`") return [];
+    const targets: string[] = [];
+    for (const { text: word, start } of words.slice(1)) {
+      if (/^-[rRfvd]+$/.test(word)) continue;
+      const target = word
+        .replace(/^(["'])(.*)\1$/, (whole, quote: string, inner: string) =>
+          quote === "'" && inner.includes("$") ? whole : inner,
+        )
+        .replace(/\$(?:(\w+)|\{(\w+)\})/g, (whole, plain?: string, braced?: string) => {
+          const name = plain ?? braced ?? "";
+          return setBefore(name, start) ? (variables.get(name) ?? whole) : whole;
+        });
+      if (word.startsWith("-") || !PLAIN_PATH.test(target)) return [];
+      targets.push(target);
+    }
+    const caches = targets.length > 0 && targets.every((target) => CACHE_FOLDER.test(target));
+    return caches || (targets.length > 0 && targets.every((target) => target.startsWith("/")))
+      ? [{ start: words[0].start, end: words[0].end, caches, targets }]
+      : [];
+  });
+  // Read in scripts too, so in the whole command and not only in what the shell runs.
+  const movesFiles =
+    /\b(?:mv|ln|mount\w*|hdiutil|rsync|ditto|shutil|\w*(?:move|rename|replace|link)\w*)\b/i.test(
+      command,
+    );
+  return deletes.length > 0 ? { deletes, movesFiles } : null;
+}
+
 /** Sensitive command names, matched where a command runs rather than anywhere in the text. */
 const SENSITIVE_COMMAND_NAMES = new Set([
   "sudo",
@@ -984,9 +1057,19 @@ function runsListedCommand(command: string, names: Set<string>, fallback: RegExp
   return false;
 }
 
+/**
+ * `dd` and `reboot` where they can be the program. In code `dd` is often a variable, as in
+ * `dd=sqrt(x)`, `2*dd*y` or `f(dd, 1)`, and what follows it there can't follow the program's name;
+ * `{dd,of=x}` is a list the shell expands to a command, and `(dd) >x` writes. `last reboot` prints when it started.
+ */
+export const DD_PROGRAM = String.raw`dd\b(?![=*:/\[\]-]|\s*[=+]|\s*\)(?!\s*\d*[<>])|\.(?!exe\b)|(?<!\{[^\s{}]*)\s*,)`;
+export const REBOOT_PROGRAM = String.raw`(?<!\blast[ \t])reboot\b`;
+
 /** Match sensitive command words in executable text, including shell command substitutions. */
-export const SENSITIVE_SHELL_COMMAND_WORD =
-  /(?:^|[\s;&|()`'"])(?:(?:\/usr)?\/s?bin\/)?(?:sudo|rm|dd|mkfs|diskutil|shutdown|reboot|killall)\b/i;
+export const SENSITIVE_SHELL_COMMAND_WORD = new RegExp(
+  String.raw`(?:^|[\s;&|()\x60'"])(?:(?:\/usr)?\/s?bin\/)?(?:(?:sudo|rm|mkfs|diskutil|shutdown|killall)\b|${DD_PROGRAM}|${REBOOT_PROGRAM})`,
+  "i",
+);
 
 /**
  * As {@link SENSITIVE_SHELL_COMMAND_WORD}, for the names no auto-approval setting may clear.
@@ -994,8 +1077,10 @@ export const SENSITIVE_SHELL_COMMAND_WORD =
  * escalation they set up; this predicate is only ever consulted for text the walk above could
  * not read plainly, where naming one of these at all is reason enough to keep asking.
  */
-const AUTO_APPROVAL_BARRED_COMMAND_WORD =
-  /(?:^|[\s;&|()`'"=])(?:(?:\/usr)?\/s?bin\/)?(?:sudo|doas|dd|mkfs|diskutil|shutdown|reboot|killall)\b/i;
+const AUTO_APPROVAL_BARRED_COMMAND_WORD = new RegExp(
+  String.raw`(?:^|[\s;&|()\x60'"=])(?:(?:\/usr)?\/s?bin\/)?(?:(?:sudo|doas|mkfs|diskutil|shutdown|killall)\b|${DD_PROGRAM}|${REBOOT_PROGRAM})`,
+  "i",
+);
 
 /**
  * URLs count as network access unless their authority is a bare loopback host.

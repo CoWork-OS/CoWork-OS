@@ -16,7 +16,9 @@ import {
   actionCardButtonLabel,
   approvalActionCardFromDetails,
 } from "../../shared/approval-action-card";
+import { formatApprovalWindow } from "./approval-timeouts";
 import { describeCommandRisks } from "./runtime/command-risks";
+import { withoutHarmlessDeletes } from "./runtime/scratch-deletes";
 
 // Shared so the needs-you queue can tell approval decisions from ordinary questions.
 export { ASSISTANT_APPROVAL_QUESTION_ID };
@@ -53,8 +55,14 @@ function buildApprovalPreview(details: Record<string, unknown> | undefined) {
   const maxLength = label === "Command" ? MAX_COMMAND_PREVIEW_LENGTH : MAX_APPROVAL_PREVIEW_LENGTH;
   const omittedChars = Math.max(0, content.length - maxLength);
   const purposeText = label === "Command" ? normalizeText(purpose, 160) : "";
+  const since = details?.ownTempFilesSince;
   const { asks, risks, more } =
-    label === "Command" ? describeCommandRisks(content) : { asks: false, risks: [], more: 0 };
+    label === "Command"
+      ? describeCommandRisks(content, (command) =>
+          typeof since === "number" ? withoutHarmlessDeletes(command, since) : command,
+        )
+      : { asks: false, risks: [], more: 0 };
+  const answerWithinMs = details?.answerWithinMs;
   const profile = details?.accessProfile as { id?: unknown } | undefined;
   const why =
     label !== "Command" || risks.length > 0
@@ -72,6 +80,11 @@ function buildApprovalPreview(details: Record<string, unknown> | undefined) {
     ...(more > 0 ? { moreRisks: more } : {}),
     ...(why ? { why } : {}),
     ...(purposeText ? { purpose: purposeText } : {}),
+    ...(typeof answerWithinMs === "number"
+      ? {
+          unanswered: `Without an answer in ${formatApprovalWindow(answerWithinMs)}, the work goes on without this.`,
+        }
+      : {}),
   };
 }
 

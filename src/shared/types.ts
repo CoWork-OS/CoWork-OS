@@ -5601,6 +5601,8 @@ export interface RequestUserInputPreview {
   why?: string;
   /** What the command is for, in the words of the agent that asks. Not checked by CoWork. */
   purpose?: string;
+  /** What happens when nobody answers, where that is not simply waiting. */
+  unanswered?: string;
 }
 
 /** One reason a command needs consent, and the part of the command it is about. */

@@ -72,7 +72,7 @@ import {
 } from "../../security/access-profile-paths";
 import { ENVIRONMENT_BROWSER_TOOLS } from "../../../shared/execution-environment";
 import { isDiskFormatCommand, matchesDangerousCommandRule } from "./command-risks";
-import { withoutOwnScratchDeletes } from "./scratch-deletes";
+import { withoutHarmlessDeletes, withoutOwnScratchDeletes } from "./scratch-deletes";
 import { EXPLICIT_CONSENT_KINDS, type ExplicitConsentKind } from "../../../shared/explicit-consent";
 
 const SOURCE_PRECEDENCE: Record<string, number> = {
@@ -123,6 +123,11 @@ export interface PermissionEngineRequest {
    * the check of guardOwnScratchDeletes, so it can only start inside the session's own folder.
    */
   startsInOwnFolder?: boolean;
+  /**
+   * Set by requestApproval for an external runtime in Full access, never by a tool: when the
+   * session began. Deleting temporary files made since then, or a Python cache, asks nothing.
+   */
+  ownTempFilesSince?: number;
 }
 
 type PermissionFacts = {
@@ -1515,10 +1520,14 @@ export class PermissionEngine {
     const executableCommand = isShell ? maskShellDataArguments(rawCommand) : rawCommand;
     const isIrreversibleCommand = isShell && isIrreversibleShellCommand(rawCommand);
     // Deleting what the session made in its own temporary folder needs no consent.
-    const consentCommand =
+    const withoutScratch =
       isShell && request.startsInOwnFolder === true
         ? withoutOwnScratchDeletes(executableCommand, request.workspace)
         : executableCommand;
+    const consentCommand =
+      isShell && request.ownTempFilesSince !== undefined
+        ? withoutHarmlessDeletes(withoutScratch, request.ownTempFilesSince)
+        : withoutScratch;
     const isExternalFileAccess = approvalType === "external_file_access";
     const isDeleteLike =
       approvalType === "delete_file" ||

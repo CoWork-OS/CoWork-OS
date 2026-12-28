@@ -835,7 +835,7 @@ describe("isTaskActivelyWorking", () => {
     expect(readFileForViewer).toHaveBeenCalledWith(
       ".cowork/uploads/123/report.pdf",
       "/workspace",
-      expect.objectContaining({ imageOcrMaxChars: 6000 }),
+      expect.objectContaining({ imageOcrMaxChars: 6000, textOnly: true }),
     );
     expect(result.extractionWarnings).toEqual([]);
     expect(result.message).toContain("- report.pdf (.cowork/uploads/123/report.pdf)");

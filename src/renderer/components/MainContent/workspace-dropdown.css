@@ -1,0 +1,352 @@
+/* The composer's folder picker (WorkspaceDropdownMenu.tsx). It follows the Calm popovers: a raised
+   card with inset rows. The search field, folders and actions share one icon column.
+
+   A column, so when the menu is capped to the space it has only the list scrolls and the search
+   field and actions stay visible. The component sets the cap, picks the side and keeps it inside
+   the window. Rendered in a portal on <body> with viewport coordinates, so no composer, card or
+   scroll area can clip it. It sits above the title bar's drag region. */
+.workspace-dropdown {
+  --folder-menu-pad: 6px;
+  --folder-row-pad: 8px;
+  --folder-menu-shift: -4px;
+  position: fixed;
+  z-index: var(--layer-popover);
+  display: flex;
+  flex-direction: column;
+  /* Fixed, so the menu keeps its width while the list is filtered. */
+  width: 420px;
+  padding: var(--folder-menu-pad);
+  overflow: hidden;
+  /* Opaque: some themes use see-through surfaces. */
+  background: rgb(from var(--color-bg-elevated) r g b / 1);
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font-ui);
+  transform-origin: top left;
+  animation: folder-menu-in 0.16s var(--ease-out);
+  -webkit-app-region: no-drag;
+}
+
+.workspace-dropdown.workspace-dropdown-up {
+  --folder-menu-shift: 4px;
+  transform-origin: bottom left;
+}
+
+html.visual-calm .workspace-dropdown {
+  border-color: var(--calm-border);
+  box-shadow: var(--calm-shadow-pop);
+}
+
+@keyframes folder-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--folder-menu-shift)) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-dropdown {
+    animation: motion-fade-in 0.15s ease;
+  }
+}
+
+.workspace-dropdown > :not(.workspace-dropdown-list) {
+  flex-shrink: 0;
+}
+
+.workspace-dropdown-header {
+  padding: 6px var(--folder-row-pad);
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.workspace-dropdown-filter {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  margin: calc(-1 * var(--folder-menu-pad)) calc(-1 * var(--folder-menu-pad)) var(--folder-menu-pad);
+  padding: 0 calc(var(--folder-menu-pad) + var(--folder-row-pad));
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.workspace-dropdown-filter > svg {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+.workspace-dropdown .workspace-dropdown-filter input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-text);
+  font-size: 13px;
+  outline: none;
+}
+
+.workspace-dropdown .workspace-dropdown-filter input::placeholder {
+  color: var(--color-text-muted);
+}
+
+/* A quiet cross in the check's column instead of Chromium's blue one. */
+.workspace-dropdown-filter input::-webkit-search-cancel-button {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  background-color: var(--color-text-muted);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  cursor: pointer;
+}
+
+.workspace-dropdown-filter input::-webkit-search-cancel-button:hover {
+  background-color: var(--color-text);
+}
+
+.workspace-dropdown-list {
+  flex: 0 1 auto;
+  min-height: 0;
+  /* Ten rows and a half, so a longer list shows that it goes on. */
+  max-height: 336px;
+  /* The scrollbar takes the menu's own padding, so rows are inset the same on both sides. */
+  margin-right: calc(-1 * var(--folder-menu-pad));
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  /* Keeps a row reached with the arrow keys out of the fade. */
+  scroll-padding-block: 24px;
+}
+
+/* More folders than fit: a row cut by an edge fades, so it reads as more to scroll, not
+   as clipped. Each edge fades only while there is more beyond it. */
+.workspace-dropdown-list.fade-bottom {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+}
+
+.workspace-dropdown-list.fade-top {
+  mask-image: linear-gradient(to top, #000 calc(100% - 22px), transparent);
+}
+
+.workspace-dropdown-list.fade-top.fade-bottom {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 22px,
+    #000 calc(100% - 22px),
+    transparent
+  );
+}
+
+/* Starts where the folder names do: past the icon and its gap. */
+.workspace-dropdown-empty {
+  padding: 7px var(--folder-row-pad) 7px calc(var(--folder-row-pad) + 25px);
+  color: var(--color-text-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+/* A folder row: select it, or remove it from CoWork (shown on hover or focus). */
+.workspace-dropdown-row {
+  position: relative;
+}
+
+.workspace-dropdown-item {
+  display: flex;
+  align-items: center;
+  /* The global button rule centers content; rows and actions start at the left. */
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: 32px;
+  padding: 0 var(--folder-row-pad);
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  /* The highlight follows the pointer and arrow keys at once. */
+  transition: none;
+}
+
+.workspace-dropdown-item > svg {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+}
+
+.workspace-dropdown-row:hover .workspace-dropdown-item,
+.workspace-dropdown-item:hover,
+.workspace-dropdown .workspace-dropdown-item:focus-visible {
+  background: var(--color-bg-hover);
+  outline: none;
+}
+
+/* Enter in the search field opens the first match. Not lit next to a row under the pointer, or
+   both would look chosen. */
+.workspace-dropdown-filter:focus-within
+  ~ .workspace-dropdown-list:not(:has(.workspace-dropdown-row:hover))
+  .first-match {
+  background: var(--color-bg-hover);
+}
+
+/* The current folder: tinted row, stronger name, accent check. */
+.workspace-dropdown .workspace-dropdown-item.active {
+  background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+}
+
+.workspace-dropdown .workspace-dropdown-item.active:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--color-accent) 13%, transparent);
+}
+
+.workspace-dropdown-item.active > svg {
+  color: var(--color-text);
+}
+
+.workspace-dropdown-item.active .workspace-item-name {
+  font-weight: 600;
+}
+
+.workspace-item-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A long name leaves the folder's location at least this much room. */
+.workspace-dropdown-item .workspace-item-path.truncated-text {
+  flex: 1 1 0;
+  min-width: 104px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  font-weight: 400;
+  text-align: right;
+}
+
+/* Holds the check, or the remove button on hover, so the location never moves. */
+.workspace-item-slot {
+  display: inline-flex;
+  flex: 0 0 15px;
+  color: var(--color-accent);
+}
+
+.workspace-dropdown-remove {
+  position: absolute;
+  /* Centered on the check's column. */
+  top: 4px;
+  right: 3.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  /* The global button padding would squeeze the icon to nothing. */
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition:
+    opacity 0.12s ease,
+    background 0.12s ease,
+    color 0.12s ease;
+}
+
+.workspace-dropdown-row:hover .workspace-dropdown-remove,
+.workspace-dropdown-remove:focus-visible {
+  opacity: 1;
+}
+
+.workspace-dropdown-remove:hover,
+.workspace-dropdown-remove:focus-visible {
+  background: var(--color-error-subtle);
+  color: var(--color-error);
+}
+
+.workspace-dropdown-divider {
+  height: 1px;
+  margin: var(--folder-menu-pad) calc(-1 * var(--folder-menu-pad));
+  background: var(--color-border-subtle);
+}
+
+.workspace-dropdown-item.new-folder {
+  color: var(--color-text-secondary);
+}
+
+.workspace-dropdown-item.new-folder:is(:hover, :focus-visible) {
+  color: var(--color-text);
+}
+
+.workspace-dropdown-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 4px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-error-subtle);
+}
+
+.workspace-dropdown-confirm-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.workspace-dropdown-confirm-text strong {
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.workspace-dropdown-confirm-error {
+  color: var(--color-error);
+}
+
+.workspace-dropdown-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.workspace-dropdown-confirm-actions button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.workspace-dropdown-confirm-cancel {
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text);
+}
+
+.workspace-dropdown-confirm-remove {
+  border: 1px solid transparent;
+  background: var(--color-error);
+  color: #fff;
+}
+
+.workspace-dropdown-confirm-actions button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

@@ -171,6 +171,7 @@ export const composeMessageWithAttachments = async (
           {
             ...options,
             imageOcrMaxChars: MAX_IMAGE_OCR_CHARS,
+            textOnly: true,
           },
         );
 

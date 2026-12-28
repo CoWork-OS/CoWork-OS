@@ -13900,9 +13900,10 @@ a,
   padding: 3px 0;
   border: 0;
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--cw-transcript-activity-color);
   font-family: var(--cw-transcript-font);
   font-size: var(--cw-transcript-activity-size);
+  font-weight: 400;
   line-height: 1.5;
   text-align: left;
   cursor: pointer;
@@ -13912,7 +13913,18 @@ a,
   flex-shrink: 0;
   width: var(--cw-transcript-icon-size);
   height: var(--cw-transcript-icon-size);
-  color: var(--color-text-muted);
+  color: inherit;
+}
+
+.command-shell-summary > svg:last-child {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.command-shell-summary:hover > svg:last-child,
+.command-shell-summary:focus-visible > svg:last-child,
+.command-shell-summary[aria-expanded="true"] > svg:last-child {
+  opacity: 0.7;
 }
 
 .command-shell-summary:hover,

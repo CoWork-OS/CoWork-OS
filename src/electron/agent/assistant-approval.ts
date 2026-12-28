@@ -19,7 +19,7 @@ import {
 import { normalizeApprovalAppCard, type ApprovalAppCard } from "../../shared/approval-app-card";
 import { formatApprovalWindow } from "./approval-timeouts";
 import { describeCommandRisks } from "./runtime/command-risks";
-import { withoutHarmlessDeletes } from "./runtime/scratch-deletes";
+import { withoutOrdinaryDeletes } from "./runtime/ordinary-deletes";
 
 // Shared so the needs-you queue can tell approval decisions from ordinary questions.
 export { ASSISTANT_APPROVAL_QUESTION_ID };
@@ -56,11 +56,14 @@ function buildApprovalPreview(details: Record<string, unknown> | undefined) {
   const maxLength = label === "Command" ? MAX_COMMAND_PREVIEW_LENGTH : MAX_APPROVAL_PREVIEW_LENGTH;
   const omittedChars = Math.max(0, content.length - maxLength);
   const purposeText = label === "Command" ? normalizeText(purpose, 160) : "";
-  const since = details?.ownTempFilesSince;
+  const ordinary = details?.allowOrdinaryDeletes === true;
+  const cwd = typeof details?.cwd === "string" ? details.cwd : "";
   const { asks, risks, more } =
     label === "Command"
-      ? describeCommandRisks(content, (command) =>
-          typeof since === "number" ? withoutHarmlessDeletes(command, since) : command,
+      ? describeCommandRisks(
+          content,
+          (command) => (ordinary ? withoutOrdinaryDeletes(command, cwd) : command),
+          { allowNamedFiles: ordinary },
         )
       : { asks: false, risks: [], more: 0 };
   const answerWithinMs = details?.answerWithinMs;

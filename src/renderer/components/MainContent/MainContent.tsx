@@ -3712,6 +3712,7 @@ function MainContentComponent({
         <CommandOutput
           key={session.id}
           command={session.command}
+          description={session.description}
           output={session.output}
           isRunning={session.isRunning}
           exitCode={session.exitCode}

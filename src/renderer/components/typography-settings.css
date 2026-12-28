@@ -1,0 +1,75 @@
+.typography-heading,
+.typography-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.typography-heading {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.typography-heading h4,
+.typography-controls .settings-description {
+  margin: 0;
+}
+.typography-row {
+  border: 1px solid var(--color-border-subtle);
+  padding: 16px;
+  border-radius: 12px 12px 0 0;
+}
+.typography-row + .typography-row {
+  border-top: 0;
+  border-radius: 0;
+}
+.typography-row.typography-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-radius: 0 0 12px 12px;
+}
+.typography-wrap .settings-description {
+  margin: 0;
+}
+.typography-settings {
+  container-type: inline-size;
+}
+.typography-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 14em) minmax(0, 9em);
+}
+@container (max-width: 640px) {
+  .typography-controls {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  }
+  .typography-controls > div {
+    grid-column: 1 / -1;
+  }
+}
+.typography-settings .typography-controls select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.typography-preview {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 9px;
+  color: var(--color-text-primary);
+  background: var(--color-bg-primary);
+  font-family: var(--cw-transcript-font);
+  font-size: var(--cw-transcript-body-size, calc(14px * var(--cw-ui-scale, 1)));
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+pre.typography-preview {
+  font-family: var(--font-mono);
+  font-size: var(--cw-mono-size);
+  white-space: var(--cw-code-white-space, pre-wrap);
+  overflow-x: auto;
+}
+.typography-preview span {
+  color: color-mix(in srgb, var(--color-accent) 55%, var(--color-text-primary));
+}

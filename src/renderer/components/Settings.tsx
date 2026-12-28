@@ -1,3 +1,4 @@
+import type { TypographyProps } from "./TypographySettings";
 import { ConnectorWritePause } from "./ConnectorWritePause";
 import type {
   BrowserProviderAuthApi,
@@ -418,7 +419,7 @@ type SecondaryChannel =
   | "whatsapp_cloud"
   | "twilio_sms";
 
-interface SettingsProps {
+interface SettingsProps extends TypographyProps {
   onBack: () => void;
   onSettingsChanged?: () => void;
   themeMode: ThemeMode;
@@ -1083,6 +1084,11 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "accent color",
         "transparency effects",
         "ui density",
+        "typography",
+        "word wrap",
+        "interface font",
+        "font size",
+        "monospace",
         "developer logging",
         "onboarding",
         "composer",
@@ -1623,6 +1629,8 @@ export function Settings({
   onTransparencyEffectsEnabledChange,
   uiDensity,
   onUiDensityChange,
+  typography,
+  onTypographyChange,
   commandOutputStyle,
   onCommandOutputStyleChange,
   devRunLoggingEnabled,
@@ -9571,6 +9579,8 @@ export function Settings({
                   onTransparencyEffectsEnabledChange={onTransparencyEffectsEnabledChange}
                   uiDensity={uiDensity}
                   onUiDensityChange={onUiDensityChange}
+                  typography={typography}
+                  onTypographyChange={onTypographyChange}
                   commandOutputStyle={commandOutputStyle}
                   onCommandOutputStyleChange={onCommandOutputStyleChange}
                   devRunLoggingEnabled={devRunLoggingEnabled}

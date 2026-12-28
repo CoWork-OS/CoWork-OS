@@ -1,3 +1,5 @@
+import { DEFAULT_TYPOGRAPHY, normalizeTypography } from "../shared/typography";
+import { applyTypography } from "./utils/typography";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { PrivateBrowserPrompts } from "./components/BrowserWorkbench/PrivateBrowserPrompt";
 import {
@@ -1803,7 +1805,13 @@ const SelectedTaskWorkspaceView = memo(
       layoutWidth,
       reservedRightWidth,
       preferredSidebarWidth,
-      visibleBrowserWorkbench ? "browser" : calmLayout && spreadsheetArtifact ? "calm" : "balanced",
+      sideChat
+        ? "side-chat"
+        : visibleBrowserWorkbench
+          ? "browser"
+          : calmLayout && spreadsheetArtifact
+            ? "calm"
+            : "balanced",
     );
     useEffect(() => {
       if (!isSpreadsheetResizing) return;
@@ -2319,6 +2327,12 @@ const SelectedTaskWorkspaceView = memo(
                         onDraftValueChange={onSideChatDraftValueChange}
                         onDraftAccepted={onSideChatDraftAccepted}
                         onClose={onCloseSideChat}
+                        onAddToChat={
+                          task?.id === sideChat.parentTaskId
+                            ? (reply) =>
+                                onDraftValueChange(draftValue ? `${draftValue}\n\n${reply}` : reply)
+                            : undefined
+                        }
                         onOpenSideTask={onOpenSideChatFullThread}
                       />
                     ) : secondOpinionPanel ? (
@@ -3027,6 +3041,8 @@ export function App() {
   const [accentColor, setAccentColor] = useState<AccentColor>("cyan");
   const [transparencyEffectsEnabled, setTransparencyEffectsEnabled] = useState(true);
   const [uiDensity, setUiDensity] = useState<UiDensity>("focused");
+  const [typography, setTypography] = useState(DEFAULT_TYPOGRAPHY);
+  useLayoutEffect(() => applyTypography(typography), [typography]);
   const [commandOutputStyle, setCommandOutputStyle] =
     useState<CommandOutputStyle>(readCommandOutputStyle);
   const [devRunLoggingEnabled, setDevRunLoggingEnabled] = useState(false);
@@ -4291,6 +4307,7 @@ export function App() {
         setVisualTheme(settings.visualTheme || "warm");
         setAccentColor(settings.accentColor);
         setTransparencyEffectsEnabled(settings.transparencyEffectsEnabled !== false);
+        setTypography(normalizeTypography(settings.typography));
         setUiDensity(settings.uiDensity || "focused");
         if (isCommandOutputStyle(settings.commandOutputStyle)) {
           setCommandOutputStyle(settings.commandOutputStyle);
@@ -10664,6 +10681,8 @@ export function App() {
               onTransparencyEffectsEnabledChange={handleTransparencyEffectsEnabledChange}
               uiDensity={uiDensity}
               onUiDensityChange={handleUiDensityChange}
+              typography={typography}
+              onTypographyChange={setTypography}
               commandOutputStyle={commandOutputStyle}
               onCommandOutputStyleChange={handleCommandOutputStyleChange}
               devRunLoggingEnabled={devRunLoggingEnabled}

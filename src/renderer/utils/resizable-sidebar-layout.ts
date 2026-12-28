@@ -10,7 +10,7 @@ export function getWorkbenchSidebarWidth(
   containerWidth: number,
   reservedRightWidth: number,
   preferredWidth: number | null,
-  mode: "balanced" | "calm" | "browser",
+  mode: "balanced" | "calm" | "browser" | "side-chat",
 ): number {
   const available = containerWidth - reservedRightWidth - RESIZABLE_DIVIDER_WIDTH;
   const automatic =
@@ -18,7 +18,9 @@ export function getWorkbenchSidebarWidth(
       ? available - 400
       : mode === "browser"
         ? available - CONVERSATION_READING_WIDTH
-        : Math.min(800, Math.round(available * 0.56));
+        : mode === "side-chat"
+          ? Math.min(600, Math.round(available * 0.3))
+          : Math.min(800, Math.round(available * 0.56));
   return clampResizableSidebarWidth(
     preferredWidth ?? automatic,
     containerWidth,

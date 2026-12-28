@@ -55,6 +55,7 @@ export type RightPanelMode = (typeof RIGHT_PANEL_MODES)[number];
 export type RunningSendMode = "steer" | "queue";
 
 export interface AppearanceSettings {
+  typography?: import("./typography").Typography;
   themeMode: ThemeMode;
   visualTheme: VisualTheme;
   accentColor: AccentColor;

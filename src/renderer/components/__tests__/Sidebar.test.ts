@@ -206,6 +206,7 @@ describe("Sidebar top-level destinations", () => {
             createdAt: now - index * 60_000,
             updatedAt: now - index * 60_000,
           })) as Any,
+          onNewProjectSession: () => {},
           selectedTaskId: null,
           activeDestinationId: "home",
           onNavigate: () => {},
@@ -213,6 +214,9 @@ describe("Sidebar top-level destinations", () => {
           onTasksChanged: () => {},
         }),
       );
+      expect(markup).toContain('aria-label="Project actions for Project"');
+      expect(markup).not.toContain("sidebar-project-new");
+      expect(markup).toContain("calm-session-icon");
       expect(markup).toContain("Session number 5");
       expect(markup).not.toContain("Session number 6");
       expect(markup).toContain(">5 more sessions<");

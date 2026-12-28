@@ -398,9 +398,15 @@ async function verifyProjectDraft() {
   await page.locator(".input-field.input-textarea").fill(taskDraft);
   await page.getByRole("button", { name: "Organize projects" }).click();
   await page.locator('[data-menu-option="add-all"]').click();
-  const project = page.getByRole("button", { name: "New session in Maré Studio" });
-  await project.waitFor();
-  await press(project);
+  const startInProject = async (name) => {
+    if (visualTheme === "calm") {
+      await press(page.getByRole("button", { name: "Project actions for " + name }));
+      await press(page.getByRole("menuitem", { name: "New session", exact: true }));
+    } else {
+      await press(page.getByRole("button", { name: "New session in " + name }));
+    }
+  };
+  await startInProject("Maré Studio");
   await page.locator(".welcome-view").waitFor();
   await page.locator(".welcome-view").getByText("Maré Studio", { exact: true }).first().waitFor();
   await page.waitForFunction(() => document.activeElement?.matches(".welcome-input"));
@@ -424,16 +430,16 @@ async function verifyProjectDraft() {
     await matching.click();
     await page.locator(".main-header-title").filter({ hasText: longTitle }).waitFor();
     await filter.fill("");
-    await page.getByRole("button", { name: "New session in Field notes" }).click();
+    await startInProject("Field notes");
     await page.locator(".welcome-view").getByText("Field notes", { exact: true }).first().waitFor();
     const otherDraft = "Draft a short note for the field team.";
     await page.locator(".welcome-input").fill(otherDraft);
-    await press(project);
+    await startInProject("Maré Studio");
     await page.locator(".welcome-view").getByText("Maré Studio", { exact: true }).first().waitFor();
     await page.waitForFunction(
       () => !document.querySelector(".welcome-input")?.textContent?.trim(),
     );
-    await page.getByRole("button", { name: "New session in Field notes" }).click();
+    await startInProject("Field notes");
     await page.locator(".welcome-input").filter({ hasText: otherDraft }).waitFor();
   }
   // The inactive project is collapsed. Reopen its session directly from Home.
@@ -458,7 +464,7 @@ async function verifyProjectDraft() {
       observer.observe(document.body, { childList: true, subtree: true });
     }, pauseTitle);
   }
-  await press(project);
+  await startInProject("Maré Studio");
   await page.locator(".welcome-view").getByText("Maré Studio", { exact: true }).first().waitFor();
   if (visualTheme === "warm") {
     const waiting = page.locator(".work-home-row").filter({ hasText: pauseTitle });

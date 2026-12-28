@@ -1008,10 +1008,11 @@ html.visual-calm .calm-sidebar .cli-task-item.selected {
   background: var(--calm-surface-muted);
 }
 
-/* Icon column: every session keeps the 16px slot on the same column as the
-   New "+" and the search glyph, so titles start on one line whether or not a
-   session has a status. Idle sessions leave the slot empty; only sessions
-   with a state (running, waiting on you, failed) carry a mark. */
+/* Live states replace the session glyph without moving the label. */
+html.visual-calm .calm-sidebar .calm-session-icon {
+  color: color-mix(in srgb, var(--calm-text-muted) 78%, transparent);
+}
+
 html.visual-calm .calm-sidebar .cli-task-status {
   justify-content: center;
 }
@@ -1099,7 +1100,6 @@ html.visual-calm .calm-sidebar .cli-task-title-row .cli-task-title {
   }
 }
 
-html.visual-calm .calm-sidebar .sidebar-workspace-label,
 html.visual-calm .calm-sidebar .task-item-selected .cli-task-title,
 html.visual-calm .sidebar.calm-sidebar.cli-sidebar .sidebar-date-group,
 html.visual-calm .sidebar.calm-sidebar.cli-sidebar .sidebar-navigation-section-header {
@@ -2767,16 +2767,81 @@ html.visual-calm .calm-sidebar .calm-segmented > button.active {
   background: var(--calm-sidebar-active);
 }
 
-/* Search in the sessions list is a borderless row like "New"; it only gains a
-   surface on hover or while typing. */
-html.visual-calm .calm-sidebar .sidebar-sessions-search,
-html.visual-calm .calm-sidebar .sidebar-sessions-search input {
-  background: transparent;
+/* Keep the primary action and search on the same grid as the list. */
+html.visual-calm .calm-sidebar .sidebar-panel-new[data-action="session"] {
+  min-height: 36px;
+  margin-bottom: 4px;
+  background: var(--calm-sidebar-active);
+  box-shadow: var(--calm-sidebar-active-shadow);
+  border-radius: 10px;
 }
 
-html.visual-calm .calm-sidebar .sidebar-sessions-search:hover,
-html.visual-calm .calm-sidebar .sidebar-sessions-search:focus-within {
-  background: var(--sidebar-panel-row-hover);
+html.visual-calm .calm-sidebar .sidebar-panel-new[data-action="session"]:hover {
+  background: var(--calm-surface-muted);
+}
+
+html.visual-calm .calm-sidebar .sidebar-panel-new[data-action="session"] .sidebar-panel-new-badge {
+  width: var(--sb-icon);
+  margin: 0;
+  background: transparent;
+  color: currentColor;
+}
+
+html.visual-calm .sidebar.calm-sidebar.cli-sidebar .sidebar-panel-search .sidebar-sessions-search {
+  background: var(--calm-surface-muted);
+  border-radius: 10px;
+}
+
+html.visual-calm
+  .sidebar.calm-sidebar.cli-sidebar
+  .sidebar-panel-search
+  .sidebar-sessions-search:focus-within {
+  background: var(--calm-sidebar-active);
+  box-shadow: inset 0 0 0 1px var(--calm-text-muted);
+}
+
+html.visual-calm
+  .sidebar.calm-sidebar.cli-sidebar
+  .sidebar-panel-search
+  .sidebar-sessions-search
+  input[type="search"]::placeholder,
+html.visual-calm .calm-sidebar .sidebar-search-icon-slot {
+  color: var(--calm-text-muted);
+}
+
+html.visual-calm .calm-sidebar .sidebar-workspace-more {
+  opacity: 1;
+}
+
+html.visual-calm .calm-sidebar .sidebar-workspace-icon svg {
+  fill: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+html.visual-calm .calm-sidebar .sidebar-work-link {
+  position: relative;
+  min-height: var(--sb-row);
+  margin-top: 12px;
+  font-weight: 500;
+}
+
+html.visual-calm .calm-sidebar .sidebar-work-link::before {
+  content: "";
+  position: absolute;
+  inset: -6px var(--sb-pad) auto;
+  height: 1px;
+  background: var(--calm-border);
+}
+
+html.visual-calm .calm-sidebar .sidebar-work-link-copy {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sb-gap);
+}
+
+html.visual-calm .calm-sidebar .sidebar-work-link-summary {
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
 }
 
 /* ---------- Icon buttons vs. the global button rule ----------

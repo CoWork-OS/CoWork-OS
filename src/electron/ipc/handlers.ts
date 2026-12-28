@@ -316,6 +316,7 @@ import { resolvePreviewCheckout } from "../preview/preview-checkout";
 import { requirePreviewScript } from "../preview/checkout-manifest";
 import { setupVisualCheckHandlers } from "./visual-check-handlers";
 import { setupRelatedBranchHandlers } from "./related-branch-handlers";
+import { setupPullRequestWatchHandlers } from "./pull-request-watch-handlers";
 import { setupReleaseReviewHandlers } from "./release-review-handlers";
 import { setupRepositoryPreflight } from "./repository-preflight";
 import { assertTerminalShellAllowed } from "../terminal/terminal-shell-policy";
@@ -6195,10 +6196,11 @@ export async function setupIpcHandlers(
   // their GitHub status, read with the user's own `gh` sign-in. Only a pull request the
   // session itself opened can be read.
   const pullRequestEventRepo = new TaskEventReplayRepository(db);
+  const pullRequestReader = new PullRequestStatusReader();
   const taskPullRequests = new TaskPullRequestIndex({
     readToolEvents: (taskId, types, max) =>
       pullRequestEventRepo.findByTaskIdAndTypes(taskId, types, max),
-    reader: new PullRequestStatusReader(),
+    reader: pullRequestReader,
   });
   // The id is used exactly as authorized: one with spaces around it is refused, not trimmed.
   const pullRequestTaskId = (value: unknown): string => {
@@ -7000,6 +7002,17 @@ export async function setupIpcHandlers(
     getMainWindow: computerUseMainWindow,
     ownerLabel: () => sessionMembershipService.getLocalPrincipal().displayName,
   });
+  const pullRequestWatch = setupPullRequestWatchHandlers({
+    agentDaemon,
+    settings: secureSettingsRepo,
+    reader: pullRequestReader,
+    pullRequests: taskPullRequests,
+    getNotifications: getNotificationService,
+    getMainWindow: computerUseMainWindow,
+    isOwner: checkoutReview.isOwner,
+    authorizeTask: authorizeTaskForEvent,
+  });
+  _app.on("will-quit", () => pullRequestWatch.stop());
   const loadSkillsConfig = (): SkillsConfig => {
     const stored = secureSettingsRepo.load<Partial<SkillsConfig>>("skills") || {};
     return {

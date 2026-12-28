@@ -114,7 +114,7 @@ export class PullRequestStatusReader {
 
   constructor(
     private readonly run: RunGh = runGh,
-    private readonly now: () => number = Date.now,
+    private readonly now: () => number = () => Date.now(),
   ) {}
 
   async read(

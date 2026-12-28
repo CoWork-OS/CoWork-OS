@@ -1,0 +1,116 @@
+/* Watched pull requests in Work: one row each, what needs you first. */
+
+html:root .pr-watch-list {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--calm-border);
+  border-radius: var(--calm-radius-item);
+  background: var(--calm-surface);
+  list-style: none;
+}
+
+html:root .pr-watch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 14px;
+  font: 400 13px/1.45 var(--font-ui);
+}
+
+html:root .pr-watch-row + .pr-watch-row {
+  border-top: 1px solid var(--calm-border);
+}
+
+html:root .pr-watch-main {
+  display: flex;
+  flex: 1 1 320px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+html:root .pr-watch-title {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--calm-text);
+  font: 500 14px/1.4 var(--font-ui);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+html:root .pr-watch-title:hover,
+html:root .pr-watch-title:focus-visible {
+  text-decoration: underline;
+}
+
+html:root .pr-watch-meta {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--calm-text-muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html:root .pr-watch-text {
+  color: var(--calm-text-secondary);
+}
+
+html:root .pr-watch-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+html:root .pr-watch-status {
+  padding: 2px 8px;
+  border-radius: var(--calm-radius-pill);
+  background: var(--calm-surface-muted);
+  color: var(--calm-text-secondary);
+  font: 600 12px/1.5 var(--font-ui);
+  white-space: nowrap;
+}
+
+html:root .pr-watch-status.tone-good {
+  background: color-mix(in srgb, var(--calm-success) 16%, transparent);
+  color: var(--calm-success);
+}
+
+html:root .pr-watch-status.tone-bad {
+  background: color-mix(in srgb, var(--color-error) 14%, transparent);
+  color: var(--color-error);
+}
+
+html:root .pr-watch-error {
+  color: var(--color-error);
+}
+
+html:root .pr-watch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 4px 10px;
+}
+
+/* Beside the other actions, the question and its two answers stay on one line. */
+html:root .pr-watch-actions .prfu-merge {
+  align-items: flex-end;
+  font-family: var(--font-ui);
+}
+
+html:root .pr-watch-actions .prfu-merge-confirm {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px 10px;
+}

@@ -438,6 +438,7 @@ import {
   connectedAgentAccessMessage,
   isPersonalRuntime,
 } from "../../../shared/connected-agents";
+import { canAskWatchedSession } from "../../../shared/pull-request-watch";
 import { describeAgentAccess, useAgentSessions } from "../../connected-agents/use-connected-agents";
 import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
 import { ClaudeCodeLimitRing } from "../ClaudeCodeLimits";
@@ -10470,7 +10471,11 @@ function MainContentComponent({
               <DiffDockButton taskId={task.id} />
             )}
             {task && !isBotConversation && sessionPullRequests.length > 0 && (
-              <PullRequestChips taskId={task.id} pullRequests={sessionPullRequests} />
+              <PullRequestChips
+                taskId={task.id}
+                pullRequests={sessionPullRequests}
+                askable={canAskWatchedSession(task)}
+              />
             )}
             {task && (
               <div className="main-header-task-menu-container" ref={taskHeaderMenuRef}>

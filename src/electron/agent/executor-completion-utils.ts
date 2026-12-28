@@ -46,10 +46,11 @@ const NEGATED_ARTIFACT_CLAUSE_REGEX = new RegExp(
 
 const INPUT_FILE_NAME = String.raw`(?:[\w./~-]+\.[a-z0-9]{1,5}\b|["'“‘\x60][^"'”’\x60\n]+\.[a-z0-9]{1,5}["'”’\x60])`;
 // A file that says what a result must equal: "running it gives exactly data.txt", "identical to
-// a.csv", "matches expected.json". The user already has it. "is exactly" is left out on purpose:
-// "the file name is exactly report.md" names an output.
+// a.csv", "matches expected.json". The user already has it. A name or path that must equal
+// something is an output: "whose filename matches report.md", "the name is exactly report.md".
 const EXPECTED_CONTENT_FILE_REGEX = new RegExp(
-  String.raw`\b((?:gives?|yields?|reproduces?|returns|prints|outputs)\s+exactly|identical\s+to|equal\s+to|equals|match(?:es)?(?:\s+exactly)?)\s+` +
+  String.raw`(?<!\b(?:file)?(?:names?|paths?)\s+(?:(?:that|which|is|are|be|must|should|has|have|to|exactly)\s+)*)` +
+    String.raw`\b((?:gives?|yields?|reproduces?|returns|prints|outputs)\s+exactly|identical\s+to|equal\s+to|equals|match(?:es)?(?:\s+exactly)?)\s+` +
     String.raw`(?:(?:the|my|original|file)\s+)*${INPUT_FILE_NAME}`,
   "gi",
 );

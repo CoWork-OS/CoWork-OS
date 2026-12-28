@@ -85,6 +85,9 @@ describe("inferRequiredArtifactExtensions input references", () => {
 
   it.each([
     ["Write the summary to a file whose name is exactly report.md", "report.md"],
+    ["Create a report whose filename matches report.md", "report.md"],
+    ["Write the results to a file with a name identical to results.json", "results.json"],
+    ["Create a report; its path must be equal to out/report.md", "out/report.md"],
     ["Create exactly one file, report.md", "report.md"],
     ["Create a matching report.md", "report.md"],
     ["Write a script that gives totals and save them in totals.csv", "totals.csv"],

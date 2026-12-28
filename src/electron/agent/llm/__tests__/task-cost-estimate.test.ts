@@ -7,6 +7,7 @@ vi.mock("../../../database/schema", () => ({
 vi.mock("../../../reports/UsageInsightsProjector", () => ({ UsageInsightsProjector: class {} }));
 
 import Database from "better-sqlite3";
+import { serviceStatements } from "../../../database/service-statements";
 import { estimateTaskCost, estimateTaskDuration } from "../usage-telemetry";
 import { UsageTelemetryStore } from "../usage-telemetry-sql";
 
@@ -33,6 +34,19 @@ function setup(rows: Array<[string, string, number]>) {
 }
 
 describe("recent usage samples", () => {
+  it("reports usage only for the assigned task through the services port", async () => {
+    const db = new Database(":memory:");
+    try {
+      db.exec(`CREATE TABLE llm_call_events (task_id TEXT, input_tokens INTEGER, output_tokens INTEGER, cost REAL);
+        INSERT INTO llm_call_events VALUES ('room-job',10,5,0.25),('other',300,50,5),('room-job',8,7,0.5)`);
+      const usage = (id: string) => serviceStatements(db).unit("usageTelemetry_taskUsage", [id]);
+      expect(await usage("room-job")).toEqual({ tokens: 30, cost: 0.75 });
+      expect(await usage("unused")).toEqual({ tokens: 0, cost: 0 });
+    } finally {
+      db.close();
+    }
+  });
+
   it("counts older calls for recent tasks and filters incomplete durations after the limit", () => {
     const rows: Array<[string, string, number]> = [["t30", "model", 100]];
     for (let i = 0; i < 1100; i++) rows.push(["other", "unrelated", 1]);

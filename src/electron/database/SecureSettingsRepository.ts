@@ -177,6 +177,7 @@ export type SettingsCategory =
   | "improvement-loop"
   // Ed25519 key CoWork signs its own web requests with when declared agent identity is on.
   | "agent-identity"
+  | "team-room-identity"
   | "improvement-owner"
   | "improvement-history"
   | "worktree"

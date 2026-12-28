@@ -2661,6 +2661,9 @@ export interface TaskOriginRefs {
 }
 
 export interface AgentConfig {
+  /** Opt-in device run participation, validated against the host admission receipt. */
+  roomJob?: { room: string; id: string };
+  deviceRun?: import("./device-run").DeviceRunContext;
   /** Composer that created the task; preserved in sidebar summaries. */
   taskOrigin?: "build";
   /** Internal routine lineage used by the writer to enforce responsibility admission. */

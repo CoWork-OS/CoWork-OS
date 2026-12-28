@@ -188,6 +188,32 @@ describe("daemon run decisions on a disposable SQLite profile", () => {
     return { ...setup, items, item, run };
   }
 
+  it("releases idle device work once and refuses a stale revision or recorded action", () => {
+    const deviceRun = { groupId: randomUUID(), slot: 1, sync: true, migrate: true };
+    const idle = () =>
+      tasks.create({
+        title: "Device assignment",
+        prompt: "Draft ideas",
+        workspaceId,
+        status: "interrupted",
+        agentConfig: { deviceRun },
+      });
+    const first = idle();
+    const destination = randomUUID();
+    expect(daemon.releaseDeviceRunTask(first, destination)).toBe(true);
+    expect(tasks.findById(first.id)).toMatchObject({
+      status: "cancelled",
+      outcomeReason: `device_run_moved:${destination}`,
+    });
+    expect(daemon.releaseDeviceRunTask(first, randomUUID())).toBe(false);
+    const changed = idle();
+    tasks.update(changed.id, { status: "executing" });
+    expect(daemon.releaseDeviceRunTask(changed, destination)).toBe(false);
+    startChange(tasks.findById(changed.id)!);
+    tasks.update(changed.id, { status: "interrupted" });
+    expect(daemon.releaseDeviceRunTask(tasks.findById(changed.id)!, destination)).toBe(false);
+  });
+
   it("uses an explicitly prepared managed team without selecting different members", async () => {
     const { task, run, launch, select, counts, tick } = configuredTeam();
     await launch();

@@ -1,0 +1,105 @@
+.tr-panel input:not([type="checkbox"]) {
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 8px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--color-text);
+  font: inherit;
+}
+.tr-panel input[type="number"] {
+  width: 88px;
+}
+.tr-panel summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.tr-panel p {
+  margin: 5px 0;
+  line-height: 1.55;
+}
+.tr-content {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.tr-peer,
+.tr-history article {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--color-bg-secondary);
+}
+.tr-peer {
+  flex: 1;
+  min-width: 165px;
+}
+.tr-peer strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.tr-panel small {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.tr-history {
+  display: grid;
+  gap: 7px;
+  max-height: 360px;
+  overflow: auto;
+}
+.tr-panel pre,
+.tr-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  line-height: 1.5;
+}
+.tr-panel blockquote {
+  margin: 2px 0;
+  padding-left: 9px;
+  border-left: 2px solid var(--color-border);
+  color: var(--color-text-secondary);
+}
+.tr-history .tr-mention {
+  border-left: 3px solid var(--color-accent);
+}
+.tr-scroll {
+  overflow: auto;
+  max-height: 440px;
+  color: var(--color-text-secondary);
+}
+.tr-node {
+  position: absolute;
+  width: 200px;
+  height: 76px;
+  text-align: left;
+  background: var(--color-bg-secondary);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 10px;
+  cursor: pointer;
+}
+.tr-node[aria-pressed="true"] {
+  border-color: var(--color-accent);
+}
+.tr-node strong,
+.tr-node small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.tr-node[data-state="completed"] small {
+  color: var(--color-success);
+}
+.tr-node[data-state="waiting"] small,
+.tr-node[data-state="failed"] small,
+.tr-node[data-state="blocked"] small {
+  color: var(--color-warning);
+}

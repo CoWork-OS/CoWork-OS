@@ -93,6 +93,7 @@ const EXCLUSIVE_TOOLS = new Set([
   "spawn_agent",
   "orchestrate_agents",
   "send_agent_message",
+  "team_room",
   // One business turn at a time per task; the runtime also serialises per conversation.
   "pact_send_message",
   "cancel_agent",
@@ -229,6 +230,7 @@ const ALWAYS_EXPOSE_TOOLS = new Set([
   "context_recall",
   // Swarm notes (phase 5 §2): offered only to swarm members, never deferred for them.
   "swarm_note",
+  "team_room",
   // Keep bot-to-bot handoffs discoverable for persistent bot conversations.
   // Runtime policy still gates execution; deferring this tool makes delegation
   // silently unavailable when the prompt omits the exact tool name.

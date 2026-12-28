@@ -1,3 +1,5 @@
+import { assertWorkerOwnership } from "../device-run-ownership";
+import { TeamRoomTools } from "./team-room-tools";
 import {
   assertExternalActionCurrent,
   withExternalAction,
@@ -2258,6 +2260,7 @@ export class ToolRegistry {
     // Suggested tasks: only the task the person talks to proposes; delegated work does not.
     const proposingTask =
       typeof this.daemon.getTask === "function" ? this.daemon.getTask(this.taskId) : undefined;
+    if (proposingTask?.agentConfig?.roomJob) allTools.push(...TeamRoomTools.getToolDefinitions());
     if (!proposingTask?.parentTaskId) {
       allTools.push(...TaskProposalTools.getToolDefinitions());
     }
@@ -3537,6 +3540,18 @@ export class ToolRegistry {
         typeof (this.daemon as Any)?.getTaskById === "function"
           ? await (this.daemon as Any).getTaskById(this.taskId)
           : undefined;
+      if (
+        taskForApproval?.agentConfig?.deviceRun?.failover ||
+        taskForApproval?.agentConfig?.roomJob
+      )
+        await assertWorkerOwnership(
+          taskForApproval,
+          context.request.name,
+          context.request.input,
+          context.request.runtime?.signal instanceof AbortSignal
+            ? context.request.runtime.signal
+            : undefined,
+        );
       const effectiveAccessProfile =
         typeof (this.daemon as Any)?.getEffectiveAccessProfile === "function"
           ? (this.daemon as Any).getEffectiveAccessProfile(
@@ -4828,6 +4843,15 @@ export class ToolRegistry {
       this.batchImageTools.batchProcess(request.input),
     );
     register("schedule_task", async ({ request }) => this.cronTools.executeAction(request.input));
+    register(
+      "team_room",
+      async ({ request }) =>
+        new TeamRoomTools(this.workspace, this.daemon, this.taskId).execute(
+          request.input,
+          readToolAttempt(request.runtime)?.attemptId,
+        ),
+      serialSchedulerSpec,
+    );
     register(
       "wait_for_event",
       async ({ request }) => this.eventWaitTools.waitForEvent(request.input),
@@ -7141,6 +7165,11 @@ ${skillDescriptions}`;
 
     // Cron/scheduling tools
     if (name === "schedule_task") return await this.cronTools.executeAction(input);
+    if (name === "team_room")
+      return new TeamRoomTools(this.workspace, this.daemon, this.taskId).execute(
+        input,
+        readToolAttempt(_runtime)?.attemptId,
+      );
     if (name === "wait_for_event") return await this.eventWaitTools.waitForEvent(input);
     if (name === "propose_task") return await this.taskProposalTools.proposeTask(input);
     if (name === "withdraw_task_proposal") {

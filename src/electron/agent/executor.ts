@@ -344,6 +344,7 @@ import {
   type ToolResultSpillSink,
 } from "./tool-result-spill";
 import { ToolResultSpillStore } from "./tool-result-spill-store";
+import { deviceRunGuidance } from "./device-run-migration";
 import { buildTaskIdentityLine } from "../../shared/task-origin-refs";
 import { TurnOutputEvidence } from "./runtime/turn-output-evidence";
 import { readArtifactBrief } from "./artifact-review/brief";
@@ -1359,6 +1360,7 @@ const PARALLEL_TOOL_CALL_EXPLICIT_DENYLIST = new Set<string>([
   "run_applescript",
   "schedule_task",
   "wait_for_event",
+  "team_room",
   // Each builds on what the one before it did on the machine.
   ...GPU_CHANGE_TOOLS,
   "spawn_agent",
@@ -10356,6 +10358,7 @@ ${transcript}
       // Everything below can change between chats or messages. It stays out of the cached
       // prefix, so the fixed instructions above are reused (#1205).
       buildSystemBlock("chat_workspace", `WORKSPACE: ${this.workspace.path}`, "turn", false),
+      buildSystemBlock("device_run", deviceRunGuidance(this.task), "turn", false),
       buildSystemBlock("chat_shared_history", ctx.sharedHistory || "", "turn", false),
       buildSystemBlock("chat_relevant_memory", ctx.relevantMemory || "", "turn", false),
       buildSystemBlock(
@@ -20885,6 +20888,7 @@ ${transcript}
       botTeamId: botMessagingContext?.botTeamId || this.task.agentConfig?.botTeamId,
       botMessagingAuthorized,
       swarmMember: this.swarmForTools !== null,
+      roomMember: !!this.task.agentConfig?.roomJob,
       getMcpReadPolicy: (toolName: string) => this.getMcpToolPolicy(toolName),
       botWorksOn: this.resolveBotWorksOn(),
     };
@@ -21631,6 +21635,7 @@ ${transcript}
       this.buildExecutionEnvironmentPrompt(),
       // This task's own ID and the IDs it links to (Chain of Recall); stable per task.
       buildTaskIdentityLine(this.task),
+      deviceRunGuidance(this.task),
     ]
       .filter(Boolean)
       .join("\n");
@@ -22831,6 +22836,7 @@ ${transcript}
     }
     const botTeamDelegationRequested = this.hasExplicitBotTeamDelegationRequest();
 
+    if (this.task.agentConfig?.roomJob) always.add("team_room");
     if (this.swarmForTools) {
       // Any step may share a finding with the other agents on the same goal (phase 5 §2).
       always.add("swarm_note");
@@ -23887,7 +23893,9 @@ ${transcript}
       fallbackTaskDomain,
     );
     const fallbackWebSearchModeContract = this.buildWebSearchModeContract();
-    const fallbackIdentityLine = buildTaskIdentityLine(this.task);
+    const fallbackIdentityLine = [buildTaskIdentityLine(this.task), deviceRunGuidance(this.task)]
+      .filter(Boolean)
+      .join("\n");
     this.systemPrompt = `You are an AI assistant helping with tasks. Use the available tools to complete the work.
 Current time: ${getCurrentDateTimeContext()}
 Workspace: ${this.workspace.path}

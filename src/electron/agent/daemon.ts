@@ -1,3 +1,4 @@
+import { migrationCandidate } from "./device-run-migration";
 import { evidenceOrigin } from "./runtime/run-evidence";
 import { assertFollowUpAdmission } from "./runtime/run-admission";
 import {
@@ -8464,6 +8465,51 @@ export class AgentDaemon extends EventEmitter {
    * Cancel a running or queued task
    */
   private interruptedDiscards?: Set<string>;
+
+  /** Fence the original generation before another device may start its successor.
+   * Only idle work with no recorded writes or outstanding decisions can move. */
+  releaseDeviceRunTask(expected: Task, targetTaskId: string): boolean {
+    const task = this.taskRepo.findById(expected.id);
+    if (
+      !task ||
+      !sameRunState(task, expected) ||
+      task.workspaceId !== expected.workspaceId ||
+      !migrationCandidate(task) ||
+      this.shutdownRequested ||
+      this.interruptedDiscards?.has(task.id) ||
+      this.pendingRetries.has(task.id) ||
+      this.activeTasks.get(task.id)?.executor.isRunning ||
+      this.queueManager.isRunning(task.id) ||
+      this.hasPendingUserDecisionForTask(task.id) ||
+      this.pictureConsentCards.isWaiting(task.id) ||
+      this.attemptStore.listForTask(task.id, 1).length ||
+      this.taskRepo.findByParent(task.id).length
+    )
+      return false;
+    const outcomeReason = `device_run_moved:${targetTaskId}`;
+    const failed = task.status === "failed";
+    if (
+      !this.commitRunTransition(
+        task,
+        {
+          outcomeReason,
+          ...(failed
+            ? {}
+            : { status: "cancelled" as const, terminalStatus: undefined, completedAt: Date.now() }),
+        },
+        failed ? "task_status" : "task_cancelled",
+        {
+          message: "Released to another device in this run.",
+          outcomeReason,
+          status: failed ? "failed" : "cancelled",
+        },
+      )
+    )
+      return false;
+    this.queueManager.cancelQueuedTask(task.id);
+    this.clearRetryState(task.id);
+    return this.taskRepo.findById(task.id)?.outcomeReason === outcomeReason;
+  }
 
   async discardInterruptedTask(taskId: string, expectedUpdatedAt: number): Promise<void> {
     const discards = (this.interruptedDiscards ??= new Set());

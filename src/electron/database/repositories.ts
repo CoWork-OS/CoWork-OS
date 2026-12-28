@@ -2731,7 +2731,8 @@ export class TaskStore {
       parentTaskId: row.parent_task_id || undefined,
       agentType: row.agent_type || undefined,
       agentConfig: hasAgentConfig ? agentConfig : undefined,
-      error: row.failure_error || undefined,
+      // Left out unless it failed: an undefined key would erase the error of a loaded task.
+      ...(row.failure_error ? { error: row.failure_error } : {}),
       resultSummary: row.result_summary || undefined,
       assignedAgentRoleId: row.assigned_agent_role_id || undefined,
       workerRole: row.worker_role || undefined,

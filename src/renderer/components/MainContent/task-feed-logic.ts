@@ -1469,6 +1469,37 @@ export function getMidTurnReplyEventIds(
   return ids;
 }
 
+/**
+ * The reply that carries each finished turn's "Memory used" line: its last one, whatever follows it.
+ * An added picture or video message carries it only when the turn has no other reply.
+ */
+export function getMemoryReplyEventIds(
+  timelineItems: ReadonlyArray<{ kind: string; event?: TaskEvent }>,
+  isTaskWorking: boolean,
+): Set<string> {
+  const ids = new Set<string>();
+  let reply: TaskEvent | null = null;
+  for (const { event } of timelineItems) {
+    if (!event) continue;
+    const type = getEffectiveTaskEventType(event);
+    if (type === "user_message") {
+      if (reply) ids.add(reply.id);
+      reply = null;
+      continue;
+    }
+    const isReply =
+      type === "assistant_message"
+        ? isReadableAssistantMessage(event) &&
+          event.payload?.source !== "structured_input_selection"
+        : getCompletionSummaryText(event).length > 0;
+    if (!isReply || !event.id) continue;
+    if (reply && event.payload?.generatedBy === "media_preview") continue;
+    reply = event;
+  }
+  if (reply && !isTaskWorking) ids.add(reply.id);
+  return ids;
+}
+
 /** Space below a user message, around cards and between two replies. */
 const FEED_SECTION_SPACING = 16;
 /** Space between a strip of images and the steps next to it. Step rows add 8px of their own padding. */

@@ -12525,6 +12525,14 @@ button.collab-timeline-thought-agent:hover {
   row-gap: 4px;
 }
 
+/* An open "…" group needs the column's width, also in a row that floats after a stopped run. */
+.chat-message.assistant-message
+  .message-actions.floating:has(.message-tools-toggle[aria-expanded="true"]) {
+  left: 0;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
 .message-answer-tools .message-action-btn {
   display: inline-flex;
   gap: 5px;

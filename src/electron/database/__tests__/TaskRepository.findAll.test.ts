@@ -36,6 +36,8 @@ describe("TaskStore.findAll", () => {
     const task = repository.findSidebarSummaries(10, 0)[0];
     expect(task.agentConfig?.scheduledJobId).toBe("drift");
     expect(task.error).toBe("fetch failed");
+    all.mockReturnValue([{ id: "task-2", status: "paused", workspace_id: "ws" } as Any]);
+    expect(repository.findSidebarSummaries(10, 0)[0]).not.toHaveProperty("error");
     const sql = prepare.mock.calls[0][0];
     expect(sql).toContain("CASE WHEN status = 'failed' THEN SUBSTR(error, 1, 512) END");
     expect(sql).toContain("'$.scheduledJobId'");

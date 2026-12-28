@@ -4,6 +4,7 @@ import {
   INITIAL_TURN_ID,
   applyTurnDisclosures,
   collectTurnReplyIds,
+  getMemoryReplyEventIds,
   isPlanStepLifecycleEvent,
   isQuietActivityBlock,
   joinActivityAroundFileRows,
@@ -645,5 +646,28 @@ describe("collectTurnReplyIds", () => {
     expect(turns.get("r1")).toEqual(["r1", "r2"]);
     expect(turns.get("r3")).toEqual(["r3"]);
     expect(turns.has("u")).toBe(false);
+  });
+});
+
+describe("getMemoryReplyEventIds", () => {
+  const item = (event: TaskEvent) => ({ kind: "event", event });
+  const items = [
+    item(makeEvent("r1", 1, "assistant_message", { message: "Checking." })),
+    item(makeEvent("r2", 2, "assistant_message", { message: "Done." })),
+    { kind: "action_block" },
+    item(
+      makeEvent("video", 3, "assistant_message", { message: "v", generatedBy: "media_preview" }),
+    ),
+    item(makeEvent("stop", 4, "task_interrupted")),
+    item(makeEvent("u", 5, "user_message", { message: "Next" })),
+    item(makeEvent("r3", 6, "assistant_message", { message: "Working" })),
+  ];
+
+  it("picks the last reply of each turn, whatever work, stop or video follows it", () => {
+    expect([...getMemoryReplyEventIds(items, false)]).toEqual(["r2", "r3"]);
+  });
+
+  it("waits for the running turn to end", () => {
+    expect([...getMemoryReplyEventIds(items, true)]).toEqual(["r2"]);
   });
 });

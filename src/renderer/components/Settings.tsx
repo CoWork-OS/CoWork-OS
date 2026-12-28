@@ -5,6 +5,7 @@ import type {
   BrowserProviderSignIn,
 } from "../../shared/host-api/provider-sign-in";
 import { hasHostMethods } from "../host/browser-capabilities";
+import { KeptPanels } from "./SettingsNav/KeptPanels";
 import { SettingsPageHeader } from "./SettingsNav/SettingsPageHeader";
 import { SettingsSidebar } from "./SettingsNav/SettingsSidebar";
 import { revealSetting, type SettingsAnchor } from "./SettingsNav/reveal-setting";
@@ -386,6 +387,8 @@ interface SettingsProps extends TypographyProps {
   initialTab?: SettingsTab;
   /** One setting to open instead of a whole tab, from the command menu. */
   initialSetting?: { target: SettingsTarget; anchor?: SettingsAnchor };
+  /** Called once `initialSetting` is taken over, so the host doesn't ask for it again. */
+  onInitialSettingOpened?: () => void;
   /** A connector (registry id) to open on the Connectors tab, e.g. from a sidebar notice. */
   initialConnector?: string;
   /** Bumped to open the Memory tab's Review view (also when Settings is already open). */
@@ -818,6 +821,7 @@ export function Settings({
   onRunningSendModeChange,
   initialTab = "general",
   initialSetting,
+  onInitialSettingOpened,
   initialConnector,
   memoryReviewRequest = 0,
   focusAutomation,
@@ -837,6 +841,9 @@ export function Settings({
   if (activePlace) lastTargetByPage.current.set(activePlace.page.id, target);
   const contentRef = useRef<HTMLDivElement>(null);
   const [reveal, setReveal] = useState(initialSetting?.anchor);
+  useEffect(() => {
+    onInitialSettingOpened?.();
+  }, [onInitialSettingOpened]);
   const openTarget = useCallback((next: SettingsTarget, anchor?: SettingsAnchor) => {
     setTarget(availableSettingsTarget(next));
     // A copy, so that opening the same setting again scrolls to it again.
@@ -8757,25 +8764,9 @@ export function Settings({
           </div>
         );
       case "guardrails":
-        return (
-          <div className="settings-combined-panel system-security-panel">
-            <SystemSettingsSection
-              className="system-security-section--safety"
-              icon={<Shield {...S} />}
-              title="Safety Limits"
-              description="Set budget, iteration, command, browser, and model guardrails for automated work."
-            >
-              <GuardrailSettings />
-            </SystemSettingsSection>
-            <SystemSettingsSection
-              icon={<Shield {...S} />}
-              title="SPACE sandbox"
-              description="Choose remote Linux execution and the files it may exchange for this workspace."
-            >
-              <SpaceSandboxSettings workspaceId={workspaceId} />
-            </SystemSettingsSection>
-          </div>
-        );
+      case "policies":
+        // In securityForms below, which stay mounted.
+        return null;
       case "secrets":
         return (
           <div className="settings-combined-panel system-security-panel">
@@ -8790,27 +8781,6 @@ export function Settings({
                 <PasswordManagersSettings />
               </SystemSettingsSection>
             )}
-          </div>
-        );
-      case "policies":
-        return (
-          <div className="settings-combined-panel system-security-panel">
-            <SystemSettingsSection
-              className="system-security-section--admin"
-              icon={<Building2 {...S} />}
-              title="Admin Policies"
-              description="Apply organization-level limits for plugin packs, connectors, installation, agents, and security enforcement."
-            >
-              <AdminPoliciesPanel />
-            </SystemSettingsSection>
-            <SystemSettingsSection
-              className="system-security-section--agent-security"
-              icon={<ShieldCheckIcon {...S} />}
-              title="Agent Security"
-              description="Monitor Numbat runtime health, findings, rules, scans, and external-agent hooks."
-            >
-              <AgentSecurityPanel />
-            </SystemSettingsSection>
           </div>
         );
       case "profiles":
@@ -9004,6 +8974,49 @@ export function Settings({
     }
   };
 
+  /** Panels with their own Save button: switching between Security tabs must not drop edits. */
+  const securityForms = {
+    guardrails: () => (
+      <div className="settings-combined-panel system-security-panel">
+        <SystemSettingsSection
+          className="system-security-section--safety"
+          icon={<Shield {...S} />}
+          title="Safety Limits"
+          description="Set budget, iteration, command, browser, and model guardrails for automated work."
+        >
+          <GuardrailSettings />
+        </SystemSettingsSection>
+        <SystemSettingsSection
+          icon={<Shield {...S} />}
+          title="SPACE sandbox"
+          description="Choose remote Linux execution and the files it may exchange for this workspace."
+        >
+          <SpaceSandboxSettings workspaceId={workspaceId} />
+        </SystemSettingsSection>
+      </div>
+    ),
+    policies: () => (
+      <div className="settings-combined-panel system-security-panel">
+        <SystemSettingsSection
+          className="system-security-section--admin"
+          icon={<Building2 {...S} />}
+          title="Admin Policies"
+          description="Apply organization-level limits for plugin packs, connectors, installation, agents, and security enforcement."
+        >
+          <AdminPoliciesPanel />
+        </SystemSettingsSection>
+        <SystemSettingsSection
+          className="system-security-section--agent-security"
+          icon={<ShieldCheckIcon {...S} />}
+          title="Agent Security"
+          description="Monitor Numbat runtime health, findings, rules, scans, and external-agent hooks."
+        >
+          <AgentSecurityPanel />
+        </SystemSettingsSection>
+      </div>
+    ),
+  };
+
   const loadingPanel = (
     <div className="settings-loading" role="status">
       {activePlace?.page.ownHeader && <h2>{activePlace.page.label}</h2>}
@@ -9039,6 +9052,9 @@ export function Settings({
               }
             >
               <Suspense fallback={loadingPanel}>{renderPanel()}</Suspense>
+              {activePlace?.page.id === "security" && !missingMethods && (
+                <KeptPanels active={activeTab} panels={securityForms} fallback={loadingPanel} />
+              )}
             </div>
           </div>
         </div>

@@ -9590,6 +9590,10 @@ export function App() {
     },
     [],
   );
+  /** Settings took the picked setting over, so opening Settings again only opens its page. */
+  const handleInitialSettingOpened = useCallback(() => {
+    setSettingsTab((tab) => (typeof tab === "string" ? tab : { target: tab.target }));
+  }, []);
   useEffect(() => {
     const toggleCommandMenu = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !isCommandMenuShortcut(event)) return;
@@ -11095,6 +11099,7 @@ export function App() {
               onRunningSendModeChange={handleRunningSendModeChange}
               initialTab={typeof settingsTab === "string" ? settingsTab : undefined}
               initialSetting={typeof settingsTab === "string" ? undefined : settingsTab}
+              onInitialSettingOpened={handleInitialSettingOpened}
               initialConnector={settingsConnector}
               memoryReviewRequest={memoryReviewRequest}
               focusAutomation={focusAutomationOwner}

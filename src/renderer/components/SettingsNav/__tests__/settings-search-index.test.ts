@@ -80,7 +80,7 @@ const SOURCES: Record<string, readonly string[]> = {
     "PermissionSettingsPanel.tsx",
     "RecurringApprovalsSettings.tsx",
   ],
-  guardrails: ['Settings.tsx#case "guardrails":', "GuardrailSettings.tsx"],
+  guardrails: ["Settings.tsx#const securityForms =", "GuardrailSettings.tsx"],
   secrets: ["SecretsSettings/SecretsSettingsPanel.tsx", "PasswordManagersSettings.tsx"],
   policies: ["AdminPoliciesPanel.tsx", "AgentSecurityPanel.tsx"],
   "access:controlplane": ["ControlPlaneSettings.tsx"],

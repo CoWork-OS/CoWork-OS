@@ -6,6 +6,7 @@ import {
   resolveSettingsTarget,
   settingsTargetKey,
 } from "../settings-pages";
+import { FOCUSED_CARD_POOL } from "../../MainContent/focused-cards";
 import { availableSettingsTarget, isSettingsTargetAvailable } from "../settings-host-availability";
 
 describe("settings pages", () => {
@@ -120,5 +121,14 @@ describe("settings on the browser host", () => {
     for (const { target } of SETTINGS_PAGES.flatMap((page) => page.tabs)) {
       expect(isSettingsTargetAvailable(target, desktop)).toBe(true);
     }
+  });
+});
+
+describe("links into Settings", () => {
+  it("opens Safety Limits from the start card about safety limits", () => {
+    const action = FOCUSED_CARD_POOL.find((card) => card.id === "setup-guardrails")?.action;
+    if (action?.type !== "settings") throw new Error("The card no longer opens Settings");
+    const target = resolveSettingsTarget(action.tab as Parameters<typeof resolveSettingsTarget>[0]);
+    expect(findSettingsPage(target)?.tab.label).toBe("Safety Limits");
   });
 });

@@ -12,7 +12,7 @@ machines and needs no provider account or API key.
 
 1. Rent a machine with your provider and note its IP address, user name (often
    `ubuntu`) and the SSH key you chose.
-2. Open **Settings > Integrations > GPU Machines** and choose **Add machine**.
+2. Open **Settings > Git & Machines > GPU Machines** and choose **Add machine**.
 3. Fill in the form and choose **Save and connect**.
 4. If CoWork shows the machine's fingerprint, compare it with the one your provider
    gives and choose **Trust this machine**. A machine you already reach with `ssh` on

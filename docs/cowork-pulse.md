@@ -5,7 +5,7 @@ CoWork Pulse is an explicitly opt-in, content-free analytics stream for one prod
 > How many installations reach value, and how many return to do useful work again?
 
 Pulse is disabled by default. CoWork asks once, after your first successful task (not during
-onboarding), and the choice is always available under **Settings → CoWork Pulse**. Until you
+onboarding), and the choice is always available under **Settings → Usage & Diagnostics → CoWork Pulse**. Until you
 answer, nothing is recorded as a decision. The CLI provides the same controls:
 
 ```sh

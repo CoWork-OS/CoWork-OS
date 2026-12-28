@@ -61,7 +61,7 @@ A verified receipt proves what the business reported, not that a refund settled.
 
 ## Setting it up
 
-Open **Settings > Connectors > PACT business agents**.
+Open **Settings > Tools & Integrations > Connectors > PACT business agents**.
 
 1. Turn on **Use PACT for business interactions**. This also sets the preference to
    **Prefer PACT** if you had not chosen one.

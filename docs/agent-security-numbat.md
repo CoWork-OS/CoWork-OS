@@ -58,7 +58,7 @@ disabled runtime.
 
 ## Policy
 
-Settings > System & Security > Admin Policies exposes:
+Settings > Security > Organization exposes:
 
 - enabled state and monitor/enforce mode;
 - built-in, CoWork-recommended, or custom rule profile;

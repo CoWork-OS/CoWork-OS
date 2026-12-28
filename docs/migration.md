@@ -66,7 +66,7 @@ starting points for common legacy setups are:
 | Shell/command tools disabled         | Select **Ask for approval** and keep command-tool use at the profile/approval boundary; do not add a shell toggle                           |
 | Shell enabled with prompts           | Select **Ask for approval** or **Approve for me**, depending on whether automatic review is appropriate                                     |
 | Unrestricted trusted local execution | Select **Full access** only for a trusted workspace and review admin, guardrail, export, and protected-path limits                          |
-| Custom config file                   | Recreate the policy as a validated Custom profile in **Settings → System & Security → Permissions**; CoWork stores it in encrypted settings |
+| Custom config file                   | Recreate the policy as a validated Custom profile in **Settings → Security → Permissions**; CoWork stores it in encrypted settings |
 
 The CLI equivalent is `--access-profile <id>`. Existing CoWork tasks and managed environments may
 retain `shellAccess`, `enableShell`, or legacy permission modes for compatibility, but new and
@@ -197,7 +197,7 @@ For each channel you want to use:
 
 ### 4. Configure Guardrails
 
-1. Go to Settings > System & Security > Safety Limits
+1. Go to Settings > Security > Safety Limits
 2. Set appropriate budgets:
    - Token budget (e.g., 100,000)
    - Cost budget (e.g., $1.00)
@@ -205,7 +205,7 @@ For each channel you want to use:
 3. Enable dangerous command blocking
 4. Add custom blocked patterns if needed
 
-Also open **Settings → System & Security → Permissions** and review the selected access profile.
+Also open **Settings → Security → Permissions** and review the selected access profile.
 The local runtime does not open the legacy approval queue unless
 `COWORK_APPROVAL_PROMPTS=on` is set. If a policy decision still requires consent, an interactive
 task receives an assistant message and inline **Deny** / **Allow once** card; automated tasks fail

@@ -116,7 +116,7 @@ If a corporate root certificate still is not trusted by Node, export it as PEM a
 NODE_EXTRA_CA_CERTS=/path/to/company-root.pem npm run dev
 ```
 
-`npm run dev` checks **Settings → Appearance → Developer logging** (default: off).
+`npm run dev` checks **Settings → General → Developer logging** (default: off).
 When enabled, each captured run writes a readable text log and a structured JSONL log:
 
 - `logs/dev-YYYYMMDD-HHMMSS.log` — human-readable output with an ISO date/time prefix.
@@ -595,7 +595,7 @@ The shared positioning and UX contract is documented in [Everything Workbench](.
 - the same line offers **Undo** for the turn. `TurnChangeJournal` (`src/electron/turn-changes/`) records each file's state before and after every file-tool write, edit, rename, copy and delete (`watchFileChanges`, `recordFileBytesChange`), one JSON line per change in `<userData>/turn-changes/<taskId>.jsonl`, with the bytes in the shared `artifact-revisions` snapshot store. Turns are cut at the task's `user_message` events (the first turn is `FIRST_TURN_KEY`). Undo is all or nothing: every file must be in the workspace, outside protected paths, kept, and unchanged since the turn. A new tool that writes workspace files should record through the journal too
 - the side panel keeps the files a task opened as tabs (`artifactTabs` in `App.tsx`, helpers in `utils/artifact-tabs.ts`, `ArtifactTabsBar`). One viewer is mounted at a time; viewers with editing report unsaved changes through `onUnsavedChange`, and switching or closing a tab asks before discarding them
 - default **Open** should prefer the in-app sidebar for previewable/editable artifacts (`openPreviewableFileInSidebar` in `utils/open-file-in-panel.ts`); `FileActionMenu` offers the default app, Finder and copy path
-- the opt-in **Settings → Appearance → Task panel → Open a new document, sheet, deck or page when a turn finishes** (`autoOpenTurnOutput`) opens a watched turn's single new viewable file in the sidebar (`getFinishedTurnAutoOpen`); several such files, edits, and turns already finished on load open nothing
+- the opt-in **Settings → General → Open new files when a turn finishes** (`autoOpenTurnOutput`) opens a watched turn's single new viewable file in the sidebar (`getFinishedTurnAutoOpen`); several such files, edits, and turns already finished on load open nothing
 - fullscreen mode should keep the functional follow-up composer and latest-turn/working context
 - active follow-up work should keep the current preview visible and defer refresh until the relevant output is updated or the task completes
 - external app and folder actions should remain available for advanced native workflows

@@ -63,6 +63,7 @@ type SpreadsheetSettingsTab =
   | "integrations"
   | "updates"
   | "system"
+  | "guardrails"
   | "queue"
   | "skills"
   | "voice"

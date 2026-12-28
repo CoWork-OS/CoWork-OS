@@ -10,7 +10,7 @@ metadata:
 
 ## Purpose
 
-Some work needs a GPU this computer does not have: a path-traced film, a fluid simulation, a fine-tune. This skill runs it on a machine the user added in **Settings > Integrations > GPU Machines**, keeps the bill small, and brings back the files the user asked for.
+Some work needs a GPU this computer does not have: a path-traced film, a fluid simulation, a fine-tune. This skill runs it on a machine the user added in **Settings > Git & Machines > GPU Machines**, keeps the bill small, and brings back the files the user asked for.
 
 CoWork reaches the machine over SSH with the user's own key. It never rents, starts or shuts down a machine.
 

@@ -82,7 +82,7 @@ When the agent notices work outside your request, it proposes it as a suggested 
 
 ### Composer predictions
 
-Predictions are off by default. Opt in under **Settings → Appearance → Composer** to suggest your next message when you finish or reopen a supported conversation. An empty composer can then send the prompt and recent messages to the session’s provider or, if none is set, your default provider. Even suggestions you dismiss can cost tokens. Press **Tab** to fill the draft, then edit and send. [Composer Predictions](composer-predictions.md)
+Predictions are off by default. Opt in under **Settings → General** to suggest your next message when you finish or reopen a supported conversation. An empty composer can then send the prompt and recent messages to the session’s provider or, if none is set, your default provider. Even suggestions you dismiss can cost tokens. Press **Tab** to fill the draft, then edit and send. [Composer Predictions](composer-predictions.md)
 
 ### Calm interface
 
@@ -125,7 +125,7 @@ Give a bot a **responsibility**: a trigger, sources, a mode (Observe, Propose, o
 
 ### Chronicle (Desktop Research Preview)
 
-Chronicle is an opt-in desktop-only recent-screen context lane for vague on-screen references such as `this`, `that`, `the failing one`, `latest draft`, or `why is this failing`. Configure it from **Settings > Tools > Chronicle**: passive capture is consent-gated, can be paused from Settings or the tray, resolves through `screen_context_resolve`, and promotes only task-used observations into existing recall, evidence, and optional linked `screen_context` memory entries instead of creating a second memory system. [Learn more](chronicle.md)
+Chronicle is an opt-in desktop-only recent-screen context lane for vague on-screen references such as `this`, `that`, `the failing one`, `latest draft`, or `why is this failing`. Configure it from **Settings > Tools & Integrations > Built-in Tools > Chronicle**: passive capture is consent-gated, can be paused from Settings or the tray, resolves through `screen_context_resolve`, and promotes only task-used observations into existing recall, evidence, and optional linked `screen_context` memory entries instead of creating a second memory system. [Learn more](chronicle.md)
 
 ### Research Vaults (`llm-wiki`)
 
@@ -133,7 +133,7 @@ CoWork OS includes `llm-wiki` as a bundled, first-class research-vault workflow 
 
 You can launch it from the GUI with a normal prompt such as `Build a persistent Obsidian-friendly research vault for GRPO papers`, from the welcome/onboarding starter cards, or with `/llm-wiki` when you want explicit slash syntax.
 
-The welcome-screen Research vault browser is optional and disabled by default. Enable it from **Settings > Appearance > Home widgets > Show research vault** when you want the `research/wiki` vault card visible near the composer.
+The welcome-screen Research vault browser is optional and disabled by default. Enable it from **Settings > General > Home > Show research vault** when you want the `research/wiki` vault card visible near the composer.
 
 `llm-wiki` creates and maintains a workspace-local markdown wiki with:
 
@@ -278,7 +278,7 @@ What a task has produced and what it works with, in one short panel beside the c
 
 ### Usage Insights
 
-Dashboard with task metrics, cost/token tracking by model, prompt-cache read telemetry (`cachedTokens` and cache-read rate where available), activity heatmaps (day-of-week and hourly), top skills usage, per-pack analytics, persona-level success/retry/cost breakdowns, and feedback/retry quality metrics with 7/14/30-day period selection. Access from **Settings** > **Usage Insights**. [Learn more](features.md#usage-insights)
+Dashboard with task metrics, cost/token tracking by model, prompt-cache read telemetry (`cachedTokens` and cache-read rate where available), activity heatmaps (day-of-week and hourly), top skills usage, per-pack analytics, persona-level success/retry/cost breakdowns, and feedback/retry quality metrics with 7/14/30-day period selection. Access from **Settings** > **Usage & Diagnostics** > **Usage Insights**. [Learn more](features.md#usage-insights)
 
 ### LLM Providers
 
@@ -306,7 +306,7 @@ Unified plugin platform with 38 bundled packs (Engineering, DevOps, Product, Sal
 - **Per-pack analytics**: Usage Insights dashboard groups skill usage by parent pack
 - **Claude-for-Legal workflows**: Legal slash commands insert into the composer for added context before launch, and matter-heavy legal tasks can show structured main-view intake cards. [Learn more](claude-for-legal.md)
 
-Access from **Settings** > **Feature Packs**. [Learn more](plugin-packs.md)
+Access from **Settings** > **Tools & Integrations** > **Feature Packs**. [Learn more](plugin-packs.md)
 
 ### Best-Fit Workflows
 

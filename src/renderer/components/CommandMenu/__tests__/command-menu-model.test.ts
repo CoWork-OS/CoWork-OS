@@ -7,7 +7,6 @@ import {
   buildMessageItems,
   buildSessionItems,
   buildSettingItems,
-  buildSettingsIndex,
   buildShortcutItems,
   commandMenuMatchScore,
   flattenCommandMenuSections,
@@ -15,9 +14,9 @@ import {
   moveCommandMenuSelection,
   normalizeCommandMenuQuery,
   type CommandMenuActionSpec,
-  type CommandMenuSettingsEntry,
   type CommandMenuShortcutSpec,
 } from "../command-menu-model";
+import type { SettingsSearchItem } from "../../SettingsNav/settings-search";
 
 const actions: CommandMenuActionSpec[] = [
   {
@@ -35,10 +34,22 @@ function task(id: string, title: string, extra: Partial<Task> = {}): Task {
   return { id, title, prompt: "", updatedAt: 0, ...extra } as Task;
 }
 
-const settings: CommandMenuSettingsEntry[] = [
-  { tab: "appearance", label: "Appearance", group: "General", terms: ["theme", "dark mode"] },
-  { tab: "voice", label: "Voice Mode", group: "General", terms: ["microphone", "speech"] },
-  { tab: "mcp", label: "MCP Servers", group: "Skills & Tools", terms: ["connectors"] },
+const settings: SettingsSearchItem[] = [
+  {
+    id: "page:voice",
+    title: "Voice Mode",
+    path: "General",
+    terms: ["microphone"],
+    target: { tab: "voice" },
+  },
+  {
+    id: "setting:Appearance:Color mode",
+    title: "Color mode",
+    path: "Appearance",
+    terms: ["dark mode"],
+    target: { tab: "appearance" },
+    anchor: { text: "Color mode" },
+  },
 ];
 
 function hit(taskId: string | undefined, rank: number, snippet: string): UnifiedRecallResult {
@@ -155,30 +166,16 @@ describe("sessions", () => {
 });
 
 describe("settings", () => {
-  it("builds the index from sidebar items and their search terms", () => {
-    const index = buildSettingsIndex(
-      [
-        { tab: "voice", label: "Voice Mode", group: "General" },
-        { tab: "tray", label: "Menu Bar", group: "General", macOnly: true },
-      ],
-      { voice: [{ terms: ["microphone"] }, { terms: ["speech"] }] },
-      false,
-    );
-    expect(index).toEqual([
-      { tab: "voice", label: "Voice Mode", group: "General", terms: ["microphone", "speech"] },
-    ]);
-  });
-
-  it("finds a section by label, group or search term", () => {
-    expect(buildSettingItems(settings, "voice", 5)[0]).toMatchObject({
+  it("lists what the settings search found, in its order, with the place to open", () => {
+    const items = buildSettingItems(settings, 5);
+    expect(items.map((item) => item.title)).toEqual(["Voice Mode", "Color mode"]);
+    expect(items[1]).toMatchObject({
       kind: "setting",
-      tab: "voice",
-      subtitle: "General",
+      subtitle: "Appearance",
+      target: { tab: "appearance" },
+      anchor: { text: "Color mode" },
     });
-    expect(buildSettingItems(settings, "dark mode", 5).map((item) => item.id)).toEqual([
-      "setting:appearance",
-    ]);
-    expect(buildSettingItems(settings, "tools", 5).map((item) => item.id)).toEqual(["setting:mcp"]);
+    expect(buildSettingItems(settings, 1)).toHaveLength(1);
   });
 });
 
@@ -260,16 +257,17 @@ describe("sections", () => {
     const sections = buildCommandMenuSections({ ...sources, scope: "all", query: "voice" });
     expect(sections.map((section) => section.id)).toEqual(["settings", "sessions", "messages"]);
     expect(flattenCommandMenuSections(sections).map((item) => item.id)).toEqual([
-      "setting:voice",
+      "page:voice",
+      "setting:Appearance:Color mode",
       "session:t1",
       "message:m1:c-1",
     ]);
   });
 
-  it("limits a scope to its own section and lists every setting there without a query", () => {
+  it("limits a scope to its own section and lists the settings there without a query", () => {
     const only = buildCommandMenuSections({ ...sources, scope: "settings", query: "" });
     expect(only.map((section) => section.id)).toEqual(["settings"]);
-    expect(only[0].items).toHaveLength(3);
+    expect(only[0].items).toHaveLength(2);
     expect(buildCommandMenuSections({ ...sources, scope: "messages", query: "" })).toEqual([]);
   });
 

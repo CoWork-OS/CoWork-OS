@@ -8,6 +8,7 @@ import { useThreadModelSelection } from "../../hooks/useThreadModelSelection";
 import { ModelDropdown, type ModelDropdownProps } from "./ModelDropdown";
 import { providerAccess } from "./ProviderCapacity";
 import { getModelAccessDescriptor } from "../../../shared/model-access";
+import { useShortcutKeys } from "../CommandMenu/keyboard-shortcuts";
 import { ExistingEdits, SUBFOLDER_SCOPE } from "./ExistingEdits";
 import { comparisonCheckout, type RepositoryPreview } from "./repository-launch";
 import "./repository-launch.css";
@@ -137,7 +138,8 @@ export function LaunchSummary({
     firstModel.providerType,
     models.find((info) => info.key === firstModel.modelKey),
   );
-  const keys = shortcuts?.mac ? "⌘⇧" : "Ctrl+Shift+";
+  const modelKeys = useShortcutKeys("repository-model", shortcuts?.mac === true);
+  const checkoutKeys = useShortcutKeys("repository-checkout", shortcuts?.mac === true);
   const secondProgram = second && preview.checkout.alternativeProgram;
   const programPair = Boolean(second && (firstProgram || secondProgram));
   const nativeOnly = firstProgram ? preview.checkout.alternative : firstModel;
@@ -188,19 +190,15 @@ export function LaunchSummary({
       </span>
       {shortcuts && (
         <div className="repository-shortcuts" aria-label="While typing in the prompt">
-          <button
-            type="button"
-            onClick={shortcuts.models}
-            aria-keyshortcuts={shortcuts.mac ? "Meta+Shift+M" : "Control+Shift+M"}
-          >
-            Models <kbd>{keys}M</kbd>
+          <button type="button" onClick={shortcuts.models} aria-keyshortcuts={modelKeys.ariaKeys}>
+            Models <kbd>{modelKeys.keys}</kbd>
           </button>
           <button
             type="button"
             onClick={() => shortcuts.checkoutRef.current?.focus()}
-            aria-keyshortcuts={shortcuts.mac ? "Meta+Shift+O" : "Control+Shift+O"}
+            aria-keyshortcuts={checkoutKeys.ariaKeys}
           >
-            Checkout <kbd>{keys}O</kbd>
+            Checkout <kbd>{checkoutKeys.keys}</kbd>
           </button>
         </div>
       )}

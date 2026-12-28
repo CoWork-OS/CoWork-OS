@@ -6,7 +6,7 @@ CoWork controls a selected Android phone or emulator through `phone-harness==0.3
 
 1. Install Android platform-tools (`adb`) and `uv` on the CoWork host.
 2. Connect a phone by USB, enable USB debugging, and approve this computer on the phone. An already-connected emulator also works. Wake and unlock the device yourself.
-3. Open **Settings → Built-in Tools → Android phone**. Searching settings for “Android” or “phone” finds this panel.
+3. Open **Settings → Tools & Integrations → Built-in Tools → Android phone**. Searching settings for “Android” or “phone” finds this panel.
 4. Click **Install / repair runtime**. CoWork creates a separate Python 3.12 environment in the active profile's `android-phone/runtime` directory and installs `phone-harness==0.3.2` and `pillow==12.3.0` from PyPI. A runtime is ready only after both dependencies finish installing; older or partial runtimes need Install / repair runtime. Global agent skills are untouched; telemetry and update checks are disabled.
 5. Refresh devices, select the exact device, and enable control. Changing selection disables control until you enable it again.
 

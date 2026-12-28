@@ -209,12 +209,14 @@ export function ModelGallery({ request }: { request: ModelGalleryRequest }) {
           )}
           {status && !status.installed && (
             <p className="model-gallery-note">
-              Add the Meshy connector in Settings → Connectors to generate models.
+              Add the Meshy connector in Settings → Tools & Integrations → Connectors to generate
+              models.
             </p>
           )}
           {status?.installed && !status.configured && (
             <p className="model-gallery-note">
-              <KeyRound size={13} /> Add your Meshy API key in Settings → Connectors → Meshy.
+              <KeyRound size={13} /> Add your Meshy API key in Settings → Tools & Integrations →
+              Connectors → Meshy.
             </p>
           )}
           {status?.error && <p className="model-gallery-note is-error">{status.error}</p>}

@@ -1,6 +1,6 @@
 # Composer predictions
 
-Composer predictions are **off by default**. You can opt in under **Settings → Appearance → Composer → Enable composer predictions**. An existing explicit choice stays in effect. Missing or unreadable preferences leave predictions off.
+Composer predictions are **off by default**. You can opt in under **Settings → General → Composer predictions**. An existing explicit choice stays in effect. Missing or unreadable preferences leave predictions off.
 
 When enabled, finishing or reopening a supported, successfully completed conversation with an empty composer can request a suggestion after 700 ms. Opening a session can therefore incur a model charge before you type anything. The suggestion never sends itself.
 
@@ -19,7 +19,7 @@ When the first usable prediction appears, the left sidebar's notice deck gets a 
 
 Predictions use the session’s provider, or the current default provider in AI settings if the session has none. Model selection follows the session’s configured routing. A valid pinned model can take precedence. Otherwise, CoWork requests the provider’s **Cheap** profile if configured and falls back to that provider’s default model. A queued request is dropped if the provider or model changes before it starts. See [Model Providers](providers.md) for model access and routing configuration.
 
-Turn off **Enable composer predictions** to prevent new prediction requests and cancel pending generation. Tokens already consumed before cancellation may still count toward usage. Reusing a cached prediction does not make another model request. Accepting a suggestion only fills the draft; sending that draft starts a normal follow-up with its own model usage.
+Turn off **Composer predictions** to prevent new prediction requests and cancel pending generation. Tokens already consumed before cancellation may still count toward usage. Reusing a cached prediction does not make another model request. Accepting a suggestion only fills the draft; sending that draft starts a normal follow-up with its own model usage.
 
 ## Context and request lifecycle
 

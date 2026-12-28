@@ -3,6 +3,8 @@ import { Columns2 } from "lucide-react";
 import type { Task, Workspace } from "../../../shared/types";
 import { hasHostMethod } from "../../host/browser-capabilities";
 import { navigationModalOpen } from "../../hooks/usePaneNavigation";
+import { useShortcutKeys } from "../CommandMenu/keyboard-shortcuts";
+import { matchesShortcut, type ShortcutPress } from "../CommandMenu/shortcut-overrides";
 
 type Dock = { taskId: string; visible: boolean; toggle: () => void };
 export const DockContext = createContext<Dock | null>(null);
@@ -53,16 +55,9 @@ export function useSharedCheckout(workspaceId?: string) {
   return !!available && available === workspaceId;
 }
 
-export function isDiffShortcut(
-  key: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "repeat">,
-) {
-  return (
-    (key.metaKey || key.ctrlKey) &&
-    key.shiftKey &&
-    !key.altKey &&
-    !key.repeat &&
-    key.key.toLowerCase() === "d"
-  );
+/** Cmd/Ctrl+Shift+D unless changed. */
+export function isDiffShortcut(key: ShortcutPress & Pick<KeyboardEvent, "repeat">) {
+  return !key.repeat && matchesShortcut("repository-diff", key);
 }
 
 export function useDiffDock(taskId: string | undefined, onOpen: () => void) {
@@ -109,17 +104,17 @@ export function useDiffDock(taskId: string | undefined, onOpen: () => void) {
 
 export function DiffDockButton({ taskId }: { taskId: string }) {
   const dock = useContext(DockContext);
+  const { keys, ariaKeys } = useShortcutKeys("repository-diff", navigator.platform.includes("Mac"));
   if (!dock || dock.taskId !== taskId) return null;
   const label = dock.visible ? "Close changes pane" : "Show changes beside conversation";
-  const shortcut = navigator.platform.includes("Mac") ? "⌘⇧D" : "Ctrl+Shift+D";
   return (
     <button
       type="button"
       className="br-entry br-dock-button"
       aria-label={label}
-      title={label + " (" + shortcut + ")"}
+      title={`${label} (${keys})`}
       aria-pressed={dock.visible}
-      aria-keyshortcuts="Meta+Shift+D Control+Shift+D"
+      aria-keyshortcuts={ariaKeys}
       onClick={dock.toggle}
     >
       <Columns2 size={14} aria-hidden="true" />

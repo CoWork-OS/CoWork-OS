@@ -6,7 +6,7 @@ CoWork OS can gradually adjust how it communicates — learning from observed me
 
 ## Controls
 
-Both settings live in **Settings → Guardrails → Behavior Adaptation**.
+Both settings live in **Settings → Security → Safety Limits → Behavior Adaptation**.
 
 ### Adaptive Style
 

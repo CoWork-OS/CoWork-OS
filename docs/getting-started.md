@@ -61,7 +61,7 @@ Send the invitations,Ana,Blocked,High,2026-03-04,2026-03-11
 
 When the task finishes, open the spreadsheet it created and review the contents: the sheet should have a header row and four task rows, and the **Owner** of "Order event banners" should be **Ravi**. Then ask for one revision. Task duration depends on the model and work requested; CoWork shows progress in the task timeline. You can choose a folder containing your own files later.
 
-Composer predictions are off by default. To opt in, use **Settings → Appearance → Composer → Enable composer predictions**. Finishing or reopening a supported conversation with an empty composer can then send the prompt and recent messages to the session’s provider, or your default provider if none is set. Suggestions can consume tokens even if dismissed. Press **Tab** to fill the draft, then edit and send when ready. The first available prediction also opens a one-time sidebar tip. See [Composer Predictions](composer-predictions.md).
+Composer predictions are off by default. To opt in, use **Settings → General → Composer predictions**. Finishing or reopening a supported conversation with an empty composer can then send the prompt and recent messages to the session’s provider, or your default provider if none is set. Suggestions can consume tokens even if dismissed. Press **Tab** to fill the draft, then edit and send when ready. The first available prediction also opens a one-time sidebar tip. See [Composer Predictions](composer-predictions.md).
 
 ### Optional: Detailed provider setup
 
@@ -151,7 +151,7 @@ before enabling automations, channels, managed agents, or remote devices.
 CoWork keeps what it learns about you and your workspaces in a **memory folder**: plain markdown notes in a local git repo (`~/CoWork Memory` by default). Every change is a commit, and you can open the notes in any editor. Before you start relying on long-term context, open **Settings > Memory** and confirm how memory should behave for this profile.
 
 - **What CoWork knows** lists the memory folder's notes by file; edit, pin or delete them here. Commitments and notes about other people are listed too. The **Review** tab shows dream changes waiting for you, each with accept, reject and Undo. **Sources** shows where memory comes from (you, the agent, Dreaming, imports, other people, Chronicle), and **Health** runs the memory health checks with PASS or WARN.
-- **Settings** has five short sections: **This workspace** (Use memory, Learn from chats, Strict privacy, Keep history for, Clear), **Memory folder** (the folder, Dreaming, Sync, Team memory), **Import**, **Connections** (a link to Chronicle in **Settings > Tools**) and **Proactive**. Everything else is under a collapsed **Advanced**, including the **Inspector** for structured archive observations, **Session recovery** (durable runtime context), AI memory compression and the **Workspace kit**.
+- **Settings** has five short sections: **This workspace** (Use memory, Learn from chats, Strict privacy, Keep history for, Clear), **Memory folder** (the folder, Dreaming, Sync, Team memory), **Import**, **Connections** (a link to Chronicle in **Settings > Tools & Integrations > Built-in Tools**) and **Proactive**. Everything else is under a collapsed **Advanced**, including the **Inspector** for structured archive observations, **Session recovery** (durable runtime context), AI memory compression and the **Workspace kit**.
 - **Memory Write Approval** is an optional review compatibility path. The normal no-prompt runtime commits new durable memory writes immediately, including when an older saved setting selected a review mode. `COWORK_MEMORY_WRITE_APPROVAL_MODE=curated_only|external_only|background_only|all` opts a controlled run into the review queue. Sensitive external-memory payloads are blocked before they are stored in the queue.
 - **Session recovery** (durable runtime context) is optional. Enable it if you want long active tasks to retain sanitized task messages and source-linked compaction summaries that the agent can recover with `context_recall`. It stays task-scoped by default and is erased by **Clear** for the workspace.
 
@@ -159,7 +159,7 @@ Three defaults use model tokens or money, so check them once:
 
 - **Dreaming**: about once a day, or when you press **Dream now** in the Memory folder card, one model pass tidies the memory folder (merges duplicates, removes stale notes, saves things you said that were not saved yet). It uses your configured model provider, up to 50,000 tokens a day by default. Turn it off in the Memory folder card.
 - **AI memory compression**: long memories get a one-line summary from your configured model, up to 20,000 tokens a day across workspaces. Adjust the budget or turn it off per workspace in **Settings > Memory > Settings > Advanced**. Private memories are never sent.
-- **Per-task cost cap**: each task is capped at $10 by default. A task's own budget can only lower it, and routes billed to a subscription skip the global cap. Change it in **Settings > System & Security > Safety Limits**.
+- **Per-task cost cap**: each task is capped at $10 by default. A task's own budget can only lower it, and routes billed to a subscription skip the global cap. Change it in **Settings > Security > Safety Limits**.
 
 
 ## Troubleshooting
@@ -206,20 +206,20 @@ Once the app opens, the most important places to know are:
 - **Message box shortcuts**: type `/` in the main message box to search app commands and skill-backed workflow shortcuts in one menu. Use `/side` to ask read-only questions about the selected running session from the right panel, `/schedule` for standalone scheduled tasks, `/schedule here` for scheduled follow-ups in the selected thread, `/clear` to clear the current task view without deleting history, `/plan <task>` for the Plan runtime override, `/cost <task>` for estimates, `/multitask [N] <task>` for bounded parallel lane work, or shortcuts such as `/strategy`, `/batch-rename`, and `/gmail-summary-drive` from the bundled CoWork Shortcuts pack. Skill-backed selections insert the slash token first so you can add context before sending; Claude-for-Legal workflows can then show structured matter-context cards in the task view. See [Message Box Shortcuts](message-box-shortcuts.md), [Side Chat](side-chat.md), [Multitask Command](multitask.md), and [Claude-for-Legal Workflows](claude-for-legal.md).
 - **Task menu**: open a task and use the three-dot menu beside the title for pin/rename/archive, copy working directory/task ID/deeplink/Markdown, fork session, view outputs, or turn the current task into a same-thread or new-task automation. See [Task Automations](task-automations.md).
 - **Archived sessions**: archiving hides a session from the sidebar, search and Work without deleting it. Archiving from the sidebar shows **Undo** for a few seconds. To bring one back later, open the filter button in the sidebar search field, choose **Archived**, and select the restore icon on the session.
-- **Old sessions**: **Settings > Storage > Old sessions** can archive sessions with no activity for 7 to 365 days, and delete sessions archived longer ago than that for good. Both run once a day. Deleting starts that many days after you turn it on, and an archived session you've used since it was archived is kept. **Clean up now…** first says how many sessions it would archive or delete. Pinned sessions, sessions still working, bot conversations and side chats are never touched.
+- **Old sessions**: **Settings > Storage & Data > Storage > Old sessions** can archive sessions with no activity for 7 to 365 days, and delete sessions archived longer ago than that for good. Both run once a day. Deleting starts that many days after you turn it on, and an archived session you've used since it was archived is kept. **Clean up now…** first says how many sessions it would archive or delete. Pinned sessions, sessions still working, bot conversations and side chats are never touched.
 - **Your own sidebar sections**: in a session's **…** menu, **Move to section** puts it in a section you name (**New section…**), such as "Client work". Sections sit under Pinned; each folds, and its own **…** menu renames, moves or removes it (its sessions go back to where they were). Sections are kept in this window, like pinned projects.
 - **Automations**: open the main-sidebar Automation Studio to discover templates, build a versioned structured flow, test it without external writes, turn it on, and inspect step-level activity. See [Automation Studio](automation-studio.md).
 - **Workspace agents**: select **Bots** on the left icon rail and expand **Workspace agents** to create and inspect reusable managed agents (called Agents Hub before 0.5.60). The clicked-agent detail page is for configuration and actions, not a separate chat. **Test this agent**, **Preview**, and starter prompts start a normal managed-session task and open it in the main task window, where follow-ups, approvals, responses, and outputs work like any other task. See [Managed Agents](managed-agents.md).
 - **Bots**: select **Bots** on the left icon rail to open the Bots page and the bot list, create reusable bot identities and keep multiple conversations under each one. Selecting a bot reuses its latest unarchived conversation or opens a dormant one; the first message starts execution. Edit the profile from the bot row or conversation header, and use conversation history for older streams. See [Bots, conversations, and tasks](bots-and-conversations.md).
 - **More > Devices** (in the Calm theme, **Team**, then a device): manage the local machine and saved remote CoWork nodes, run remote tasks, and inspect remote task history
 - **Work** and **Team** (Calm only, on the icon rail): every session in one list, and everyone who works for you with what they wait on you for. See [Today, Work and Team](#today-work-and-team-calm).
-- **Settings > Automations**: advanced prompt-based Routines, Task Queue, Workflow Intelligence, Scheduled Tasks, Webhooks, and Event Triggers; Daily Briefing has its own **Settings > Daily Briefing** tab
-- **Settings > System & Security > Profiles**: create, switch, export, and import isolated app profiles
+- **Settings > Automations**: advanced prompt-based Routines, Task Queue, Workflow Intelligence, Scheduled Tasks, Webhooks, and Event Triggers; Daily Briefing has its own **Settings > Automations > Daily Briefing** tab
+- **Settings > Storage & Data > Profiles**: create, switch, export, and import isolated app profiles
 - **More > Mission Control**: company and operator monitoring, Heartbeat-agent state, global runtime queue status, workspace Mission Board, feed, and Ops view
-- **Settings > Skills**: Skill Store imports plus optional external read-only skill directories
-- **Settings > WhatsApp**, **Telegram**, **Slack** and **More Channels**: Slack multi-workspace setup, Telegram group routing, Discord guild allowlists, channel/chat/thread specialization, and enterprise channels such as Feishu/Lark and WeCom
-- **Settings → Tools → Computer use** (macOS): Accessibility + Screen Recording onboarding, built-in tool toggles, and context for [desktop automation](computer-use.md)
-- **Settings → Tools → Chronicle**: primary Chronicle setup for consent-gated recent-screen context, pause/resume, capture scope, OCR status, and linked memory behavior. The dedicated `chronicle` tool category still lives in **Settings → Tools → Built-in tools**. See [Chronicle](chronicle.md).
+- **Settings > Tools & Integrations > Skills**: Skill Store imports plus optional external read-only skill directories
+- **Settings > Channels**: WhatsApp, Telegram, Slack and more: Slack multi-workspace setup, Telegram group routing, Discord guild allowlists, channel/chat/thread specialization, and enterprise channels such as Feishu/Lark and WeCom
+- **Settings → Tools & Integrations → Built-in Tools → Computer use** (macOS): Accessibility + Screen Recording onboarding, built-in tool toggles, and context for [desktop automation](computer-use.md)
+- **Settings → Tools & Integrations → Built-in Tools → Chronicle**: primary Chronicle setup for consent-gated recent-screen context, pause/resume, capture scope, OCR status, and linked memory behavior. The dedicated `chronicle` tool category still lives in **Settings → Tools & Integrations → Built-in Tools**. See [Chronicle](chronicle.md).
 - **Spreadsheet artifacts**: when a task creates a spreadsheet, use the output card's **Open** action. Excel workbooks and CSV/TSV files open in the right sidebar; native Numbers, Google Sheets shortcut, ODS, and XLSB files use external-app/folder actions. Use fullscreen mode for editable spreadsheets with copy/save/zoom, row/column selection, attachments, voice input, and follow-up prompts. See [Spreadsheet Artifacts](spreadsheet-artifacts.md).
 - **Document artifacts**: when a task creates a Word-style document, the output card appears in the task feed. DOCX opens directly in the right-sidebar editor with Google Docs-style controls and save/copy actions; DOC, RTF, ODT, OTT, Pages, and related formats use best-effort preview or external-app/folder actions. Fullscreen mode keeps the follow-up composer and refreshes the preview after requested edits. See [Document Artifacts](document-artifacts.md).
 - **Presentation artifacts**: when a task creates a PowerPoint deck, the output card appears in the task feed. PPTX opens in the right-sidebar presentation viewer with thumbnails, slide navigation, zoom, speaker notes, and fast text-first loading while slide images render or load from cache. Fullscreen mode keeps the follow-up composer so you can request deck edits and see the preview refresh after the file is updated. See [Presentation Artifacts and PPTX Preview](pptx-generation-and-preview.md).
@@ -231,11 +231,11 @@ If you are just getting started, do not configure everything at once. Set up an 
 
 Use this if you want CoWork OS to understand vague on-screen references from the desktop app.
 
-1. Open **Settings > Tools > Chronicle**.
+1. Open **Settings > Tools & Integrations > Built-in Tools > Chronicle**.
 2. Turn on **Chronicle (Research Preview)** and accept the consent prompt.
 3. Grant **Screen Recording** for CoWork OS if macOS prompts for it.
 4. Optional but useful: grant **Accessibility** so Chronicle can attach better frontmost app/window metadata.
-5. Confirm **Settings > Tools > Built-in tools** still has **Chronicle** enabled.
+5. Confirm **Settings > Tools & Integrations > Built-in Tools** still has **Chronicle** enabled.
 6. Restart the app if you changed Screen Recording.
 7. Put a window with distinctive visible text on screen for 15-30 seconds.
 8. Start a fresh task with the per-task **Chronicle ON** toggle left enabled and ask:
@@ -274,7 +274,7 @@ Use profiles when you want separate CoWork environments for personal work, clien
 
 Typical profile workflow:
 
-1. Open **Settings > System & Security > Profiles**.
+1. Open **Settings > Storage & Data > Profiles**.
 2. Create a new profile or duplicate your current one.
 3. Switch into that profile before configuring channels, providers, or skills.
 4. Use **Export Profile** to create a transferable profile bundle.
@@ -295,7 +295,7 @@ Each finished turn ends with a line naming the files it wrote, the lines it adde
 
 Open **Automations** in the main sidebar when you want to build a structured flow. Start from a template, a conservative prompt-generated draft, or a blank flow; test it with sample JSON; review its scopes and approvals; save the draft; and select **Turn on** only after validation passes. See [Automation Studio](automation-studio.md).
 
-Open **Settings > Automations** for advanced queue policy, prompt-based Routines, lower-level schedules/hooks/triggers, and Workflow Intelligence, and **Settings > Daily Briefing** for the briefing.
+Open **Settings > Automations** for advanced queue policy, prompt-based Routines, lower-level schedules/hooks/triggers, and Workflow Intelligence, and **Settings > Automations > Daily Briefing** for the briefing.
 
 Recommended order:
 
@@ -459,7 +459,7 @@ Model routes are covered in [Models & Access](providers.md#setup-in-settings).
 
 #### WhatsApp Bot
 
-1. Open **Settings** > **WhatsApp**
+1. Open **Settings** > **Channels** > **WhatsApp**
 2. Click **Add WhatsApp Channel**
 3. A QR code will appear
 4. Open WhatsApp on phone → **Settings** > **Linked Devices** > **Link a Device**
@@ -474,7 +474,7 @@ For shared groups or dedicated operational channels, use **Channel Specializatio
 #### Telegram Bot
 
 1. Create bot with [@BotFather](https://t.me/BotFather)
-2. Open **Settings** > **Telegram**
+2. Open **Settings** > **Channels** > **Telegram**
 3. Enter bot token
 4. Optionally set a group routing mode (`all`, `mentionsOnly`, `mentionsOrCommands`, `commandsOnly`)
 5. Optionally add allowed Telegram group chat IDs if the bot should only respond in specific groups
@@ -483,7 +483,7 @@ For shared groups or dedicated operational channels, use **Channel Specializatio
 #### Discord Bot
 
 1. Create app at [Discord Developer Portal](https://discord.com/developers/applications)
-2. Open **Settings** > **More Channels** > **Discord**
+2. Open **Settings** > **Channels** > **Discord**
 3. Enter bot token and application ID
 4. Invite bot to server
 5. Optionally add allowed Guild IDs if the bot should ignore other servers
@@ -496,7 +496,7 @@ For shared groups or dedicated operational channels, use **Channel Specializatio
 3. Add OAuth scopes: `app_mentions:read`, `chat:write`, `im:history`, `im:read`, `im:write`, `users:read`, `files:write`
 4. Subscribe to events: `app_mention`, `message.im`
 5. Install to workspace and copy Bot Token (xoxb-...)
-6. Open **Settings** > **Slack**
+6. Open **Settings** > **Channels** > **Slack**
 7. Enter Bot Token and App-Level Token
 8. Repeat **Add Slack Workspace** if you want more than one Slack installation in the same CoWork profile
 9. Enable and test
@@ -505,19 +505,19 @@ For shared groups or dedicated operational channels, use **Channel Specializatio
 
 1. Create a bot/app in the Feishu or Lark developer console
 2. Copy the App ID, App Secret, verification token, and event encryption key
-3. Open **Settings** > **More Channels** > **Feishu / Lark**
+3. Open **Settings** > **Channels** > **Feishu / Lark**
 4. Enter credentials, set the webhook/event callback URL shown by CoWork, then enable and test
 
 #### WeCom
 
 1. Create a WeCom app in the WeCom admin console
 2. Copy the Corp ID, Agent ID, Secret, token, and EncodingAESKey
-3. Open **Settings** > **More Channels** > **WeCom**
+3. Open **Settings** > **Channels** > **WeCom**
 4. Enter credentials, configure the callback URL shown by CoWork in WeCom, then enable and test
 
 ### App Integrations
 
-Open **Settings** > **Integrations** and click any card to configure productivity and storage tools:
+Open **Settings** > **Tools & Integrations** > **Connectors** and click any card to configure productivity and storage tools:
 
 - **Notion** — search and manage pages
 - **Box** — search and manage files
@@ -528,13 +528,13 @@ Open **Settings** > **Integrations** and click any card to configure productivit
 
 After an integration is configured, type `@` in the main message box to pick it from the grouped **Agents**, **Integrations**, and **Files** menu. Google Workspace appears as service-specific options such as Gmail, Google Drive, Google Calendar, Google Docs, Google Sheets, Google Slides, Google Tasks, and Google Chat when native or MCP-backed tools are available. Selecting an integration inserts an icon+name chip and sends soft routing metadata with the prompt. See [Composer Mentions](composer-mentions.md).
 
-Google Workspace uses one shared OAuth connection for built-in tools and the Google Workspace MCP connector. If an existing connection is missing newer scopes for services such as Calendar MCP tools, Tasks, or Slides, reconnect from **Settings > Integrations > Google Workspace** and leave the default scope set enabled.
+Google Workspace uses one shared OAuth connection for built-in tools and the Google Workspace MCP connector. If an existing connection is missing newer scopes for services such as Calendar MCP tools, Tasks, or Slides, reconnect from **Settings > Tools & Integrations > Connectors > Google Workspace** and leave the default scope set enabled.
 
 For slash-searchable app commands and workflow shortcuts, type `/` in the same message box. The `/` picker is separate from `@` mentions and uses the skills/plugin-pack system for workflow aliases. Selecting a skill-backed workflow inserts the command into the composer so you can add more text before sending. Legal practice workflows can also ask for structured matter details in the main task view. See [Message Box Shortcuts](message-box-shortcuts.md) and [Claude-for-Legal Workflows](claude-for-legal.md).
 
 ### Enterprise MCP Connectors
 
-Install enterprise connectors from **Settings** > **Integrations** > **Connectors** (or browse connectors, MCP servers, plugins and skills together in **Settings** > **Add tools**):
+Install enterprise connectors from **Settings** > **Tools & Integrations** > **Connectors** (or browse connectors, MCP servers, plugins and skills together in **Settings** > **Tools & Integrations** > **Add tools**):
 
 | Connector            | Type             | Setup                                                                      |
 | -------------------- | ---------------- | -------------------------------------------------------------------------- |
@@ -615,13 +615,13 @@ Don't use system folders like `/System` or `/Applications`.
 3. **Remote Access**: Set up WhatsApp, Telegram, Discord, or Slack bot for mobile/remote access
 4. **Document Creation**: Create professional Excel, Word, PDF, or PowerPoint files
 5. **Goal Mode**: Define success criteria and let the agent auto-retry until verification passes
-6. **Custom Skills**: Create reusable workflows with custom prompts in **Settings > Skills > Custom Skills**
-7. **MCP Servers**: Connect to external tools via MCP in **Settings > MCP Servers**. **View tools** on a server lists its tools with a switch each: turn one off and the agent never sees or calls it. **Refresh tools** asks the server for its list again. **Rules for** the server, at the top of that list, takes your own rules for it, one per line (for example "Never delete tickets"): the agent sees them with each of its tools, and any call that can change something asks you first, showing the rules (in Full access the agent keeps to them without asking).
-8. **Lifecycle hooks**: **Settings > System > Lifecycle hooks** lists the commands a workspace defines in `.cowork/policy/hooks.json` (a folder the agent can't write): before or after the agent's tools, after it edits a file, before a session finishes, or once it has. Each runs only after you approve its exact content; a changed hook needs approval again. They run in the OS sandbox without network and only where the workspace allows shell commands, and one that runs before a tool can stop it. In a command, `$1` is the event, `$2` the tool, `$3` the edited file and `$4` the command a `run_command` call would run or the path a file tool works on. `$3` and `$4` come from the agent: always quote them (`"$4"`) and never `eval` them. Hooks see calls made with CoWork's tools; a file changed by a shell command doesn't trigger `after_file_edit`. What a hook prints when it stops a tool is shown to the agent. A `before_finish` hook, such as `npm test`, holds the session until it passes: when it exits non-zero or times out, its output goes to the agent, which works on it and tries again, up to three rounds per message. If it still fails, or can't run, the session finishes as a partial result and the answer names the hook. It runs only when the turn used tools that can change something, and not in temporary sessions, sub-agents (the main session's own finish covers their work), agent team runs, or sessions run by an external agent over ACP. A session that fails, times out or is stopped finishes without it. Hooks stop after 30 seconds unless `timeoutSeconds` (at most 120) says otherwise.
-9. **Enterprise Connectors**: Install shipped connectors (Salesforce, Jira, HubSpot, Stripe, Tavily, Grafana, Rhino, Blender, ComfyUI, and more) via **Settings > Integrations > Connectors**
-10. **Cloud Storage/Productivity**: Connect Notion, Box, OneDrive, Google Workspace (Gmail/Calendar/Drive/Docs/Sheets/Slides/Tasks/Chat), Dropbox, or SharePoint — click their cards in Settings > Integrations
+6. **Custom Skills**: Create reusable workflows with custom prompts in **Settings > Tools & Integrations > Skills**
+7. **MCP Servers**: Connect to external tools via MCP in **Settings > Tools & Integrations > MCP Servers**. **View tools** on a server lists its tools with a switch each: turn one off and the agent never sees or calls it. **Refresh tools** asks the server for its list again. **Rules for** the server, at the top of that list, takes your own rules for it, one per line (for example "Never delete tickets"): the agent sees them with each of its tools, and any call that can change something asks you first, showing the rules (in Full access the agent keeps to them without asking).
+8. **Lifecycle hooks**: **Settings > Security > Permissions > Lifecycle hooks** lists the commands a workspace defines in `.cowork/policy/hooks.json` (a folder the agent can't write): before or after the agent's tools, after it edits a file, before a session finishes, or once it has. Each runs only after you approve its exact content; a changed hook needs approval again. They run in the OS sandbox without network and only where the workspace allows shell commands, and one that runs before a tool can stop it. In a command, `$1` is the event, `$2` the tool, `$3` the edited file and `$4` the command a `run_command` call would run or the path a file tool works on. `$3` and `$4` come from the agent: always quote them (`"$4"`) and never `eval` them. Hooks see calls made with CoWork's tools; a file changed by a shell command doesn't trigger `after_file_edit`. What a hook prints when it stops a tool is shown to the agent. A `before_finish` hook, such as `npm test`, holds the session until it passes: when it exits non-zero or times out, its output goes to the agent, which works on it and tries again, up to three rounds per message. If it still fails, or can't run, the session finishes as a partial result and the answer names the hook. It runs only when the turn used tools that can change something, and not in temporary sessions, sub-agents (the main session's own finish covers their work), agent team runs, or sessions run by an external agent over ACP. A session that fails, times out or is stopped finishes without it. Hooks stop after 30 seconds unless `timeoutSeconds` (at most 120) says otherwise.
+9. **Enterprise Connectors**: Install shipped connectors (Salesforce, Jira, HubSpot, Stripe, Tavily, Grafana, Rhino, Blender, ComfyUI, and more) via **Settings > Tools & Integrations > Connectors**
+10. **Cloud Storage/Productivity**: Connect Notion, Box, OneDrive, Google Workspace (Gmail/Calendar/Drive/Docs/Sheets/Slides/Tasks/Chat), Dropbox, or SharePoint — click their cards in Settings > Tools & Integrations > Connectors
 11. **Parallel Tasks**: Run multiple tasks concurrently (configure in **Settings > Automations > Task Queue**)
-12. **Safety limits**: Set token/cost budgets and blocked commands in **Settings > System & Security > Safety Limits**
+12. **Safety limits**: Set token/cost budgets and blocked commands in **Settings > Security > Safety Limits**
 
 ### Learn More
 

@@ -333,7 +333,7 @@ task and sub-agent they apply to, and no other export:
 - **Always allow** on the card covers the workspace. It saves one tool rule for each of the two
   tools, with the effect class `data_export`. The card says what it covers before you answer.
   **Allow once** and every deny answer stay about the one file.
-- **Settings > Built-in Tools > Shell Commands > Look at pictures and PDF pages without asking** covers every
+- **Settings > Tools & Integrations > Built-in Tools > Shell Commands > Look at pictures and PDF pages without asking** covers every
   workspace. It is off by default and applies from the next request. `cowork tools auto-approve
   analyze_image on` saves the same setting for the data folder the CLI uses. With it on, a run that
   nobody watches is offered both tools.
@@ -451,7 +451,7 @@ Users can manage permission state from two places:
 - the optional legacy approval queue (`COWORK_APPROVAL_PROMPTS=on`), which can create one-shot or persisted rules
 - inline assistant decision cards for interactive exceptions in the normal runtime
 - the main composer access selector, which chooses an access profile for the next task or follow-up
-- Settings > System & Security, which manages default profiles, custom profiles, profile rules, workspace-local rules, and recurring approvals
+- Settings > Security, which manages default profiles, custom profiles, profile rules, workspace-local rules, and recurring approvals
 
 The workspace-rule panel lets users browse and remove workspace-local rules directly without having
 to wait for another approval prompt. The recurring-approvals list shows the active ones of every

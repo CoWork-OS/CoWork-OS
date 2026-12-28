@@ -49,7 +49,7 @@ Every `screen_context_resolve` result is marked as screen-derived, untrusted con
 
 ## Setup
 
-1. Open **Settings > Tools > Chronicle** (Memory settings link there from **Connections → Chronicle**).
+1. Open **Settings > Tools & Integrations > Built-in Tools > Chronicle** (Memory settings link there from **Connections → Chronicle**).
 2. Turn on **Chronicle (Research Preview)** and accept the consent prompt.
 3. Confirm **Screen Recording** is granted for CoWork OS.
 4. Optionally grant **Accessibility** for stronger frontmost app/window/source metadata.
@@ -60,7 +60,7 @@ Every `screen_context_resolve` result is marked as screen-derived, untrusted con
    - **Respect workspace memory privacy and auto-capture settings**
 7. Leave the target window visible for at least one capture cycle so Chronicle has recent frames to search.
 
-The same Chronicle card is also mirrored under **Settings > Tools** so the screen-context controls stay close to the broader tool and permission surfaces.
+The same Chronicle card is also mirrored under **Settings > Tools & Integrations > Built-in Tools** so the screen-context controls stay close to the broader tool and permission surfaces.
 
 ### Current defaults
 
@@ -100,7 +100,7 @@ If the tray/menu-bar surface is enabled, Chronicle also exposes a quick **Pause 
 Use a deterministic smoke test first.
 
 1. Enable Chronicle.
-2. Make sure **Settings > Tools > Built-in tools** still has the **Chronicle** category enabled.
+2. Make sure **Settings > Tools & Integrations > Built-in Tools** still has the **Chronicle** category enabled.
 3. In the task composer or Devices task launcher, leave the per-task **Chronicle ON** toggle enabled.
 4. Open a desktop window with unique visible text, for example a note containing `CHRONICLE TEST 123`.
 5. Keep that window visible for **15-30 seconds**.
@@ -145,7 +145,7 @@ Chronicle can observe whatever is visible on screen during its capture window. I
 
 - keep the app out with **Never capture these apps** (password managers are on the list by default: Passwords, Keychain Access, 1Password, Bitwarden, LastPass, KeePassXC, Dashlane). While one of them is in front, Chronicle takes no picture at all. Chronicle captures the whole display, so a listed app's window can still show in a capture taken while another app is in front; `screen_context_resolve` never returns a frame taken while a listed app was in front, or
 - pause it from the Chronicle settings card or tray menu, or
-- turn it off entirely from **Settings > Tools > Chronicle**
+- turn it off entirely from **Settings > Tools & Integrations > Built-in Tools > Chronicle**
 
 Pausing (or disabling, or withdrawing consent) stops capture and deletes the raw recent-screen buffer, including fallback frames. While paused, `screen_context_resolve` returns no matches and takes no fallback screenshot, and no Chronicle memories are generated. Already-promoted observations in `.cowork/chronicle/` are kept until you delete them.
 
@@ -165,13 +165,13 @@ Chronicle should be treated as **context evidence**, not as an authority overrid
 
 - **Computer use**: Chronicle shares desktop-screen prerequisites such as Screen Recording, but Chronicle is for local screen context lookup rather than mouse/keyboard control
 - **Mission Control**: promoted Chronicle observations appear in learning/evidence and unified recall
-- **Memory**: Chronicle is configured only in **Settings > Tools > Chronicle** (Memory settings link there); Chronicle observations are listed under **Settings > Memory > Sources**, and Chronicle-backed memories are archive rows in the existing memory system
+- **Memory**: Chronicle is configured only in **Settings > Tools & Integrations > Built-in Tools > Chronicle** (Memory settings link there); Chronicle observations are listed under **Settings > Memory > Sources**, and Chronicle-backed memories are archive rows in the existing memory system
 - **AI Playbook**: Chronicle can reinforce destination and workflow hints, but it reuses the existing playbook and recall systems
 
 ## User-facing surfaces
 
-- **Settings > Tools > Chronicle**: primary Chronicle setup and status surface (Memory settings link there)
-- **Settings > Tools > Built-in tools**: enable or prioritize the dedicated `chronicle` tool family
+- **Settings > Tools & Integrations > Built-in Tools > Chronicle**: primary Chronicle setup and status surface (Memory settings link there)
+- **Settings > Tools & Integrations > Built-in Tools**: enable or prioritize the dedicated `chronicle` tool family
 - **Task composer / Devices**: per-task Chronicle ON/OFF toggle
 - **Settings > Memory > Sources**: Chronicle observations management (list, delete, clear)
 - **Mission Control task detail**: `screen_context` evidence, learning step, and unified recall hits

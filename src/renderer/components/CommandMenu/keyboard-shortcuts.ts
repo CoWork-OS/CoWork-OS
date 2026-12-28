@@ -1,13 +1,23 @@
 import type { CommandMenuShortcutSpec } from "./command-menu-model";
+import {
+  type ChangeableShortcutId,
+  type ShortcutOverrides,
+  formatChord,
+  isChangeableShortcut,
+  matchesShortcut,
+  readShortcutOverrides,
+  useShortcutOverrides,
+} from "./shortcut-overrides";
 
 /**
- * The keyboard shortcuts the app offers, for the command menu's Shortcuts scope and
- * docs/keyboard-shortcuts.md. This list describes the shortcuts; each one is still handled
- * where it applies (App.tsx, SidebarRail.tsx, the composer, the browser, the menus), so a
- * change to a handler needs a matching change here.
+ * The keyboard shortcuts the app offers, for the command menu's Shortcuts scope, Settings >
+ * Keyboard shortcuts and docs/keyboard-shortcuts.md. This list describes the shortcuts with
+ * their default keys; each one is still handled where it applies (App.tsx, SidebarRail.tsx, the
+ * composer, the browser, the menus), so a change to a handler needs a matching change here. The
+ * default check of a shortcut people can change is in shortcut-overrides.ts.
  */
 
-interface ShortcutKeys {
+export interface ShortcutKeys {
   /** As shown on macOS, such as "⌘⇧B". */
   mac: string;
   /** As shown on Windows and Linux, such as "Ctrl+Shift+B". Omitted when Mac-only. */
@@ -353,20 +363,49 @@ const SHORTCUTS: readonly ShortcutDefinition[] = [
   },
 ];
 
-/** The shortcut list for this platform. Mac-only shortcuts are left out elsewhere. */
-export function buildKeyboardShortcuts(isMac: boolean): CommandMenuShortcutSpec[] {
+/**
+ * The shortcut list for this platform, with the person's own keys where they changed them.
+ * Mac-only shortcuts are left out elsewhere.
+ */
+export function buildKeyboardShortcuts(
+  isMac: boolean,
+  overrides: ShortcutOverrides = readShortcutOverrides(),
+): CommandMenuShortcutSpec[] {
   return SHORTCUTS.flatMap(({ keys, ...rest }) => {
-    const shown = isMac ? keys.mac : keys.other;
+    const own = isChangeableShortcut(rest.id) ? overrides[rest.id] : undefined;
+    const shown = own ? formatChord(own, isMac) : isMac ? keys.mac : keys.other;
     return shown ? [{ ...rest, keys: shown }] : [];
   });
 }
 
-/**
- * True for Cmd/Ctrl+/: open the menu on the Shortcuts scope. Shift may be held, since some
- * layouts need it to type "/"; the key itself must be "/".
- */
+/** The keys that run this shortcut now, as shown on this platform. */
+export function shortcutKeys(
+  id: ChangeableShortcutId,
+  isMac: boolean,
+  overrides: ShortcutOverrides = readShortcutOverrides(),
+): string {
+  return buildKeyboardShortcuts(isMac, overrides).find((entry) => entry.id === id)?.keys ?? "";
+}
+
+/** Shown keys as aria-keyshortcuts takes them: "⌘⇧U" as "Meta+Shift+U". */
+export function ariaShortcutKeys(keys: string): string {
+  return keys
+    .replace("⌃", "Control+")
+    .replace("⌥", "Alt+")
+    .replace("⌘", "Meta+")
+    .replace("⇧", "Shift+")
+    .replace(/^Ctrl\+/, "Control+");
+}
+
+/** The current keys for a button that names them, updated when the person changes them. */
+export function useShortcutKeys(id: ChangeableShortcutId, isMac: boolean) {
+  const keys = shortcutKeys(id, isMac, useShortcutOverrides());
+  return { keys, ariaKeys: ariaShortcutKeys(keys) };
+}
+
+/** Cmd/Ctrl+/ unless changed: open the menu on the Shortcuts scope. */
 export function isShortcutListShortcut(event: KeyChord): boolean {
-  return (event.metaKey || event.ctrlKey) && !event.altKey && event.key === "/";
+  return matchesShortcut("shortcut-list", event);
 }
 
 export function sessionHistoryStep(event: KeyChord, isMac: boolean): -1 | 1 | null {
@@ -382,10 +421,9 @@ export function sessionHistoryStep(event: KeyChord, isMac: boolean): -1 | 1 | nu
   return null;
 }
 
-/** True for Cmd/Ctrl+Shift+U: the next session that needs you. */
+/** Cmd/Ctrl+Shift+U unless changed: the next session that needs you. */
 export function isNextAttentionShortcut(event: KeyChord, isMac: boolean): boolean {
-  const primary = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-  return primary && event.shiftKey && !event.altKey && event.code === "KeyU";
+  return matchesShortcut("next-attention", event, isMac);
 }
 
 /**
@@ -411,23 +449,23 @@ export type SessionTabShortcut =
  * The tab strip's keys: Option+Cmd+arrows, digits and W on macOS; Ctrl+PageDown/PageUp,
  * Ctrl+Shift+digit and Ctrl+Shift+W elsewhere. They avoid Cmd/Ctrl+digit (the rail),
  * Ctrl or Alt+digit (sidebar sessions), Cmd+W (the window's Close menu item) and the
- * built-in browser's keys, which never use Option/Alt or Ctrl+Shift+W.
+ * built-in browser's keys, which never use Option/Alt or Ctrl+Shift+W. Only the W chord can be
+ * changed.
  */
 export function sessionTabShortcutFromEvent(
   event: KeyChord,
   isMac: boolean,
 ): SessionTabShortcut | null {
+  if (matchesShortcut("session-tab-close", event, isMac)) return { type: "close" };
   if (isMac) {
     if (!event.metaKey || !event.altKey || event.ctrlKey || event.shiftKey) return null;
     if (event.code === "ArrowRight") return { type: "next" };
     if (event.code === "ArrowLeft") return { type: "previous" };
-    if (event.code === "KeyW") return { type: "close" };
   } else {
     if (!event.ctrlKey || event.metaKey || event.altKey) return null;
     if (!event.shiftKey && event.key === "PageDown") return { type: "next" };
     if (!event.shiftKey && event.key === "PageUp") return { type: "previous" };
     if (!event.shiftKey) return null;
-    if (event.code === "KeyW") return { type: "close" };
   }
   const digit = /^Digit([1-9])$/.exec(event.code)?.[1];
   return digit ? { type: "position", position: Number(digit) } : null;

@@ -49,7 +49,7 @@ keyboard are not touched while it is on.
 
 1. Start a Space in Cua Spaces and note its address and token (the
    `cua-spacesd` URL, for example `http://127.0.0.1:3211`).
-2. Open **Settings > Tools > Computer use**, enter the **Space URL** and
+2. Open **Settings > Tools & Integrations > Built-in Tools > Computer use**, enter the **Space URL** and
    **Space token**, and choose **Save**. The token is stored encrypted and is
    never shown again; the settings page only says that one is saved.
 3. Choose **Test connection**. It checks that the Space answers and that it
@@ -150,7 +150,7 @@ A warning is added for apps that hold passwords, run commands, reach your files 
 
 ## Always allowed apps
 
-When computer use asks to control an app (once per task for background control with `native_app`, or per window before visible control), the approval card offers **Always allow** next to **Allow for this task**. Choosing it puts the app on **Settings > Built-in Tools > Computer Use (macOS) > Always allowed apps**, and from then on that app is controlled without asking, in the background and visibly:
+When computer use asks to control an app (once per task for background control with `native_app`, or per window before visible control), the approval card offers **Always allow** next to **Allow for this task**. Choosing it puts the app on **Settings > Tools & Integrations > Built-in Tools > Computer Use (macOS) > Always allowed apps**, and from then on that app is controlled without asking, in the background and visibly:
 
 - **Only in sessions you start.** Sessions started by a bot, a schedule or heartbeat, the API, a hook, a bot panel, a messaging channel or `cowork run`, sessions set to never ask a person, and sub-agents under any of them, keep asking.
 - **Never past a deny.** Deny rules, the access profile (a profile that never asks still refuses), administrator policy, the **Background only** mode and the operating-system permissions all apply as before. The list only answers the question a person would otherwise be asked.
@@ -171,7 +171,7 @@ Two system permissions gate computer use:
 
 **Where to enable in the product**
 
-1. Open **Settings → Tools → Computer use**.
+1. Open **Settings → Tools & Integrations → Built-in Tools → Computer use**.
 2. Use the shortcuts into **System Settings** to enable **Accessibility** and **Screen Recording** for the computer-use helper binary shown in settings.
 3. After changing **Screen Recording**, **quit and restart CoWork OS** if capture still fails—macOS sometimes caches the old state until restart.
 
@@ -211,7 +211,7 @@ Bot conversations show the same view in the bot's rail.
 
 ## Built-in tools
 
-All of these are part of the **`computer_use` built-in tool family**. They are registered together and can be enabled or prioritized alongside other built-in categories in **Settings → Tools → Built-in tools**.
+All of these are part of the **`computer_use` built-in tool family**. They are registered together and can be enabled or prioritized alongside other built-in categories in **Settings → Tools & Integrations → Built-in Tools**.
 
 | Tool                     | Role                                                                                            |
 | ------------------------ | ----------------------------------------------------------------------------------------------- |
@@ -253,7 +253,7 @@ Rough order the stack encourages:
 2. **Permissions / platform status**: On macOS, Accessibility + Screen Recording granted for the helper binary; restart after Screen Recording changes if needed. On Windows, confirm the helper is installed and the target window is visible/non-minimized.
 3. **Operational model**: On macOS the default is **Background only**: `native_app` targets an exact app window without taking the foreground, pointer, keyboard or clipboard (see [Local background app control](local-background-app-control.md)). Foreground modes are explicit opt-ins; on Windows, expect the visible controlled-window loop centered on `screenshot()` and the latest `captureId`.
 4. **Always allowed apps**: Under **Computer Use (macOS)**, check the apps CoWork may control without asking in your sessions, and remove any you no longer want (see [Always allowed apps](#always-allowed-apps)).
-5. **Chronicle**: If your goal is contextual screen understanding rather than GUI control, enable **Settings > Tools > Chronicle**, keep the dedicated **Chronicle** built-in tool category enabled, and test `screen_context_resolve` before forcing a computer-use flow.
+5. **Chronicle**: If your goal is contextual screen understanding rather than GUI control, enable **Settings > Tools & Integrations > Built-in Tools > Chronicle**, keep the dedicated **Chronicle** built-in tool category enabled, and test `screen_context_resolve` before forcing a computer-use flow.
 
 ## Security and abuse considerations
 
@@ -277,7 +277,7 @@ For how this fits the wider tool-risk model, see [Security guide → Computer us
 | Agent asks for a screenshot when the task is really “what is this on screen?” | This may be a Chronicle case rather than a computer-use case; enable Chronicle and test `screen_context_resolve` with a clear on-screen prompt first.                              |
 | Permission bootstrap repeats                                                  | macOS: re-check that both Accessibility and Screen Recording are granted to the helper binary, not just to CoWork OS or Terminal.                                                  |
 | Session feels “stuck”                                                         | Use **Esc** to abort the computer-use session, then cancel or adjust the task.                                                                                                     |
-| “Cua Space … is not reachable” or “refused the connection”                    | Start the Space in Cua Spaces, then use **Test connection** in Settings > Tools > Computer use. A refused connection usually means the token is wrong.                             |
+| “Cua Space … is not reachable” or “refused the connection”                    | Start the Space in Cua Spaces, then use **Test connection** in Settings > Tools & Integrations > Built-in Tools > Computer use. A refused connection usually means the token is wrong.                             |
 
 ## Implementation map (for contributors)
 

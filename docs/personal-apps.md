@@ -73,7 +73,7 @@ The picker lists up to 100 supported files and inspects up to 1,000 entries. Hid
 ## Create a Gmail draft from a record
 
 1. In **My apps**, choose the **Client follow-ups** template. Try the action on the example record to see the message it would produce. Install the app and add a client, their contact email, and your next step together.
-2. Open the saved record and choose **Draft follow-up in Gmail**. Select the connected Gmail account where you want the draft to appear. You can edit the recipient, subject, and message. To connect an account, open **Settings → Integrations → Google Workspace** and authorize Gmail access.
+2. Open the saved record and choose **Draft follow-up in Gmail**. Select the connected Gmail account where you want the draft to appear. You can edit the recipient, subject, and message. To connect an account, open **Settings → Tools & Integrations → Connectors → Google Workspace** and authorize Gmail access.
 3. Choose **Review Gmail draft**. Check the account and the exact message on the review screen, then choose **Create Gmail draft**. The receipt identifies the draft in that account. Open Gmail’s **Drafts** folder to finish editing or send it yourself.
 
 To add the same capability to an existing app, choose **Change app** and ask, for example, “Add a merchant email field and a Gmail draft action for a return request using the item and purchase date.” Previewing, installing, and sharing the definition all work without connecting an account.

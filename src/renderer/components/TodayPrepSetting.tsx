@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { hasHostMethod } from "../host/browser-capabilities";
 import type { TodayPrepSettings } from "../../shared/today-prep";
+import { SettingsRow, SettingsSwitch } from "./memory/SettingsRow";
 
 /**
  * Morning prep for Today: on/off and its time. Stored in the main process; hidden where the
@@ -43,33 +44,27 @@ export function TodayPrepSetting({ disabled }: { disabled?: boolean }) {
   };
 
   return (
-    <>
-      <label className="settings-checkbox">
-        <input
-          type="checkbox"
-          checked={settings.enabled}
-          disabled={disabled}
-          onChange={(event) => void save({ enabled: event.target.checked })}
-        />
-        <span>
-          Prepare up to 3 suggestions each morning. They run read-only in the background with your
-          model: nothing is changed or sent, and Start still runs the prompt shown on the card.
-        </span>
-      </label>
-      <div className="settings-inline-input">
-        <label htmlFor="today-prep-time">Prepare at</label>
-        <input
-          id="today-prep-time"
-          type="time"
-          className="settings-input"
-          value={settings.time}
-          disabled={disabled || !settings.enabled}
-          onChange={(event) => {
-            if (/^\d{2}:\d{2}$/.test(event.target.value)) void save({ time: event.target.value });
-          }}
-        />
-      </div>
-      {error && <p className="settings-description">{error}</p>}
-    </>
+    <SettingsRow
+      label="Morning suggestions"
+      hint="Prepares up to 3 each morning, read-only and with your model: nothing is changed or sent. Start still runs the prompt shown on the card."
+      below={error ? <p className="settings-description">{error}</p> : undefined}
+    >
+      <input
+        type="time"
+        className="settings-input"
+        aria-label="Prepare morning suggestions at"
+        value={settings.time}
+        disabled={disabled || !settings.enabled}
+        onChange={(event) => {
+          if (/^\d{2}:\d{2}$/.test(event.target.value)) void save({ time: event.target.value });
+        }}
+      />
+      <SettingsSwitch
+        label="Morning suggestions"
+        checked={settings.enabled}
+        disabled={disabled}
+        onChange={(enabled) => void save({ enabled })}
+      />
+    </SettingsRow>
   );
 }

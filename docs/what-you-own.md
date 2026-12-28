@@ -44,7 +44,7 @@ There are three ways to move data today. Each has limits.
 - **Memory folder sync.** Turn it on in **Settings → Memory**, on the memory folder card. It
   pushes the folder to a private git remote you own and pulls it on your other machines. It uses
   your own git credentials.
-- **Profile export.** **Settings → Profiles → Export** copies the profile's whole data folder.
+- **Profile export.** **Settings → Storage & Data → Profiles → Export** copies the profile's whole data folder.
   Export while no tasks are running. Its limits:
   - It doesn't include `~/CoWork Memory`, which lives outside the data folder, or your workspace
     folders.

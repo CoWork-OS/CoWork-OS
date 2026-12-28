@@ -28,7 +28,7 @@ export function describeCleanup(result: SessionCleanupResult): string {
 }
 
 /**
- * Settings > Storage: archive sessions with no activity for a while, delete sessions archived
+ * Settings > Storage & Data > Storage: archive sessions with no activity for a while, delete sessions archived
  * long ago, and do both now after seeing how many. Pinned and running sessions are never touched.
  */
 export function SessionCleanupSection() {

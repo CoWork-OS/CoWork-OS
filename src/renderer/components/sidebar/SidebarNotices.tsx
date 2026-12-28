@@ -103,7 +103,7 @@ export const SIDEBAR_NOTICES: SidebarNotice[] = [
     label: "New: Composer predictions",
     title: "Composer predictions",
     description:
-      "Your next message, suggested after a response. Press Tab to accept, then edit and send. Uses your selected LLM provider and consumes tokens. Turn them on or off in Settings → Appearance → Composer.",
+      "Your next message, suggested after a response. Press Tab to accept, then edit and send. Uses your selected LLM provider and consumes tokens. Turn them on or off in Settings → General.",
     cta: "Open settings",
     isNew: true,
     isVisible: ({ composerPredictionAvailable }) =>
@@ -111,7 +111,7 @@ export const SIDEBAR_NOTICES: SidebarNotice[] = [
       typeof window !== "undefined" &&
       Boolean(window.electronAPI?.getComposerPrediction),
     onActivate: () => {
-      window.dispatchEvent(new CustomEvent("open-settings", { detail: { tab: "appearance" } }));
+      window.dispatchEvent(new CustomEvent("open-settings", { detail: { tab: "general" } }));
     },
   },
   {
@@ -120,7 +120,7 @@ export const SIDEBAR_NOTICES: SidebarNotice[] = [
     label: "New: 3D models with Meshy",
     title: "3D models with Meshy",
     description:
-      "Ask for a game asset, a character or a 3D print. The approval card shows the credit cost first, and the model appears in the chat as a 3D view. Add your Meshy key in Settings → Connectors → Meshy.",
+      "Ask for a game asset, a character or a 3D print. The approval card shows the credit cost first, and the model appears in the chat as a 3D view. Add your Meshy key in Settings → Tools & Integrations → Connectors → Meshy.",
     cta: "Set up",
     isNew: true,
     onActivate: () => {

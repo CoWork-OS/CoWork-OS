@@ -37,4 +37,4 @@ The value never appears in the conversation, the session's events, tool results 
 
 - `src/electron/security/protected-credential-service.ts`: the vault (SecureSettingsRepository category `protected-credentials`), host checks, requests, audit records.
 - `request_protected_credential` in `src/electron/agent/tools/registry.ts`, the card in `src/shared/protected-credential-card.ts` and `src/renderer/components/MainContent/ProtectedCredentialCard.tsx`, and the daemon's `requestProtectedCredentialCard`.
-- `src/renderer/components/SecretsSettings/SecretsSettingsPanel.tsx`: Settings > Secrets. Its IPC is owner-only.
+- `src/renderer/components/SecretsSettings/SecretsSettingsPanel.tsx`: Settings > Security > Secrets. Its IPC is owner-only.

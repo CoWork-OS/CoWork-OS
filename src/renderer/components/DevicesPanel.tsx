@@ -1891,7 +1891,7 @@ export function DevicesPanel({
                         <button
                           type="button"
                           className="dispatch-link"
-                          onClick={() => onOpenSettings?.("system")}
+                          onClick={() => onOpenSettings?.("general")}
                         >
                           Learn more
                         </button>

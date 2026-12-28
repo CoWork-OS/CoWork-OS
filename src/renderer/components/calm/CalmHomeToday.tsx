@@ -100,7 +100,7 @@ interface CalmHomeTodayProps {
   /** Opens a calendar event in the browser. */
   onOpenLink?: (url: string) => void;
   /**
-   * The Today preview (Settings > Appearance): says what was checked, lists everything
+   * The Today preview (Settings > General): says what was checked, lists everything
    * waiting, quotes where a card came from, and offers thumbs on suggestions.
    */
   feedEnabled?: boolean;

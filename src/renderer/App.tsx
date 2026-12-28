@@ -92,6 +92,8 @@ import {
 import { TitleBarMoreMenu } from "./components/TitleBarMoreMenu";
 import { Sidebar, shouldShowTaskInSidebarSessions } from "./components/Sidebar";
 import type { SettingsTab } from "./components/Settings";
+import type { SettingsAnchor } from "./components/SettingsNav/reveal-setting";
+import type { SettingsTarget } from "./components/SettingsNav/settings-pages";
 import {
   isCommandMenuShortcut,
   type CommandMenuAction,
@@ -100,12 +102,15 @@ import {
   type CommandMenuScope,
 } from "./components/CommandMenu/command-menu-model";
 import {
+  ariaShortcutKeys,
   buildKeyboardShortcuts,
   isNextAttentionShortcut,
   isShortcutListShortcut,
   sessionHistoryStep,
   sessionPositionFromShortcut,
+  shortcutKeys,
 } from "./components/CommandMenu/keyboard-shortcuts";
+import { useShortcutOverrides } from "./components/CommandMenu/shortcut-overrides";
 import {
   attentionSessionOrder,
   nextAttentionSessionId,
@@ -3067,7 +3072,10 @@ export function App() {
   const [memoryReviewRequest, setMemoryReviewRequest] = useState(0);
   // A connector a sidebar notice asked Settings to open (registry id).
   const [settingsConnector, setSettingsConnector] = useState<string | undefined>(undefined);
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  /** The tab Settings opens on, or one place in it picked in the command menu. */
+  const [settingsTab, setSettingsTab] = useState<
+    SettingsTab | { target: SettingsTarget; anchor?: SettingsAnchor }
+  >("general");
   // Bumped to remount Settings on a new tab while it is already open; it reads the tab once.
   const [settingsNavKey, setSettingsNavKey] = useState(0);
   const [commandMenuOpen, setCommandMenuOpen] = useState(false);
@@ -4453,8 +4461,8 @@ export function App() {
       );
       // "connectors" opens Integrations, whose first sub-tab is Connectors.
       setSettingsTab(
-        tab === "appearance"
-          ? "appearance"
+        tab === "general" || tab === "appearance"
+          ? tab
           : tab === "connectors"
             ? "integrations"
             : tab === "search"
@@ -9386,6 +9394,8 @@ export function App() {
   const meetingRecorderState = meetingRecorder.available
     ? (meetingRecorder.status?.state ?? "idle")
     : null;
+  // The person's own keys, from Settings > Keyboard shortcuts.
+  const shortcutOverrides = useShortcutOverrides();
   const commandMenuActions = useMemo<CommandMenuActionSpec[]>(() => {
     const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
     return [
@@ -9423,7 +9433,7 @@ export function App() {
         id: "next-attention-session",
         title: "Next session that needs you",
         keywords: ["unread", "attention", "waiting", "approval", "question", "finished"],
-        shortcut: isMac ? "⌘⇧U" : "Ctrl+Shift+U",
+        shortcut: shortcutKeys("next-attention", isMac, shortcutOverrides),
         action: { type: "next-attention-session" },
       },
       {
@@ -9455,7 +9465,7 @@ export function App() {
         id: "show-shortcuts",
         title: "Keyboard shortcuts",
         keywords: ["keys", "hotkeys", "help"],
-        shortcut: isMac ? "⌘/" : "Ctrl+/",
+        shortcut: shortcutKeys("shortcut-list", isMac, shortcutOverrides),
         action: { type: "show-shortcuts" },
       },
       // Actions on the session on screen: rename, pin, fork, copy as Markdown…
@@ -9475,12 +9485,16 @@ export function App() {
     currentWorkspaceApps,
     selectedTaskId,
     sessionCommands,
+    shortcutOverrides,
     sidebarDestinationContext,
   ]);
   const keyboardShortcuts = useMemo(
     () =>
-      buildKeyboardShortcuts(typeof navigator !== "undefined" && /Mac/i.test(navigator.platform)),
-    [],
+      buildKeyboardShortcuts(
+        typeof navigator !== "undefined" && /Mac/i.test(navigator.platform),
+        shortcutOverrides,
+      ),
+    [shortcutOverrides],
   );
   const commandMenuTasks = useMemo(
     () => tasks.filter((task) => !task.parentTaskId && shouldShowTaskInSidebarSessions(task)),
@@ -9568,10 +9582,17 @@ export function App() {
     },
     [goToNextAttentionSession, handleSidebarNavigate, openCommandMenu, openPersonalApp],
   );
-  const handleCommandMenuOpenSettingsTab = useCallback((tab: string) => {
-    setSettingsTab(tab as SettingsTab);
-    setSettingsNavKey((key) => key + 1);
-    setCurrentView("settings");
+  const handleCommandMenuOpenSetting = useCallback(
+    (target: SettingsTarget, anchor?: SettingsAnchor) => {
+      setSettingsTab({ target, anchor });
+      setSettingsNavKey((key) => key + 1);
+      setCurrentView("settings");
+    },
+    [],
+  );
+  /** Settings took the picked setting over, so opening Settings again only opens its page. */
+  const handleInitialSettingOpened = useCallback(() => {
+    setSettingsTab((tab) => (typeof tab === "string" ? tab : { target: tab.target }));
   }, []);
   useEffect(() => {
     const toggleCommandMenu = (event: KeyboardEvent) => {
@@ -9592,7 +9613,7 @@ export function App() {
     window.addEventListener("keydown", toggleCommandMenu);
     return () => window.removeEventListener("keydown", toggleCommandMenu);
   }, [openCommandMenu]);
-  // Cmd/Ctrl+/ shortcut list, Cmd/Ctrl+Shift+U next session that needs you, and
+  // Shortcut list (Cmd/Ctrl+/), next session that needs you (Cmd/Ctrl+Shift+U), and
   // Ctrl+1–9 (macOS) / Alt+1–9 (elsewhere) for the session at that place in the sidebar.
   useEffect(() => {
     const isMac = /Mac/i.test(navigator.platform);
@@ -9922,6 +9943,7 @@ export function App() {
     ],
   );
   const macShortcuts = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+  const commandMenuKeys = shortcutKeys("command-menu", macShortcuts, shortcutOverrides);
   const showTitleBarNotifications =
     canShowNotifications && (leftSidebarCollapsed || !SIDEBAR_SHELL_VIEWS.has(currentView));
 
@@ -10208,7 +10230,7 @@ export function App() {
               title="Search sessions, messages, files and commands"
               aria-label="Search and commands"
               aria-haspopup="dialog"
-              aria-keyshortcuts={macShortcuts ? "Meta+k" : "Control+k"}
+              aria-keyshortcuts={ariaShortcutKeys(commandMenuKeys)}
               onClick={() => {
                 if (!document.querySelector('[aria-modal="true"], dialog[open], .modal-overlay')) {
                   openCommandMenu("all");
@@ -10217,7 +10239,7 @@ export function App() {
             >
               <MagnifyingGlassIcon size={16} aria-hidden="true" />
               <span>Search CoWork</span>
-              <kbd>{macShortcuts ? "⌘K" : "Ctrl K"}</kbd>
+              <kbd>{commandMenuKeys}</kbd>
             </button>
           )}
           {showTitleBarNotifications && (
@@ -10619,7 +10641,7 @@ export function App() {
                     setSettingsTab(
                       tab === "improvement"
                         ? "subconscious"
-                        : (tab as typeof settingsTab | undefined) || "appearance",
+                        : (tab as SettingsTab | undefined) || "general",
                     );
                     setCurrentView("settings");
                   }}
@@ -10909,7 +10931,7 @@ export function App() {
                     onChangeWorkspace={handleChangeWorkspace}
                     onSelectWorkspace={handleSelectWorkspace}
                     onOpenSettings={(tab) => {
-                      setSettingsTab((tab as typeof settingsTab | undefined) || "appearance");
+                      setSettingsTab((tab as SettingsTab | undefined) || "general");
                       setCurrentView("settings");
                     }}
                     browserApproval={browserTabApproval}
@@ -11075,7 +11097,9 @@ export function App() {
               onAutoOpenTurnOutputChange={handleAutoOpenTurnOutputChange}
               runningSendMode={runningSendMode}
               onRunningSendModeChange={handleRunningSendModeChange}
-              initialTab={settingsTab}
+              initialTab={typeof settingsTab === "string" ? settingsTab : undefined}
+              initialSetting={typeof settingsTab === "string" ? undefined : settingsTab}
+              onInitialSettingOpened={handleInitialSettingOpened}
               initialConnector={settingsConnector}
               memoryReviewRequest={memoryReviewRequest}
               focusAutomation={focusAutomationOwner}
@@ -11116,7 +11140,7 @@ export function App() {
             onRunAction={handleCommandMenuAction}
             onOpenSession={handleSelectTaskFromShell}
             onOpenMessageHit={(target) => void openMessageSearchHit(target)}
-            onOpenSettingsTab={handleCommandMenuOpenSettingsTab}
+            onOpenSetting={handleCommandMenuOpenSetting}
             onOpenFile={hasHostMethod("searchWorkspaceFiles") ? setCommandMenuFile : undefined}
           />
         </Suspense>

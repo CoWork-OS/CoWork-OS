@@ -2,6 +2,28 @@
 
 Press **Cmd+/** (macOS) or **Ctrl+/** (Windows, Linux, and the app in a browser) to see every shortcut in a searchable list. The list opens in the [command menu](command-menu.md) on its **Shortcuts** tab; type to filter by name, by where it works ("browser", "inbox") or by key. Rows that run something, such as **Next session that needs you**, run it on Enter; the others are for reference.
 
+## Changing a shortcut
+
+**Settings > Keyboard shortcuts** lists the same shortcuts, grouped by where they work. Type in the search field to filter by action or by keys ("tab", "cmd+k"). Click **Change** beside a shortcut and press the new keys; they work at once. **Esc** cancels, **Reset** brings back the default and **Reset all** does so for every shortcut you changed. The command menu's list, buttons and tooltips show your keys; the tables on this page show the defaults.
+
+You can change these:
+
+- Open the command menu
+- Show keyboard shortcuts
+- Next session that needs you
+- Close tab (the session tabs)
+- Show changes beside the conversation
+- Choose the checkout, and search models, in a new Git session
+
+New keys are a letter, number or symbol with **Cmd** or **Control** (macOS), or with either **Ctrl** or **Alt** (Windows, Linux); **Shift** may be added. CoWork refuses keys that already do something in the same place, or that belong to the system or the app menu, and names what uses them. Your keys are kept on this device.
+
+The rest are fixed:
+
+- **From the app menu or any app**: Cmd+N, Cmd+, and the shortcuts for the quick task window, window capture, dictation and voice tasks. You can turn the last three off on the same page, and change the live session shortcut in **Settings > Voice Mode**.
+- **Shared with the built-in browser**: opening the browser (Cmd/Ctrl+Shift+B) and find (Cmd/Ctrl+F) also answer while a web page has the keyboard focus, where new keys would not. The browser's own keys are fixed too.
+- **More than one key**: session, sidebar and tab numbers, next or previous tab, back or forward.
+- **Keys of one place**: the message box, question cards, Branch review, Work results, the Inbox and the viewers.
+
 ## Moving between sessions
 
 | Shortcut | macOS | Windows / Linux |
@@ -69,12 +91,12 @@ Nothing is sent to a model until you type your question and send. Remove either 
 
 - The first capture asks for **Screen Recording** permission (System Settings > Privacy & Security > Screen & System Audio Recording). Without it, CoWork says so and attaches nothing.
 - Pressing it while CoWork itself is in front attaches nothing; switch to the window first.
-- Turn the shortcut off in **Settings > System & Security > Menu Bar > Capture the window in front with ⌘⇧2**. If another app already uses Cmd+Shift+2, CoWork can't register it.
+- Turn the shortcut off in **Settings > Keyboard shortcuts > Capture the window in front with ⌘⇧2**. If another app already uses Cmd+Shift+2, CoWork can't register it.
 - Windows and Linux don't have it yet.
 
 ## Dictating into any app (macOS)
 
-Turn on **Settings > System & Security > Menu Bar > Dictate into any app with ⌃⇧Space**. Then, in any app:
+Turn on **Settings > Keyboard shortcuts > Dictate into any app with ⌃⇧Space**. Then, in any app:
 
 1. Put the cursor where the text should go and press **Control+Shift+Space**. A small pill at the bottom of the screen shows that CoWork is listening; the app you are in keeps the cursor.
 2. Speak, then press **Control+Shift+Space** again (or click **Done** on the pill).
@@ -93,7 +115,7 @@ Turn on **Settings > System & Security > Menu Bar > Dictate into any app with �
 
 ## Starting or steering a session by voice (macOS)
 
-Turn on **Settings > System & Security > Menu Bar > Start or steer a session by voice with ⌃⇧Return**. Then, from any app:
+Turn on **Settings > Keyboard shortcuts > Start or steer a session by voice with ⌃⇧Return**. Then, from any app:
 
 1. Press **Control+Shift+Return**. The pill at the bottom of the screen listens and shows where your words will go: **To: New session**.
 2. Say what you want done, then press **Control+Shift+Return** again (or click **Done**).
@@ -133,7 +155,7 @@ While the agent is working, a message you send can go three ways ([watch it (28 
 | Send the other way | Cmd+Enter | Ctrl+Enter |
 | Run in the background | Cmd+Shift+Enter | Ctrl+Shift+Enter |
 
-Pick which one Enter does in **Settings > Appearance > Composer**. When the agent is idle both keys simply send. While it waits for an approval or an answer, Cmd+Enter still queues.
+Pick which one Enter does in **Settings > General**. When the agent is idle both keys simply send. While it waits for an approval or an answer, Cmd+Enter still queues.
 
 While the agent works, the empty message box names the other way: **⌘↵ to queue** (**Ctrl+Enter to queue** on Windows and Linux), or **to steer** when Enter is set to send after the run.
 
@@ -155,7 +177,7 @@ The list in the app covers shortcuts for the app window, the composer, question 
 
 ## Limits
 
-- Shortcuts cannot be changed yet.
+- Only the shortcuts listed under [Changing a shortcut](#changing-a-shortcut) can be changed.
 - None of these reach the app while the keyboard focus is inside a page in the built-in browser; that page's own browser shortcuts apply there.
 - In the app served in a browser, the browser may keep some chords for itself (for example Alt+1–8 switches tabs in Chrome on Linux).
 - While a dialog is open, only Cmd/Ctrl+K and Cmd/Ctrl+/ work, and only to switch the command menu.
@@ -163,8 +185,9 @@ The list in the app covers shortcuts for the app window, the composer, question 
 ## For developers
 
 - `src/renderer/components/CommandMenu/keyboard-shortcuts.ts` holds the list and the chord checks. The list describes shortcuts handled elsewhere (App.tsx, SidebarRail.tsx, the composer, the browser, the app menu), so change it together with a handler.
+- `src/renderer/components/CommandMenu/shortcut-overrides.ts` keeps the person's own keys in `localStorage` and holds `matchesShortcut`, the one check every changeable shortcut goes through, with its default keys. To make another shortcut changeable, add its id and default check there and call `matchesShortcut` in its handler. `shortcut-recording.ts` turns a key press into new keys and refuses the ones already used; `src/renderer/components/ShortcutSettings.tsx` is the page.
 - `src/renderer/utils/session-navigation.ts` picks the next waiting session and the session at a position. The sidebar reports its session order through `onSessionOrderChange`, so long lists that draw only the visible rows still count correctly.
 
 ```bash
-npx vitest run src/renderer/components/CommandMenu src/renderer/utils/__tests__/session-navigation.test.ts
+npx vitest run src/renderer/components/CommandMenu src/renderer/components/__tests__/shortcut-settings.test.tsx src/renderer/utils/__tests__/session-navigation.test.ts
 ```

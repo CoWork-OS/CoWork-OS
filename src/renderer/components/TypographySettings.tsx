@@ -46,7 +46,7 @@ export function TypographySettings({ typography, onTypographyChange }: Typograph
       </div>
       {(["interface", "monospace"] as const).map((kind) => {
         const ui = kind === "interface";
-        const label = ui ? "Interface" : "Monospace";
+        const label = ui ? "Interface font" : "Monospace font";
         const families = ui ? INTERFACE_FONTS : MONOSPACE_FONTS;
         const sizes = ui ? INTERFACE_SIZES : MONOSPACE_SIZES;
         const fontKey = `${kind}Font` as const;
@@ -55,7 +55,7 @@ export function TypographySettings({ typography, onTypographyChange }: Typograph
           <div className="typography-row" key={kind}>
             <div className="typography-controls">
               <div>
-                <strong>{label} font</strong>
+                <strong>{label}</strong>
                 <p className="settings-description">
                   {ui
                     ? "Menus and controls scale with this size. Chat uses " +
@@ -65,7 +65,7 @@ export function TypographySettings({ typography, onTypographyChange }: Typograph
                 </p>
               </div>
               <select
-                aria-label={`${label} font`}
+                aria-label={label}
                 value={typography[fontKey]}
                 onChange={(e) => void save({ ...typography, [fontKey]: e.target.value })}
               >
@@ -85,7 +85,7 @@ export function TypographySettings({ typography, onTypographyChange }: Typograph
                 })}
               </select>
               <select
-                aria-label={`${label} font size`}
+                aria-label={`${label} size`}
                 value={typography[sizeKey]}
                 onChange={(e) => void save({ ...typography, [sizeKey]: Number(e.target.value) })}
               >

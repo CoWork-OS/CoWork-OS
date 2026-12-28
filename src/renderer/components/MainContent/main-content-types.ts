@@ -22,6 +22,7 @@ export type SettingsTab =
   | "integrations"
   | "updates"
   | "system"
+  | "guardrails"
   | "queue"
   | "skills"
   | "voice"

@@ -457,7 +457,7 @@ export function VoiceSettings({ onStateChange }: VoiceSettingsProps) {
       <div className="settings-section">
         <div className="settings-header-row">
           <div>
-            <h3>Voice Mode</h3>
+            <h2 className="settings-section-title">Voice Mode</h2>
             <p className="settings-description">
               Enable hands-free interaction with text-to-speech and speech-to-text.
             </p>

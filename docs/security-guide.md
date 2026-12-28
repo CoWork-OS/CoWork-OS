@@ -1335,7 +1335,7 @@ See [Codex Security Scans](codex-security-scans.md) for scan modes and artifact 
 ### Running Security Tests
 
 ```bash
-npm run test                # Full suite (26,000+ automated tests, including security)
+npm run test                # Full suite (29,000+ automated tests, including security)
 npx vitest run tests/security   # Security-focused tests only
 npm run test:coverage       # With coverage report
 ```

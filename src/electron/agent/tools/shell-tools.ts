@@ -2714,6 +2714,10 @@ export class ShellTools {
             LANG: process.env.LANG || "en_US.UTF-8",
             TERM: process.env.TERM || "xterm-256color",
             TMPDIR: process.env.TMPDIR || "/tmp",
+            // `bash -c` reads ~/.bashrc when its stdin is a socket, as Node's pipes are, and it
+            // is the outermost shell: it takes that for a remote login. Keys exported there
+            // would reach the command, and a tool only on that PATH would look installed.
+            SHLVL: "1",
             ...env,
           };
     // Nobody is at a terminal to answer prompts; explicit options.env values win.

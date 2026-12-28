@@ -3,6 +3,7 @@
  * and the one-shot spawn used by full-access profiles.
  */
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -546,6 +547,35 @@ describe.skipIf(process.platform === "win32")("ShellTools execution with real sh
       expect(lines).toEqual(expect.arrayContaining([...defaults, "PAGER=less"]));
       expect(lines).not.toContain("PAGER=cat");
       expect(lines.some((line) => line.startsWith("CI="))).toBe(false);
+    });
+
+    it.skipIf(!existsSync("/bin/bash"))("does not load .bashrc into a command", async () => {
+      const home = path.join(workspacePath, "home");
+      await mkdir(home, { recursive: true });
+      await writeFile(
+        path.join(home, ".bashrc"),
+        "export BASHRC_VALUE=loaded\nexport PATH=/from-bashrc:$PATH\n",
+      );
+      vi.stubEnv("SHELL", "/bin/bash");
+      try {
+        const shellTools = new ShellTools(
+          createWorkspace(),
+          createDaemon() as unknown as AgentDaemon,
+          `task-${randomUUID()}`,
+        );
+
+        const result = await shellTools.runCommand("env | sort", {
+          cwd: workspacePath,
+          env: { HOME: home },
+        });
+
+        expect(spawnCalls).toContainEqual({ command: "/bin/bash", args: ["-c", "env | sort"] });
+        expect(result.stdout).toContain(`HOME=${home}`);
+        expect(result.stdout).not.toContain("BASHRC_VALUE");
+        expect(result.stdout).not.toContain("/from-bashrc");
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
 
     it("sets non-interactive defaults in the persistent shell, keeping inherited values", async () => {

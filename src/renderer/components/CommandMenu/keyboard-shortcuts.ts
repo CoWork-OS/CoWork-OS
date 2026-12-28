@@ -24,6 +24,55 @@ const mod = (mac: string, other: string): ShortcutKeys => ({ mac, other });
 const SHORTCUTS: readonly ShortcutDefinition[] = [
   // Anywhere in the app window
   {
+    id: "repository-diff",
+    title: "Show changes beside the conversation",
+    keys: mod("⌘⇧D", "Ctrl+Shift+D"),
+    where: "Git session",
+    keywords: ["branch", "source", "file", "diff", "patch", "compare"],
+  },
+  {
+    id: "repository-checkout",
+    title: "Choose the checkout or compare approaches",
+    keys: mod("⌘⇧O", "Ctrl+Shift+O"),
+    where: "New Git session",
+    keywords: ["worktree", "local", "branch", "isolate"],
+  },
+  {
+    id: "repository-model",
+    title: "Search models for this draft",
+    keys: mod("⌘⇧M", "Ctrl+Shift+M"),
+    where: "New Git session",
+    keywords: ["agent", "provider", "model", "favorites"],
+  },
+  {
+    id: "review-move",
+    title: "Review the previous or next branch",
+    keys: same("Alt+↑ / Alt+↓"),
+    where: "Branch review",
+    keywords: ["comparison", "approaches", "diff"],
+  },
+  {
+    id: "session-history",
+    title: "Back or forward in the current session tab",
+    keys: mod("⌘[ / ⌘]", "Alt+Left / Alt+Right"),
+    where: "Sessions, Work and Library",
+    keywords: ["history", "return", "navigate", "previous"],
+  },
+  {
+    id: "steering-actions",
+    title: "Edit the latest queued message or reach Reply, Ask aside and Fork",
+    keys: same("↑"),
+    where: "Empty session message box",
+    keywords: ["steer", "question", "quote", "queue", "edit", "side chat"],
+  },
+  {
+    id: "work-results",
+    title: "Browse results, inspect a session and return to the list",
+    keys: same("↑ ↓ / → / ←"),
+    where: "Work results",
+    keywords: ["choose", "activity", "work", "inspect"],
+  },
+  {
     id: "command-menu",
     title: "Open the command menu",
     keys: mod("⌘K", "Ctrl+K"),
@@ -318,6 +367,19 @@ export function buildKeyboardShortcuts(isMac: boolean): CommandMenuShortcutSpec[
  */
 export function isShortcutListShortcut(event: KeyChord): boolean {
   return (event.metaKey || event.ctrlKey) && !event.altKey && event.key === "/";
+}
+
+export function sessionHistoryStep(event: KeyChord, isMac: boolean): -1 | 1 | null {
+  if (event.ctrlKey || event.shiftKey) return null;
+  if (isMac) {
+    if (!event.metaKey || event.altKey) return null;
+    if (event.key === "[" || event.code === "BracketLeft") return -1;
+    if (event.key === "]" || event.code === "BracketRight") return 1;
+  } else if (event.altKey && !event.metaKey) {
+    if (event.key === "ArrowLeft") return -1;
+    if (event.key === "ArrowRight") return 1;
+  }
+  return null;
 }
 
 /** True for Cmd/Ctrl+Shift+U: the next session that needs you. */

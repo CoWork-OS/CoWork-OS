@@ -26,6 +26,27 @@ function makeEvent(
   return { id, taskId: "task-1", timestamp: 0, type, payload } as TaskEvent;
 }
 
+describe("shell outputs in an isolated task", () => {
+  it("adds a committed export to the file row once, without trusting arbitrary paths or replacing a write", () => {
+    const events = [
+      makeEvent("first", "user_message"),
+      makeEvent("edit", "file_created", { path: "export.mjs", existed: true }),
+      makeEvent("ignore", "assistant_message", { committedPaths: ["invented.csv"] }),
+      makeEvent("commit", "worktree_committed", {
+        committedPaths: ["customer.csv", "export.mjs", "../x", "/a", ".cowork/internal.md", null],
+      }),
+    ];
+    const turns = collectTurnOutputSummaries(events, {
+      isTaskWorking: false,
+      workspacePath: "/work",
+    });
+    expect(turns[0].files).toEqual([
+      { path: "export.mjs", action: "updated" },
+      { path: "customer.csv", action: "updated" },
+    ]);
+  });
+});
+
 describe("saved revision disclosures", () => {
   const review = {
     version: 1,

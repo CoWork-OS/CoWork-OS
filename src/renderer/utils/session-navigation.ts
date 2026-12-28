@@ -1,3 +1,6 @@
+import type { Task } from "../../shared/types";
+import { withAttentionOverlay } from "./sidebar-session-state";
+
 /**
  * Keyboard navigation between sessions: the next session that wants the user, and the
  * session at a position in the sidebar list. The sidebar decides the order (pins, project
@@ -59,6 +62,22 @@ export function nextAttentionSessionId(
   }
   if (unique.length === 1) return null;
   return unique[(currentIndex + 1) % unique.length];
+}
+
+/** Pending user decisions take precedence over unread results, even in collapsed projects. */
+export function attentionSessionOrder(
+  tasks: readonly Task[],
+  waiting: ReadonlyMap<string, string>,
+  deferred: ReadonlyMap<string, number>,
+  unread: readonly string[],
+) {
+  const activityOf = withAttentionOverlay(waiting, deferred);
+  const decisions = new Set([...waiting.keys()].filter((id) => !deferred.has(id)));
+  for (const task of tasks) {
+    if (activityOf(task)?.category === "needs-you") decisions.add(task.id);
+    else decisions.delete(task.id);
+  }
+  return decisions.size ? [...decisions] : unread.filter((id) => !deferred.has(id));
 }
 
 /** The session at a 1-based position in the sidebar list, or null past the end. */

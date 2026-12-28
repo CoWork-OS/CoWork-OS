@@ -47,6 +47,18 @@ function setup() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("using a library file in a new draft", () => {
+  it("releases a changed copy without attaching it to an approved draft", async () => {
+    const { workspaceId, source, original, api, current } = setup();
+    await expect(prepareArtifactDraft(workspaceId, "source-id", "b".repeat(64))).rejects.toThrow(
+      "changed",
+    );
+    expect(api.upsertComposerDraft).not.toHaveBeenCalled();
+    expect(api.releaseComposerDraftAttachment).toHaveBeenCalledWith(
+      expect.objectContaining({ refId: source.refId, workspaceId }),
+    );
+    expect(current()).toBe(original);
+  });
+
   it("stages by artifact ID, preserves unsent text and other files, and reopens the durable draft", async () => {
     const { workspaceId, source, original, api, current } = setup();
     await prepareArtifactDraft(workspaceId, "source-id");

@@ -750,6 +750,39 @@ html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
   font-variant-numeric: tabular-nums;
 }
 
+.sidebar-attention-group {
+  display: flex;
+  align-items: center;
+}
+
+.next-attention-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 7px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font: 500 13px/1.2 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.sidebar-panel .next-attention-button {
+  margin-inline: auto var(--sb-pad);
+  padding-block: 3px;
+}
+
+.next-attention-button kbd {
+  font: 500 11px/1.25 var(--font-ui);
+}
+
+.next-attention-button:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
 /* The project menu is a 24px button, centred on the axis. */
 .sidebar-panel .sidebar-workspace-row {
   min-height: var(--sb-row);

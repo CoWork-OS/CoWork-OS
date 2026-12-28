@@ -2,6 +2,7 @@ import { dispatchExternal } from "../runtime/external-action";
 import { Workspace } from "../../../shared/types";
 import { AgentDaemon } from "../daemon";
 import { GitService } from "../../git/GitService";
+import { commitOutputs } from "../../git/commit-outputs";
 import { LLMTool } from "../llm/types";
 
 /**
@@ -113,6 +114,7 @@ export class GitTools {
     this.daemon.logEvent(this.taskId, "worktree_committed", {
       sha: result.sha,
       filesChanged: result.filesChanged,
+      committedPaths: commitOutputs(this.daemon, this.taskId, this.workspace.path, result.paths),
       message: `Committed ${result.filesChanged} file(s): ${input.message} (${result.sha.slice(0, 7)})`,
     });
 
@@ -151,19 +153,24 @@ export class GitTools {
       "git base repository",
     );
 
+    const { candidate } = await worktreeManager.inspectCandidate(info);
+    if (candidate.state !== "passed" || candidate.targetBlock)
+      return (
+        "Merge paused. " +
+        (candidate.targetBlock ?? candidate.reason) +
+        " Open Branch review to inspect the commit and check it."
+      );
     this.daemon.logEvent(this.taskId, "worktree_merge_start", {
       branch: info.branchName,
       baseBranch: info.baseBranch,
       message: `Merging "${info.branchName}" into "${info.baseBranch}"...`,
     });
 
-    const result = await dispatchExternal(() => worktreeManager.mergeToBase(this.taskId));
+    const result = await dispatchExternal(() =>
+      worktreeManager.mergeToBase(this.taskId, candidate.revision),
+    );
 
     if (result.success) {
-      this.daemon.logEvent(this.taskId, "worktree_merged", {
-        sha: result.mergeSha,
-        message: `Successfully merged "${info.branchName}" into "${info.baseBranch}" (${result.mergeSha?.slice(0, 7)}).`,
-      });
       return `Merge successful!\nMerge commit: ${result.mergeSha?.slice(0, 7)}\nBranch "${info.branchName}" merged into "${info.baseBranch}".`;
     } else {
       this.daemon.logEvent(this.taskId, "worktree_conflict", {
@@ -230,7 +237,7 @@ export class GitTools {
       {
         name: "git_merge_to_base",
         description:
-          "Merge the current worktree branch back to the base branch. Only available in worktree isolation mode. Use when your work is complete and ready to be integrated.",
+          "Fast-forward the local base to the exact commit verified in Branch review. Requires an isolated worktree with a current passing check. If review is pending, leave the branch ready for the user.",
         input_schema: {
           type: "object" as const,
           properties: {},

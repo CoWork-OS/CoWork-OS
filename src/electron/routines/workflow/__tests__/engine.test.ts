@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoutineWorkflowDefinition } from "../../../../shared/routine-workflow";
+import { WORKFLOW_REVIEW_LINK_TTL_MS } from "../../../../shared/routine-workflow";
 import type { Routine } from "../../types";
 
 const nativeSqliteAvailable = await import("better-sqlite3")
@@ -228,6 +229,50 @@ describeWithSqlite("RoutineWorkflowEngine", () => {
 
     expect(waiting.status).toBe("waiting_for_approval");
     expect(completed.status).toBe("completed");
+    expect(executeAction).toHaveBeenCalledTimes(1);
+  });
+
+  it("pins a browser shortcut to one pending approval and checks expiry server-side on either decision", async () => {
+    let clock = 50_000;
+    const now = () => clock;
+    const executeAction = vi.fn(async () => ({ message: { name: "spaces/ops/messages/one" } }));
+    const repository = new Repository(db, now);
+    const engine = new Engine(repository, { executeAction, now });
+    const workflow = chatDeliveryWorkflow();
+    const waiting = await engine.start({ routine, workflow, workflowVersionId: "v1", trigger: {} });
+    const step = repository.findStep(waiting.id, "notify")!;
+    const decision = {
+      routine,
+      workflow,
+      runId: waiting.id,
+      stepId: step.id,
+      approvalId: step.approvalId,
+      reviewDigest: step.reviewDigest,
+      linkedReviewUpdatedAt: step.updatedAt,
+      approved: true,
+    };
+    for (const change of [
+      { approvalId: "another" },
+      { reviewDigest: "a".repeat(64) },
+      { linkedReviewUpdatedAt: clock + 1 },
+    ]) {
+      await expect(
+        engine.respondToApproval({ ...decision, ...change, approved: false }),
+      ).rejects.toThrow(/link expired or changed/);
+    }
+    clock += WORKFLOW_REVIEW_LINK_TTL_MS;
+    for (const approved of [false, true]) {
+      await expect(engine.respondToApproval({ ...decision, approved })).rejects.toThrow(
+        /link expired or changed/,
+      );
+    }
+    expect(repository.getStep(step.id)?.status).toBe("waiting_for_approval");
+    expect(executeAction).not.toHaveBeenCalled();
+    // The local review itself has no such deadline.
+    expect(
+      (await engine.respondToApproval({ ...decision, linkedReviewUpdatedAt: undefined })).status,
+    ).toBe("completed");
+    await expect(engine.respondToApproval(decision)).rejects.toThrow(/link expired or changed/);
     expect(executeAction).toHaveBeenCalledTimes(1);
   });
 

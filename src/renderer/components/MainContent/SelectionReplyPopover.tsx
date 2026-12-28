@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowUp } from "lucide-react";
-import type { QuotedAssistantMessage } from "../../../shared/types";
+import type { QuotedAssistantMessage, RunningSendMode } from "../../../shared/types";
+import { isAlternateSendChord, runningSendHint } from "../../utils/running-send";
 import { createSelectionQuote, getSelectionReplySource } from "./selection-reply";
 
 const HIGHLIGHT_NAME = "cowork-reply-quote";
@@ -34,8 +35,10 @@ interface SelectionReplyPopoverProps {
   containerRef: React.RefObject<HTMLElement | null>;
   agentName: string;
   /** Sends the reply with its quote. Resolves false when the message was not accepted. */
-  onReply: (reply: string, quote: QuotedAssistantMessage) => Promise<boolean>;
+  onReply: (reply: string, quote: QuotedAssistantMessage, alternate: boolean) => Promise<boolean>;
   onAskInSideChat?: (quote: QuotedAssistantMessage) => void;
+  runningMode?: RunningSendMode;
+  isMac?: boolean;
 }
 
 export function SelectionReplyPopover({
@@ -43,6 +46,8 @@ export function SelectionReplyPopover({
   agentName,
   onReply,
   onAskInSideChat,
+  runningMode,
+  isMac = false,
 }: SelectionReplyPopoverProps) {
   const [state, setState] = useState<SelectionReplyState | null>(null);
   const [position, setPosition] = useState<PopoverPosition | null>(null);
@@ -51,6 +56,7 @@ export function SelectionReplyPopover({
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const submitting = useRef(false);
 
   const close = useCallback(() => {
     setComposing(false);
@@ -73,7 +79,7 @@ export function SelectionReplyPopover({
       // selection or a keyboard selection should offer to quote it.
       if (event instanceof MouseEvent && (event.button !== 0 || event.ctrlKey)) return;
       if (event instanceof KeyboardEvent && !event.shiftKey) return;
-      if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
+      if (event.target instanceof Element && event.target.closest('[role="menu"], dialog')) return;
       if (popoverRef.current?.contains(event.target as Node)) return;
       const container = containerRef.current;
       if (!container) return;
@@ -108,6 +114,17 @@ export function SelectionReplyPopover({
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") close();
+      if (
+        event.key === "Tab" &&
+        !event.shiftKey &&
+        !composing &&
+        !popoverRef.current?.contains(event.target as Node) &&
+        popoverRef.current?.style.visibility !== "hidden" &&
+        !window.getSelection()?.isCollapsed
+      ) {
+        event.preventDefault();
+        popoverRef.current?.querySelector("button")?.focus({ preventScroll: true });
+      }
     };
     document.addEventListener("pointerdown", handlePointerDown, true);
     document.addEventListener("keydown", handleKeyDown);
@@ -115,7 +132,7 @@ export function SelectionReplyPopover({
       document.removeEventListener("pointerdown", handlePointerDown, true);
       document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [close, state]);
+  }, [close, composing, state]);
 
   // Keep the quoted text highlighted after focus moves into the reply field, which clears the
   // document selection.
@@ -158,26 +175,31 @@ export function SelectionReplyPopover({
     };
   }, [containerRef, state, composing, onAskInSideChat]);
 
-  const submit = useCallback(async () => {
-    if (!state || isSending) return;
-    const text = reply.trim();
-    if (!text) return;
-    setIsSending(true);
-    setError(null);
-    try {
-      const accepted = await onReply(text, state.quote);
-      if (accepted) {
-        window.getSelection()?.removeAllRanges();
-        close();
-      } else {
+  const submit = useCallback(
+    async (alternate = false) => {
+      if (!state || submitting.current) return;
+      const text = reply.trim();
+      if (!text) return;
+      submitting.current = true;
+      setIsSending(true);
+      setError(null);
+      try {
+        const accepted = await onReply(text, state.quote, alternate);
+        if (accepted) {
+          window.getSelection()?.removeAllRanges();
+          close();
+        } else {
+          setError("Couldn't send the reply. Try again.");
+        }
+      } catch {
         setError("Couldn't send the reply. Try again.");
+      } finally {
+        submitting.current = false;
+        setIsSending(false);
       }
-    } catch {
-      setError("Couldn't send the reply. Try again.");
-    } finally {
-      setIsSending(false);
-    }
-  }, [close, isSending, onReply, reply, state]);
+    },
+    [close, onReply, reply, state],
+  );
 
   if (!state) return null;
   return createPortal(
@@ -227,7 +249,7 @@ export function SelectionReplyPopover({
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                   event.preventDefault();
-                  void submit();
+                  void submit(Boolean(runningMode && isAlternateSendChord(event, isMac)));
                 }
               }}
             />
@@ -242,7 +264,14 @@ export function SelectionReplyPopover({
               <ArrowUp size={18} strokeWidth={2.2} aria-hidden="true" />
             </button>
           </div>
-          {error ? <div className="selection-reply-error">{error}</div> : null}
+          {runningMode && (
+            <div className="running-send-hint">{runningSendHint(runningMode, isMac)}</div>
+          )}
+          {error ? (
+            <div role="alert" className="selection-reply-error">
+              {error}
+            </div>
+          ) : null}
         </>
       )}
     </div>,

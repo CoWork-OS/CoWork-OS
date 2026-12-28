@@ -3348,7 +3348,9 @@ export function registerTaskAndWorkspaceMethods(
     requireScope(client, "admin");
     // The service validates the request with SessionHandoffImportRequestSchema; the manifest must
     // sit in the target environment's workspace under .cowork/handoffs/.
-    const result = await managedSessions.importHandoff(params ?? {});
+    const result = server.isLocalCheckoutClient?.(client)
+      ? await managedSessions.importHandoff(params ?? {}, true)
+      : await managedSessions.importHandoff(params ?? {});
     if (result.session) {
       server.broadcastToOperators(Events.MANAGED_SESSION_CREATED, {
         sessionId: result.session.id,

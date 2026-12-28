@@ -87,6 +87,39 @@ describe("the settings of added agents", () => {
     vi.stubGlobal("window", { coworkBrowserHost: true });
     expect(renderToStaticMarkup(createElement(ConnectedAgentsSettings))).toContain("desktop app");
   });
+  it("explains the installed adapters and keeps sign-in and environment configuration with them", () => {
+    const programs = ["codex-acp", "agy", "muse"] as const;
+    const onboarding = renderToStaticMarkup(
+      createElement(ConnectedAgentsSettings, {
+        onboarding: {
+          agents: [],
+          chosen: null,
+          programs: programs.map((program) => ({ program, installed: true })),
+        },
+      }),
+    );
+    for (const word of [
+      "Full access",
+      "No task is sent",
+      "Add Codex ACP",
+      "Add Antigravity",
+      "Add Muse Code",
+      "separate codex-acp adapter",
+      "agy acp",
+      "Experimental",
+      "muse acp",
+    ])
+      expect(onboarding).toContain(word);
+    for (const program of programs) {
+      const markup = card({
+        program,
+        status: status({ state: "sign_in", signIn: [{ id: "browser", name: "Browser" }] }),
+      });
+      expect(markup).toContain("terminal");
+      expect(markup).not.toContain("Environment variables");
+      expect(markup).not.toContain(">Sign in</button>");
+    }
+  });
 
   it.each<[ConnectedAgentStatus["state"], string]>([
     ["ready", "Version 1.2 is ready"],
@@ -166,6 +199,7 @@ describe("added agents in the model menu", () => {
     const panel = (more: Partial<AgentChoice>, shown = agent()) =>
       renderToStaticMarkup(
         createElement(AgentQuickPanel, {
+          favorites: createElement("button", null, "Use favorite Gateway"),
           choice: { ...choice(more), chosen: shown },
           modelLabel: "GPT Test",
           onUseModel: () => {},
@@ -173,9 +207,11 @@ describe("added agents in the model menu", () => {
         }),
       );
     expect(panel({})).toContain("Use GPT Test instead");
+    expect(panel({})).toContain("Use favorite Gateway");
     expect(panel({ choices: { model: "zen/big" } })).toContain("Model: Big");
     const session = panel({ session: true });
     expect(session).toContain("Use another provider");
+    expect(session).toContain("Use favorite Gateway");
     expect(session).not.toContain("GPT Test");
     // Removed from the settings: there is nothing left to choose in it.
     expect(panel({ session: true, agents: [] })).not.toContain("Model:");

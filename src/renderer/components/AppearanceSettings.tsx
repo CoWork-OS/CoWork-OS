@@ -143,14 +143,16 @@ export function AppearanceSettings({
           <input
             type="checkbox"
             checked={predictionsEnabled}
+            aria-describedby="composer-predictions-description"
             onChange={(event) => setPredictionsEnabled(event.target.checked)}
           />
           <span>Enable composer predictions</span>
         </label>
-        <p className="settings-description">
-          Suggest your next message after a response. Press Tab to accept, then review and send.
-          Uses your selected LLM provider and consumes tokens, even when you do not accept a
-          suggestion. Your provider's normal usage limits and charges apply.
+        <p id="composer-predictions-description" className="settings-description">
+          Off by default. When enabled, finishing or reopening a conversation with an empty composer
+          can send the initial prompt and up to 12 recent messages to the session’s provider or, if
+          none is set, your default provider. Suggestions can cost tokens even when ignored. Press
+          Tab to fill the draft, then review and send.
         </p>
         <p className="settings-description">When you press Enter while the agent is working:</p>
         <label className="settings-checkbox">

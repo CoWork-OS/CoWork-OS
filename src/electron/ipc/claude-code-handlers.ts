@@ -36,7 +36,12 @@ const taskOptionsSchema = z
   .strict();
 
 const sendQueuedNowSchema = z
-  .object({ taskId: z.string().uuid(), id: z.string().trim().min(1).max(200) })
+  .object({
+    taskId: z.string().uuid(),
+    id: z.string().trim().min(1).max(200),
+    expectedRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    delivery: z.literal("next_step").optional(),
+  })
   .strict();
 
 const newSessionSchema = z

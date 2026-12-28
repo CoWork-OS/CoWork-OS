@@ -1,9 +1,11 @@
+import { sameDraftCheckout } from "../../../shared/draft-checkout";
 import {
   selectedAgentMentions,
   type ComposerAgentMention,
   type ComposerDraft,
 } from "../../../shared/composer-drafts";
 import { connectorsOffField } from "../../../shared/connectors-off";
+import { sameDraftModel, sameDraftProgram } from "../../../shared/draft-model";
 import type { CreateTaskOptions } from "./main-content-types";
 
 export interface SubmittedConnectorDraftMessage {
@@ -53,6 +55,9 @@ export async function readTaskConnectorSelection({
     const selected = message.agentMentions ?? [];
     if (
       draft.text !== message.text ||
+      !sameDraftModel(currentDraft?.model, draft.model) ||
+      !sameDraftProgram(currentDraft?.program, draft.program) ||
+      !sameDraftCheckout(currentDraft?.checkout, draft.checkout) ||
       draft.attachments.some((item) => !refIds.has(item.refId)) ||
       restored.length !== selected.length ||
       restored.some(

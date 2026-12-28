@@ -2814,8 +2814,7 @@
   margin: 4px 0;
 }
 
-/* Message actions: one row of quiet, icon-only buttons (copy, read aloud,
-   fork, feedback). Labels live in title/aria-label. */
+/* Reply and routing choices carry text on the latest answer. Utility actions use icons. */
 .message-actions {
   display: flex;
   align-items: center;
@@ -11849,6 +11848,10 @@ button.collab-timeline-thought-agent:hover {
   }
 }
 
+.session-source-detail {
+  display: none;
+}
+
 @container (max-width: 700px) {
   .density-focused .input-actions .model-dropdown-container-label .model-dropdown {
     right: -48px;
@@ -11870,6 +11873,53 @@ button.collab-timeline-thought-agent:hover {
   .density-focused .input-actions .model-label-subtle .model-selector-effort,
   .density-focused .input-actions .model-label-subtle .model-dropdown-chevron {
     display: none;
+  }
+
+  .density-focused
+    .input-actions
+    .model-label-subtle[data-session-source]:not(:has(.picker-limit)) {
+    flex: 0 1 auto;
+    width: auto;
+    max-width: clamp(76px, 24cqw, 146px);
+    padding-inline: 5px;
+  }
+
+  .density-focused
+    .input-actions
+    .model-label-subtle[data-session-source]:not(:has(.picker-limit))
+    .model-label-text {
+    display: block;
+  }
+
+  .model-dropdown-container > button[data-session-source]:focus-visible + .session-source-detail {
+    display: grid;
+    gap: 2px;
+    position: absolute;
+    z-index: 20;
+    bottom: calc(100% + 6px);
+    right: 0;
+    width: max-content;
+    max-width: min(250px, 58cqw);
+    padding: 8px 10px;
+    background: var(--color-bg-primary);
+    color: var(--color-text-secondary);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-md);
+    font: 12px/1.4 var(--font-ui);
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+
+  .model-dropdown-container:not(.align-right)
+    > button[data-session-source]:focus-visible
+    + .session-source-detail {
+    left: 0;
+    right: auto;
+  }
+
+  .session-source-detail strong {
+    color: var(--color-text);
   }
 }
 
@@ -12439,7 +12489,11 @@ button.collab-timeline-thought-agent:hover {
   margin: 0 0 14px;
 }
 
-/* Action buttons stay out of the way until the turn is hovered. */
+/* Older turns stay quiet until focused. Keep the buttons in the keyboard tab order. */
+.density-focused .chat-message .message-actions {
+  visibility: visible;
+}
+
 .chat-message.assistant-message .message-actions {
   margin-top: 8px;
   opacity: 0;
@@ -12447,8 +12501,138 @@ button.collab-timeline-thought-agent:hover {
 }
 
 .chat-message.assistant-message:hover .message-actions,
-.chat-message.assistant-message:focus-within .message-actions {
+.chat-message.assistant-message:focus-within .message-actions,
+.chat-message.assistant-message .message-actions:has(.message-steering-action) {
   opacity: 1;
+}
+
+.chat-message.assistant-message .message-actions:not(.floating) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.message-actions .message-tools-toggle,
+.message-actions .message-opinion-action,
+.message-answer-tools .message-action-btn,
+.message-actions .message-steering-action {
+  display: inline-flex;
+  gap: 5px;
+  width: auto;
+  min-height: 28px;
+  height: auto;
+  padding: 5px 7px;
+  color: var(--color-text-secondary);
+  font: 500 13px/1.35 var(--font-ui);
+}
+
+.message-tools-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.message-answer-tools:not([hidden]) {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+  scroll-margin-block: 8px;
+}
+
+.message-answer-tools .message-feedback-menu {
+  top: auto;
+  bottom: calc(100% + 6px);
+  right: 0;
+  left: auto;
+}
+
+.message-actions .message-action-btn:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+@container (max-width: 420px) {
+  .message-actions :is(.message-steering-action, .message-opinion-action, .message-tools-toggle) {
+    padding-inline: 5px;
+  }
+  .message-answer-tools .message-feedback-menu {
+    right: auto;
+    left: 0;
+  }
+}
+
+.message-passage {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: 20px;
+  margin: auto;
+  color: var(--color-text);
+  background: var(--color-bg-primary);
+}
+
+.message-passage::backdrop {
+  background: rgb(0 0 0 / 30%);
+}
+
+.message-passage h3 {
+  margin: 0 0 6px;
+  font: 600 18px/1.4 var(--font-ui);
+}
+
+.message-passage p {
+  color: var(--color-text-secondary);
+  font: 14px/1.45 var(--font-ui);
+}
+
+.message-passage textarea {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  background: var(--color-bg-input);
+  font: 15px/1.55 var(--font-ui);
+  resize: vertical;
+  user-select: text;
+}
+
+.message-passage > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.message-passage button {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: 7px 12px;
+  font: 500 14px/1.35 var(--font-ui);
+  color: var(--color-text);
+  background: transparent;
+  cursor: pointer;
+}
+
+.message-passage button:last-child {
+  color: var(--color-bg-primary);
+  background: var(--color-text);
+}
+
+.message-passage button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.running-send-hint {
+  min-width: 0;
+  color: var(--color-text-secondary);
+  font: 12px/1.45 var(--font-ui);
+  padding: 2px 6px;
 }
 
 /* --- Turn header: "Worked for 13m 37s" ---------------------------------- */
@@ -15381,6 +15565,20 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
   padding: 0 14px 10px;
   color: var(--color-text-secondary);
   font: 450 13px/1.45 var(--font-ui);
+}
+.composer-follow-up-hold .checkout-fork {
+  border: none;
+  background: transparent;
+  padding: 3px 4px;
+  color: var(--color-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-underline-offset: 3px;
+}
+.checkout-fork:hover,
+.checkout-fork:focus-visible {
+  text-decoration: underline;
 }
 .artifact-follow-up-hold {
   display: flex;

@@ -130,7 +130,7 @@ export class AgentConnection {
     if (!launcher) throw connectedAgentErrors.notInstalled(agent.name);
     const child = spawnClaude(launcher, PROGRAMS[agent.program].args, {
       cwd,
-      env: buildAgentEnvironment(source, launcher, agent.variables),
+      env: buildAgentEnvironment(source, launcher, agent),
     });
     const connection = new AgentConnection(agent, cwd, connectionKey(agent, cwd), child);
     input.onStarted?.(connection);

@@ -3,6 +3,25 @@ import { describe, expect, it } from "vitest";
 import { findSettingsSidebarSearchEntry, sidebarSearchEntries } from "../Settings";
 
 describe("settings sidebar search entries", () => {
+  it("finds installed programs by their display name or fixed command", () => {
+    for (const query of [
+      "installed programs",
+      "Codex ACP",
+      "codex-acp",
+      "Antigravity",
+      "agy acp",
+      "Muse Code",
+      "muse acp",
+    ]) {
+      expect(
+        findSettingsSidebarSearchEntry(sidebarSearchEntries.aimodels ?? [], query)?.target,
+      ).toEqual({
+        tab: "aimodels",
+        aiModelsSubTab: "agents",
+      });
+    }
+  });
+
   it("routes feature pack terms to Customize, not Integrations", () => {
     const customizeTerms = (sidebarSearchEntries.customize ?? []).flatMap((entry) => entry.terms);
     const integrationTerms = (sidebarSearchEntries.integrations ?? []).flatMap(

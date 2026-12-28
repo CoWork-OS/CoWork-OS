@@ -1,8 +1,17 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { Mic, Square } from "lucide-react";
-import { ONBOARDING_FIRST_TASK_PROMPT } from "../../../shared/onboarding";
-import type { ExternalRuntimeAgent, LLMProviderType } from "../../../shared/types";
+import {
+  ONBOARDING_FIRST_TASK_OPTIONS,
+  ONBOARDING_FIRST_TASK_PROMPT,
+} from "../../../shared/onboarding";
+import {
+  EXTERNAL_RUNTIME_AGENT_LABELS,
+  type ExternalRuntimeAgent,
+  type LLMProviderType,
+} from "../../../shared/types";
 import { hasHostMethods } from "../../host/browser-capabilities";
+import { CONNECTED_AGENT_PROGRAM_LABELS } from "../../../shared/connected-agents";
+import { useConnectedAgents } from "../../connected-agents/use-connected-agents";
 import type { useOnboardingFlow } from "../../hooks/useOnboardingFlow";
 import { LLMProviderIcon } from "../llm-provider-icons";
 import { FindProjects } from "./FindProjects";
@@ -10,7 +19,18 @@ import { describeUsage, useFindProjects } from "./find-projects-state";
 import { readFirstTaskAccess } from "./first-task-access";
 import { FoundAccountRows, listFoundAccounts, useFoundAccounts } from "./FoundAccounts";
 import { MoreAgents } from "./MoreAgents";
+import { OfflineExample } from "./OfflineExample";
+import { getBuiltinAccessProfile } from "../../../shared/access-profiles";
+import { describeClaudeCodeAccess } from "../../claude-code/composer";
+import { providerAccess } from "../MainContent/ProviderCapacity";
+import { checkoutAccessDescription } from "../MainContent/repository-launch";
 import "./welcome.css";
+
+const ConnectedAgentsSettings = lazy(() =>
+  import("../ConnectedAgentsSettings").then((module) => ({
+    default: module.ConnectedAgentsSettings,
+  })),
+);
 
 interface WelcomeProps {
   onboarding: ReturnType<typeof useOnboardingFlow>;
@@ -30,7 +50,7 @@ interface WelcomeProps {
 interface CurrentAccess {
   ready: boolean;
   /** The connected provider, unless it is Claude Code. */
-  provider?: { type: LLMProviderType; name: string };
+  provider?: { type: LLMProviderType; name: string; model: string; access: string };
 }
 
 /** What a task would run with now. Read again whenever something on the page changed it. */
@@ -45,7 +65,20 @@ function useCurrentAccess(changed: string): CurrentAccess | null {
           "providerType" in route
             ? config.providers.find((entry) => entry.type === route.providerType)
             : undefined;
-        setAccess({ ready, ...(ready && provider ? { provider } : {}) });
+        const model = config.models?.find((entry) => entry.key === config.currentModel);
+        setAccess({
+          ready,
+          ...(ready && provider
+            ? {
+                provider: {
+                  type: provider.type,
+                  name: provider.name,
+                  model: model?.displayName ?? config.currentModel,
+                  access: providerAccess(provider.type, model).label,
+                },
+              }
+            : {}),
+        });
       })
       .catch(() => current && setAccess({ ready: false }));
     return () => {
@@ -101,6 +134,13 @@ export function Welcome({
     [signingIn, onboarding.connecting, listed.claudeInUse, listed.chatGptInUse].join(),
   );
   const installed = useInstalledAgents();
+  const connected = useConnectedAgents();
+  const direct =
+    connected?.programs.filter((entry) => entry.installed).map((entry) => entry.program) ?? [];
+  const readyProgram = connected?.agents.some(
+    (agent) => agent.enabled && agent.status.state === "ready" && direct.includes(agent.program),
+  );
+  const [programsOpen, setProgramsOpen] = useState(false);
   const search = useFindProjects();
   const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
 
@@ -112,6 +152,10 @@ export function Welcome({
   const hasText = text.trim() !== "";
   const otherProvider = access?.provider && !listed.chatGptInUse ? access.provider : undefined;
 
+  const helpers = installed.filter(
+    (agent) => agent !== "claude" && !direct.some((program) => program === agent),
+  );
+  const accessProfile = getBuiltinAccessProfile(ONBOARDING_FIRST_TASK_OPTIONS.accessProfileId);
   const sources = [
     installed.includes("claude") && "Claude Code",
     installed.includes("codex") && "Codex",
@@ -132,7 +176,8 @@ export function Welcome({
     <main className="welcome">
       <header>
         <h1>Welcome to CoWork</h1>
-        <p>Choose what CoWork works with. You can change all of it later in Settings.</p>
+        <p>Choose where to run your first task, or explore without connecting AI.</p>
+        <OfflineExample onUse={hasText ? undefined : onText} disabled={busy} />
       </header>
 
       <Section title="AI">
@@ -151,22 +196,77 @@ export function Welcome({
             <LLMProviderIcon provider={otherProvider.type} size={18} />
             <div className="welcome-row-text">
               <strong>{otherProvider.name}</strong>
-              <span>Connected</span>
+              <span>
+                {otherProvider.access} · {otherProvider.model}
+              </span>
             </div>
             <span className="found-accounts-ready">
               <span aria-hidden="true">✓</span> Ready
             </span>
           </div>
         )}
+        {settled &&
+          installed.includes("claude") &&
+          !listed.claude &&
+          !(moreOpen ?? connectFirst) && (
+            <p className="welcome-note welcome-helpers">
+              <strong>Claude Code</strong> is installed and needs setup.{" "}
+              <button
+                type="button"
+                className="onboarding-route-link"
+                disabled={busy}
+                onClick={() => setMoreOpen(true)}
+              >
+                Review setup
+              </button>
+            </p>
+          )}
+        {helpers.length > 0 && (
+          <p className="welcome-note welcome-helpers">
+            <strong>Installed helpers</strong> ·{" "}
+            {helpers.map((agent) => EXTERNAL_RUNTIME_AGENT_LABELS[agent]).join(", ")}. Helpers use
+            their own sign-ins for delegated work with Full access.
+            {helpers.includes("codex") &&
+              !direct.includes("codex-acp") &&
+              " A direct Codex session requires the separate Codex ACP adapter."}
+          </p>
+        )}
+        {Boolean(direct.length) && connected && (
+          <div className="welcome-installed-programs">
+            <p className="welcome-note">
+              <strong>Installed programs</strong> ·{" "}
+              {direct.map((program) => CONNECTED_AGENT_PROGRAM_LABELS[program]).join(", ")}{" "}
+              <button
+                type="button"
+                className="onboarding-route-link"
+                disabled={busy}
+                aria-expanded={programsOpen}
+                onClick={() => setProgramsOpen((open) => !open)}
+              >
+                {programsOpen ? "Close setup" : "Review programs"}
+              </button>
+            </p>
+            {readyProgram && !access?.ready && !hasText && (
+              <p className="welcome-note">
+                Open the workspace to choose a program in New session or Build. Each requires your
+                confirmation of Full access.
+              </p>
+            )}
+            {programsOpen && (
+              <Suspense fallback={<p role="status">Loading program setup…</p>}>
+                <ConnectedAgentsSettings onboarding={connected} />
+              </Suspense>
+            )}
+          </div>
+        )}
         {settled && (
           <MoreAgents
             flow={onboarding}
-            open={moreOpen ?? (nothingFound || connectFirst)}
+            open={moreOpen ?? connectFirst}
             onOpen={setMoreOpen}
-            title={nothingFound ? "Add an AI account" : "Add more agents"}
+            title={nothingFound ? "Connect an account, API or local model" : "More ways to connect"}
             claude={found.claude}
             chatGptListed={listed.chatGpt}
-            installed={installed}
             disabled={busy}
             onCheckAgain={accounts.checkAgain}
           />
@@ -185,6 +285,30 @@ export function Welcome({
       )}
 
       <Section title="First task">
+        {settled && (
+          <p className="welcome-note welcome-first-route" role="status">
+            {access.ready && accessProfile ? (
+              <>
+                <strong>
+                  {listed.claudeInUse
+                    ? "Claude Code"
+                    : listed.chatGptInUse
+                      ? "ChatGPT"
+                      : access.provider?.name}
+                </strong>
+                {" · "}
+                {accessProfile.label} ·{" "}
+                {listed.claudeInUse
+                  ? describeClaudeCodeAccess(accessProfile)
+                  : checkoutAccessDescription(accessProfile)}
+              </>
+            ) : readyProgram ? (
+              "Use your added programs in the workspace. In New session, choose a program and confirm Full access. This first task needs a model or Claude Code."
+            ) : (
+              "No AI connected. You can explore now and choose Connect AI in the message box later."
+            )}
+          </p>
+        )}
         <div className="welcome-task">
           <textarea
             aria-label="Your first task"
@@ -271,9 +395,11 @@ export function Welcome({
                   ? action === "retry"
                     ? "Retry task"
                     : "Start task"
-                  : access?.ready === false
-                    ? "Start without AI"
-                    : "Start"}
+                  : access?.ready === false && readyProgram
+                    ? "Open workspace"
+                    : access?.ready === false
+                      ? "Start without AI"
+                      : "Start"}
         </button>
       </footer>
     </main>

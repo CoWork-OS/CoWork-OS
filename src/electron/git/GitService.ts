@@ -2,6 +2,7 @@ import { dispatchExternal } from "../agent/runtime/external-action";
 import { execFile } from "child_process";
 import os from "node:os";
 import { MergeResult, PullRequestResult } from "../../shared/types";
+import { inspectHandoffGit } from "./handoff-read";
 
 /**
  * Low-level git command wrapper. All git operations in the app go through this service.
@@ -175,7 +176,7 @@ export class GitService {
     worktreePath: string,
     message: string,
     options?: { addAll?: boolean },
-  ): Promise<{ sha: string; filesChanged: number } | null> {
+  ): Promise<{ sha: string; filesChanged: number; paths: string[] } | null> {
     const addAll = options?.addAll !== false;
 
     if (addAll) {
@@ -197,18 +198,18 @@ export class GitService {
 
     // Get the commit SHA
     const sha = await GitService.getHeadCommit(worktreePath);
+    return GitService.commitDetails(worktreePath, sha);
+  }
 
-    // Get files changed count
-    const { stdout: diffStat } = await GitService.execRead(
-      ["diff", "--stat", "HEAD~1..HEAD", "--numstat"],
+  static async commitDetails(worktreePath: string, sha: string) {
+    // One NUL-delimited entry per changed file, even for paths containing newlines.
+    // Pin the just-created commit and handle a repository's first commit too.
+    const { stdout: names } = await GitService.execRead(
+      ["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "-z", "-M", sha],
       worktreePath,
     );
-    const filesChanged = diffStat
-      .trim()
-      .split("\n")
-      .filter((l) => l.trim()).length;
-
-    return { sha, filesChanged };
+    const paths = names.split("\0").filter(Boolean);
+    return { sha, filesChanged: paths.length, paths };
   }
 
   /**
@@ -217,6 +218,7 @@ export class GitService {
   static async getDiffStats(
     worktreePath: string,
     baseBranch: string,
+    head = "HEAD",
   ): Promise<{
     filesChanged: number;
     linesAdded: number;
@@ -224,12 +226,12 @@ export class GitService {
     diffOutput: string;
   }> {
     const { stdout } = await GitService.execRead(
-      ["diff", "--stat", `${baseBranch}..HEAD`],
+      ["diff", "--stat", `${baseBranch}..${head}`],
       worktreePath,
     );
 
     const { stdout: numstat } = await GitService.execRead(
-      ["diff", "--numstat", `${baseBranch}..HEAD`],
+      ["diff", "--numstat", `${baseBranch}..${head}`],
       worktreePath,
     );
 
@@ -253,15 +255,38 @@ export class GitService {
   }
 
   /** Files a worktree's commits changed since it left its base (`git diff --name-only`). */
-  static async getChangedFiles(worktreePath: string, baseBranch: string): Promise<string[]> {
+  static async getChangedFiles(
+    worktreePath: string,
+    baseBranch: string,
+    head = "HEAD",
+  ): Promise<string[]> {
     const { stdout } = await GitService.execRead(
-      ["diff", "--name-only", `${baseBranch}..HEAD`],
+      ["diff", "--name-only", "--no-renames", "-z", `${baseBranch}..${head}`],
       worktreePath,
     );
-    return stdout
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
+    return stdout.split("\0").filter(Boolean);
+  }
+
+  /** One read for both counts and filenames. NUL separation preserves paths with tabs,
+   * whitespace and newlines. Show a rename as deletion plus addition, as in the patch. */
+  static async reviewSummary(folder: string, ancestor: string, head: string) {
+    const { stdout } = await GitService.execRead(
+      ["diff", "--numstat", "--no-renames", "-z", ancestor, head, "--"],
+      folder,
+      true,
+    );
+    const paths: string[] = [];
+    let linesAdded = 0;
+    let linesRemoved = 0;
+    for (const entry of stdout.split("\0")) {
+      if (!entry) continue;
+      const match = /^(\d+|-)\t(\d+|-)\t([\s\S]+)$/.exec(entry);
+      if (!match) throw new Error("Cannot read a complete change list.");
+      paths.push(match[3]);
+      if (match[1] !== "-") linesAdded += Number(match[1]);
+      if (match[2] !== "-") linesRemoved += Number(match[2]);
+    }
+    return { paths, stats: { filesChanged: paths.length, linesAdded, linesRemoved } };
   }
 
   /** The commit a local branch points to, or a given commit verified to exist. */
@@ -298,8 +323,8 @@ export class GitService {
         "--write-tree",
         "--name-only",
         "--no-messages",
-        `refs/heads/${branchA}`,
-        `refs/heads/${branchB}`,
+        /^[a-f0-9]{40,64}$/.test(branchA) ? branchA : `refs/heads/${branchA}`,
+        /^[a-f0-9]{40,64}$/.test(branchB) ? branchB : `refs/heads/${branchB}`,
       ],
       repoPath,
     );
@@ -323,102 +348,262 @@ export class GitService {
     return stdout;
   }
 
-  /**
-   * Merge branch into base branch. Returns merge result.
-   * Operates in the main repo (not the worktree).
-   */
+  /** Make a fast-forward to the exact commit the user inspected. Never switch their checkout,
+   * stage files, or synthesize an untested merge result if the target has diverged. */
   static async mergeToBase(
     repoPath: string,
-    branchName: string,
     baseBranch: string,
-    commitMessage: string,
+    target: string,
+    head: string,
   ): Promise<MergeResult> {
     try {
-      // Save current branch to restore later
-      const currentBranch = await GitService.getCurrentBranch(repoPath);
-
-      // Do not mutate a dirty primary repository state.
-      const repoDirty = await GitService.hasUncommittedChanges(repoPath);
-      if (repoDirty) {
+      if ((await GitService.getCurrentBranch(repoPath)) !== baseBranch) {
         return {
           success: false,
-          error:
-            `Cannot merge into "${baseBranch}" because the repository has uncommitted changes ` +
-            `on "${currentBranch}". Commit or stash them first.`,
+          error: `Switch the project folder to ${baseBranch} before merging.`,
         };
       }
-
-      // Checkout base branch
-      await GitService.exec(["checkout", baseBranch], repoPath);
-
-      try {
-        // Merge with no-ff for a clean merge commit
-        await GitService.exec(["merge", branchName, "--no-ff", "-m", commitMessage], repoPath);
-
-        // Get merge commit SHA
-        const mergeSha = await GitService.getHeadCommit(repoPath);
-
-        // Restore original branch if different
-        if (currentBranch !== baseBranch) {
-          try {
-            await GitService.exec(["checkout", currentBranch], repoPath);
-          } catch {
-            // Best effort to restore
-          }
-        }
-
-        return { success: true, mergeSha };
-      } catch (error: Any) {
-        // Merge failed — likely a conflict
-        // Abort the merge
-        try {
-          await GitService.exec(["merge", "--abort"], repoPath);
-        } catch {
-          // Merge abort might fail if there's nothing to abort
-        }
-
-        // Restore original branch
-        try {
-          await GitService.exec(["checkout", currentBranch], repoPath);
-        } catch {
-          // Best effort
-        }
-
-        // Try to get conflict file list
-        let conflictFiles: string[] = [];
-        try {
-          const { stdout } = await GitService.execRead(
-            ["diff", "--name-only", "--diff-filter=U"],
-            repoPath,
-          );
-          conflictFiles = stdout
-            .trim()
-            .split("\n")
-            .filter((f) => f.trim());
-        } catch {
-          // Couldn't get conflict files
-        }
-
+      if (await GitService.hasUncommittedChanges(repoPath)) {
         return {
           success: false,
-          conflictFiles: conflictFiles.length > 0 ? conflictFiles : undefined,
-          error: error.message || "Merge conflict detected",
+          error: `The project folder has pending edits. Commit, move or stash them before merging into ${baseBranch}. Only git stash -u includes untracked files.`,
         };
       }
-    } catch (error: Any) {
-      return {
-        success: false,
-        error: error.message || "Failed to merge",
-      };
+      if (target === head || (await GitService.getHeadCommit(repoPath)) !== target) {
+        return {
+          success: false,
+          error: "The target changed. Refresh the comparison and check again.",
+        };
+      }
+      await GitService.exec(["merge", "--ff-only", "--no-overwrite-ignore", head], repoPath);
+      const mergeSha = await GitService.getHeadCommit(repoPath);
+      if (mergeSha !== head)
+        return {
+          success: false,
+          error: "The project changed during merge. Inspect its history before continuing.",
+        };
+      return { success: true, mergeSha };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : "Merge failed." };
     }
+  }
+
+  static async checkoutState(folder: string, branch: string) {
+    const [head, target, pending, branchName] = await Promise.all([
+      GitService.getHeadCommit(folder),
+      GitService.getHeadCommit(folder, branch),
+      GitService.pendingEntries(folder),
+      GitService.getCurrentBranch(folder),
+    ]);
+    const [{ stdout: ancestor }, { stdout }] = await Promise.all([
+      GitService.execRead(["merge-base", head, target], folder),
+      GitService.execRead(["rev-parse", "--verify", head + "^{tree}"], folder),
+    ]);
+    return { head, target, pending, branchName, tree: stdout.trim(), ancestor: ancestor.trim() };
+  }
+
+  /** First-parent commits on this branch. Only pass trusted object IDs from checkoutState.
+   * Never read commit messages, author names or unrelated refs into the decision UI. */
+  static async reviewCheckpoints(folder: string, ancestor: string, head: string) {
+    const { stdout } = await GitService.execRead(
+      [
+        "rev-list",
+        "--max-count=51",
+        "--first-parent",
+        "--timestamp",
+        "--parents",
+        ancestor + ".." + head,
+        "--",
+      ],
+      folder,
+    );
+    return stdout
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => {
+        const [time, commit, parent, ...others] = line.trim().split(" ");
+        if (
+          ![commit, parent].every((id) => /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id)) ||
+          !Number.isSafeInteger(Number(time) * 1000)
+        )
+          throw new Error("Cannot identify a branch checkpoint.");
+        return { at: Number(time) * 1000, commit, parent, integrated: others.length > 0 };
+      });
+  }
+
+  static async reviewDiff(
+    folder: string,
+    from: string,
+    to?: string,
+    staged = false,
+  ): Promise<string> {
+    const { stdout } = await GitService.execRead(
+      [
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        "--full-index",
+        "--binary",
+        ...(staged ? ["--cached"] : []),
+        from,
+        ...(to ? [to] : []),
+        "--",
+      ],
+      folder,
+    );
+    return stdout;
+  }
+
+  static async checkPatch(folder: string, base: string, head: string): Promise<void> {
+    await GitService.execRead(["diff", "--check", base, head, "--"], folder);
+  }
+
+  /** File criteria for a merge must be satisfied by the commit, not by an ignored local output. */
+  static async reviewRegularFile(folder: string, head: string, name: string): Promise<boolean> {
+    const { stdout } = await GitService.execRead(
+      ["ls-tree", "-z", "--full-tree", head, "--", `:(top,literal)${name}`],
+      folder,
+    );
+    return (
+      /^100(?:644|755) blob /.test(stdout) && stdout.slice(stdout.indexOf("\t") + 1) === name + "\0"
+    );
+  }
+
+  /** Integration checks require the reviewed package file, never an ignored local script. */
+  static async hasTrackedManifest(folder: string): Promise<boolean> {
+    try {
+      const { stdout } = await GitService.execRead(
+        ["ls-files", "--error-unmatch", "--", "package.json"],
+        folder,
+      );
+      return stdout.trim() === "package.json";
+    } catch {
+      return false;
+    }
+  }
+
+  static async handoffSnapshot(
+    folder: string,
+    base: string,
+    files: string[],
+    destination: boolean,
+  ) {
+    return inspectHandoffGit(
+      async (args) => (await GitService.execRead(args, folder, true)).stdout,
+      folder,
+      base,
+      files,
+      destination,
+    );
+  }
+
+  static async reviewFile(folder: string, from: string, to: string, file: string): Promise<string> {
+    const { stdout } = await GitService.execRead(
+      [
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-renames",
+        from,
+        to,
+        "--",
+        `:(top,literal)${file}`,
+      ],
+      folder,
+    );
+    return stdout;
+  }
+
+  /** Do not stage a file that arrived after this set of paths was selected. */
+  static async commitReviewedPaths(
+    folder: string,
+    paths: string[],
+    untracked: string[],
+    message: string,
+  ): Promise<string> {
+    if (!paths.length) throw new Error("No pending files to prepare.");
+    const specs = paths.map((file) => `:(top,literal)${file}`);
+    // A staged deletion or rename no longer has the old name in the index. Only
+    // untracked paths need announcing to git before a path-limited commit.
+    if (untracked.length)
+      await GitService.exec(
+        ["add", "--intent-to-add", "--", ...untracked.map((file) => `:(top,literal)${file}`)],
+        folder,
+      );
+    await GitService.exec(["commit", "--only", "-m", message, "--", ...specs], folder);
+    return GitService.getHeadCommit(folder);
+  }
+
+  static async integrateTarget(folder: string, target: string): Promise<void> {
+    await GitService.exec(["merge", "--no-edit", "--no-overwrite-ignore", target], folder);
+  }
+
+  /** Git refuses to remove a checkout with edits. Never fall back to a recursive delete. */
+  static async removeCleanCheckout(repo: string, folder: string): Promise<void> {
+    // Worktree removal also discards ignored files, including local configuration. Keep them.
+    const { stdout } = await GitService.execRead(
+      ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
+      folder,
+    );
+    if (stdout)
+      throw new Error(
+        "This checkout contains ignored files. Keep it, or move those files before removing it.",
+      );
+    await GitService.exec(["worktree", "remove", folder], repo);
+  }
+
+  static async deleteMergedBranch(repo: string, name: string, expected: string): Promise<void> {
+    // Deletion must fail if anyone advanced the branch after the last inspection.
+    await GitService.exec(["update-ref", "-d", `refs/heads/${name}`, expected], repo);
+  }
+
+  /** NUL delimiters keep unusual filenames intact. A rename counts as one change. */
+  static async pendingEntries(worktreePath: string, options?: { localFolderOnly: boolean }) {
+    const { stdout } = await GitService.execRead(
+      [
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+        "--ignore-submodules=none",
+        "-z",
+        ...(options?.localFolderOnly ? ["--", "."] : []),
+      ],
+      worktreePath,
+      options?.localFolderOnly,
+    );
+    const entries = stdout.split("\0");
+    const paths: Array<{ path: string; status: string; from?: string }> = [];
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (!entry) continue;
+      const status = entry.slice(0, 2);
+      const from = /[RC]/.test(status) ? entries[++i] : undefined;
+      paths.push({ path: entry.slice(3), status, from });
+    }
+    return paths;
+  }
+
+  static async pendingPaths(
+    worktreePath: string,
+    options?: { localFolderOnly: boolean },
+  ): Promise<string[]> {
+    return (await GitService.pendingEntries(worktreePath, options)).map((item) => item.path);
+  }
+
+  static async isSubfolder(folder: string): Promise<boolean> {
+    const { stdout } = await GitService.execRead(["rev-parse", "--show-prefix"], folder, true);
+    return Boolean(stdout.trim());
   }
 
   /**
    * Check for uncommitted changes.
    */
   static async hasUncommittedChanges(worktreePath: string): Promise<boolean> {
-    const { stdout } = await GitService.execRead(["status", "--porcelain"], worktreePath);
-    return stdout.trim().length > 0;
+    return (await GitService.pendingPaths(worktreePath)).length > 0;
   }
 
   /**
@@ -431,8 +616,8 @@ export class GitService {
   /**
    * Push a branch to origin and set upstream tracking.
    */
-  static async pushBranch(worktreePath: string, branchName: string): Promise<void> {
-    await GitService.exec(["push", "-u", "origin", branchName], worktreePath);
+  static async pushBranch(worktreePath: string, branchName: string, head: string): Promise<void> {
+    await GitService.exec(["push", "origin", `${head}:refs/heads/${branchName}`], worktreePath);
   }
 
   /**
@@ -531,8 +716,21 @@ export class GitService {
     const { stdout } = await GitService.execRead(
       ["diff", "--relative", "HEAD", "--", `:(literal)${file}`],
       folder,
+      true,
     );
     return stdout;
+  }
+
+  /** Resolve both values in one local read, without any implicit partial-clone fetches. */
+  static async localCheckoutBase(folder: string) {
+    const { stdout } = await GitService.execRead(
+      ["rev-parse", "--show-toplevel", "--verify", "HEAD^{commit}"],
+      folder,
+      true,
+    );
+    const result = /^([\s\S]+)\r?\n([a-f0-9]{40}|[a-f0-9]{64})\s*$/i.exec(stdout);
+    if (!result) throw new Error("Missing Git checkout");
+    return { repo: result[1].replace(/\r$/, ""), headCommit: result[2] };
   }
 
   /**
@@ -561,11 +759,15 @@ export class GitService {
   private static async execRead(
     args: string[],
     cwd: string,
+    localOnly = false,
   ): Promise<{ stdout: string; stderr: string }> {
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("GIT_")),
     );
     Object.assign(env, {
+      ...(localOnly
+        ? { GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1", GIT_NO_REPLACE_OBJECTS: "1" }
+        : {}),
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_SYSTEM: os.devNull,
       GIT_CONFIG_GLOBAL: os.devNull,

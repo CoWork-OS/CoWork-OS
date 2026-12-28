@@ -2,7 +2,8 @@
 
 New users see one page, **Welcome to CoWork**, with up to three sections:
 
-- **AI**: accounts found on this computer, and **Add more agents** for every other way to connect.
+- **AI** shows accounts and programs found on this computer. Open **Connect an account, API or
+  local model** for other options, or **More ways to connect** when a sign-in is listed.
 - **Projects**: shown when Claude Code or Codex is installed. **Find my projects** looks for the
   folders you already work in.
 - **First task**: optional. **Try an example** offers a project update, inbox triage, a local
@@ -12,6 +13,13 @@ Every section can be left alone. **Start** opens the app; it reads **Start witho
 AI is connected, and **Start task** once the box holds a request. With a request in the box,
 **Explore CoWork** opens the app without starting it. **Personalize first** opens the optional
 guided setup, which also offers the import from another assistant.
+
+**Try an offline sample** shows a short release note and two prepared drafts. Switch between
+**Team** and **Customer** to see how the text changes. When the first task is empty, the example
+can fill it with a matching prompt. This never starts a task or contacts a model. After **Start
+without AI**, use **Connect AI** in the message box to finish setup. The first-run checks are
+in `src/renderer/components/Onboarding/__tests__/offline-example.test.tsx` and
+`scripts/qa/smoke-offline-first-run.mjs`.
 
 ## Accounts found on this computer
 
@@ -33,15 +41,17 @@ If Claude Code was picked but is signed out by the time the task starts, the tas
 another provider: you stay on the page and choose. Picking a provider there ends the choice
 of Claude Code for new sessions.
 
-## Add more agents
+## Other ways to connect
 
-**Add more agents** opens the other ways to connect, on the same page: sign in to OpenRouter,
-ChatGPT or Grok, use a local Ollama or LM Studio that is already running, or paste an API key. A
+Open the connection list to sign in to OpenRouter, ChatGPT or Grok, use a local Ollama or
+LM Studio that is already running, or paste an API key. A
 key is tested before it is saved, and a refused key says why. When Claude Code is not signed in,
 the section says how to install it or sign in, with **Check again**.
 
-It also names other coding agents installed here, such as Codex or OpenCode. CoWork only looks
-whether the program is there and starts none of them. Test:
+**Installed helpers** names other coding agents installed here, such as Codex or OpenCode. A
+helper can be used for delegated work with Full access. Its presence does not connect an account
+for the first task. The first task shows its selected route and permissions above the prompt.
+The installed helper check only looks for the program. It starts none of them. Test:
 `src/electron/onboarding/__tests__/installed-agents.test.ts`.
 
 ## Find my projects
@@ -73,7 +83,7 @@ The browser app has no project search. Tests: `src/electron/onboarding/__tests__
 ## Model access
 
 The task-first path reuses the selected model route when configured. Otherwise the
-page opens **Add more agents** and keeps the request; connect one, then choose
+page opens the connection list and keeps the request. Connect one, then choose
 **Start task** again. It does not supply a free model or install a local model
 runtime. Existing identity, voice, memory, and workspace preferences stay as they
 are. Connecting still uses the existing credential storage and connection test.

@@ -114,6 +114,44 @@ function highlightCode(code: string, language?: string): string | null {
   }
 }
 
+export type SourceToken = { text: string; style?: string };
+
+/** Highlight one small group of lines. Preserve text and rows exactly, including
+ * indentation. Anything that doesn't round-trip is left as plain text in the diff. */
+export function sourceTokens(lines: string[], language: string): SourceToken[][] | undefined {
+  if (!lines.length || typeof DOMParser === "undefined" || !hljs.getLanguage(language)) return;
+  const source = lines.join("\n");
+  if (source.length > 48000 || lines.length > 800) return;
+  try {
+    const markup = sanitizeHighlightedHtml(hljs.highlight(source, { language }).value);
+    const doc = new DOMParser().parseFromString("<div>" + markup + "</div>", "text/html");
+    const root = doc.body.firstElementChild;
+    if (!root || root.textContent !== source) return;
+    const rows: SourceToken[][] = [[]];
+    const walk = (node: Node, style?: string) => {
+      if (node.nodeType === 3) {
+        const parts = (node.textContent || "").split("\n");
+        for (let i = 0; i < parts.length; i++) {
+          if (i) rows.push([]);
+          if (parts[i]) rows[rows.length - 1].push({ text: parts[i], style });
+        }
+        return;
+      }
+      const token = node.nodeType === 1 ? (node as Element).getAttribute("class") : null;
+      for (const child of Array.from(node.childNodes)) walk(child, token || style);
+    };
+    walk(root);
+    if (
+      rows.length === lines.length &&
+      rows.every((tokens, i) => tokens.map((t) => t.text).join("") === lines[i])
+    )
+      return rows;
+  } catch {
+    // Unknown grammars or incomplete hunks retain the exact, unstyled patch.
+  }
+  return;
+}
+
 export function HighlightedCodeBlock({
   code,
   language,

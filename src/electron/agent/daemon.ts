@@ -68,6 +68,8 @@ import {
   deleteQueuedFollowUp,
   editQueuedFollowUp,
   listQueuedTaskInputs,
+  queuedFollowUpForSend,
+  steerQueuedFollowUp,
 } from "./queued-task-input";
 import { findUndeliveredFollowUpIds, withoutPendingFollowUps } from "./fork-history";
 import {
@@ -124,6 +126,8 @@ import {
   ArtifactRepository,
   InputRequestRepository,
   storageStatements,
+  TaskEventReplayRepository,
+  TaskRepository,
   ToolAttemptRepository,
   LifecycleMetaRepository,
   ResourceClaimRepository,
@@ -267,6 +271,8 @@ import {
   type ConnectedAgentChoices,
 } from "../../shared/connected-agents";
 import { SecondOpinionService } from "./second-opinion/service";
+import { AgentHandoffService } from "./handoff/service";
+import { releaseEffectProof } from "../release-review/receipts";
 import {
   heldAfterRestartMessage,
   SENT_IN_WINDOW_FIELD,
@@ -365,6 +371,7 @@ import {
   WorkerRoleKind,
   VerificationVerdict,
   LLMProviderType,
+  LLMReasoningEffort,
   InterruptInFlightCall,
   WaitState,
   ToolAttempt,
@@ -537,6 +544,10 @@ import {
 } from "../agents/autonomy-policy";
 import { PermissionEngine } from "./runtime/PermissionEngine";
 import { WorktreeManager } from "../git/WorktreeManager";
+import { commitOutputs } from "../git/commit-outputs";
+import { excludeResumeCheckpoints } from "./workspace-private-paths";
+import { assertContinuationCheckout, planForkCheckout } from "./checkout-continuation";
+import { checkoutHold } from "../../shared/checkout-continuation";
 import {
   assertWorkspaceFilesystemAccess,
   canonicalizeAccessPath,
@@ -1179,6 +1190,7 @@ export class AgentDaemon extends EventEmitter {
   private annotationResults?: AnnotationResultService;
   private turnChangeJournal?: TurnChangeJournal;
   private secondOpinions?: SecondOpinionService;
+  private handoffs?: AgentHandoffService;
   private activityRepo: ActivityStore;
   private agentRoleRepo: AgentRoleStore;
   private mentionRepo: MentionStore;
@@ -1234,7 +1246,7 @@ export class AgentDaemon extends EventEmitter {
   private liveCredentialCardWaits = new Map<string, (saved: boolean) => void>();
   private pactRuntime: PactRuntime | null = null;
   /** The host connection captured at construction; the PACT runtime runs its units over it. */
-  private pactDatabase!: Database.Database;
+  private storageDatabase!: Database.Database;
   private cleanupIntervalHandle?: ReturnType<typeof setInterval>;
   private maintenanceIntervalHandle?: ReturnType<typeof setInterval>;
   private maintenanceStartHandle?: ReturnType<typeof setTimeout>;
@@ -1285,6 +1297,7 @@ export class AgentDaemon extends EventEmitter {
   /** Tasks whose terminalization is waiting for an independent verifier. */
   /** Git worktree manager for task isolation. */
   private worktreeManager: WorktreeManager;
+  private readonly checkoutSaves = new Map<string, Promise<boolean>>();
   private taskSeqById: Map<string, number> = new Map();
   private activeTimelineStageByTask: Map<string, TimelineStage> = new Map();
   private activeStepIdsByTask: Map<string, Set<string>> = new Map();
@@ -1320,7 +1333,7 @@ export class AgentDaemon extends EventEmitter {
   ) {
     super();
     const db = dbManager.getDatabase();
-    this.pactDatabase = db;
+    this.storageDatabase = db;
     this.options = {
       ...this.options,
       recurringApprovalService:
@@ -1370,7 +1383,7 @@ export class AgentDaemon extends EventEmitter {
       parseBooleanEnv("verification_outcome_v2", false);
 
     // Initialize worktree manager
-    this.worktreeManager = new WorktreeManager(db);
+    this.worktreeManager = new WorktreeManager(db, this);
     this.orchestrationGraphEngine = new OrchestrationGraphEngine(db, {
       createChildTask: (params) => this.createChildTask(params),
       createRootTask: (params) =>
@@ -1640,6 +1653,93 @@ export class AgentDaemon extends EventEmitter {
     return this.worktreeManager;
   }
 
+  markWorktreeClosed(taskId: string, worktreeStatus: "merged" | "cleaned", sha?: string): void {
+    // Removing the checkout after a merge does not undo the merge. The session still needs
+    // to know that its files are in the project folder.
+    if (worktreeStatus === "merged" || this.taskRepo.findById(taskId)?.worktreeStatus !== "merged")
+      this.taskRepo.update(taskId, { worktreeStatus });
+    if (!this.activeTasks.get(taskId)?.executor.isRunning) this.dropIdleExecutor(taskId);
+    if (worktreeStatus === "merged") {
+      this.logEvent(taskId, "worktree_merged", {
+        sha,
+        message: `Merged the checked commit${sha ? " " + sha.slice(0, 7) : ""} into the target branch.`,
+      });
+    } else {
+      this.logEvent(taskId, "worktree_cleaned", { message: "Removed the clean checkout." });
+    }
+  }
+
+  /** A finished run cannot answer a new permission card. Give the check an active,
+   * journalled interval without scheduling the executor or changing the original verdict.
+   * Test results are separate revision-bound evidence, including denials and failures. */
+  async withWorktreeCheck<T>(task: Task, perform: (active: Task) => Promise<T>): Promise<T> {
+    if (!classifyRunOutcome(task).canAdvance || task.worktreeStatus !== "active")
+      throw new Error("Finish the task before checking this commit.");
+    const active: Partial<Task> = {
+      status: "executing",
+      terminalStatus: undefined,
+      outcomeReason: "worktree_check_pending",
+      providerStop: task.providerStop,
+      verificationVerdict: task.verificationVerdict,
+      verificationReport: task.verificationReport,
+    };
+    if (
+      !this.commitRunTransition(task, active, "task_status", {
+        status: active.status,
+        outcomeReason: active.outcomeReason,
+        worktreeCheckStarted: true,
+        originalReason: task.outcomeReason,
+        originalCompletedAt: task.completedAt,
+        originalDuration: task.lastRunDurationMs,
+        message: "Checking the selected commit. The original task will not run again.",
+      })
+    )
+      throw new Error("The task changed. Refresh the review.");
+    const checking = this.getTask(task.id);
+    if (
+      !checking ||
+      checking.outcomeReason !== "worktree_check_pending" ||
+      checking.status !== "executing"
+    )
+      throw new Error("Cannot start the verification run.");
+    try {
+      return await perform(checking);
+    } finally {
+      const current = this.getTask(task.id);
+      if (
+        current &&
+        current.runId === checking.runId &&
+        current.outcomeReason === "worktree_check_pending" &&
+        ["executing", "paused", "blocked"].includes(current.status)
+      ) {
+        this.finishWorktreeCheck(
+          current,
+          task.outcomeReason,
+          "Finished the separate commit check.",
+          task.completedAt,
+          task.lastRunDurationMs,
+        );
+      }
+    }
+  }
+
+  private finishWorktreeCheck(
+    current: Task,
+    originalReason: string | undefined,
+    message: string,
+    completedAt?: number,
+    lastRunDurationMs?: number,
+  ) {
+    const restored: Partial<Task> = {
+      status: "completed",
+      terminalStatus: "ok",
+      completedAt,
+      lastRunDurationMs,
+      outcomeReason: originalReason === "effects_reviewed" ? undefined : originalReason,
+    };
+    return this.commitRunTransition(current, restored, "task_status", { ...restored, message });
+  }
+
   private getAdmittedStartOperations(): Set<Promise<void>> {
     return (this.admittedStartOperations ??= new Set<Promise<void>>());
   }
@@ -1754,6 +1854,7 @@ export class AgentDaemon extends EventEmitter {
         checkedAt: receipt.checkedAt,
         ...(receipt.expiresAt !== undefined ? { expiresAt: receipt.expiresAt } : {}),
         observed: receipt.status === "verified" && receipt.evidence.length > 0,
+        releaseProof: releaseEffectProof(receipt),
         ...(closure
           ? {
               contract: "case-closure.v1",
@@ -2460,11 +2561,13 @@ export class AgentDaemon extends EventEmitter {
   }
 
   private resolveRequiredWorktreeWorkspace(task: Task, workspace: Workspace): Workspace {
+    const hold = checkoutHold(task);
+    if (hold) throw new Error(hold);
     const requiresWorktree =
       task.agentConfig?.requireWorktree === true || task.agentConfig?.worktreeMode === "worktree";
     const activeWorktree = this.activeWorktreePath(task);
     if (requiresWorktree || activeWorktree) {
-      const worktreePath = (activeWorktree ?? task.worktreePath)?.trim();
+      const worktreePath = activeWorktree?.trim();
       if (!worktreePath || !fs.existsSync(worktreePath)) {
         throw new Error(
           `Task ${task.id} requires its isolated worktree, but the checkout is missing. Recreate the worktree before continuing.`,
@@ -3672,6 +3775,48 @@ export class AgentDaemon extends EventEmitter {
             "blocked",
           ])
         : [];
+    // No auto-commit survives a restart. Reopen the checkout with whatever Git saved, or the
+    // session would refuse every follow-up and review for good.
+    for (const task of Array.isArray(candidateTasks) ? candidateTasks : []) {
+      if (protectedIds.has(task.id) || task.worktreeStatus !== "committing") continue;
+      this.taskRepo.update(task.id, { worktreeStatus: "active" });
+      this.logEvent(task.id, "worktree_ready", {
+        message: "Saving was interrupted. Review any uncommitted changes in this checkout.",
+      });
+    }
+    // Never replay the original delivery or an interrupted check on launch. Require its
+    // own recorded start in this run before restoring a previously completed result.
+    for (const task of Array.isArray(candidateTasks) ? candidateTasks : []) {
+      if (protectedIds.has(task.id) || task.outcomeReason !== "worktree_check_pending") continue;
+      const start = this.eventRepo
+        .findByTaskIdAndTypes(task.id, ["task_status"], 30)
+        .reverse()
+        .find(
+          (event) =>
+            event.payload?.worktreeCheckStarted === true &&
+            event.payload?.taskRunId === (task.runId ?? task.id),
+        );
+      if (start) {
+        this.finishWorktreeCheck(
+          task,
+          start.payload?.originalReason,
+          "Check interrupted. Recheck the commit before merging.",
+          start.payload?.originalCompletedAt,
+          start.payload?.originalDuration,
+        );
+      } else {
+        this.commitRunTransition(
+          task,
+          {
+            status: "paused",
+            terminalStatus: "needs_user_action",
+            outcomeReason: "worktree_check_interrupted",
+          },
+          "task_status",
+          { status: "paused", message: "Review the interrupted check before continuing." },
+        );
+      }
+    }
     const verificationPendingTasks = (Array.isArray(candidateTasks) ? candidateTasks : []).filter(
       (task) => !protectedIds.has(task.id) && task.terminalStatus === "awaiting_verification",
     );
@@ -4131,6 +4276,8 @@ export class AgentDaemon extends EventEmitter {
 
   /** Start executing a task immediately (internal - called by queue manager). */
   async startTaskImmediate(task: Task): Promise<boolean | void> {
+    if (task.agentConfig?.agentHandoff?.ready === false)
+      throw new Error("This handoff is incomplete. Return to the source session.");
     if (this.shutdownRequested) return false;
     const stale = () => {
       if (this.shutdownRequested) {
@@ -4458,7 +4605,7 @@ export class AgentDaemon extends EventEmitter {
           );
           this.assertTaskBaseWorkspaceFilesystemAccess(
             executionTask.id,
-            path.join(path.dirname(worktreeStoragePath), ".gitignore"),
+            path.join(worktreeStoragePath, ".gitignore"),
             "write",
             "worktree gitignore",
           );
@@ -5552,6 +5699,7 @@ export class AgentDaemon extends EventEmitter {
       params.keepPromptProvenance === true && !explicitPrompt && !forkHistory.prefillPrompt,
     );
 
+    const forkPlan = params.sideChat ? undefined : await planForkCheckout(this, sourceTask);
     // A branch of a second opinion is a conversation of its own, not another review.
     const { secondOpinion: _review, ...copiedConfig } = sourceTask.agentConfig ?? {};
     const sourceAgentConfig = sourceTask.agentConfig && copiedConfig;
@@ -5578,7 +5726,7 @@ export class AgentDaemon extends EventEmitter {
           windowTurnCap: 2,
           lifetimeMaxTurns: 8,
         }
-      : sourceAgentConfig;
+      : (forkPlan?.config ?? sourceAgentConfig);
 
     const { task: forkedTask, derived } = this.createTaskRecord({
       title: `${sourceTask.title} (${branchLabel})`,
@@ -5603,6 +5751,35 @@ export class AgentDaemon extends EventEmitter {
       targetTaskId: forkedTask.id,
       events: forkHistory.events,
     });
+    if (forkPlan) {
+      try {
+        this.carryUntrustedSources(sourceTask.id, forkedTask.id);
+        const bindings = await forkPlan.open(forkedTask);
+        const next = {
+          ...bindings,
+          ...(sourceTask.successCriteria ? { successCriteria: sourceTask.successCriteria } : {}),
+        };
+        this.taskRepo.update(forkedTask.id, next);
+        Object.assign(forkedTask, next);
+        this.logEvent(forkedTask.id, "worktree_created", {
+          branch: bindings.worktreeBranch,
+          path: bindings.worktreePath,
+          baseCommit: forkPlan.commit,
+          baseBranch: forkPlan.config.worktreeBaseBranch,
+          message:
+            "New branch from " +
+            forkPlan.commit.slice(0, 8) +
+            ". Uncommitted edits and earlier approvals stayed behind.",
+        });
+      } catch (error) {
+        this.taskRepo.update(forkedTask.id, {
+          worktreeStatus: "failed",
+          status: "failed",
+          error: "Could not create an isolated branch. The original is unchanged.",
+        });
+        throw error;
+      }
+    }
     this.logEvent(forkedTask.id, "log", {
       message: "Session fork created",
       sourceTaskId: sourceTask.id,
@@ -5637,10 +5814,61 @@ export class AgentDaemon extends EventEmitter {
     return forkedTask;
   }
 
+  /** Create a dormant, visible continuation. No queued run or previous tool calls are replayed. */
+  getAgentHandoffs(): AgentHandoffService {
+    this.handoffs ??= new AgentHandoffService(this, {
+      create: (source, agentConfig, prompt) => {
+        const { task } = this.createTaskRecord({
+          title: ("Continue · " + source.title).slice(0, 200),
+          prompt,
+          workspaceId: source.workspaceId,
+          agentConfig,
+          source: "manual",
+          budgetCost: source.budgetCost,
+          budgetTokens: source.budgetTokens,
+          taskOverrides: {
+            sessionId: crypto.randomUUID(),
+            branchFromTaskId: source.id,
+            branchLabel: "handoff",
+          },
+        });
+        if (source.successCriteria)
+          this.taskRepo.update(task.id, { successCriteria: source.successCriteria });
+        return task;
+      },
+      carry: (source, target) => this.carryUntrustedSources(source, target),
+      save: (taskId, patch) => this.taskRepo.update(taskId, patch),
+    });
+    return this.handoffs;
+  }
+
   /** Reviews of a session's replies by another model, each in a hidden session of its own. */
   getSecondOpinions(): SecondOpinionService {
     this.secondOpinions ??= new SecondOpinionService({
       getTask: (taskId) => this.taskRepo.findById(taskId),
+      validateReviewer: (config) => {
+        const { providerType, modelKey } = config;
+        if (
+          !providerType ||
+          !modelKey ||
+          !LLMProviderFactory.getAvailableProviders().some(
+            (p) => p.configured && p.type === providerType,
+          ) ||
+          !LLMProviderFactory.getProviderModelStatus({
+            ...LLMProviderFactory.loadSettings(),
+            providerType,
+          }).models.some((model) => model.key === modelKey)
+        )
+          throw new Error(
+            "The selected reviewer is unavailable. Reconnect it or choose another model.",
+          );
+      },
+      getCandidate: async (taskId) => {
+        const info = await this.worktreeManager.getWorktreeInfo(taskId);
+        if (!info || !["active", "conflict"].includes(info.status))
+          throw new Error("The checkout is no longer available.");
+        return this.worktreeManager.inspectCandidate(info);
+      },
       getEvents: (taskId, types) => this.getTaskEvents(taskId, types ? { types } : undefined),
       getWorkspace: (taskId) => this.getEffectiveWorkspaceForTask(taskId),
       findReviews: (taskId) =>
@@ -10584,7 +10812,7 @@ export class AgentDaemon extends EventEmitter {
 
   /** The PACT runtime for this process (desktop main, Node daemon or `cowork run`). */
   getPactRuntime(): PactRuntime {
-    this.pactRuntime ??= createDaemonPactRuntime(this, this.pactDatabase);
+    this.pactRuntime ??= createDaemonPactRuntime(this, this.storageDatabase);
     return this.pactRuntime;
   }
 
@@ -14691,6 +14919,9 @@ export class AgentDaemon extends EventEmitter {
       return;
     }
 
+    if (params.readGuard && params.writeGuard) {
+      excludeResumeCheckpoints(params.workspacePath, params.readGuard, params.writeGuard);
+    }
     const latestCheckpoint = await TranscriptStore.loadCheckpoint(
       params.workspacePath,
       params.task.id,
@@ -17052,6 +17283,20 @@ export class AgentDaemon extends EventEmitter {
     );
   }
 
+  /** Raw, bounded event replay for local review. The session projection can omit
+   * attachment metadata and verification receipts needed by these callers. */
+  readTaskReviewEvents(taskId: string, types: string[], limit: number) {
+    return new TaskEventReplayRepository(this.storageDatabase).findByTaskIdAndTypes(
+      taskId,
+      types,
+      Math.min(200, Math.max(1, limit)),
+    );
+  }
+
+  findTaskHandoffs(taskId: string) {
+    return new TaskRepository(this.storageDatabase).findHandoffs(taskId);
+  }
+
   getTaskEventCount(taskId: string): number {
     const legacy = () => this.eventRepo.countByTaskId(taskId);
     return this.workSessionProtocolService?.readTaskEventCount(taskId, legacy) ?? legacy();
@@ -17683,7 +17928,11 @@ export class AgentDaemon extends EventEmitter {
 
   setTaskModelSelection(
     taskId: string,
-    selection: { providerType: LLMProviderType; modelKey: string },
+    selection: {
+      providerType: LLMProviderType;
+      modelKey: string;
+      reasoningEffort?: LLMReasoningEffort;
+    },
   ): Task {
     const task = this.taskRepo.findById(taskId);
     if (!task) {
@@ -17706,6 +17955,9 @@ export class AgentDaemon extends EventEmitter {
         providerType: selection.providerType,
         modelKey: selection.modelKey,
         modelPinned: true,
+        ...(selection.reasoningEffort
+          ? { modelOptions: { reasoningEffort: selection.reasoningEffort } }
+          : {}),
       },
     });
     const updatedTask = this.taskRepo.findById(taskId);
@@ -17890,12 +18142,18 @@ export class AgentDaemon extends EventEmitter {
     operation: AccessFilesystemOperation,
     label = "base repository path",
   ): string {
+    const effectiveBaseWorkspace = this.getBaseWorkspaceForTask(taskId);
+    return assertWorkspaceFilesystemAccess(effectiveBaseWorkspace, rawPath, operation, label);
+  }
+
+  /** The target of a reviewed merge, including this task's access profile.
+   * Never add this folder to the set of worktree roots exposed to tools. */
+  getBaseWorkspaceForTask(taskId: string): Workspace {
     const task = this.taskRepo.findById(taskId);
     if (!task) throw new Error(`Task not found: ${taskId}`);
     const baseWorkspace = this.workspaceRepo.findById(task.workspaceId);
     if (!baseWorkspace) throw new Error(`Workspace not found: ${task.workspaceId}`);
-    const effectiveBaseWorkspace = this.applyTaskWorkspaceOverrides(task, baseWorkspace);
-    return assertWorkspaceFilesystemAccess(effectiveBaseWorkspace, rawPath, operation, label);
+    return this.applyTaskWorkspaceOverrides(task, baseWorkspace);
   }
 
   /**
@@ -18169,6 +18427,17 @@ export class AgentDaemon extends EventEmitter {
         return;
       }
       if (updates.terminalStatus === "ok") return;
+      // The verification run owns its own approval wait. A pause and answer must not
+      // detach it from its recovery marker or allow the original executor to restart.
+      if (
+        existing.outcomeReason === "worktree_check_pending" &&
+        !("outcomeReason" in updates) &&
+        (updates.status === "executing" ||
+          updates.status === "paused" ||
+          updates.status === "blocked")
+      ) {
+        updates = { ...updates, outcomeReason: existing.outcomeReason };
+      }
       if (this.taskRepo.transition) this.taskRepo.transition(existing, updates);
       else this.taskRepo.update(taskId, updates);
       return;
@@ -20651,7 +20920,7 @@ export class AgentDaemon extends EventEmitter {
       const worktreePath = existingTask.worktreePath;
       const worktreeSettings = this.worktreeManager.getSettings();
       if (worktreeSettings.autoCommitOnComplete) {
-        void (async () => {
+        const save = (async () => {
           try {
             this.taskRepo.update(taskId, { worktreeStatus: "committing" });
             this.assertTaskWorkspaceFilesystemAccess(
@@ -20664,22 +20933,34 @@ export class AgentDaemon extends EventEmitter {
               taskId,
               `${worktreeSettings.commitMessagePrefix}${existingTask.title}`,
             );
+            // The renderer reads the durable state when it receives the event.
+            this.taskRepo.update(taskId, { worktreeStatus: "active" });
             if (commitResult) {
               this.logEvent(taskId, "worktree_committed", {
                 sha: commitResult.sha,
+                commitSource: "run",
                 filesChanged: commitResult.filesChanged,
+                committedPaths: commitOutputs(this, taskId, worktreePath, commitResult.paths),
                 message: `Auto-committed ${commitResult.filesChanged} changed file(s) (${commitResult.sha.slice(0, 7)}).`,
               });
+            } else {
+              this.logEvent(taskId, "worktree_ready", { message: "No new changes to commit." });
             }
+            return true;
+          } catch (error) {
+            log.error(`Auto-commit failed for task ${taskId}`, error);
             this.taskRepo.update(taskId, { worktreeStatus: "active" });
-          } catch (error: Any) {
-            console.error(`[AgentDaemon] Auto-commit failed for task ${taskId}:`, error);
-            this.taskRepo.update(taskId, { worktreeStatus: "active" });
-            this.logEvent(taskId, "log", {
-              message: `Auto-commit failed: ${error.message}`,
+            this.logEvent(taskId, "worktree_ready", {
+              message: `Auto-commit failed: ${error instanceof Error ? error.message : String(error)}`,
             });
+            return false;
           }
         })();
+        this.checkoutSaves.set(taskId, save);
+        const clear = () => {
+          if (this.checkoutSaves.get(taskId) === save) this.checkoutSaves.delete(taskId);
+        };
+        void save.then(clear, clear);
       }
     }
 
@@ -20886,6 +21167,8 @@ export class AgentDaemon extends EventEmitter {
   private turnChangeBlockedByStatus(taskId: string): string | null {
     const task = this.taskRepo.findById(taskId);
     if (!task) return "Session not found.";
+    if (checkoutHold(task))
+      return "This checkout is not available for undo. Review its current status first.";
     // Paused and blocked sessions resume into the same turn and may write again.
     if (["planning", "executing", "interrupted", "paused", "blocked"].includes(task.status)) {
       return "Stop this session or let it finish before putting changes back.";
@@ -21145,6 +21428,27 @@ export class AgentDaemon extends EventEmitter {
     quotedAssistantMessage?: QuotedAssistantMessage,
     options?: DaemonFollowUpOptions,
   ): Promise<AgentMessageSendResult> {
+    // Completion can reach the composer a moment before Git finishes. Keep an
+    // explicit follow-up pending until the same checkout is available. Nothing
+    // is acknowledged or sent if the owner changed or the save failed.
+    const saving = this.checkoutSaves?.get(taskId);
+    if (saving) {
+      const owner = this.taskRepo.findById(taskId);
+      const saved = await saving;
+      const latest = this.taskRepo.findById(taskId);
+      if (!saved) throw new Error("The changes could not be saved. Check the branch and retry.");
+      if (
+        !owner ||
+        !latest ||
+        !sameRunState(latest, owner) ||
+        owner.workspaceId !== latest.workspaceId ||
+        owner.worktreePath !== latest.worktreePath ||
+        owner.worktreeBranch !== latest.worktreeBranch ||
+        latest.worktreeStatus !== "active"
+      )
+        throw new Error("The run or checkout changed while saving. Review the branch and retry.");
+      options?.admissionGuard?.();
+    }
     if (this.interruptedDiscards?.has(taskId))
       throw new Error("This interrupted turn is being discarded. Retry after cleanup finishes.");
     if (this.shutdownRequested) {
@@ -21157,6 +21461,8 @@ export class AgentDaemon extends EventEmitter {
     if (!storedTask) {
       throw new Error(`Task ${taskId} not found`);
     }
+    if (storedTask.agentConfig?.agentHandoff?.ready === false)
+      throw new Error("This transfer was interrupted. Open the source session.");
     if (storedTask.agentConfig?.missionBoardWorkflow) {
       throw new Error("Open the worker or reviewer session from Mission Board to send a message.");
     }
@@ -21238,6 +21544,19 @@ export class AgentDaemon extends EventEmitter {
     // Agent messages are queue-only by contract. They must be durably accepted
     // without implicitly starting a new worker turn; ordinary user follow-ups
     // continue through the existing execution path below.
+    if (
+      task.worktreePath ||
+      task.worktreeStatus ||
+      task.agentConfig?.requireWorktree ||
+      task.agentConfig?.worktreeMode === "worktree"
+    ) {
+      await assertContinuationCheckout(
+        this,
+        task,
+        this.activeTasks.get(taskId)?.executor.getWorkspace?.()?.path,
+      );
+      assertStillAdmitted();
+    }
     if (options?.deliveryMode === "message") {
       return this.queueMessageOnly(task, message, images, quotedAssistantMessage, options);
     }
@@ -21639,8 +21958,14 @@ export class AgentDaemon extends EventEmitter {
       typeof effectiveOptions.messageId === "string"
         ? effectiveOptions.messageId.trim()
         : "";
-    // Send the message (executor is idle, acquire mutex normally)
-    if (effectiveMessage !== message || directUserFollowUpId) {
+    // The turn-boundary drain already marked this user's durable receipt as started.
+    // Re-logging it strands the first copy in "started" and doubles the transcript.
+    const alreadyJournaled = Boolean(
+      directUserFollowUpId &&
+      effectiveOptions?.queuedFollowUp?.deliveryMode === "follow_up" &&
+      effectiveOptions.queuedFollowUp.messageId?.trim() === directUserFollowUpId,
+    );
+    if (!alreadyJournaled && (effectiveMessage !== message || directUserFollowUpId)) {
       if (!directUserFollowUpId) executor.suppressNextUserMessageEvent();
       const startedAt = Date.now();
       this.logEvent(taskId, "user_message", {
@@ -22096,6 +22421,8 @@ export class AgentDaemon extends EventEmitter {
     }
 
     const cached = this.activeTasks.get(task.id);
+    const checkoutReason = checkoutHold(task);
+    if (checkoutReason) throw new Error(checkoutReason);
     const workspace = this.workspaceRepo.findById(task.workspaceId);
     if (!workspace) {
       throw new Error(`Task workspace ${task.workspaceId} not found`);
@@ -22725,11 +23052,27 @@ export class AgentDaemon extends EventEmitter {
     await this.markQueuedUserFollowUpProviderDispatchCompleted(taskId, messageId);
   }
 
-  /** Adds a waiting message to the running Claude Code turn, on the person's click. */
-  async sendQueuedInputNow({ taskId, id }: SendQueuedNowInput): Promise<void> {
+  /** Match the requested delivery to the active runner. Never switch modes on a stale click. */
+  async sendQueuedInputNow(input: SendQueuedNowInput): Promise<void> {
+    const { taskId, id } = input;
     const executor = this.getExecutorForTask(taskId);
     if (!executor) throw new Error("This session is not running.");
-    await executor.sendQueuedMessageNow(id);
+    if (input.delivery === "next_step") {
+      if (executor.queuedMessageState(id) !== "can_steer")
+        throw new Error("This turn can’t take that correction. Check the queue and try again.");
+      const task = this.taskRepo.findById(taskId);
+      if (!task || task.agentConfig?.externalRuntime)
+        throw new Error("This session cannot steer the next step.");
+      const { events, runtime, persist } = this.queuedFollowUpContext(task, id);
+      steerQueuedFollowUp(input, events, runtime, persist);
+      return;
+    }
+    const reviewedMessage = queuedFollowUpForSend(
+      input,
+      readDurableTaskEvents(this, taskId, "user_message"),
+      executor.runtime,
+    );
+    await executor.sendQueuedMessageNow(id, reviewedMessage);
   }
 
   /**
@@ -24118,6 +24461,7 @@ export class AgentDaemon extends EventEmitter {
     ).map((item) => {
       if (item.kind !== "follow_up") return item;
       const state = executor?.queuedMessageState?.(item.id);
+      if (state === "can_steer" && item.waitsForTurn) return { ...item, canSteerNext: true };
       if (state === "steering") return { ...item, steers: true };
       if (state === "sending") return { ...item, sending: true };
       return state === "can_send" ? { ...item, canSendNow: true } : item;

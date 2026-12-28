@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import {
   agentVariableProblem,
+  allowsAgentVariables,
   CONNECTED_AGENT_PROGRAM_LABELS,
   CONNECTED_AGENT_PROGRAMS,
   MAX_AGENT_VARIABLE_VALUE,
@@ -70,7 +71,7 @@ function readAgent(value: unknown): SavedAgent | null {
     program,
     name: cleanName(text(value.name)) || CONNECTED_AGENT_PROGRAM_LABELS[program],
     enabled: value.enabled === true,
-    variables: stringRecord(value.variables),
+    variables: allowsAgentVariables(program) ? stringRecord(value.variables) : {},
     status: isRecord(value.status) ? (value.status as unknown as ConnectedAgentStatus) : UNCHECKED,
     options: Array.isArray(value.options) ? (value.options as ConnectedAgentOption[]) : [],
     ...(Array.isArray(value.modelOptions)
@@ -129,6 +130,10 @@ export class ConnectedAgentsStore {
       const variables = { ...agent.variables };
       if (change.removeVariable !== undefined) delete variables[change.removeVariable];
       if (change.setVariable) {
+        if (!allowsAgentVariables(agent.program))
+          throw new Error(
+            "This agent uses its installed settings. Custom variables are unavailable.",
+          );
         const { name, value } = change.setVariable;
         const problem = agentVariableProblem(name);
         if (problem) throw new Error(problem);

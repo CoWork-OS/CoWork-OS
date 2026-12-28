@@ -61,7 +61,7 @@ Send the invitations,Ana,Blocked,High,2026-03-04,2026-03-11
 
 When the task finishes, open the spreadsheet it created and review the contents: the sheet should have a header row and four task rows, and the **Owner** of "Order event banners" should be **Ravi**. Then ask for one revision. Task duration depends on the model and work requested; CoWork shows progress in the task timeline. You can choose a folder containing your own files later.
 
-After a response, an empty composer may suggest a next message. Press **Tab** to accept it, edit if needed, then send. Predictions use your selected LLM provider and consume tokens even if you dismiss them; the configured Cheap model is used when profile routing is enabled. Turn the feature on or off under **Settings → Appearance → Composer → Enable composer predictions**. The first available prediction also opens a one-time sidebar tip. See [Composer Predictions](composer-predictions.md).
+Composer predictions are off by default. To opt in, use **Settings → Appearance → Composer → Enable composer predictions**. Finishing or reopening a supported conversation with an empty composer can then send the prompt and recent messages to the session’s provider, or your default provider if none is set. Suggestions can consume tokens even if dismissed. Press **Tab** to fill the draft, then edit and send when ready. The first available prediction also opens a one-time sidebar tip. See [Composer Predictions](composer-predictions.md).
 
 ### Optional: Detailed provider setup
 

@@ -4656,6 +4656,7 @@ export class SessionRuntime {
         followUp = {
           ...followUp,
           // The durable receipt wins if a restart separated a queue edit from its snapshot.
+          ...(typeof receipt.waitForTurn === "boolean" ? { waitForTurn: receipt.waitForTurn } : {}),
           ...(Number.isSafeInteger(receipt.queuedEditRevision) &&
           Number(receipt.queuedEditRevision) > 0 &&
           typeof receipt.message === "string" &&
@@ -4783,6 +4784,7 @@ export class SessionRuntime {
           ? { notificationKind: payload.notificationKind }
           : {}),
         deliveryMode: payload.deliveryMode === "follow_up" ? "follow_up" : "message",
+        ...(payload.waitForTurn === true ? { waitForTurn: true } : {}),
         ...(recoveredImages ? { images: recoveredImages } : {}),
         messageSource:
           payload.messageSource === "agent" || payload.messageSource === "user"

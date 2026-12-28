@@ -65,6 +65,7 @@ import { RemoteFilePicker } from "./RemoteFilePicker";
 import { RemoteDeviceControlVisual } from "./RemoteDeviceControlVisual";
 import { AlwaysOnDeviceBrowser } from "./AlwaysOnDeviceBrowser";
 import { hasHostMethod, isBrowserHost } from "../host/browser-capabilities";
+import { SessionHandoffReceive } from "./session-handoff/SessionHandoffReceive";
 import { scrollBehavior } from "../utils/motion";
 import { deviceMetricLabel } from "../utils/device-metrics";
 import { remoteGatewayUrlProblem } from "../utils/remote-gateway-url";
@@ -949,6 +950,7 @@ export function DevicesPanel({
     <div className="devices-panel">
       <div className="dp-header">
         <h1 className="dp-title">Devices</h1>
+        <SessionHandoffReceive onOpenTask={onOpenTask} />
       </div>
 
       <div

@@ -10,7 +10,15 @@ const EDGE = 12;
 const GAP = 6;
 
 /** In a reply's row of icons: asks another model about it, in a small menu. */
-export function SecondOpinionButton({ taskId, eventId }: { taskId: string; eventId: string }) {
+export function SecondOpinionButton({
+  taskId,
+  eventId,
+  showLabel = false,
+}: {
+  taskId: string;
+  eventId: string;
+  showLabel?: boolean;
+}) {
   const actions = useSecondOpinionActions();
   const running = useSecondOpinionReviews().find((review) => review.status === "running");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -66,7 +74,7 @@ export function SecondOpinionButton({ taskId, eventId }: { taskId: string; event
       <button
         ref={buttonRef}
         type="button"
-        className={`message-action-btn${menuOpen ? " active" : ""}`}
+        className={`message-action-btn${showLabel ? " message-opinion-action" : ""}${menuOpen ? " active" : ""}`}
         title={title}
         aria-label={title}
         aria-haspopup={running ? undefined : "dialog"}
@@ -74,6 +82,7 @@ export function SecondOpinionButton({ taskId, eventId }: { taskId: string; event
         onClick={() => (running ? actions.open(running.id) : setMenuOpen((open) => !open))}
       >
         <Glasses size={15} strokeWidth={1.75} aria-hidden="true" />
+        {showLabel && <span>Second opinion</span>}
       </button>
       {menuOpen &&
         createPortal(

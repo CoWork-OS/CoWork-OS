@@ -13,6 +13,12 @@ import type {
 } from "react";
 import type { ComposerDraftMentionSpan } from "../../shared/composer-drafts";
 import {
+  mayRestoreFocus,
+  navigationModalOpen,
+  rememberPosition,
+  type PaneNavigation,
+} from "../hooks/usePaneNavigation";
+import {
   IntegrationMentionIcon,
   renderIntegrationMentionIconContent,
 } from "./IntegrationMentionIcon";
@@ -27,6 +33,9 @@ export type PromptComposerInputHandle = {
 };
 
 type PromptComposerInputProps = {
+  paneNavigation?: PaneNavigation;
+  taskId?: string;
+  draftRevision?: number;
   prediction?: string;
   onDismissPrediction?: () => void;
   value: string;
@@ -675,6 +684,9 @@ function renderComposerDom(root: HTMLElement, parts: RenderPart[]): void {
 export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptComposerInputProps>(
   function PromptComposerInput(
     {
+      paneNavigation,
+      taskId,
+      draftRevision = 0,
       value,
       prediction,
       onDismissPrediction,
@@ -805,6 +817,83 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
       committedRef.current = { value, mentions: validMentions };
       editStateRef.current = { value, mentions: validMentions, selection: null };
     });
+
+    // The conversation editor is keyed by task and tab. Wait for its own draft
+    // to hydrate before mapping the saved offsets back through mentions and links.
+    const pendingReturn = useRef(taskId ? paneNavigation?.positions.get(taskId) : undefined);
+    const returningFromModal = useRef(false);
+    useLayoutEffect(() => {
+      const root = rootRef.current;
+      if (!root || !taskId || !paneNavigation) return;
+      const restore = (position: typeof pendingReturn.current) => {
+        if (
+          !position ||
+          compositionRef.current ||
+          !root.isConnected ||
+          position.revision !== draftRevision ||
+          position.length !== value.length
+        )
+          return;
+        const anchor = findDomPosition(root, position.anchor, mentionsById);
+        const focus = findDomPosition(root, position.focus, mentionsById);
+        root.focus({ preventScroll: true });
+        window
+          .getSelection()
+          ?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+      };
+      if (pendingReturn.current && (value.length || !pendingReturn.current.length)) {
+        const saved = pendingReturn.current;
+        pendingReturn.current = undefined;
+        if (mayRestoreFocus()) restore(saved);
+      }
+      const remember = () => {
+        const selection = window.getSelection();
+        if (
+          !selection ||
+          compositionRef.current ||
+          document.activeElement !== root ||
+          !root.contains(selection.anchorNode) ||
+          !root.contains(selection.focusNode)
+        )
+          return;
+        rememberPosition(paneNavigation, taskId, {
+          revision: draftRevision,
+          length: value.length,
+          anchor: getIndexForDomPosition(
+            root,
+            selection.anchorNode,
+            selection.anchorOffset,
+            mentionsById,
+          ),
+          focus: getIndexForDomPosition(
+            root,
+            selection.focusNode,
+            selection.focusOffset,
+            mentionsById,
+          ),
+        });
+      };
+      const blur = () => {
+        returningFromModal.current = navigationModalOpen();
+      };
+      const focus = () => {
+        pendingReturn.current = undefined;
+        if (!returningFromModal.current) return;
+        returningFromModal.current = false;
+        const saved = paneNavigation.positions.get(taskId);
+        queueMicrotask(() => {
+          if (document.activeElement === root && !navigationModalOpen()) restore(saved);
+        });
+      };
+      root.addEventListener("blur", blur);
+      root.addEventListener("focus", focus);
+      document.addEventListener("selectionchange", remember);
+      return () => {
+        root.removeEventListener("blur", blur);
+        root.removeEventListener("focus", focus);
+        document.removeEventListener("selectionchange", remember);
+      };
+    }, [taskId, paneNavigation, draftRevision, value.length, mentionsById]);
 
     const recordUnrenderedEdit = useCallback((next: ComposerEditState) => {
       editStateRef.current = next;

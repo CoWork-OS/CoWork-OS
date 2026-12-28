@@ -6,6 +6,7 @@ import {
   terminalTabMarkdownLink,
 } from "../../../shared/terminal-tab-links";
 import type { TerminalPtyManager } from "../../terminal/TerminalPtyManager";
+import { canonicalizeAccessPath } from "../../security/access-profile-paths";
 import type { AgentDaemon } from "../daemon";
 import type { LLMTool } from "../llm/types";
 import { redactShellOutput } from "./shell-tools";
@@ -348,8 +349,20 @@ export class TerminalTabTools {
    */
   private workspaceTabs(): ShellSessionInfo[] {
     const workspaceId = this.workspace?.id;
+    const root = workspaceId ? canonicalizeAccessPath(this.workspace.path) : "";
+    const isolated = root.split(/[\\/]/).includes(".cowork-worktrees");
     const tabs = workspaceId
-      ? this.source.listTabs(workspaceId).filter((tab) => tab.workspaceId === workspaceId)
+      ? this.source
+          .listTabs(workspaceId)
+          .filter(
+            (tab) =>
+              tab.workspaceId === workspaceId &&
+              (tab.checkout?.kind === "worktree"
+                ? tab.checkout.taskId === this.taskId && tab.checkout.root === root
+                : tab.checkout
+                  ? tab.checkout.root === root
+                  : !isolated),
+          )
       : [];
     const openTabIds = new Set(tabs.map((tab) => tab.id));
     for (const tabId of this.tabConsents.keys()) {

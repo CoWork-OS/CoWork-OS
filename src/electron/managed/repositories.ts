@@ -569,6 +569,20 @@ export class ManagedSessionEventStore {
     return rows.map((row) => this.mapRow(row));
   }
 
+  /** Receipt recovery is scoped to the authorized workspace, even after moving a package. */
+  listHandoffReceipts(workspaceId: string): ManagedSessionEvent[] {
+    const rows = this.db
+      .prepare(
+        `SELECT e.* FROM managed_session_events e
+       JOIN managed_sessions s ON s.id = e.session_id
+       JOIN tasks t ON t.id = s.backing_task_id AND t.workspace_id = s.workspace_id
+       WHERE s.workspace_id = ? AND e.type = 'handoff.imported'
+       ORDER BY e.timestamp DESC, e.id DESC LIMIT 10`,
+      )
+      .all(workspaceId);
+    return rows.map((row) => this.mapRow(row));
+  }
+
   hasSourceTaskEvent(sessionId: string, sourceTaskEventId: string): boolean {
     const row = this.db
       .prepare(

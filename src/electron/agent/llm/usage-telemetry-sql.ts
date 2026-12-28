@@ -80,11 +80,17 @@ export class UsageTelemetryStore {
   // Look up candidate tasks using the timestamp index, including every tie at the
   // boundary. Once 30 qualify, no older task can displace them. Use the complete
   // history for sparse models or short histories. Sum ALL calls of each candidate.
-  private recentSamples(model: string, query: (where: string) => string): number[] {
+  private recentSamples(
+    model: string,
+    query: (where: string) => string,
+    provider?: string,
+  ): number[] {
     const matches =
-      "(model_id = @model OR model_key = @model) AND task_id IS NOT NULL AND success = 1";
+      "(model_id = @model OR model_key = @model) AND task_id IS NOT NULL AND success = 1" +
+      (provider ? " AND provider_type = @provider" : "");
+    const params = provider ? { model, provider } : { model };
     const read = (where: string) =>
-      this.db.prepare(query(where)).pluck().all({ model }) as Array<number | null>;
+      this.db.prepare(query(where)).pluck().all(params) as Array<number | null>;
     const candidates = read(`${matches} AND task_id IN (
       SELECT task_id FROM llm_call_events
        WHERE timestamp >= (
@@ -96,7 +102,7 @@ export class UsageTelemetryStore {
   }
 
   /** Total cost of each of the last 30 successful tasks on a model. */
-  taskCostTotals(model: string): number[] {
+  taskCostTotals(model: string, provider?: string): number[] {
     return this.recentSamples(
       model,
       (where) =>
@@ -107,6 +113,7 @@ export class UsageTelemetryStore {
        HAVING SUM(cost) > 0
         ORDER BY MAX(timestamp) DESC
         LIMIT 30`,
+      provider,
     );
   }
 

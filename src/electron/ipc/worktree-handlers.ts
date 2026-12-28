@@ -1,14 +1,13 @@
 import { classifyRunOutcome } from "../../shared/run-outcome";
-import {
-  describeOutcomeFollowUp,
-  currentRunStartEvent,
-} from "../../shared/run-outcome-presentation";
-import { ipcMain } from "electron";
+import { describeOutcomeFollowUp } from "../../shared/run-outcome-presentation";
+import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import { normalizeRecipe, type WorktreeSetupRecipe } from "../../shared/worktree-recipe";
 import { IPC_CHANNELS, type MergeReview, type WorktreeWorkspaceInfo } from "../../shared/types";
 import { GitService } from "../git/GitService";
-import { buildMergeReview } from "../git/merge-review";
-import { TaskEventReplayRepository } from "../database/repository-facades";
+import { buildMergeReview, ReviewPairSession } from "../git/merge-review";
+import { ReviewListBatch } from "../git/worktree-review";
+import { z } from "zod";
+import { redactSecrets } from "../memory/sensitive-content";
 import { assertWorkspaceFilesystemAccess } from "../security/access-profile-paths";
 import type { AgentDaemon } from "../agent/daemon";
 import {
@@ -20,7 +19,32 @@ import {
 import { rateLimiter, RATE_LIMIT_CONFIGS } from "../utils/rate-limiter";
 import { createLogger } from "../utils/logger";
 
-createLogger("Worktree");
+const logger = createLogger("Worktree");
+const RevisionSchema = z.string().regex(/^[0-9a-f]{64}$/);
+const ActionSchema = z.discriminatedUnion("action", [
+  z
+    .object({
+      taskId: UUIDSchema,
+      revision: RevisionSchema.optional(),
+      action: z.literal("status"),
+    })
+    .strict(),
+  z
+    .object({
+      taskId: UUIDSchema,
+      revision: RevisionSchema,
+      action: z.literal("checkpoint"),
+      commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+    })
+    .strict(),
+  z
+    .object({
+      taskId: UUIDSchema,
+      revision: RevisionSchema,
+      action: z.enum(["inspect", "check", "prepare", "update", "remove"]),
+    })
+    .strict(),
+]);
 
 function checkRateLimit(channel: string): void {
   if (!rateLimiter.check(channel)) {
@@ -33,22 +57,34 @@ function checkRateLimit(channel: string): void {
 /**
  * Register IPC handlers for Git Worktree features.
  */
-export function setupWorktreeHandlers(agentDaemon: AgentDaemon): void {
+export function setupWorktreeHandlers(
+  agentDaemon: AgentDaemon,
+  access: {
+    isOwner(event: IpcMainInvokeEvent): boolean;
+    authorizeTask(event: IpcMainInvokeEvent, taskId: string): Promise<unknown>;
+  },
+): void {
   rateLimiter.configure(IPC_CHANNELS.WORKTREE_WORKSPACE_INFO, RATE_LIMIT_CONFIGS.standard);
   rateLimiter.configure(IPC_CHANNELS.WORKTREE_MERGE, RATE_LIMIT_CONFIGS.limited);
   rateLimiter.configure(IPC_CHANNELS.WORKTREE_CLEANUP, RATE_LIMIT_CONFIGS.limited);
   rateLimiter.configure(IPC_CHANNELS.WORKTREE_RESOLVE_BASE_COMMIT, RATE_LIMIT_CONFIGS.standard);
+  rateLimiter.configure(IPC_CHANNELS.WORKTREE_REVIEW_ACTION, RATE_LIMIT_CONFIGS.standard);
   rateLimiter.configure(IPC_CHANNELS.WORKTREE_MERGE_REVIEW, RATE_LIMIT_CONFIGS.standard);
   rateLimiter.configure(IPC_CHANNELS.WORKTREE_GET_SETTINGS, RATE_LIMIT_CONFIGS.frequent);
   rateLimiter.configure(IPC_CHANNELS.WORKTREE_SAVE_SETTINGS, RATE_LIMIT_CONFIGS.limited);
 
-  const worktreeManager = agentDaemon.getWorktreeManager();
+  const pairSession = new ReviewPairSession();
+  const owner = (event: IpcMainInvokeEvent) => {
+    if (!access.isOwner(event))
+      throw new Error("Branch review is available only to the project owner.");
+  };
 
   // ============ Worktree Handlers ============
 
   ipcMain.handle(
     IPC_CHANNELS.WORKTREE_WORKSPACE_INFO,
-    async (_, workspaceId: unknown): Promise<WorktreeWorkspaceInfo> => {
+    async (event, workspaceId: unknown): Promise<WorktreeWorkspaceInfo> => {
+      owner(event);
       checkRateLimit(IPC_CHANNELS.WORKTREE_WORKSPACE_INFO);
       const id = validateInput(WorkspaceIdSchema, workspaceId, "workspace ID");
       const workspace = agentDaemon.getWorkspaceById(id);
@@ -64,23 +100,55 @@ export function setupWorktreeHandlers(agentDaemon: AgentDaemon): void {
       assertWorkspaceFilesystemAccess(workspace, workspace.path, "read", "worktree repository");
       if (!(await GitService.isGitRepo(workspace.path)))
         return unavailable("Worktrees require a Git repository.");
+      let headCommit: string;
       try {
-        await GitService.getHeadCommit(workspace.path);
+        headCommit = await GitService.getHeadCommit(workspace.path);
       } catch {
         return unavailable("Create the repository's first commit before using a worktree.");
       }
-      const [currentBranch, branches] = await Promise.all([
+      const [currentBranch, branches, dirtyFiles, isSubfolder] = await Promise.all([
         GitService.getCurrentBranch(workspace.path),
         GitService.getLocalBranches(workspace.path),
+        GitService.pendingPaths(workspace.path, { localFolderOnly: true })
+          .then((paths) => paths.length)
+          .catch(() => undefined),
+        GitService.isSubfolder(workspace.path).catch(() => undefined),
       ]);
-      return { workspaceId: id, available: true, currentBranch, branches };
+      return {
+        workspaceId: id,
+        available: true,
+        currentBranch,
+        branches,
+        headCommit,
+        dirtyFiles,
+        isSubfolder,
+      };
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.WORKTREE_MERGE, async (_, taskId: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.WORKTREE_REVIEW_ACTION, async (event, data: unknown) => {
+    owner(event);
+    checkRateLimit(IPC_CHANNELS.WORKTREE_REVIEW_ACTION);
+    const input = validateInput(ActionSchema, data, "worktree review");
+    try {
+      await access.authorizeTask(event, input.taskId);
+      return await agentDaemon.getWorktreeManager().reviewAction(input);
+    } catch (error) {
+      return {
+        success: false,
+        message: redactSecrets(error instanceof Error ? error.message : "Review action failed")
+          .text,
+      };
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.WORKTREE_MERGE, async (event, taskId: unknown, revision: unknown) => {
+    owner(event);
     checkRateLimit(IPC_CHANNELS.WORKTREE_MERGE);
     const validatedTaskId = validateInput(UUIDSchema, taskId, "task ID");
     try {
+      await access.authorizeTask(event, validatedTaskId);
+      const worktreeManager = agentDaemon.getWorktreeManager();
       const info = await worktreeManager.getWorktreeInfo(validatedTaskId);
       if (info) {
         const baseRepoPath = info.repoPath || agentDaemon.getWorkspaceById(info.workspaceId)?.path;
@@ -114,48 +182,26 @@ export function setupWorktreeHandlers(agentDaemon: AgentDaemon): void {
             .filter(Boolean)
             .join(" · "),
         };
-      return await worktreeManager.mergeToBase(validatedTaskId);
+      const expected = validateInput(RevisionSchema, revision, "checked revision");
+      return await worktreeManager.mergeToBase(validatedTaskId, expected);
     } catch (error: Any) {
-      console.error(`[Worktree] Merge failed for task ${validatedTaskId}:`, error);
+      logger.error(`Merge failed for task ${validatedTaskId}:`, error);
       return { success: false, error: error.message || "Merge failed" };
     }
   });
 
+  // Legacy clients have no reviewed revision. Never delete an unchecked branch from one.
   ipcMain.handle(IPC_CHANNELS.WORKTREE_CLEANUP, async (_, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.WORKTREE_CLEANUP);
-    const validatedTaskId = validateInput(UUIDSchema, taskId, "task ID");
-    try {
-      const info = await worktreeManager.getWorktreeInfo(validatedTaskId);
-      if (info) {
-        const baseRepoPath = info.repoPath || agentDaemon.getWorkspaceById(info.workspaceId)?.path;
-        if (!baseRepoPath) {
-          throw new Error("Cannot verify the base repository path for this worktree.");
-        }
-        agentDaemon.assertTaskWorkspaceFilesystemAccess(
-          validatedTaskId,
-          info.worktreePath,
-          "write",
-          "worktree cleanup",
-        );
-        agentDaemon.assertTaskBaseWorkspaceFilesystemAccess(
-          validatedTaskId,
-          baseRepoPath,
-          "write",
-          "git base repository cleanup",
-        );
-      }
-      await worktreeManager.cleanup(validatedTaskId, true);
-      return { success: true };
-    } catch (error: Any) {
-      console.error(`[Worktree] Cleanup failed for task ${validatedTaskId}:`, error);
-      return { success: false, error: error.message || "Cleanup failed" };
-    }
+    validateInput(UUIDSchema, taskId, "task ID");
+    return { success: false, error: "Inspect this branch in review before removing its checkout." };
   });
 
   // Build Compare: resolve the starting branch to one commit, so every variant starts from it.
   ipcMain.handle(
     IPC_CHANNELS.WORKTREE_RESOLVE_BASE_COMMIT,
-    async (_, data: unknown): Promise<{ commit: string }> => {
+    async (event, data: unknown): Promise<{ commit: string }> => {
+      owner(event);
       checkRateLimit(IPC_CHANNELS.WORKTREE_RESOLVE_BASE_COMMIT);
       const input = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
       const id = validateInput(WorkspaceIdSchema, input.workspaceId, "workspace ID");
@@ -177,50 +223,67 @@ export function setupWorktreeHandlers(agentDaemon: AgentDaemon): void {
   // Worktree changes waiting to merge, grouped by intent, with combined-state checks.
   ipcMain.handle(
     IPC_CHANNELS.WORKTREE_MERGE_REVIEW,
-    async (_, workspaceId: unknown): Promise<MergeReview> => {
+    async (event, workspaceId: unknown, first?: unknown): Promise<MergeReview> => {
+      owner(event);
+      const initial =
+        first === undefined
+          ? undefined
+          : validateInput(
+              z
+                .object({ initialTaskId: UUIDSchema.optional(), more: z.boolean().optional() })
+                .strict(),
+              first,
+              "branch overview",
+            );
+      const batch = new ReviewListBatch();
+      const worktreeManager = agentDaemon.getWorktreeManager();
       checkRateLimit(IPC_CHANNELS.WORKTREE_MERGE_REVIEW);
       const id = validateInput(WorkspaceIdSchema, workspaceId, "workspace ID");
       const workspace = agentDaemon.getWorkspaceById(id);
       if (!workspace) throw new Error("Workspace not found");
       assertWorkspaceFilesystemAccess(workspace, workspace.path, "read", "worktree repository");
-      const events = new TaskEventReplayRepository(agentDaemon.getDatabase());
-      return buildMergeReview(id, {
-        listWorktrees: (workspace) => worktreeManager.listForWorkspace(workspace),
-        getTask: (taskId) => agentDaemon.getTaskById(taskId),
-        diffStats: (info) => GitService.getDiffStats(info.worktreePath, info.baseBranch),
-        changedFiles: (info) => GitService.getChangedFiles(info.worktreePath, info.baseBranch),
-        latestCheck: async (taskId) => {
-          const [latest] = await events.findByTaskIdAndTypes(
-            taskId,
-            ["verification_passed", "verification_failed"],
-            1,
-          );
-          if (!latest) return undefined;
-          const task = agentDaemon.getTask(taskId);
-          if (!task) return undefined;
-          if (task.runId && task.runId !== task.id) {
-            const starts = await events.findByTaskIdAndTypes(taskId, ["task_resumed"]);
-            const start = currentRunStartEvent(task, starts);
-            if (!start || latest.timestamp < start.timestamp) return undefined;
-          }
-          const type = latest.legacyType || latest.type;
-          const message =
-            typeof latest.payload?.message === "string"
-              ? latest.payload.message.slice(0, 300)
-              : undefined;
-          return { passed: type === "verification_passed", ...(message ? { message } : {}) };
+      return buildMergeReview(
+        id,
+        {
+          listWorktrees: async (workspace) => {
+            const rows = await worktreeManager.listForWorkspace(workspace);
+            const visible = [];
+            for (const row of rows) {
+              if (
+                row.workspaceId !== workspace ||
+                !["creating", "active", "committing", "merging", "conflict"].includes(row.status)
+              )
+                continue;
+              try {
+                await access.authorizeTask(event, row.taskId);
+                visible.push(row);
+              } catch {
+                continue;
+              }
+            }
+            return visible;
+          },
+          getTask: (taskId) => agentDaemon.getTaskById(taskId),
+          inspect: (info) => worktreeManager.inspectCandidate(info, batch),
+          diffStats: (info, ancestor, head) =>
+            GitService.getDiffStats(info.worktreePath, ancestor ?? info.baseBranch, head),
+          changedFiles: (info) => GitService.getChangedFiles(info.worktreePath, info.baseBranch),
+          mergeConflicts: (repoPath, a, b) => GitService.mergeConflicts(repoPath, a, b),
         },
-        mergeConflicts: (repoPath, a, b) => GitService.mergeConflicts(repoPath, a, b),
-      });
+        initial,
+        pairSession,
+      );
     },
   );
 
-  ipcMain.handle(IPC_CHANNELS.WORKTREE_GET_SETTINGS, async () => {
+  ipcMain.handle(IPC_CHANNELS.WORKTREE_GET_SETTINGS, async (event) => {
+    owner(event);
     checkRateLimit(IPC_CHANNELS.WORKTREE_GET_SETTINGS);
-    return worktreeManager.getSettings();
+    return agentDaemon.getWorktreeManager().getSettings();
   });
 
-  ipcMain.handle(IPC_CHANNELS.WORKTREE_SAVE_SETTINGS, async (_, settings: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.WORKTREE_SAVE_SETTINGS, async (event, settings: unknown) => {
+    owner(event);
     checkRateLimit(IPC_CHANNELS.WORKTREE_SAVE_SETTINGS);
     const validatedSettings = validateInput(WorktreeSettingsSchema, settings, "worktree settings");
     // Setup recipes are kept cleaned: safe relative paths and a one-line command, or dropped.
@@ -229,7 +292,7 @@ export function setupWorktreeHandlers(agentDaemon: AgentDaemon): void {
       const cleaned = normalizeRecipe(recipe);
       if (cleaned) setupRecipes[workspaceId] = cleaned;
     }
-    worktreeManager.saveSettings({ ...validatedSettings, setupRecipes });
+    agentDaemon.getWorktreeManager().saveSettings({ ...validatedSettings, setupRecipes });
     return { success: true };
   });
 }

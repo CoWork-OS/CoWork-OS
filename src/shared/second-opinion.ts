@@ -16,6 +16,30 @@ export const SECOND_OPINION_IPC_CHANNELS = {
 
 export const SECOND_OPINION_QUESTION_MAX = 2_000;
 
+/** Proof and disclosure summary only. The diff stays in the worktree until the person asks. */
+export interface PatchReviewScope {
+  /** Binds the one model request to the exact user-approved text packet. */
+  requestDigest: string;
+  revision: string;
+  branch: string;
+  head: string;
+  target: string;
+  paths: string[];
+  omitted: number;
+  includedCheck: boolean;
+}
+
+export interface PatchReviewPreview {
+  revision: string;
+  branch: string;
+  head: string;
+  target: string;
+  goal: string;
+  check?: string;
+  changes: { path: string; text: string }[];
+  exclusions: string[];
+}
+
 /** Who gives the opinion: a connected model, or the person's own installed Claude Code. */
 export type SecondOpinionReviewer = {
   /** The model's name as the person picked it, for display only. */
@@ -27,6 +51,7 @@ export type SecondOpinionReviewer = {
 
 /** Stored with the review's own hidden session (AgentConfig.secondOpinion). */
 export interface SecondOpinionConfig {
+  patch?: PatchReviewScope;
   /** The reply it is about, as the conversation drew it. */
   eventId: string;
   /** The message itself. The conversation can draw the end of a turn in its place. */
@@ -40,6 +65,7 @@ export interface SecondOpinionConfig {
 }
 
 export interface SecondOpinionPreview {
+  patch?: PatchReviewPreview;
   /** Changed files the reviewer gets, relative to the session's folder. */
   files: string[];
   /** Changed files left out: secrets, files outside the folder or over the limit. */
@@ -47,6 +73,7 @@ export interface SecondOpinionPreview {
 }
 
 export interface SecondOpinionStartInput {
+  patch?: { revision: string; paths: string[]; includeCheck: boolean };
   taskId: string;
   eventId: string;
   question?: string;
@@ -87,6 +114,7 @@ export type SecondOpinionStatus = "running" | "done" | "stopped" | "failed";
 
 /** One review as the window shows it. */
 export interface SecondOpinionView {
+  patch?: PatchReviewScope;
   /** The review's own session. */
   id: string;
   taskId: string;

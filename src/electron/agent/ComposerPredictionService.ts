@@ -1,5 +1,9 @@
 import type { Task, TaskEvent } from "../../shared/types";
-import { predictionConversation, type ComposerPrediction } from "../../shared/composer-predictions";
+import {
+  canPredictForTask,
+  predictionConversation,
+  type ComposerPrediction,
+} from "../../shared/composer-predictions";
 import type { LLMProvider } from "./llm/types";
 
 // Predictions are read-only: no tools, retrieval, memory lookup, or task execution.
@@ -11,7 +15,7 @@ export async function generateComposerPrediction(
   model: string,
   signal?: AbortSignal,
 ): Promise<ComposerPrediction | null> {
-  if (task.status !== "completed" || !revision) return null;
+  if (!canPredictForTask(task) || !revision) return null;
   const conversation = predictionConversation(events);
   if (conversation.at(-1)?.id !== revision) return null;
   const messages = conversation.slice(-12).flatMap((event) => {

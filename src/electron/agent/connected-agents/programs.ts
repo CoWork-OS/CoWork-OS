@@ -4,7 +4,7 @@
  */
 import * as os from "node:os";
 import * as path from "node:path";
-import type { ConnectedAgentProgram } from "../../../shared/connected-agents";
+import { allowsAgentVariables, type ConnectedAgentProgram } from "../../../shared/connected-agents";
 import { buildClaudeEnvironment } from "../claude-code/environment";
 import {
   knownWorkspaceRoots,
@@ -25,6 +25,12 @@ interface ProgramDefinition {
 }
 
 export const PROGRAMS: Record<ConnectedAgentProgram, ProgramDefinition> = {
+  // Only the standalone adapter serves ACP. A plain Codex command is a separate
+  // delegation route and must never be treated as this executable.
+  "codex-acp": { command: "codex-acp", args: [] },
+  agy: { command: "agy", args: ["acp"] },
+  // No trust or experimental flags. Honor the installed release and administrator policy.
+  muse: { command: "muse", args: ["acp"] },
   opencode: {
     command: "opencode",
     args: ["acp"],
@@ -65,7 +71,7 @@ export async function locateAgent(
 export function buildAgentEnvironment(
   source: NodeJS.ProcessEnv,
   launcher: Pick<ClaudeLauncher, "binDir">,
-  variables: Readonly<Record<string, string>>,
+  agent: { program: ConnectedAgentProgram; variables: Readonly<Record<string, string>> },
   homedir = os.homedir(),
 ): NodeJS.ProcessEnv {
   const env = buildClaudeEnvironment(source, { binDir: launcher.binDir });
@@ -77,5 +83,10 @@ export function buildAgentEnvironment(
       .filter(Boolean)
       .join(path.delimiter);
   }
-  return { ...env, ...variables };
+  if (agent.program === "codex-acp") {
+    // The adapter bundles Codex. Its optional CODEX_PATH override would select
+    // another executable outside CoWork's curated program lookup.
+    for (const key of Object.keys(env)) if (key.toUpperCase() === "CODEX_PATH") delete env[key];
+  }
+  return allowsAgentVariables(agent.program) ? { ...env, ...agent.variables } : env;
 }

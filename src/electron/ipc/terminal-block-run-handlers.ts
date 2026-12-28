@@ -7,6 +7,7 @@ import {
 import type { AgentDaemon } from "../agent/daemon";
 import { GuardrailManager } from "../guardrails/guardrail-manager";
 import { TerminalBlockRunner } from "../terminal/TerminalBlockRunner";
+import { resolveTerminalCheckout } from "../terminal/terminal-checkout";
 import { getTerminalShellIntegration, TerminalPtyManager } from "../terminal/TerminalPtyManager";
 import { assertTerminalShellAllowed } from "../terminal/terminal-shell-policy";
 import { rateLimiter, RATE_LIMIT_CONFIGS } from "../utils/rate-limiter";
@@ -79,6 +80,7 @@ export function setupTerminalBlockRunHandlers(deps: TerminalBlockRunHandlerDeps)
         runId: request.runId,
         command: request.command.slice(0, AUDIT_COMMAND_LIMIT),
       });
+      const { checkout } = await resolveTerminalCheckout(agentDaemon, workspace, task);
 
       const sender = event.sender;
       let pending = "";
@@ -100,7 +102,8 @@ export function setupTerminalBlockRunHandlers(deps: TerminalBlockRunHandlerDeps)
         return await getRunner().run({
           runId: request.runId,
           workspaceId: workspace.id,
-          workspacePath: workspace.path,
+          workspacePath: checkout.root,
+          checkout,
           taskId: task.id,
           command: request.command,
           ownerId: String(sender.id),

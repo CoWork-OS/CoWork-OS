@@ -1178,7 +1178,20 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
       target: { tab: "aimodels", aiModelsSubTab: "claude" },
     },
     {
-      terms: ["agents", "agent client protocol", "acp", "opencode agent", "hermes", "droid"],
+      terms: [
+        "agents",
+        "installed programs",
+        "agent client protocol",
+        "acp",
+        "codex-acp",
+        "antigravity",
+        "agy acp",
+        "muse code",
+        "muse acp",
+        "opencode agent",
+        "hermes",
+        "droid",
+      ],
       target: { tab: "aimodels", aiModelsSubTab: "agents" },
     },
     {

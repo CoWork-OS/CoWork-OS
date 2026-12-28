@@ -6,6 +6,40 @@ import type { Task, TaskEvent, TaskStatus } from "../../shared/types";
 
 type RunIdentity = Pick<Task, "runId" | "runRevision">;
 
+const checkoutEvents = new Set<TaskEvent["type"]>([
+  "worktree_created",
+  "worktree_committed",
+  "worktree_ready",
+  "worktree_merged",
+  "worktree_cleaned",
+  "worktree_conflict",
+]);
+
+export function changesTaskCheckout(event: TaskEvent): boolean {
+  return checkoutEvents.has(event.type);
+}
+
+/** A checkout can become ready after the terminal snapshot. Keep the current
+ * conversation, status and pending requests when that separate read returns. */
+export function projectTaskCheckout(current: Task, saved: Task): Task {
+  if (
+    current.id !== saved.id ||
+    current.workspaceId !== saved.workspaceId ||
+    isOlderRunSnapshot(current, saved) ||
+    !saved.worktreeBranch ||
+    !saved.worktreeStatus
+  )
+    return current;
+  const { worktreePath, worktreeBranch, worktreeStatus } = saved;
+  if (
+    current.worktreePath === worktreePath &&
+    current.worktreeBranch === worktreeBranch &&
+    current.worktreeStatus === worktreeStatus
+  )
+    return current;
+  return { ...current, worktreePath, worktreeBranch, worktreeStatus };
+}
+
 export function isOlderRunSnapshot(current: RunIdentity, incoming: RunIdentity): boolean {
   if (incoming.runRevision === undefined || current.runRevision === undefined) return false;
   return (

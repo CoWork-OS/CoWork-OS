@@ -3976,6 +3976,7 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
         "approved",
         "approvalId",
         "reviewDigest",
+        "linkedReviewUpdatedAt",
       ]);
       if (typeof input.approved !== "boolean") return invalidRequest();
       if (input.reviewDigest !== undefined && typeof input.reviewDigest !== "string")
@@ -3990,6 +3991,11 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
         approved: input.approved,
         approvalId: input.approvalId === undefined ? undefined : stringArg(input.approvalId),
         reviewDigest: input.reviewDigest as string | undefined,
+        linkedReviewUpdatedAt: optionalInteger(
+          input.linkedReviewUpdatedAt,
+          1,
+          Number.MAX_SAFE_INTEGER,
+        ),
       });
     },
     {
@@ -4003,9 +4009,22 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
           "approved",
           "approvalId",
           "reviewDigest",
+          "linkedReviewUpdatedAt",
         ]);
         if (typeof input.approved !== "boolean") return invalidRequest();
         if (input.reviewDigest !== undefined && typeof input.reviewDigest !== "string")
+          return invalidRequest();
+        const linkedReviewUpdatedAt = optionalInteger(
+          input.linkedReviewUpdatedAt,
+          1,
+          Number.MAX_SAFE_INTEGER,
+        );
+        if (
+          linkedReviewUpdatedAt !== undefined &&
+          (!input.approvalId ||
+            typeof input.reviewDigest !== "string" ||
+            !/^[a-f0-9]{64}$/.test(input.reviewDigest))
+        )
           return invalidRequest();
         return [
           {
@@ -4014,6 +4033,7 @@ export function createBrowserNavigationDefinitions(options: BrowserNavigationOpt
             approved: input.approved,
             ...(input.approvalId === undefined ? {} : { approvalId: stringArg(input.approvalId) }),
             ...(typeof input.reviewDigest === "string" ? { reviewDigest: input.reviewDigest } : {}),
+            ...(linkedReviewUpdatedAt === undefined ? {} : { linkedReviewUpdatedAt }),
           },
         ];
       },

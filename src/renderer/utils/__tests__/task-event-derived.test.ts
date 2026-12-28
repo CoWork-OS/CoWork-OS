@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Task, Workspace } from "../../../shared/types";
 
 import {
   taskSurfaceFailureStormEvents,
@@ -62,6 +63,24 @@ describe("deriveReferencedFiles", () => {
 });
 
 describe("deriveToolUsage", () => {
+  it("includes files created by commands and keeps internal task reports in the detailed timeline", () => {
+    const report = "/workspace/.cowork/cowork-report-12ea3456.md";
+    const shared = deriveSharedTaskEventUiState({
+      task: { id: "task-1", status: "completed" } as Task,
+      workspace: { path: "/workspace" } as Workspace,
+      verboseSteps: false,
+      rawEvents: [
+        makeEvent("first", 1, "user_message", { message: "Export" }),
+        makeEvent("edit", 2, "file_created", { path: "export.mjs" }),
+        makeEvent("report", 3, "artifact_created", { path: report, type: "report" }),
+        makeEvent("commit", 4, "worktree_committed", {
+          committedPaths: ["customer.csv", "export.mjs"],
+        }),
+      ],
+    });
+    expect(shared.files.map((f) => f.path)).toEqual(["customer.csv", "export.mjs"]);
+    expect(shared.inspectOnlyEvents.some((event) => event.id === "report")).toBe(true);
+  });
   it("drops files Review put back from the Files list, even when the completion summary names them", () => {
     const shared = deriveSharedTaskEventUiState({
       task: { id: "task-1", status: "completed" } as Any,

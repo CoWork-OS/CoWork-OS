@@ -15,6 +15,16 @@ Press **Cmd+/** (macOS) or **Ctrl+/** (Windows, Linux, and the app in a browser)
 - **Next session that needs you** opens the next session, in sidebar order, that waits on an approval or a question, or that finished while you were elsewhere and is still marked unread. It wraps to the top, and also reaches waiting sessions the sidebar is not showing. If nothing waits, a short notice says so.
 - **Mark all sessions as read** (command menu action, no shortcut) clears the unread dot on every finished session. Sessions waiting on an approval or a question stay marked until you answer.
 
+## Git projects
+
+| Action | macOS | Windows / Linux |
+|---|---|---|
+| Search draft models in a new Git session | Cmd+Shift+M | Ctrl+Shift+M |
+| Choose a checkout or compare approaches in a new Git session | Cmd+Shift+O | Ctrl+Shift+O |
+| Toggle changes beside the conversation | Cmd+Shift+D | Ctrl+Shift+D |
+| Move between branches in Branch review | Option+↑ / Option+↓ | Alt+↑ / Alt+↓ |
+| Find text or a file in a patch | Cmd+F | Ctrl+F |
+
 ## Tabs
 
 Keep several sessions and pages open and switch between them with one click. Open a session in a tab from its row's **…** menu (**Open in new tab**), with **Cmd-click** (macOS) or **Ctrl-click** (Windows, Linux), or with a middle-click; add **Shift** to the click to switch to the new tab at once. The **+** at the end of the tabs opens Home in a new tab. A plain click in the sidebar still opens the session in the tab you are in. [Watch it (26 s)](https://coworkosapp.com/clips/tabs-for-sessions.mp4).
@@ -24,6 +34,9 @@ Keep several sessions and pages open and switch between them with one click. Ope
 | Next or previous tab | Option+Cmd+Right / Option+Cmd+Left | Ctrl+PageDown / Ctrl+PageUp |
 | Go to tab 1–8, or the last tab | Option+Cmd+1 … Option+Cmd+9 | Ctrl+Shift+1 … Ctrl+Shift+9 |
 | Close tab | Option+Cmd+W | Ctrl+Shift+W |
+| Back or forward within this tab in Sessions, Work or Library | Cmd+[ / Cmd+] | Alt+Left / Alt+Right |
+
+In Work, press Down from search to reach results, Up or Down to browse, Right to inspect and Left to return. In Library, Down moves from search to the first result. In an empty session composer, Up edits the most recent queued message or reaches Reply, Ask aside and Fork. Escape returns to the composer from the action row. Ask aside opens a separate draft and leaves the current run alone.
 
 - The tabs appear in the title bar once two or more are open; with one, the window looks as it always has.
 - Opening something that is already open in a tab switches to that tab instead of opening it twice.

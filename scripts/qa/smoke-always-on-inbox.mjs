@@ -11,6 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
 
+const decisionOnly = process.argv.includes("--decision-only");
 const fixture = await mkdtemp(join(await realpath(tmpdir()), "cowork-inbox-smoke-"));
 const testDir = resolve("output/playwright/always-on-inbox");
 const providerFixture = fileURLToPath(
@@ -194,6 +195,7 @@ try {
       COWORK_BOOTSTRAP_WORKSPACE_PATH: join(fixture, "workspace"),
       COWORK_CONTROL_PLANE_HOST: "127.0.0.1",
       COWORK_CONTROL_PLANE_PORT: String(port),
+      ...(decisionOnly ? { COWORK_WEB_ENABLED: "1" } : {}),
       COWORK_WEB_PUBLIC_ORIGIN: origin,
       COWORK_WEB_TRUSTED_PROXY_ADDRESSES: "127.0.0.1",
       COWORK_IMPORT_ENV_SETTINGS: "1",
@@ -226,81 +228,93 @@ try {
   );
   assert.equal((await cli("automation.runtime.status")).scheduler, "owned");
   const before = await cli("web.status");
-  assert.equal(before.enabled, false);
-  assert.equal(before.canChangeEnabled, true);
-  console.log("Daemon owns its scheduler with browser access initially off.");
+  async function enableFromDesktop() {
+    assert.equal(before.enabled, false);
+    assert.equal(before.canChangeEnabled, true);
+    console.log("Daemon owns its scheduler with browser access initially off.");
 
-  const debugPort = await freePort();
-  const devPort = await freePort();
-  const desktop = start(
-    "npm",
-    ["run", "dev"],
-    {
-      COWORK_USER_DATA_DIR: join(fixture, "desktop"),
-      COWORK_BACKGROUND_AUTOSTART: "0",
-      COWORK_DEV_BRAND_APP: "0",
-      COWORK_DEV_SERVER_PORT: String(devPort),
-      COWORK_REMOTE_DEBUGGING_PORT: String(debugPort),
-    },
-    "desktop",
-  );
-  const cdp = await poll(
-    "desktop CDP",
-    () => chromium.connectOverCDP("http://127.0.0.1:" + debugPort),
-    90_000,
-  );
-  closeables.push(() => cdp.close());
-  const desktopPage = await poll("desktop renderer", () =>
-    cdp
-      .contexts()
-      .flatMap((context) => context.pages())
-      .find((page) => page.url().startsWith("http://127.0.0.1:" + devPort)),
-  );
-  await desktopPage.waitForFunction(
-    () => typeof window.electronAPI?.connectRemoteGateway === "function",
-  );
-  const remote = await desktopPage.evaluate(
-    async ({ ws, token }) =>
-      window.electronAPI.connectRemoteGateway({
-        enabled: true,
-        url: ws,
-        token,
-        deviceName: "P0 fixture daemon",
-      }),
-    { ws, token },
-  );
-  assert(remote.ok, JSON.stringify(remote));
-  const daemonDevice = await desktopPage.evaluate(async () =>
-    (await window.electronAPI.listManagedDevices()).devices.find(
-      (device) => device.role === "remote" && device.status === "connected",
-    ),
-  );
-  assert(daemonDevice);
-  const seenOwner = await desktopPage.evaluate(
-    async (deviceId) =>
-      window.electronAPI.deviceProxyRequest({ deviceId, method: "automation.runtime.status" }),
-    daemonDevice.id,
-  );
-  assert.equal(seenOwner.payload.scheduler, "owned");
-  console.log("Running Electron Desktop connected to the daemon via Devices.");
-  const enabled = await desktopPage.evaluate(
-    async (deviceId) =>
-      window.electronAPI.deviceProxyRequest({
-        deviceId,
-        method: "web.setEnabled",
-        params: { enabled: true },
-      }),
-    daemonDevice.id,
-  );
-  assert.equal(enabled.ok, true, JSON.stringify(enabled));
-  assert.equal(enabled.payload.appUrl, origin + "/app/");
-  assert.equal(enabled.payload.remote, true);
-  console.log("Desktop enabled browser access on the HTTPS-configured daemon.");
+    const debugPort = await freePort();
+    const devPort = await freePort();
+    const desktop = start(
+      "npm",
+      ["run", "dev"],
+      {
+        COWORK_USER_DATA_DIR: join(fixture, "desktop"),
+        COWORK_BACKGROUND_AUTOSTART: "0",
+        COWORK_DEV_BRAND_APP: "0",
+        COWORK_DEV_SERVER_PORT: String(devPort),
+        COWORK_REMOTE_DEBUGGING_PORT: String(debugPort),
+      },
+      "desktop",
+    );
+    const cdp = await poll(
+      "desktop CDP",
+      () => chromium.connectOverCDP("http://127.0.0.1:" + debugPort),
+      90_000,
+    );
+    closeables.push(() => cdp.close());
+    const desktopPage = await poll("desktop renderer", () =>
+      cdp
+        .contexts()
+        .flatMap((context) => context.pages())
+        .find((page) => page.url().startsWith("http://127.0.0.1:" + devPort)),
+    );
+    await desktopPage.waitForFunction(
+      () => typeof window.electronAPI?.connectRemoteGateway === "function",
+    );
+    const remote = await desktopPage.evaluate(
+      async ({ ws, token }) =>
+        window.electronAPI.connectRemoteGateway({
+          enabled: true,
+          url: ws,
+          token,
+          deviceName: "P0 fixture daemon",
+        }),
+      { ws, token },
+    );
+    assert(remote.ok, JSON.stringify(remote));
+    const daemonDevice = await desktopPage.evaluate(async () =>
+      (await window.electronAPI.listManagedDevices()).devices.find(
+        (device) => device.role === "remote" && device.status === "connected",
+      ),
+    );
+    assert(daemonDevice);
+    const seenOwner = await desktopPage.evaluate(
+      async (deviceId) =>
+        window.electronAPI.deviceProxyRequest({ deviceId, method: "automation.runtime.status" }),
+      daemonDevice.id,
+    );
+    assert.equal(seenOwner.payload.scheduler, "owned");
+    console.log("Running Electron Desktop connected to the daemon via Devices.");
+    const enabled = await desktopPage.evaluate(
+      async (deviceId) =>
+        window.electronAPI.deviceProxyRequest({
+          deviceId,
+          method: "web.setEnabled",
+          params: { enabled: true },
+        }),
+      daemonDevice.id,
+    );
+    assert.equal(enabled.ok, true, JSON.stringify(enabled));
+    assert.equal(enabled.payload.appUrl, origin + "/app/");
+    assert.equal(enabled.payload.remote, true);
+    console.log("Desktop enabled browser access on the HTTPS-configured daemon.");
+
+    return async () => {
+      await cdp.close();
+      process.kill(-desktop.pid, "SIGTERM");
+      await poll("desktop quit", () => desktop.exitCode !== null || desktop.signalCode !== null);
+    };
+  }
+  // Existing headless-only hosts can exercise the paired decision without launching Desktop.
+  const quitDesktop = decisionOnly ? null : await enableFromDesktop();
+  if (decisionOnly) assert.equal(before.enabled, true);
 
   const browser = await chromium.launch({
     headless: true,
   });
   closeables.push(() => browser.close());
+  const unexpectedActions = new Set();
   async function pair(viewport, isMobile = false) {
     const context = await browser.newContext({
       viewport,
@@ -308,7 +322,18 @@ try {
       hasTouch: isMobile,
       ignoreHTTPSErrors: true,
     });
+    await context.route("**/*", (route) =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
+    );
     const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.addEventListener("cowork-browser-unsupported-action", (event) => {
+        console.warn("Unexpected browser action " + event.detail.method);
+      });
+    });
+    page.on("console", (log) => {
+      if (log.text().startsWith("Unexpected browser action ")) unexpectedActions.add(log.text());
+    });
     const { url } = await cli("web.signInLink");
     await page.goto(url);
     await poll("browser connected", () =>
@@ -322,12 +347,15 @@ try {
   async function showAutomationActivity(page) {
     const rail = page.locator('.sidebar-rail [data-destination="automations"]');
     const skip = page.getByRole("button", { name: "Skip onboarding" });
+    const start = page.getByRole("button", { name: "Start", exact: true });
     const security = page.getByRole("dialog", { name: "Before you start" });
     try {
       await poll(
         "automation navigation",
         async () => {
           if (await skip.isVisible()) await skip.click();
+          else if (await page.getByRole("heading", { name: "Welcome to CoWork" }).isVisible()
+            && await start.isVisible()) await start.click();
           else if (await security.isVisible()) {
             await security.getByRole("checkbox", { name: "Don't show this again" }).check();
             await security.getByRole("button", { name: "I understand the risks" }).click();
@@ -428,9 +456,7 @@ try {
   const jobs = scheduled.jobs.filter((job) => job.name.includes("Synthetic recurring inbox brief"));
   assert.equal(jobs.length, 1);
   assert.equal(jobs[0].schedule.kind, "cron");
-  await cdp.close();
-  process.kill(-desktop.pid, "SIGTERM");
-  await poll("desktop quit", () => desktop.exitCode !== null || desktop.signalCode !== null);
+  await quitDesktop?.();
   assert.equal(daemon.exitCode, null);
   const waiting = await poll(
     "scheduled workflow waiting",
@@ -453,7 +479,7 @@ try {
     },
     112_000,
   );
-  console.log("Desktop exited. Scheduled workflow reached its delivery review in the daemon.");
+  console.log("Desktop is off. Scheduled workflow reached its delivery review in the daemon.");
   const lookup = (page) =>
     page.evaluate((id) => window.electronAPI.listRoutineWorkflowRunSteps(id), waiting.id);
   const review = (await lookup(mobile)).find((step) => step.operation === "chat.notify");
@@ -470,13 +496,35 @@ try {
         }),
       { runId: waiting.id, approval },
     );
+  await showAutomationActivity(first);
   await showAutomationActivity(mobile);
-  const approve = mobile.getByRole("button", { name: "Approve once", exact: true });
+  const reviewLink = mobile.getByRole("link", { name: "Open review link", exact: true });
+  const dialog = mobile.getByRole("dialog", { name: "Review action" });
+  const approve = dialog.getByRole("button", { name: "Approve once", exact: true });
+  const firstUrl = await first.getByRole("link", { name: "Open review link", exact: true })
+    .getAttribute("href", { timeout: 12_000 });
+  assert.equal(firstUrl, await reviewLink.getAttribute("href", { timeout: 12_000 }));
+  assert.equal(new URL(firstUrl).origin, origin);
+  assert.equal(new URL(firstUrl).search, "");
+  assert(!firstUrl.includes("spaces") && !firstUrl.includes("Synthetic"));
+  // Open the desktop link in a separately paired browser. The link carries no sign-in data.
+  await mobile.goto(firstUrl);
+  await dialog.getByText("spaces/p0test", { exact: true }).waitFor();
+  await dialog.getByText(review.reviewDigest.slice(0, 12), { exact: true }).waitFor();
+  await dialog.getByText(summary, { exact: false }).waitFor();
+  await dialog.getByText("Message to send", { exact: true }).waitFor();
+  assert(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth));
+  await mobile.screenshot({ path: join(testDir, "phone-linked-review.png") });
   await approve.click({ timeout: 12_000 });
   const retry = await poll("new delivery review", async () => {
     const step = (await lookup(mobile)).find((item) => item.operation === "chat.notify");
     return step.approvalId !== review.approvalId && step.status === "waiting_for_approval" && step;
   });
+  await dialog.getByText(/Another review is needed/).waitFor();
+  await mobile.reload();
+  await dialog.getByText(/expired, changed or was answered/).waitFor();
+  assert.equal(await approve.count(), 0);
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
   const reconnectUrl = mobile.url();
   await mobile.reload();
   assert.equal(new URL(mobile.url()).origin, new URL(reconnectUrl).origin);
@@ -490,8 +538,14 @@ try {
     .getByText(/Google Chat did not return a delivery receipt/)
     .first()
     .waitFor();
+  const retryUrl = await reviewLink.getAttribute("href");
+  assert.notEqual(firstUrl, retryUrl);
+  await mobile.goto(retryUrl);
+  await dialog.getByText(/Google Chat did not return a delivery receipt/).waitFor();
   await mobile.screenshot({ path: join(testDir, "phone-delivery-recovery.png") });
   await approve.click({ timeout: 12_000 });
+  await dialog.getByText(/Decision recorded/).waitFor();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
   await poll("completed approval", async () =>
     (await lookup(first)).some(
       (step) => step.operation === "chat.notify" && step.status === "completed",
@@ -516,6 +570,7 @@ try {
     .filter({ hasText: "chat.notify" })
     .getByText("completed", { exact: true })
     .waitFor();
+  assert.deepEqual([...unexpectedActions], []);
   console.log(
     "Daily recurrence persisted. A reconnected phone-size browser and desktop-size browser shared one Chat receipt after a safe retry.",
   );

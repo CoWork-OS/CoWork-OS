@@ -1,5 +1,13 @@
 import { usePositionUpdates } from "../../hooks/usePositionUpdates";
-import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
+import {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useCallback,
+  useRef,
+  useMemo,
+  useImperativeHandle,
+} from "react";
 import type {
   LLMModelInfo,
   LLMProviderInfo,
@@ -11,10 +19,20 @@ import {
   getLlmModelReasoningEfforts,
   getLlmReasoningEffortOptions,
 } from "../../../shared/llm-model-selection";
-import { getModelAccessDescriptor } from "../../../shared/model-access";
+import type { ClaudeCodeLimits } from "../../../shared/claude-code-runtime";
+import {
+  CapacityDetails,
+  DraftCapacity,
+  backupSource,
+  type BackupReview,
+  planCapacity,
+  providerAccess,
+  type ModelCapacity,
+} from "./ProviderCapacity";
 import { Check, ChevronRight } from "lucide-react";
 import { LLMProviderIcon } from "../llm-provider-icons";
 import { ModelSourcePicker } from "./ModelSourcePicker";
+import { ModelFavorites } from "./ModelFavorites";
 import {
   ClaudeCodeOption,
   ClaudeCodeOptionsPicker,
@@ -44,8 +62,14 @@ const REASONING_EFFORT_DESCRIPTIONS: Partial<Record<LLMReasoningEffort, string>>
 };
 
 interface QuickModelPickerProps {
+  favorites?: React.ReactNode;
+  scopeLabel?: string;
   providerType: LLMProviderType;
   providerLabel: string;
+  modelKey: string;
+  capacity?: ModelCapacity;
+  backup?: BackupReview;
+  accessDetail: string;
   accessLabel: string;
   selectedModelLabel: string;
   selectedModelInfo?: LLMModelInfo;
@@ -58,8 +82,14 @@ interface QuickModelPickerProps {
 }
 
 function QuickModelPicker({
+  favorites,
+  scopeLabel,
   providerType,
   providerLabel,
+  modelKey,
+  capacity,
+  backup,
+  accessDetail,
   accessLabel,
   selectedModelLabel,
   selectedModelInfo,
@@ -106,9 +136,9 @@ function QuickModelPicker({
       </span>
       <span className="model-quick-model-text">
         <strong title={selectedModelLabel}>{selectedModelLabel}</strong>
-        {modelDetail && (
+        {(scopeLabel || modelDetail) && (
           <span className="model-quick-model-detail" title={modelDetail}>
-            {modelDetail}
+            {scopeLabel ? `${scopeLabel} · ${providerLabel} · ${accessLabel}` : modelDetail}
           </span>
         )}
       </span>
@@ -184,14 +214,29 @@ function QuickModelPicker({
         </div>
       )}
 
+      {capacity ? (
+        <CapacityDetails capacity={capacity} onBackup={onOpenAdvanced} backup={backup} />
+      ) : (
+        scopeLabel &&
+        scopeLabel !== "This conversation" && (
+          <DraftCapacity
+            modelKey={modelKey}
+            providerType={providerType}
+            onBackup={onOpenAdvanced}
+            backup={backup}
+          />
+        )
+      )}
+      <span className="picker-access-detail">{accessDetail}</span>
+      {favorites}
       <button
         ref={customRef}
         type="button"
         className="model-quick-custom"
         onClick={onOpenAdvanced}
-        aria-label="Open custom model picker"
+        aria-label="Open custom model picker · Choose model or agent"
       >
-        <strong>Custom</strong>
+        <strong>Choose model or agent</strong>
         <ChevronRight size={16} aria-hidden="true" />
       </button>
       {claudeCode && <ClaudeCodeOption choice={claudeCode} />}
@@ -202,11 +247,17 @@ function QuickModelPicker({
 /** The quick controls while Claude Code is picked: its own model and reasoning. */
 export function ClaudeCodeQuickPanel({
   claudeCode,
+  favorites,
+  capacity,
+  backup,
   modelLabel,
   onUseModel,
   onOpenAdvanced,
 }: {
   claudeCode: ClaudeCodeChoice;
+  favorites?: React.ReactNode;
+  capacity?: ModelCapacity;
+  backup?: BackupReview;
   /** The CoWork model a new session goes back to. */
   modelLabel: string;
   onUseModel: () => void;
@@ -235,15 +286,20 @@ export function ClaudeCodeQuickPanel({
           void Promise.resolve(claudeCode.onOptionsChange(options)).catch(() => {});
         }}
       />
+      {capacity ? (
+        <CapacityDetails capacity={capacity} onBackup={onOpenAdvanced} backup={backup} />
+      ) : (
+        <span className="picker-access-detail">No current plan limits reported.</span>
+      )}
       {claudeCode.session?.error && (
         <p className="claude-code-warning" role="alert">
           {claudeCode.session.error}
         </p>
       )}
+      {favorites}
       {claudeCode.session ? (
         <p className="claude-code-switch-note">
-          Another provider gets this conversation with your next message and works in CoWork, with
-          the access set here.
+          Review what to share and confirm access before continuing with another provider.
         </p>
       ) : (
         <button
@@ -266,11 +322,13 @@ export function ClaudeCodeQuickPanel({
 /** The quick controls while an added agent is picked. */
 export function AgentQuickPanel({
   choice,
+  favorites,
   modelLabel,
   onUseModel,
   onOpenAdvanced,
 }: {
   choice: AgentChoice & { chosen: NonNullable<AgentChoice["chosen"]> };
+  favorites?: React.ReactNode;
   /** The CoWork model a new session goes back to. */
   modelLabel: string;
   onUseModel: () => void;
@@ -303,11 +361,11 @@ export function AgentQuickPanel({
           <ChevronRight size={16} aria-hidden="true" />
         </button>
       )}
+      {favorites}
       {choice.session ? (
         <>
           <p className="claude-code-switch-note">
-            Another provider gets this conversation with your next message and works in CoWork, with
-            the access set here.
+            Review what to share and confirm access before continuing with another provider.
           </p>
           <button type="button" className="model-quick-custom" onClick={onOpenAdvanced}>
             <strong>Use another provider</strong>
@@ -325,6 +383,17 @@ export function AgentQuickPanel({
 
 // Searchable Model Dropdown Component
 export interface ModelDropdownProps {
+  /** No source is implied for a second approach when the first is a program. */
+  needsChoice?: boolean;
+  /** Repository drafts expose the program and default effort before the first turn. */
+  repositoryDraft?: boolean;
+  searchRef?: React.Ref<() => void>;
+  usage?: ModelCapacity;
+  planLimits?: ClaudeCodeLimits;
+  /** The draft, live conversation or comparison alternative this picker edits. */
+  scopeLabel?: string;
+  /** Current session access, distinct from the provider account used for billing. */
+  sessionAccessLabel?: string;
   models: LLMModelInfo[];
   selectedModel: string;
   selectedProvider: LLMProviderType;
@@ -345,6 +414,13 @@ export interface ModelDropdownProps {
 }
 
 export function ModelDropdown({
+  needsChoice: missingSource,
+  repositoryDraft,
+  searchRef,
+  usage,
+  planLimits,
+  scopeLabel,
+  sessionAccessLabel,
   models,
   selectedModel,
   selectedProvider,
@@ -360,21 +436,26 @@ export function ModelDropdown({
   const [isOpen, setIsOpen] = useState(false);
   const [opensDown, setOpensDown] = useState(false);
   const [pickerView, setPickerView] = useState<ModelPickerView>("quick");
+  const [backupTab, setBackupTab] = useState<LLMProviderType>();
   const [providerModelCache, setProviderModelCache] = useState<Record<string, LLMModelInfo[]>>({});
   const [providerLoads, setProviderLoads] = useState<
     Record<string, "loading" | "error" | undefined>
   >({});
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const searchOrigin = useRef<HTMLElement | null>(null);
 
   const closeDropdown = useCallback(() => {
+    searchOrigin.current = null;
     setIsOpen(false);
+    setBackupTab(undefined);
     setPickerView("quick");
   }, []);
 
   const closeAndRestoreFocus = useCallback(() => {
+    const origin = searchOrigin.current;
     closeDropdown();
-    triggerRef.current?.focus({ preventScroll: true });
+    (origin?.isConnected ? origin : triggerRef.current)?.focus({ preventScroll: true });
   }, [closeDropdown]);
 
   useEffect(() => {
@@ -467,7 +548,27 @@ export function ModelDropdown({
   const currentProviderLabel =
     configuredProviders.find((provider) => provider.type === selectedProvider)?.name ||
     selectedProvider;
-  const currentAccess = getModelAccessDescriptor(selectedProvider);
+  const currentAccess = providerAccess(selectedProvider, selectedModelInfo);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!claudeCodeChosen || !planLimits) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [claudeCodeChosen, planLimits]);
+  const capacity =
+    claudeCodeChosen && planLimits ? planCapacity(planLimits, now) : ownProgram ? undefined : usage;
+  const isDraft = scopeLabel && scopeLabel !== "This conversation";
+  const disconnected = Boolean(
+    isDraft &&
+    !ownProgram &&
+    providers.length &&
+    !providers.some((entry) => entry.type === selectedProvider && entry.configured),
+  );
+  const needsSetup = disconnected && !providers.some((entry) => entry.configured);
+  const needsChoice =
+    missingSource || (needsSetup && Boolean(agents?.agents?.length || claudeCode));
+  const setupOnly = needsSetup && !agents?.agents?.length && !claudeCode && Boolean(onOpenSettings);
 
   const selectedReasoningEfforts =
     selectedModelInfo?.reasoningEfforts ||
@@ -512,6 +613,20 @@ export function ModelDropdown({
     [providerModelCache, providerLoads],
   );
 
+  const source = backupSource(
+    configuredProviders,
+    selectedProvider,
+    selectedModelInfo,
+    Boolean(ownProgram),
+  );
+  const backup = source && {
+    label: source.label,
+    open: () => {
+      setBackupTab(source.type);
+      void loadProviderModels(source.type);
+      setPickerView("advanced");
+    },
+  };
   const selectModel = (
     providerType: LLMProviderType,
     modelKey: string,
@@ -540,9 +655,12 @@ export function ModelDropdown({
     closeAndRestoreFocus();
   };
 
+  const favorites = <ModelFavorites providers={configuredProviders} onSelect={selectModel} />;
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (!isOpen && e.key === "ArrowDown") {
       e.preventDefault();
+      if (setupOnly) return handleOpenProviders();
+      if (needsChoice || disconnected || e.shiftKey) setPickerView("advanced");
       setIsOpen(true);
     }
   };
@@ -551,6 +669,14 @@ export function ModelDropdown({
     closeDropdown();
     onOpenSettings?.("llm");
   };
+  useImperativeHandle(searchRef, () => () => {
+    if (setupOnly) return handleOpenProviders();
+    searchOrigin.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setBackupTab(undefined);
+    setPickerView("advanced");
+    setIsOpen(true);
+  });
   return (
     <div
       className={`model-dropdown-container ${align === "right" ? "align-right" : ""} ${variant === "label" ? "model-dropdown-container-label" : ""}`}
@@ -559,16 +685,30 @@ export function ModelDropdown({
       <button
         ref={triggerRef}
         type="button"
+        data-session-source={sessionAccessLabel ? "true" : undefined}
+        aria-description={sessionAccessLabel ? `Access · ${sessionAccessLabel}` : undefined}
         className={`${variant === "label" ? "model-label-subtle" : "model-selector"} ${isOpen ? "open" : ""}`}
         title={
-          ownProgram
-            ? `This session runs in your own ${ownProgram}${agentModel ? ` (${agentModel.name})` : ""}`
-            : `${currentProviderLabel}: ${selectedModelLabel} (${currentAccess.label})`
+          needsChoice
+            ? "Choose an agent or model"
+            : needsSetup
+              ? "Connect an AI account, installed agent or local model"
+              : `${scopeLabel ? scopeLabel + " · " : ""}${
+                  ownProgram
+                    ? `This session runs in your own ${ownProgram}${agentModel ? ` (${agentModel.name})` : ""}`
+                    : `${currentProviderLabel}: ${selectedModelLabel} (${currentAccess.label})`
+                }${capacity?.warning ? " · " + capacity.summary : ""}`
         }
         aria-label={
-          ownProgram
-            ? `Change model source, currently ${ownProgram}`
-            : `Change model source, currently ${currentProviderLabel}, ${selectedModelLabel}`
+          needsChoice
+            ? `Change model source, ${scopeLabel} needs a choice`
+            : needsSetup
+              ? "Connect AI"
+              : `${
+                  ownProgram
+                    ? `Change model source, currently ${ownProgram}`
+                    : `Change model source, currently ${currentProviderLabel}, ${selectedModelLabel}`
+                }${scopeLabel ? ", " + scopeLabel : ""}${capacity?.warning ? ", " + capacity.summary : ""}`
         }
         aria-haspopup="dialog"
         aria-expanded={isOpen}
@@ -577,12 +717,15 @@ export function ModelDropdown({
             closeDropdown();
             return;
           }
-          setPickerView("quick");
+          if (setupOnly) return handleOpenProviders();
+          setPickerView(needsChoice || disconnected ? "advanced" : "quick");
           setIsOpen(true);
         }}
         onKeyDown={handleKeyDown}
+        aria-keyshortcuts="ArrowDown Shift+ArrowDown"
       >
-        {agent ? (
+        {scopeLabel === "Approach A" && <span className="model-comparison-label">A</span>}
+        {needsChoice ? null : agent ? (
           <AgentIcon program={agent.program} size={14} />
         ) : (
           <LLMProviderIcon
@@ -590,9 +733,19 @@ export function ModelDropdown({
             size={14}
           />
         )}
-        {/* The logo stands for Claude Code; the button's label and tooltip name it. */}
-        <span className="model-label-text" hidden={claudeCodeChosen}>
-          {claudeCodeChosen ? null : (agent?.name ?? selectedModelLabel)}
+        <span
+          className="model-label-text"
+          hidden={claudeCodeChosen && !repositoryDraft && !sessionAccessLabel}
+        >
+          {needsChoice
+            ? "Choose source"
+            : needsSetup
+              ? "Connect AI"
+              : claudeCodeChosen
+                ? repositoryDraft || sessionAccessLabel
+                  ? "Claude Code"
+                  : null
+                : (agent?.name ?? selectedModelLabel)}
         </span>
         {agentModel?.chosen && (
           <span className="model-selector-effort">{agentModel.name.split("/").pop()}</span>
@@ -602,7 +755,23 @@ export function ModelDropdown({
             {describeClaudeCodeOptions(claudeCode.options)}
           </span>
         )}
-        {effectiveReasoningEffort && !ownProgram && (
+        {capacity?.warning && (
+          <span className="picker-limit">{claudeCodeChosen ? "Plan limit" : "Budget"}</span>
+        )}
+        {repositoryDraft &&
+          !needsChoice &&
+          !effectiveReasoningEffort &&
+          !ownProgram &&
+          !needsSetup &&
+          selectedReasoningEfforts.length > 0 && (
+            <span
+              className="model-selector-effort"
+              title="The model chooses its default reasoning effort"
+            >
+              Default effort
+            </span>
+          )}
+        {effectiveReasoningEffort && !ownProgram && !needsSetup && !needsChoice && (
           <span className="model-selector-effort">
             {
               reasoningEffortOptions.find((option) => option.value === effectiveReasoningEffort)
@@ -622,6 +791,13 @@ export function ModelDropdown({
           <path d="M6 9l6 6 6-6" />
         </svg>
       </button>
+      {sessionAccessLabel && !isOpen && (
+        <span className="session-source-detail" aria-hidden="true">
+          <strong>{needsSetup ? "Connect AI" : (ownProgram ?? currentProviderLabel)}</strong>
+          {!needsSetup && !ownProgram && <span>{selectedModelLabel}</span>}
+          <span>Access · {sessionAccessLabel}</span>
+        </span>
+      )}
       {isOpen && (
         <div
           className={`model-dropdown ${pickerView === "quick" ? "model-dropdown-quick" : "model-dropdown-advanced"} ${align === "right" ? "align-right" : ""}${opensDown ? " opens-down" : ""}`}
@@ -629,6 +805,9 @@ export function ModelDropdown({
           {pickerView === "quick" && claudeCodeChosen ? (
             <ClaudeCodeQuickPanel
               claudeCode={claudeCode}
+              favorites={favorites}
+              capacity={capacity}
+              backup={backup}
               modelLabel={selectedModelLabel}
               onUseModel={() => {
                 claudeCode.onChoose(false);
@@ -639,6 +818,7 @@ export function ModelDropdown({
           ) : pickerView === "quick" && agents && agent ? (
             <AgentQuickPanel
               choice={{ ...agents, chosen: agent }}
+              favorites={favorites}
               modelLabel={selectedModelLabel}
               onUseModel={() => {
                 void agents.onChoose(null, {});
@@ -648,8 +828,14 @@ export function ModelDropdown({
             />
           ) : pickerView === "quick" ? (
             <QuickModelPicker
+              scopeLabel={scopeLabel}
+              backup={backup}
+              favorites={favorites}
               providerType={selectedProvider}
               providerLabel={currentProviderLabel}
+              modelKey={selectedModel}
+              capacity={capacity}
+              accessDetail={currentAccess.detail}
               accessLabel={currentAccess.label}
               selectedModelLabel={selectedModelLabel}
               selectedModelInfo={selectedModelInfo}
@@ -667,10 +853,12 @@ export function ModelDropdown({
             />
           ) : (
             <ModelSourcePicker
+              scopeLabel={scopeLabel}
+              initialProvider={backupTab}
               providers={configuredProviders}
               selectedProvider={selectedProvider}
               selectedModel={selectedModel}
-              modelInUse={!ownProgram}
+              modelInUse={!ownProgram && !needsChoice}
               selectedReasoningEffort={effectiveReasoningEffort}
               reasoningOptions={
                 ownProgram
@@ -690,7 +878,10 @@ export function ModelDropdown({
                   reasoningEffort,
                 })
               }
-              onBack={() => setPickerView("quick")}
+              onBack={() => {
+                setBackupTab(undefined);
+                setPickerView("quick");
+              }}
               onClose={closeAndRestoreFocus}
               onManageSources={handleOpenProviders}
               claudeCode={claudeCode}

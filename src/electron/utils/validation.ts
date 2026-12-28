@@ -390,7 +390,20 @@ export const AgentConfigSchema = z
       .regex(/^[A-Za-z0-9-]{8,64}$/)
       .optional(),
     compareVariant: z.number().int().min(1).max(8).optional(),
-    compareCheckCommand: z.string().trim().min(1).max(500).optional(),
+    compareCheckCommand: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .regex(/^[^\0\r\n]+$/)
+      .optional(),
+    worktreeCheckCommand: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .regex(/^[^\0\r\n]+$/)
+      .optional(),
     autoApproveTypes: z.array(z.string().min(1).max(200)).max(50).optional(),
     allowSharedContextMemory: z.boolean().optional(),
     conversationMode: z.enum(["task", "chat", "hybrid"]).optional(),

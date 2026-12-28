@@ -239,4 +239,9 @@ export interface RoutineWorkflowApprovalRequest {
   approvalId?: string;
   /** Digest of the action revision displayed by the client; absent legacy reviews are refreshed. */
   reviewDigest?: string;
+  /** Required by a paired-browser link. The server verifies the original issue time and expiry. */
+  linkedReviewUpdatedAt?: number;
 }
+
+/** Expiring a shortcut leaves the underlying review available in Automation Activity. */
+export const WORKFLOW_REVIEW_LINK_TTL_MS = 24 * 60 * 60 * 1_000;

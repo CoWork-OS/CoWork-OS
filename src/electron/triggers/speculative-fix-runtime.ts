@@ -85,12 +85,23 @@ export function createSpeculativeFixRuntime(input: {
           "read",
           "speculative fix diff",
         );
+        // Bind the delivery decision to one clean revision. Background work can repeat the
+        // built-in Git check here, never a new command requiring user authorization.
+        const { candidate } = await worktreeManager.inspectCandidate(info);
+        if (candidate.kind === "patch" && candidate.state === "unchecked") {
+          await worktreeManager.reviewAction({
+            taskId,
+            revision: candidate.revision,
+            action: "check",
+          });
+        }
         // Against the commit the worktree started from: the base branch may have moved since.
         const stats = await GitService.getDiffStats(
           info.worktreePath,
           info.baseCommit || info.baseBranch,
         );
         return {
+          revision: candidate.revision,
           filesChanged: stats.filesChanged,
           linesAdded: stats.linesAdded,
           linesRemoved: stats.linesRemoved,

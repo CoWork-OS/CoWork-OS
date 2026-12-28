@@ -89,6 +89,7 @@ import {
   countSidebarSessionStates,
   filterSidebarSessionsByState,
   getSidebarSessionRowHeight,
+  sidebarSessionIdentity,
   showsActivityBesideTitle,
   sidebarSessionNeedsYou,
   withAttentionOverlay,
@@ -101,6 +102,7 @@ import { BUILD_FOCUS_COMPOSER_EVENT } from "./calm/build-events";
 import { bindMenuKeyboard, useMenuKeyboard } from "./calm/useMenuKeyboard";
 import type { SidebarDestinationId, SidebarPanelTab } from "./sidebar/sidebar-destinations";
 import { getProjectTints } from "./sidebar/sidebar-tints";
+import { NextAttentionButton } from "./sidebar/NextAttentionButton";
 import "./sidebar/sidebar-panel.css";
 import { BOT_PROFILE_DELETED_EVENT, BOT_PROFILE_UPDATED_EVENT } from "./BotProfileDialog";
 import type { BotConversationRosterProjection } from "../../shared/bot-lifecycle";
@@ -178,6 +180,8 @@ interface SidebarProps {
    * Keeps the row labels, the Needs you filter and its count in line with Today and the bell.
    */
   attentionWaiting?: ReadonlyMap<string, string>;
+  deferredQuestions?: ReadonlyMap<string, number>;
+  onNextAttentionSession?: () => void;
   onSelectTask: (id: string | null) => void;
   /** Opens a session in a tab of its own: the row menu, Cmd/Ctrl-click and middle-click. */
   onOpenTaskInNewTab?: (id: string, options?: { activate?: boolean }) => void;
@@ -589,6 +593,7 @@ function getTaskTreeNodeSearchText(node: TaskTreeNode): string {
       node.task.semanticSummary,
       node.task.resultSummary,
       node.task.branchLabel,
+      sidebarSessionIdentity(node.task),
       node.task.id,
     ]
       .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
@@ -813,7 +818,7 @@ function getSidebarTaskListSignature(tasks: Task[]): string {
   for (let i = 0; i < tasks.length; i++) {
     const t = tasks[i];
     parts.push(
-      `${t.id}:${t.status}:${t.terminalStatus ?? ""}:${t.awaitingUserInputReasonCode ?? ""}:${t.stopReasons?.join(";") ?? ""}:${t.updatedAt ?? 0}:${t.assignedAgentRoleId ?? ""}:${t.agentConfig?.botConversation ? "bot" : ""}`,
+      `${t.id}:${t.status}:${t.terminalStatus ?? ""}:${t.awaitingUserInputReasonCode ?? ""}:${t.stopReasons?.join(";") ?? ""}:${t.updatedAt ?? 0}:${t.assignedAgentRoleId ?? ""}:${t.agentConfig?.botConversation ? "bot" : ""}:${t.title}:${sidebarSessionIdentity(t)}`,
     );
   }
   return `${tasks.length}|${parts.join(",")}`;
@@ -996,6 +1001,8 @@ export function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): bo
     prev.onOpenWorkspacePlan === next.onOpenWorkspacePlan &&
     prev.onSessionOrderChange === next.onSessionOrderChange &&
     prev.onOpenBotMemory === next.onOpenBotMemory &&
+    prev.deferredQuestions === next.deferredQuestions &&
+    prev.onNextAttentionSession === next.onNextAttentionSession &&
     prev.attentionWaiting === next.attentionWaiting
   );
 }
@@ -1024,6 +1031,8 @@ function SidebarComponent({
   isLoadingSessions = false,
   completionAttentionTaskIds = [],
   attentionWaiting,
+  deferredQuestions,
+  onNextAttentionSession,
   onSelectTask,
   onOpenTaskInNewTab,
   onOpenAgents,
@@ -1111,7 +1120,10 @@ function SidebarComponent({
   const renameInputRef = useRef<HTMLInputElement>(null);
   const sessionSearchInputRef = useRef<HTMLInputElement>(null);
   const taskListRef = useRef<HTMLDivElement>(null);
-  const activityOf = useMemo(() => withAttentionOverlay(attentionWaiting), [attentionWaiting]);
+  const activityOf = useMemo(
+    () => withAttentionOverlay(attentionWaiting, deferredQuestions),
+    [attentionWaiting, deferredQuestions],
+  );
   const completionAttentionSet = useMemo(
     () => new Set(completionAttentionTaskIds),
     [completionAttentionTaskIds],
@@ -2087,8 +2099,7 @@ function SidebarComponent({
     if (groupByActivity) {
       const now = new Date();
       const groups = groupSessionsByActivity([...unpinnedTaskTree].sort(compareTaskTreeNodes), {
-        needsYou: (node) =>
-          activityOf(node.task)?.category === "needs-you" || isCompletionUnread(node.task),
+        needsYou: needsYouForGroup,
         dayBucket: (task) => getSidebarRecencyBucket(task, now),
       });
       for (const group of groups) {
@@ -2177,7 +2188,7 @@ function SidebarComponent({
     unpinnedAutomatedTaskTree,
     activityOf,
     groupByActivity,
-    isCompletionUnread,
+    needsYouForGroup,
     unpinnedTaskTree,
     sidebarSections,
     sectionSplit,
@@ -2723,6 +2734,10 @@ function SidebarComponent({
       activity.label === "Running";
     const resultSnippet =
       groupByActivity && !activity && !isSubAgent ? sidebarResultSnippet(task) : null;
+    const identity = sidebarSessionIdentity(task);
+    const detailLine = [activity && !activityBesideTitle && activity.label, identity, resultSnippet]
+      .filter(Boolean)
+      .join(" · ");
     const rowStatus =
       activity?.category === "needs-you"
         ? "paused"
@@ -2853,7 +2868,7 @@ function SidebarComponent({
 
     return (
       <div
-        className={`task-item cli-task-item ${(activity && !activityBesideTitle) || resultSnippet ? "cli-task-item-with-activity" : ""} ${highlightSelection && selectedTaskId === task.id ? "task-item-selected" : ""} ${isSubAgent ? "task-item-subagent" : ""} ${node.synthetic ? "task-item-group-root" : ""} ${modeClass} ${hasChildren ? "task-item-has-children" : ""} ${showCompletionAttention ? "task-completion-unread" : ""} ${isActiveSessionStatus(rowStatus) ? "task-item-running" : ""}`}
+        className={`task-item cli-task-item ${detailLine ? "cli-task-item-with-activity" : ""} ${highlightSelection && selectedTaskId === task.id ? "task-item-selected" : ""} ${isSubAgent ? "task-item-subagent" : ""} ${node.synthetic ? "task-item-group-root" : ""} ${modeClass} ${hasChildren ? "task-item-has-children" : ""} ${showCompletionAttention ? "task-completion-unread" : ""} ${isActiveSessionStatus(rowStatus) ? "task-item-running" : ""}`}
         data-task-id={node.synthetic ? undefined : task.id}
         onClick={(event) => {
           if (node.synthetic) return;
@@ -3063,14 +3078,12 @@ function SidebarComponent({
               </span>
             </div>
           )}
-          {activity && !activityBesideTitle && renameTaskId !== task.id && (
-            <div className={`cli-task-activity ${activity.category ?? "queued"}`}>
-              {activity.label}
-            </div>
-          )}
-          {resultSnippet && renameTaskId !== task.id && (
-            <div className="cli-task-activity result" title={resultSnippet}>
-              {resultSnippet}
+          {detailLine && renameTaskId !== task.id && (
+            <div
+              className={`cli-task-activity ${activity && !activityBesideTitle ? (activity.category ?? "queued") : "result"}`}
+              title={identity || resultSnippet ? detailLine : undefined}
+            >
+              {detailLine}
             </div>
           )}
         </div>
@@ -3225,7 +3238,7 @@ function SidebarComponent({
         return <div className="sidebar-date-group">{row.label}</div>;
       }
       const filtering = hasSessionSearch || hasSessionStateFilter;
-      return (
+      const toggle = (
         <button
           type="button"
           className="sidebar-date-group sidebar-date-group-toggle"
@@ -3247,6 +3260,15 @@ function SidebarComponent({
           )}
         </button>
       );
+      if (row.label === NEEDS_YOU_GROUP_LABEL && onNextAttentionSession) {
+        return (
+          <div className="sidebar-attention-group">
+            {toggle}
+            <NextAttentionButton compact onNext={onNextAttentionSession} />
+          </div>
+        );
+      }
+      return toggle;
     }
     if (row.kind === "section-header" && row.userSectionId) {
       const sectionId = row.userSectionId;
@@ -3283,6 +3305,9 @@ function SidebarComponent({
           <span>{row.label}</span>
           {row.count !== undefined && (
             <span className="sidebar-navigation-section-count">{row.count}</span>
+          )}
+          {row.id === "section:needs-you" && onNextAttentionSession && (
+            <NextAttentionButton compact onNext={onNextAttentionSession} />
           )}
           {row.action === "add-workspace" && (
             <>

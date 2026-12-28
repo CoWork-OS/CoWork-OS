@@ -20,14 +20,54 @@ export const CONNECTED_AGENT_IPC_CHANNELS = {
 } as const;
 
 /** The programs CoWork knows how to start. The main process alone knows their commands. */
-export const CONNECTED_AGENT_PROGRAMS = ["opencode", "hermes", "droid"] as const;
+export const CONNECTED_AGENT_PROGRAMS = [
+  "codex-acp",
+  "agy",
+  "muse",
+  "opencode",
+  "hermes",
+  "droid",
+] as const;
 export type ConnectedAgentProgram = (typeof CONNECTED_AGENT_PROGRAMS)[number];
 
 export const CONNECTED_AGENT_PROGRAM_LABELS: Record<ConnectedAgentProgram, string> = {
+  "codex-acp": "Codex ACP",
+  agy: "Antigravity",
+  muse: "Muse Code",
   opencode: "OpenCode",
   hermes: "Hermes Agent",
   droid: "Factory Droid",
 };
+
+/** These programs use their own installed sign-in. CoWork does not offer a
+ * custom environment or an alternate executable for them. */
+export const INSTALLED_AGENT_SETUP: Partial<
+  Record<
+    ConnectedAgentProgram,
+    {
+      description: string;
+      signIn: string;
+    }
+  >
+> = {
+  "codex-acp": {
+    description:
+      "Requires the separate codex-acp adapter. The Codex CLI alone supports delegation.",
+    signIn: "Sign in with Codex in your terminal, then check the adapter again.",
+  },
+  agy: {
+    description: "Requires an Antigravity CLI release with agy acp.",
+    signIn: "Sign in with the Antigravity CLI in your terminal, then check again.",
+  },
+  muse: {
+    description: "Experimental. Requires a Muse Code release with muse acp enabled.",
+    signIn: "Sign in with Muse Code in your terminal, then check again.",
+  },
+};
+
+export function allowsAgentVariables(program: ConnectedAgentProgram): boolean {
+  return program === "opencode" || program === "hermes" || program === "droid";
+}
 
 export const MAX_CONNECTED_AGENTS = 20;
 export const MAX_CONNECTED_AGENT_NAME = 40;

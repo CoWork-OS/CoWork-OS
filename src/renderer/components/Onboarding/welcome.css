@@ -101,6 +101,41 @@
   font-weight: 500;
 }
 
+.welcome-installed-programs {
+  margin-block: 8px;
+}
+
+.welcome .welcome-installed-programs .onboarding-route-link {
+  margin-inline-start: 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.installed-agent-setup {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.installed-agent-setup .claude-code-notice {
+  margin: 0;
+  padding-left: 16px;
+  font-size: inherit;
+}
+
+.installed-agent-setup .settings-description {
+  margin: 0;
+}
+
+.installed-agent-setup strong {
+  color: var(--color-text-primary);
+}
+
 .welcome .found-accounts-text span,
 .welcome-row-text span,
 .welcome-check,
@@ -334,6 +369,24 @@
   cursor: pointer;
 }
 
+@media (max-height: 880px) {
+  .welcome {
+    padding-block: 18px 10px;
+  }
+
+  .welcome header {
+    margin-bottom: 16px;
+  }
+
+  .welcome-section {
+    padding-block: 11px;
+  }
+
+  .welcome footer {
+    padding-top: 12px;
+  }
+}
+
 @media (max-width: 640px) {
   .welcome-section {
     grid-template-columns: minmax(0, 1fr);
@@ -347,4 +400,83 @@
   .welcome footer {
     flex-wrap: wrap;
   }
+}
+
+.welcome-sample {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
+.welcome-sample summary {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.welcome-sample[open] summary > svg {
+  transform: rotate(90deg);
+}
+
+.welcome-sample-content {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  margin-top: 9px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-bg-secondary);
+}
+
+.welcome .welcome-sample-content p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.welcome .welcome-sample-content [aria-live] {
+  color: var(--color-text-primary);
+}
+
+.welcome-sample-choices {
+  display: flex;
+  gap: 4px;
+}
+
+.welcome-sample-choices button {
+  padding: 5px 12px;
+  font: inherit;
+  color: var(--color-text-secondary);
+  background: transparent;
+  cursor: pointer;
+  border: 1px solid transparent;
+  border-radius: 8px;
+}
+
+.welcome-sample-choices [aria-pressed="true"] {
+  border-color: var(--color-border);
+  color: var(--color-text-primary);
+  background: var(--color-bg-primary);
+}
+
+.welcome-sample-content .onboarding-route-link {
+  justify-self: start;
+  text-align: left;
+}
+
+.welcome-sample :is(button, summary):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.welcome .welcome-connection-kind {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  margin: 10px 0 4px;
+}
+
+.welcome .welcome-first-route,
+.welcome .welcome-helpers {
+  margin: 5px 0 12px;
 }

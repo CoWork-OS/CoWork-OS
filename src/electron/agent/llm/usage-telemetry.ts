@@ -219,12 +219,15 @@ export async function estimateTaskDuration(
 export async function estimateTaskCost(
   modelId: string,
   minSamples = 3,
+  provider?: string,
 ): Promise<TaskCostEstimate | null> {
   const db = getDb();
   const model = String(modelId || "").trim();
   if (!db || !model) return null;
   try {
-    const totals = (await serviceStatements(db).unit("usageTelemetry_taskCostTotals", [model]))
+    const totals = (
+      await serviceStatements(db).unit("usageTelemetry_taskCostTotals", [model, provider])
+    )
       .filter((value) => Number.isFinite(value) && value > 0)
       .sort((a, b) => a - b);
     if (totals.length < minSamples) return null;

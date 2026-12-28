@@ -1390,6 +1390,9 @@ export const STORAGE_UNITS = {
     "findSideSessions",
     { readonly: true },
   ),
+  task_findHandoffs: storeUnit((db: Database.Database) => new TaskStore(db), "findHandoffs", {
+    readonly: true,
+  }),
   task_delete: storeUnit((db: Database.Database) => new TaskStore(db), "delete", {
     readonly: false,
   }),

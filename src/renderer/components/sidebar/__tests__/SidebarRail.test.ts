@@ -25,15 +25,23 @@ describe("SidebarRail", () => {
 
   it("renders fixed destinations, then More, then pinned items, with Settings last", () => {
     const markup = renderRail();
-    const order = ["Home", "Inbox", "Bots", "Automations", "More", "Devices", "Settings"].map(
-      (label) => markup.indexOf(`aria-label="${label}"`),
-    );
+    const order = [
+      "Home",
+      "Work",
+      "Inbox",
+      "Bots",
+      "Automations",
+      "Library",
+      "More",
+      "Devices",
+      "Settings",
+    ].map((label) => markup.indexOf(`aria-label="${label}"`));
 
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(markup).toContain('class="sidebar-rail-divider"');
     expect(markup).not.toContain('aria-label="Mission Control"');
-    expect(markup).not.toContain('aria-label="Library"');
+    expect(markup).toContain('aria-label="Library"');
   });
 
   it("starts sessions and lists current ones as icons while the panel is hidden", () => {
@@ -113,7 +121,7 @@ describe("SidebarRail", () => {
     const markup = renderRail({ initialPinnedIds: ["missionControl"] });
     expect(markup).not.toContain("sidebar-rail-label");
     expect(markup).toMatch(
-      /aria-label="Mission Control"[^>]*data-tooltip="Mission Control \(Ctrl\+5\)"/,
+      /aria-label="Mission Control"[^>]*data-tooltip="Mission Control \(Ctrl\+7\)"/,
     );
     expect(markup).toMatch(/aria-label="More"[^>]*data-tooltip="More"/);
   });
@@ -121,7 +129,7 @@ describe("SidebarRail", () => {
   it("numbers the rail for Ctrl+1–9, pinned items included", () => {
     const markup = renderRail();
     expect(markup).toMatch(/aria-keyshortcuts="Control\+1" data-tooltip="Home \(Ctrl\+1\)"/);
-    expect(markup).toMatch(/aria-keyshortcuts="Control\+5" data-tooltip="Devices \(Ctrl\+5\)"/);
+    expect(markup).toMatch(/aria-keyshortcuts="Control\+7" data-tooltip="Devices \(Ctrl\+7\)"/);
     // More and Settings aren't destinations to number.
     expect(markup).not.toMatch(/aria-label="More"[^>]*aria-keyshortcuts/);
     expect(markup).not.toMatch(/aria-label="Settings"[^>]*aria-keyshortcuts/);
@@ -130,7 +138,7 @@ describe("SidebarRail", () => {
   it("uses ⌘ on macOS", () => {
     vi.stubGlobal("window", { electronAPI: { getPlatform: () => "darwin" } });
     const markup = renderRail();
-    expect(markup).toMatch(/aria-keyshortcuts="Meta\+2" data-tooltip="Inbox \(⌘2\)"/);
+    expect(markup).toMatch(/aria-keyshortcuts="Meta\+2" data-tooltip="Work \(⌘2\)"/);
   });
 
   it("follows a saved order, and the shortcuts follow it", () => {

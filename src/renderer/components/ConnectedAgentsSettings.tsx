@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   agentVariableProblem,
+  allowsAgentVariables,
   CONNECTED_AGENT_NOTICE,
   CONNECTED_AGENT_PROGRAM_LABELS,
+  INSTALLED_AGENT_SETUP,
   MAX_CONNECTED_AGENT_NAME,
   type ConnectedAgentsState,
   type ConnectedAgentStatus,
@@ -140,6 +142,7 @@ export function AgentCard({
   const [removing, setRemoving] = useState(false);
   useEffect(() => setName(agent.name), [agent.name]);
   const { status } = agent;
+  const setup = INSTALLED_AGENT_SETUP[agent.program];
   const checking = busy === "check" || busy === "signIn";
   const run = (kind: string, action: () => Promise<ConnectedAgentsState> | undefined) =>
     void act(`${agent.id}:${kind}`, action);
@@ -238,7 +241,12 @@ export function AgentCard({
           : `${agent.enabled ? "" : "Turned off. "}${describeAgentStatus(status)}`}
         {!checking && status.message ? ` It said: ${status.message}` : ""}
       </p>
-      {status.state === "sign_in" && !checking && (
+      {setup && (
+        <p className="settings-description">
+          {setup.description} {status.state === "sign_in" && !checking ? setup.signIn : ""}
+        </p>
+      )}
+      {!setup && status.state === "sign_in" && !checking && (
         <ul className="connected-agent-sign-in">
           {status.signIn.map((method) => (
             <li key={method.id}>
@@ -267,7 +275,7 @@ export function AgentCard({
           ))}
         </ul>
       )}
-      <AgentVariables agent={agent} act={act} />
+      {allowsAgentVariables(agent.program) && <AgentVariables agent={agent} act={act} />}
     </section>
   );
 }
@@ -276,9 +284,9 @@ export function AgentCard({
  * Settings > AI & Models > Agents: other agents the person installed, each with its own sign-in.
  * A session can then run in one of them, like in Claude Code.
  */
-export function ConnectedAgentsSettings() {
+export function ConnectedAgentsSettings({ onboarding }: { onboarding?: ConnectedAgentsState }) {
   const available = connectedAgentsAvailable();
-  const [state, setState] = useState<ConnectedAgentsState | null>(null);
+  const [state, setState] = useState<ConnectedAgentsState | null>(onboarding ?? null);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
 
@@ -307,8 +315,8 @@ export function ConnectedAgentsSettings() {
   );
 
   useEffect(() => {
-    if (available) void act("list", () => window.electronAPI.getConnectedAgents?.());
-  }, [available, act]);
+    if (available && !onboarding) void act("list", () => window.electronAPI.getConnectedAgents?.());
+  }, [available, act, onboarding]);
 
   if (!available) {
     return (
@@ -324,57 +332,108 @@ export function ConnectedAgentsSettings() {
     let added: string | undefined;
     await act(program, async () => {
       const next = await window.electronAPI.addConnectedAgent!({ program });
-      added = next.agents.find((agent) => !known.has(agent.id))?.id;
+      added = next.agents.find((agent) => agent.program === program && !known.has(agent.id))?.id;
       return next;
     });
     const id = added;
     if (id) await act(`${id}:check`, () => window.electronAPI.checkConnectedAgent?.({ id }));
   };
 
+  const programs = state?.programs.filter(
+    ({ program, installed }) =>
+      !onboarding || (installed && !state.agents.some((agent) => agent.program === program)),
+  );
   return (
-    <div className="settings-section claude-code-settings">
-      <h3>Agents</h3>
-      <p className="settings-description">
-        Run a session in another agent you already have on this computer. CoWork talks to it over
-        the Agent Client Protocol and shows its work, files and questions in the conversation.
-      </p>
+    <div className={onboarding ? "installed-agent-setup" : "settings-section claude-code-settings"}>
+      {!onboarding && (
+        <>
+          <h3>Agents</h3>
+          <p className="settings-description">
+            Use installed programs in New session or Build comparisons. Adding one starts it in an
+            empty folder to check its account and models. No task is sent.
+          </p>
+        </>
+      )}
       <ul className="claude-code-notice">
         {CONNECTED_AGENT_NOTICE.map((line) => (
           <li key={line}>{line}</li>
         ))}
       </ul>
-      <p className="settings-description">
-        <a href={DOCS_URL} target="_blank" rel="noreferrer">
-          What CoWork starts, asks and refuses
-        </a>
-      </p>
+      {!onboarding && (
+        <p className="settings-description">
+          <a href={DOCS_URL} target="_blank" rel="noreferrer">
+            What CoWork starts, asks and refuses
+          </a>
+        </p>
+      )}
       {error && (
         <p className="claude-code-warning" role="alert">
           {error}
         </p>
       )}
-      {state?.agents.map((agent) => (
-        <AgentCard key={agent.id} agent={agent} busy={busy[agent.id]} act={act} />
-      ))}
-      <h4>Add an agent</h4>
+      {state?.agents.map((agent) =>
+        onboarding ? (
+          <div key={agent.id} className="installed-agent-result" role="status">
+            <strong>{agent.name}</strong>
+            {" · "}
+            {busy[agent.id]
+              ? "Checking…"
+              : !agent.enabled
+                ? "Turned off in Settings."
+                : describeAgentStatus(agent.status)}
+            {agent.status.state === "sign_in" &&
+              " " +
+                (INSTALLED_AGENT_SETUP[agent.program]?.signIn ??
+                  "Sign in under Settings → Agents.")}
+          </div>
+        ) : (
+          <AgentCard key={agent.id} agent={agent} busy={busy[agent.id]} act={act} />
+        ),
+      )}
+      {!onboarding && (
+        <div className="claude-code-row">
+          <h4>Add an agent</h4>
+          <button
+            type="button"
+            className="button-secondary button-small"
+            disabled={Boolean(busy.list)}
+            onClick={() => void act("list", () => window.electronAPI.getConnectedAgents?.())}
+          >
+            {busy.list ? "Refreshing…" : "Refresh programs"}
+          </button>
+        </div>
+      )}
+      {onboarding && Boolean(programs?.length) && (
+        <p className="settings-description">
+          Add starts the program in an empty folder to check its account and models. No task is
+          sent.
+        </p>
+      )}
       <ul className="connected-agent-programs">
-        {state?.programs.map(({ program, installed }) => (
+        {programs?.map(({ program, installed }) => (
           <li key={program}>
             <AgentIcon program={program} size={18} />
             <span>
               <strong>{CONNECTED_AGENT_PROGRAM_LABELS[program]}</strong>
               <span className="settings-description">
-                {installed ? "Found on this computer" : "Not found on this computer"}
+                {!onboarding &&
+                  (installed ? "Found on this computer" : "Not found on this computer")}
+                {INSTALLED_AGENT_SETUP[program] && (
+                  <>
+                    {!onboarding && " · "}
+                    {INSTALLED_AGENT_SETUP[program]?.description}
+                  </>
+                )}
               </span>
             </span>
             <button
               type="button"
               className="button-secondary"
-              disabled={!installed || busy[program] !== undefined}
+              disabled={!installed || Object.keys(busy).length > 0}
               aria-label={`Add ${CONNECTED_AGENT_PROGRAM_LABELS[program]}`}
               onClick={() => void add(program)}
             >
-              {state.agents.some((agent) => agent.program === program) ? "Add another" : "Add"}
+              {state?.agents.some((agent) => agent.program === program) ? "Add another" : "Add"}
             </button>
           </li>
         ))}

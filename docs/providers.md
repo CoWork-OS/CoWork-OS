@@ -85,7 +85,9 @@ To use a Claude subscription, CoWork can run a session in the Claude Code you in
 sign-in. CoWork never handles the subscription's credentials. For everything else use an API key. See
 [Running a session in your own Claude Code](claude-code-runtime.md).
 
-OpenCode, Hermes Agent and Factory Droid can run a session with their own sign-in and models too. See
+Codex ACP, Antigravity, Muse Code (experimental), OpenCode, Hermes Agent and Factory Droid
+can run a session with their own sign-in and models. Direct Codex sessions need the separate
+`codex-acp` adapter. See
 [Running a session in another agent](connected-agents.md).
 
 ### APIs, gateways, and cloud credentials

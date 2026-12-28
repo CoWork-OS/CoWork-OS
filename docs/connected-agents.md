@@ -1,6 +1,6 @@
 # Running a session in another agent
 
-CoWork OS can run a session in another agent you already have on this computer: OpenCode, Hermes Agent or Factory Droid. The agent works with its own sign-in, models, settings and tools. CoWork shows its answers, commands, files and questions in the conversation, like those of any other session.
+CoWork OS can run a session in Codex ACP, Antigravity, Muse Code (experimental), OpenCode, Hermes Agent or Factory Droid. The installed program uses its own sign-in, models, settings and tools. CoWork shows the answers, commands, files and questions the program reports.
 
 CoWork talks to the agent over the [Agent Client Protocol](https://agentclientprotocol.com). For Claude Code, see [Running a session in your own Claude Code](claude-code-runtime.md), which works differently.
 
@@ -13,15 +13,17 @@ CoWork talks to the agent over the [Agent Client Protocol](https://agentclientpr
 
 ## Set it up
 
-1. Install the agent yourself. CoWork doesn't download, bundle or update any of them.
-2. Open **Settings > AI & Models > Agents** and choose **Add** next to it. CoWork then asks the agent for its version, its models and whether it is signed in. This sends no message, so it costs nothing.
-3. If the agent isn't signed in, the page lists the ways it offers. Some are a command for your own terminal, which you can copy. For others CoWork asks the agent to sign in, which usually opens a page in your browser. Then choose **Check again**.
-4. In a new session, open the model menu, choose **Custom** and pick the agent beside the providers, then one of its models. **Default** leaves the choice to the agent. Options such as reasoning effort are below the list when the agent offers them.
+1. Install a supported program and sign in with it. CoWork doesn't download, bundle or update these programs. Check the [required command](#what-cowork-starts) for your version.
+2. On first start, choose **Review programs** under **Installed programs**. Later, open **Settings > AI & Models > Agents** and choose **Refresh programs** if needed. Discovery only finds the executable. It cannot verify your plan, account or the program's support for this protocol.
+3. Choose **Add** beside the program. CoWork starts it in an empty folder and asks for its version, available models and account status. No task is sent. If sign-in is required for Codex ACP, Antigravity or Muse Code, use the program in your own terminal, then choose **Check again** in Settings. Other agents can offer a sign-in command or browser flow.
+4. Choose **Open workspace** if prompted. In New session or Build, open the model menu and choose the agent beside the providers, then one of its models. **Shift + Down** on the model button opens the full list. **Default** leaves the choice to the agent. Options such as reasoning effort appear when the agent offers them.
 5. Choose **Full access** in the access menu (the shield). CoWork never switches it for you.
 
-The next new session starts in the same agent until you pick another model. The list of models is the one from the last check; **Check again** reads it again.
+Your draft keeps the agent you picked. The list of models comes from the last check. Choose **Check again** to refresh it.
 
-You can add the same agent more than once, for example with two accounts, and give each its own name. Under **Environment variables** you can save variables for one agent, such as an API key or another profile folder. The values are stored encrypted, go only into that agent's own environment and are never shown again. Variables that change which program or library is loaded, such as `PATH`, `NODE_OPTIONS` and `DYLD_INSERT_LIBRARIES`, are refused.
+In a Git repository, [compare two approaches](worktrees.md#start-from-a-session-or-build) from New session or Build. Choose an added agent for either branch and a second program or configured model for the other. Both branches start at the same commit and share the access profile you select. An added agent still requires **Full access**. Supply the same check command for both branches. After an installed program finishes, open **Branch review** and choose **Run checks** for that revision. Repeat for the other branch. A completed agent turn alone does not establish that the check passed.
+
+You can add the same agent more than once and give each its own name. Only OpenCode, Hermes Agent and Factory Droid offer **Environment variables** for an individual agent, such as an API key or another profile folder. The values are stored encrypted, go only into that agent's own environment and are never shown again. Variables that change which program or library is loaded, such as `PATH`, `NODE_OPTIONS` and `DYLD_INSERT_LIBRARIES`, are refused. Adding another copy of Codex ACP, Antigravity or Muse Code does not create another account.
 
 **Turn off** refuses new turns at once, also in existing sessions, and ends what the agent is doing. **Remove** also deletes its variables from CoWork. Neither touches the agent's program or account.
 
@@ -39,9 +41,16 @@ While the session is working, a switch is refused. Sessions in Claude Code, bots
 
 | Agent | Command |
 | --- | --- |
+| [Codex ACP](https://github.com/agentclientprotocol/codex-acp) | `codex-acp` |
+| [Antigravity CLI](https://antigravity.google/docs/ide/extensions/acp/) | `agy acp` |
+| [Muse Code](https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/) (experimental) | `muse acp` |
 | OpenCode | `opencode acp` |
 | Hermes Agent | `hermes acp` |
 | Factory Droid | `droid exec --output-format acp` |
+
+**Codex ACP** requires the separately installed Agent Client Protocol adapter. It bundles a compatible Codex app server. CoWork omits the optional `CODEX_PATH` override. The ordinary `codex` command can appear as an installed helper for [delegated work](acp-acpx-integration.md). It does not satisfy the direct session check. A ChatGPT provider connection in CoWork is a separate choice.
+
+**Antigravity** requires a CLI version that supports `agy acp`. **Muse Code** offers experimental ACP. The command can change or disappear, and some releases or configurations disable it. Check availability with `agy acp --help` or `muse acp --help` in your terminal. CoWork does not pass extra trust flags or enable unavailable features.
 
 The commands are fixed in the app. The window can only name one of these agents, never a command. CoWork looks for the program on your `PATH`, in the folder of the agent's own installer and in the usual folders of package managers. A program inside any of your CoWork workspaces is ignored, so a repository can't plant its own. CoWork does not verify the program's signature.
 
@@ -83,3 +92,12 @@ CoWork's suggested replies, automatic titles and icons, and the watchdog's progr
 OpenCode 1.18 was run for real on macOS: a command, a new file, a restart of the app in between, and a switch to another provider. Hermes Agent connected and continued a conversation, but no tool call was tried. Factory Droid was asked only whether it is signed in. Windows and Linux were not tried.
 
 The automated tests are in `src/electron/agent/connected-agents/__tests__/`, `src/electron/agent/__tests__/executor-connected-agent.test.ts`, `src/electron/ipc/__tests__/connected-agent-handlers.test.ts` and `src/renderer/components/__tests__/connected-agents-ui.test.ts`.
+
+The Codex ACP, Antigravity and Muse Code checks use isolated stand-ins for the documented commands. The Electron driver in `scripts/qa/smoke-installed-comparison.mjs` uses `scripts/qa/fixtures/installed-comparison.mjs` for the agent protocols and `scripts/qa/installed-adapter-steps.mjs` for the desktop actions. The fixtures can write different implementations in separate Git checkouts. Branch review runs the same real Node test against each commit. These tests cover CoWork's behavior. They do not establish compatibility with a given release, sign-in or account entitlement.
+
+After building the desktop app, run each scenario separately in a disposable profile.
+
+```sh
+QA_COMPARE_PAIR=adapters node scripts/qa/drive-desktop.mjs scripts/qa/smoke-installed-comparison.mjs --sessions=1 --theme=warm --mode=light --size=1280x900 --shots=/tmp/cowork-adapter-launch
+QA_COMPARE_PAIR=experimental node scripts/qa/drive-desktop.mjs scripts/qa/smoke-installed-comparison.mjs --sessions=1 --theme=calm --mode=dark --size=1280x900 --shots=/tmp/cowork-muse-launch
+```

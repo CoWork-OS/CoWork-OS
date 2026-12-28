@@ -17,6 +17,15 @@ describe("Composer styles", () => {
     expect(source).toMatch(/\.calm-main \.input-row \{[^}]*padding: 0;/s);
   });
 
+  it("keeps links on the baseline of the words around them, in the box and once sent", () => {
+    const source = readFileSync(mainContentStylesPath, "utf8");
+
+    expect(source).toMatch(/\.composer-link-label \{[^}]*align-self: baseline;/s);
+    const sentLink = source.match(/\.markdown-content a\.x-social-link \{([^}]*)\}/s)?.[1];
+    expect(sentLink).toMatch(/align-items: baseline;/);
+    expect(sentLink).not.toMatch(/vertical-align/);
+  });
+
   it("does not reserve input-row space for an empty workspace dropdown anchor", () => {
     const source = readFileSync(stylesPath, "utf8");
 

@@ -11949,6 +11949,26 @@ button.collab-timeline-thought-agent:hover {
   }
 }
 
+/* A narrow conversation, for example with the browser and the task panel open: beside the
+   controls the text would get a column a word or two wide, so it takes the full width above
+   them. */
+@container (max-width: 480px) {
+  .input-row {
+    flex-wrap: wrap;
+  }
+
+  .input-row > .mention-autocomplete-wrapper {
+    order: -1;
+    flex: 1 0 100%;
+    box-sizing: border-box;
+    padding-inline: 8px;
+  }
+
+  .input-row > .input-actions {
+    margin-left: auto;
+  }
+}
+
 /* Keyboard shortcut hint */
 .keyboard-hint {
   margin-left: auto;

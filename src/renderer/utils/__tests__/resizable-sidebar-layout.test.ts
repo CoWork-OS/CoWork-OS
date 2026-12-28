@@ -3,6 +3,7 @@ import {
   clampResizableSidebarWidth,
   getResizableSidebarWidthConstraints,
   getWorkbenchSidebarWidth,
+  toPreferredSidebarWidth,
 } from "../resizable-sidebar-layout";
 
 describe("resizable sidebar layout", () => {
@@ -58,5 +59,22 @@ describe("resizable sidebar layout beside a docked panel", () => {
     expect(getResizableSidebarWidthConstraints(1200, Number.NaN)).toEqual(
       getResizableSidebarWidthConstraints(1200),
     );
+  });
+
+  it("takes the panel's room from the conversation and the sidebar, not from one of them", () => {
+    const width = 1721;
+    const conversation = (sidebar: number, reserved: number) => width - 8 - reserved - sidebar;
+    const before = getWorkbenchSidebarWidth(width, 0, 1017, "browser");
+    const docked = getWorkbenchSidebarWidth(width, 292, 1017, "browser");
+    expect([conversation(before, 0), before]).toEqual([696, 1017]);
+    expect([conversation(docked, 292), docked]).toEqual([577, 844]);
+  });
+
+  it("saves a divider moved beside a docked panel so that it stays where it was put", () => {
+    const preferred = toPreferredSidebarWidth(700, 1721, 292);
+    expect(getWorkbenchSidebarWidth(1721, 292, preferred, "browser")).toBe(700);
+    // Without the panel the same position keeps the same share.
+    expect(getWorkbenchSidebarWidth(1721, 0, preferred, "browser")).toBe(844);
+    expect(toPreferredSidebarWidth(640, 1112, 0)).toBe(640);
   });
 });

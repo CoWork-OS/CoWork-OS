@@ -208,7 +208,10 @@ function seed() {
       reportTitle,
       "Compare March and April sales. Save a spreadsheet and a short brief for the team.",
       12,
-      "Sales rose **11% in April**, from €29,020 to €32,210. Linen accounted for all of the growth and covered a decline in glass.\n\n| Collection | March | April | Change |\n|:--|--:|--:|--:|\n| Linen | €12,860 | €16,620 | +€3,760 |\n| Ceramics | €9,340 | €9,510 | +€170 |\n| Glass | €6,820 | €6,080 | −€740 |\n\nI’d increase the May linen order and keep the glass order flat. The figures are in `April sales.csv`.",
+      "Sales rose **11% in April**, from €29,020 to €32,210. Linen accounted for all of the growth and covered a decline in glass.\n\n| Collection | March | April | Change |\n|:--|--:|--:|--:|\n| Linen | €12,860 | €16,620 | +€3,760 |\n| Ceramics | €9,340 | €9,510 | +€170 |\n| Glass | €6,820 | €6,080 | −€740 |\n\nI’d increase the May linen order and keep the glass order flat. The figures are in `April sales.csv`." +
+        (scenario === "edges"
+          ? "\n\nSources: [April post](https://x.com/example/status/123), [Sales report](https://example.org/report)"
+          : ""),
       files,
     );
     let another;
@@ -585,6 +588,20 @@ try {
       "April/Notes.md",
     ]);
     assert.equal(await page.locator("button.cli-file-name").count(), 5);
+    if (scenario === "edges") {
+      const label = page.locator(".markdown-content .x-social-link-label").filter({ hasText: "April post" }).first();
+      await label.waitFor();
+      const offset = await label.evaluate((element) => {
+        const report = element.closest("p").querySelector('a[href*="example.org/report"]');
+        const textTop = (link) => {
+          const range = document.createRange();
+          range.selectNodeContents(link);
+          return range.getBoundingClientRect().top;
+        };
+        return Math.abs(textTop(element) - textTop(report));
+      });
+      assert(offset < 1, `Inline source labels differ by ${offset}px`);
+    }
     await capture(page, "result");
     await press(disclosure);
     assert.equal(await outputs.count(), 5);

@@ -8,7 +8,9 @@ import {
   MAX_AGENT_VARIABLES,
   MAX_CONNECTED_AGENT_NAME,
   MAX_CONNECTED_AGENTS,
+  optionsForModel,
   type ConnectedAgentChoices,
+  type ConnectedAgentModelOptions,
   type ConnectedAgentOption,
   type ConnectedAgentProgram,
   type ConnectedAgentStatus,
@@ -33,6 +35,7 @@ export interface SavedAgent {
   variables: Record<string, string>;
   status: ConnectedAgentStatus;
   options: ConnectedAgentOption[];
+  modelOptions?: ConnectedAgentModelOptions[];
   choices: ConnectedAgentChoices;
 }
 
@@ -70,6 +73,9 @@ function readAgent(value: unknown): SavedAgent | null {
     variables: stringRecord(value.variables),
     status: isRecord(value.status) ? (value.status as unknown as ConnectedAgentStatus) : UNCHECKED,
     options: Array.isArray(value.options) ? (value.options as ConnectedAgentOption[]) : [],
+    ...(Array.isArray(value.modelOptions)
+      ? { modelOptions: value.modelOptions as ConnectedAgentModelOptions[] }
+      : {}),
     choices: stringRecord(value.choices),
   };
 }
@@ -136,7 +142,13 @@ export class ConnectedAgentsStore {
       }
       const name = change.name === undefined ? agent.name : cleanName(change.name);
       if (!name) throw new Error("Give the agent a name.");
-      return { ...agent, name, enabled: change.enabled ?? agent.enabled, variables };
+      return {
+        ...agent,
+        name,
+        enabled: change.enabled ?? agent.enabled,
+        variables,
+        ...(change.setVariable || change.removeVariable ? { modelOptions: undefined } : {}),
+      };
     });
   }
 
@@ -145,11 +157,29 @@ export class ConnectedAgentsStore {
     status: ConnectedAgentStatus,
     options: ConnectedAgentOption[] | undefined,
   ): void {
-    this.change(id, (agent) => ({ ...agent, status, options: options ?? agent.options }));
+    this.change(id, (agent) => ({
+      ...agent,
+      status,
+      ...(options ? { options, modelOptions: undefined } : {}),
+    }));
+  }
+
+  /** Keep a bounded list of models checked from the picker without replacing the defaults. */
+  static setModelOptions(id: string, model: string, options: ConnectedAgentOption[]): void {
+    this.change(id, (agent) => ({
+      ...agent,
+      modelOptions: [
+        { model, options: options.filter((option) => option.kind !== "model") },
+        ...(agent.modelOptions ?? []).filter((entry) => entry.model !== model),
+      ].slice(0, 8),
+    }));
   }
 
   static setChoices(id: string, choices: ConnectedAgentChoices): void {
-    this.change(id, (agent) => ({ ...agent, choices: offeredChoices(agent.options, choices) }));
+    this.change(id, (agent) => ({
+      ...agent,
+      choices: offeredChoices(optionsForModel(agent, choices), choices),
+    }));
   }
 
   static remove(id: string): void {
@@ -217,7 +247,7 @@ export function connectedAgentRuntime(
   const agent = ConnectedAgentsStore.get(agentId);
   if (!agent) throw connectedAgentErrors.unknown();
   if (!agent.enabled) throw connectedAgentErrors.disabled(agent.name);
-  const options = offeredChoices(agent.options, choices);
+  const options = offeredChoices(optionsForModel(agent, choices), choices);
   return {
     kind: "agent",
     agentId,

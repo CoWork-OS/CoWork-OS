@@ -141,6 +141,18 @@ describe("added agents in the model menu", () => {
     expect(source({ session: true })).toContain("sends this conversation to Work agent");
   });
 
+  it("shows options that only appear after the model changes", () => {
+    const [model, effort] = agent().options;
+    const shown = agent({
+      options: [model],
+      modelOptions: [{ model: "zen/big", options: [effort] }],
+    });
+    expect(source({ chosen: shown, choices: { model: "zen/big" } }, shown)).toContain("Reasoning");
+    expect(source({ chosen: shown, choices: { model: "zen/small" } }, shown)).not.toContain(
+      "Reasoning",
+    );
+  });
+
   it("points to the settings when the agent can't be used", () => {
     const signedOut = agent({ status: status({ state: "sign_in" }) });
     const markup = source({ onOpenSettings: () => {} }, signedOut);

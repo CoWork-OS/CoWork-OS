@@ -56,13 +56,21 @@ export function forkedConversation(events: readonly TaskEvent[], firstPrompt = "
 }
 
 /**
- * Everything said in a session before it moved to Claude Code. The message being sent now is
- * already in the list; it is given to Claude Code separately.
+ * The current message is sent separately. The daemon records waiting messages immediately,
+ * even before the previous answer, so remove undelivered receipts before finding that message.
  */
 export function earlierConversation(events: readonly TaskEvent[], firstPrompt = ""): string {
-  const last = events.at(-1);
+  const delivered = events.filter((event) => {
+    if ((event.legacyType ?? event.type) !== "user_message") return true;
+    const payload = event.payload as Record<string, unknown> | undefined;
+    const status = payload?.deliveryStatus ?? payload?.status;
+    return (
+      status !== "queued" && status !== "started" && status !== "failed" && status !== "quarantined"
+    );
+  });
+  const last = delivered.at(-1);
   const pending = last && (last.legacyType ?? last.type) === "user_message";
-  return conversationText(pending ? events.slice(0, -1) : events, firstPrompt);
+  return conversationText(pending ? delivered.slice(0, -1) : delivered, firstPrompt);
 }
 
 function conversationText(events: readonly TaskEvent[], firstPrompt: string): string {

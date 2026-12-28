@@ -3,6 +3,7 @@ import type { AgentConfig } from "../../../shared/types";
 import { claudeCodeTurnPermits } from "../claude-code/provenance";
 import { ConnectedAgentRunner } from "../connected-agents/runner";
 import { ConnectedAgentsStore, type SavedAgent } from "../connected-agents/settings";
+import { AgentDaemon } from "../daemon";
 import { TaskExecutor } from "../executor";
 import { LLMProviderFactory } from "../llm/provider-factory";
 
@@ -78,6 +79,27 @@ describe("a task that runs in an added agent", () => {
     await executor.executeWithAcpxRuntime("First");
     expect(prompt).toHaveBeenCalledOnce();
     expect(admitted).toHaveBeenCalledExactlyOnceWith(true);
+  });
+
+  it("rebuilds history from the stored receipts even when the session view only has text", () => {
+    const executor = create();
+    const messages = [
+      { type: "assistant_message", payload: { message: "Earlier answer" } },
+      { type: "user_message", payload: { message: "Current", deliveryStatus: "accepted" } },
+      { type: "user_message", payload: { message: "Next", deliveryStatus: "queued" } },
+      { type: "user_message", payload: { message: "Later", deliveryStatus: "queued" } },
+    ];
+    executor.daemon.getTaskEvents.mockReturnValue(
+      messages.map(({ type, payload }) => ({ type, payload: { message: payload.message } })),
+    );
+    executor.daemon.getAgentReplayEvents = AgentDaemon.prototype.getAgentReplayEvents;
+    executor.daemon.eventRepo = { findByTaskIdAndTypes: vi.fn(() => messages) };
+    const runner = executor.getAcpxRuntimeRunner();
+    expect(runner.input.earlierConversation()).toBe("User: First\n\nAssistant: Earlier answer");
+    expect(executor.daemon.eventRepo.findByTaskIdAndTypes).toHaveBeenCalledWith(executor.task.id, [
+      "user_message",
+      "assistant_message",
+    ]);
   });
 
   it("continues after a restart only when the person resumes it", async () => {

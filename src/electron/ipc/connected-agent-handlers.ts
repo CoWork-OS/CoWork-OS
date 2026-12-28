@@ -24,6 +24,9 @@ import { isMainWindowSender } from "./claude-code-handlers";
 const agentId = z.string().uuid();
 const addSchema = z.object({ program: z.enum(CONNECTED_AGENT_PROGRAMS) }).strict();
 const idSchema = z.object({ id: agentId }).strict();
+const checkSchema = z
+  .object({ id: agentId, model: z.string().min(1).max(200).optional() })
+  .strict();
 const signInSchema = z.object({ id: agentId, methodId: z.string().min(1).max(200) }).strict();
 const updateSchema = z
   .object({
@@ -56,7 +59,7 @@ export interface ConnectedAgentIpcDeps {
 export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
   const check = deps.check ?? checkAgent;
   const locate = deps.locate ?? locateAgent;
-  const checking = new Map<string, Promise<void>>();
+  const checking = new Map<string, { model?: string; done: Promise<void> }>();
 
   const state = async (): Promise<ConnectedAgentsState> => ({
     agents: ConnectedAgentsStore.list().map(toView),
@@ -70,21 +73,37 @@ export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
   });
 
   /** One at a time for an agent: two would only compete for its own files. */
-  const runCheck = (id: string, signInWith?: string): Promise<void> => {
+  const runCheck = (id: string, signInWith?: string, model?: string): Promise<void> => {
     const running = checking.get(id);
-    if (running && !signInWith) return running;
-    const next = (running ?? Promise.resolve())
+    if (running && !signInWith && running.model === model) return running.done;
+    const next = (running?.done.catch(() => {}) ?? Promise.resolve())
       .then(async () => {
         const agent = ConnectedAgentsStore.get(id);
         if (!agent) return;
+        if (model) {
+          const selector = agent.options.find((item) => item.kind === "model");
+          if (!agent.enabled || !selector?.values.some(({ value }) => value === model)) {
+            throw new Error("This model is unavailable.");
+          }
+          const { status, options } = await check(agent, { model });
+          if (!options) throw new Error(status.message || "Could not check the model options.");
+          const current = ConnectedAgentsStore.get(id);
+          if (
+            current?.enabled &&
+            JSON.stringify(current.variables) === JSON.stringify(agent.variables)
+          ) {
+            ConnectedAgentsStore.setModelOptions(id, model, options);
+          }
+          return;
+        }
         const { status, options } = await check(agent, signInWith ? { signInWith } : {});
         // Removed while it was asked.
         if (ConnectedAgentsStore.get(id)) ConnectedAgentsStore.setChecked(id, status, options);
       })
       .finally(() => {
-        if (checking.get(id) === next) checking.delete(id);
+        if (checking.get(id)?.done === next) checking.delete(id);
       });
-    checking.set(id, next);
+    checking.set(id, { model, done: next });
     return next;
   };
 
@@ -127,7 +146,8 @@ export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
   });
 
   handle(CHANNELS.CHECK, RATE_LIMIT_CONFIGS.standard, async (raw) => {
-    await runCheck(validateInput(idSchema, raw, "agent").id);
+    const { id, model } = validateInput(checkSchema, raw, "agent");
+    await runCheck(id, undefined, model);
     return state();
   });
 

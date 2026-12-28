@@ -2,7 +2,7 @@
  * Runs one task's turns in an agent the person added, over the Agent Client Protocol. It has the
  * same shape as ClaudeCodeRunner, so the executor treats both alike (docs/connected-agents.md).
  */
-import type { ConnectedAgentChoices } from "../../../shared/connected-agents";
+import { optionsForModel, type ConnectedAgentChoices } from "../../../shared/connected-agents";
 import type { Workspace } from "../../../shared/types";
 import { createLogger } from "../../utils/logger";
 import {
@@ -189,9 +189,22 @@ export class ConnectedAgentRunner {
     const saved = continued ? undefined : this.input.loadSessionId(agent.id);
     const earlier = await this.openConversation(agent, connection, saved);
     const isNew = !continued && connection.sessionId !== saved;
+    const choices = this.input.getChoices();
     const own =
       connection.ownChoices ?? Object.fromEntries(agent.options.map((o) => [o.id, o.current]));
-    const missing = await applyChoices(connection, this.input.getChoices(), own);
+    const defaults = optionsForModel(agent, choices);
+    const missing = await applyChoices(
+      connection,
+      choices,
+      defaults === agent.options
+        ? own
+        : {
+            ...own,
+            ...Object.fromEntries(
+              defaults.filter((o) => o.kind !== "model").map((o) => [o.id, o.current]),
+            ),
+          },
+    );
     if (missing.length > 0) {
       this.say(`${agent.name} no longer offers ${missing.join(", ")}, so it uses its own choice.`);
     }
@@ -210,12 +223,15 @@ export class ConnectedAgentRunner {
       },
       ...images.map(({ data, mimeType }) => ({ type: "image", data, mimeType })),
     ];
+    let accepted = !isNew;
     const { stopReason } = await this.converse(agent, connection, content, active, () => {
-      if (isNew) this.input.saveSessionId(agent.id, connection.sessionId!);
+      if (accepted) return;
+      this.input.saveSessionId(agent.id, connection.sessionId!);
+      accepted = true;
     });
     const cancelled = stopReason === "cancelled";
     const result = await active.turn!.finish(cancelled);
-    if (connection.rpc.isClosed) void connection.stop();
+    if (!accepted || connection.rpc.isClosed) void connection.stop();
     else keepConnection(taskId, connection, this.input.timeouts?.keepMs);
     return {
       assistantText: result.assistantText,
@@ -251,7 +267,7 @@ export class ConnectedAgentRunner {
     connection: AgentConnection,
     prompt: Array<Record<string, unknown>>,
     active: ActiveTurn,
-    onSent: () => void,
+    onAccepted: () => void,
   ): Promise<{ stopReason: string }> {
     const { signal } = active.abort;
     const { sessionId } = connection;
@@ -279,6 +295,7 @@ export class ConnectedAgentRunner {
       return next;
     };
     const onPermission = async (params: RpcParams) => {
+      onAccepted();
       openRequests += 1;
       try {
         const call = turn.describe(params.toolCall);
@@ -304,7 +321,22 @@ export class ConnectedAgentRunner {
     };
     connection.turn = {
       onActivity: touch,
-      onUpdate: (update) => turn.observe(update),
+      onUpdate: (update) => {
+        // A write to stdin can still be rejected. Save the id at the first sign of work so a
+        // restart mid-turn can resume it, but a rejected handoff gets its history again.
+        if (
+          [
+            "agent_message_chunk",
+            "agent_thought_chunk",
+            "tool_call",
+            "tool_call_update",
+            "plan",
+          ].includes(text(update.sessionUpdate))
+        ) {
+          onAccepted();
+        }
+        turn.observe(update);
+      },
       onPermission,
     };
     let cancelTimer: NodeJS.Timeout | undefined;
@@ -319,12 +351,10 @@ export class ConnectedAgentRunner {
     signal.addEventListener("abort", onAbort, { once: true });
     touch();
     try {
-      const answering = connection.rpc.request("session/prompt", { sessionId, prompt });
-      // Saved any earlier, a turn that fails first would leave a conversation without its history.
-      if (!connection.rpc.isClosed) onSent();
-      const answer = await answering;
+      const answer = await connection.rpc.request("session/prompt", { sessionId, prompt });
       const stopReason = isRecord(answer) ? text(answer.stopReason) : "";
-      return { stopReason: signal.aborted ? "cancelled" : stopReason || "end_turn" };
+      if (stopReason && stopReason !== "cancelled") onAccepted();
+      return { stopReason: signal.aborted ? "cancelled" : stopReason };
     } catch (error) {
       if (signal.aborted) return { stopReason: "cancelled" };
       if (timedOut) throw connectedAgentErrors.timeout(agent.name);

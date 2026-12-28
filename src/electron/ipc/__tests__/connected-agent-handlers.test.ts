@@ -16,6 +16,7 @@ vi.mock("electron", () => ({
 vi.mock("../../agent/connected-agents/connection", () => ({ closeAgentConnections: closed }));
 
 import type { checkAgent } from "../../agent/connected-agents/check";
+import { connectedAgentRuntime } from "../../agent/connected-agents/settings";
 import { SecureSettingsRepository } from "../../database/SecureSettingsRepository";
 import { rateLimiter } from "../../utils/rate-limiter";
 import { setupConnectedAgentHandlers } from "../connected-agent-handlers";
@@ -151,6 +152,31 @@ describe("the IPC of added agents", () => {
     expect(state).toMatchObject({ chosen: id, agents: [{ choices: { model: "big" } }] });
     await call(CHANNELS.SET_NEW_SESSION, { agentId: null });
     expect((await call(CHANNELS.GET_STATE)).chosen).toBeNull();
+  });
+
+  it("keeps a model's extra choices through settings and task creation only for that model", async () => {
+    const id = await add();
+    await call(CHANNELS.CHECK, { id });
+    await expect(call(CHANNELS.CHECK, { id, model: "invented" })).rejects.toThrow("unavailable");
+    expect(check).toHaveBeenCalledOnce();
+    const effort = { ...model, id: "effort", kind: "thought_level" as const };
+    check.mockResolvedValueOnce({
+      status: { state: "ready", signIn: [] },
+      options: [model, effort],
+    });
+    const state = await call(CHANNELS.CHECK, { id, model: "big" });
+    expect(check).toHaveBeenLastCalledWith(expect.objectContaining({ id }), { model: "big" });
+    expect(state.agents[0].options).toEqual([model]);
+    expect(state.agents[0].modelOptions).toEqual([{ model: "big", options: [effort] }]);
+    const choices = { model: "big", effort: "big" };
+    await call(CHANNELS.SET_NEW_SESSION, { agentId: id, choices: { ...choices, mode: "unknown" } });
+    const saved = (await call(CHANNELS.GET_STATE)).agents[0].choices;
+    expect(saved).toEqual(choices);
+    expect(connectedAgentRuntime(id, saved).options).toEqual(choices);
+    expect(connectedAgentRuntime(id, { effort: "big" }).options).toBeUndefined();
+    expect(connectedAgentRuntime(id, { model: "big", effort: "unknown" }).options).toEqual({
+      model: "big",
+    });
   });
 
   it("changes a session's agent only for someone who may manage it", async () => {

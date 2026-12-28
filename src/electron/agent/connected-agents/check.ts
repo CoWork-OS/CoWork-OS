@@ -29,6 +29,7 @@ export async function checkAgent(
   input: {
     /** Asks the agent to sign in this way first. */
     signInWith?: string;
+    model?: string;
     env?: NodeJS.ProcessEnv;
     locate?: LocateOptions;
   } = {},
@@ -59,9 +60,18 @@ export async function checkAgent(
       await connection.authenticate(signInWith);
     }
     await connection.newSession();
-    const options = withoutTransport(connection.options);
-    await connection.discardSession();
-    return { status: result("ready"), options };
+    try {
+      if (input.model) {
+        const model = connection.options.find((option) => option.kind === "model");
+        if (!model?.values.some(({ value }) => value === input.model)) {
+          throw new Error("The agent no longer offers this model.");
+        }
+        if (model.current !== input.model) await connection.choose(model, input.model);
+      }
+      return { status: result("ready"), options: withoutTransport(connection.options) };
+    } finally {
+      await connection.discardSession();
+    }
   } catch (error) {
     if (error instanceof RpcError && error.code === AUTH_REQUIRED) {
       return { status: result("sign_in", agentWords(error.message)) };

@@ -16997,6 +16997,15 @@ export class AgentDaemon extends EventEmitter {
     );
   }
 
+  /** Handoffs need the original delivery receipts and session markers. The compact work-session
+   * projection can omit both, as well as messages copied from a fork. Keep timeline order. */
+  getAgentReplayEvents(taskId: string, kind: "messages" | "log"): TaskEvent[] {
+    return this.eventRepo.findByTaskIdAndTypes(
+      taskId,
+      kind === "messages" ? ["user_message", "assistant_message"] : ["log"],
+    );
+  }
+
   getTaskEventCount(taskId: string): number {
     const legacy = () => this.eventRepo.countByTaskId(taskId);
     return this.workSessionProtocolService?.readTaskEventCount(taskId, legacy) ?? legacy();

@@ -11,8 +11,7 @@ import { ENTERED_AGENT_FIELD, findSavedAgentSession, SAVED_SESSION_FIELD } from 
 import { ConnectedAgentRunner } from "./runner";
 import { ConnectedAgentsStore } from "./settings";
 
-type TaskDaemon = Pick<AgentDaemon, "requestApproval"> &
-  Partial<Pick<AgentDaemon, "getTask" | "getTaskEvents">>;
+type TaskDaemon = Pick<AgentDaemon, "requestApproval" | "getAgentReplayEvents" | "getTask">;
 
 export function createConnectedAgentTaskRunner(input: {
   daemon: TaskDaemon;
@@ -59,10 +58,7 @@ export function createConnectedAgentTaskRunner(input: {
     loadSessionId: (agentId) =>
       // A conversation from before the session left the agent lacks everything said since.
       findSavedAgentSession(
-        eventsSinceEntry(
-          daemon.getTaskEvents?.(taskId, { types: ["log"] }) ?? [],
-          ENTERED_AGENT_FIELD,
-        ).events,
+        eventsSinceEntry(daemon.getAgentReplayEvents(taskId, "log"), ENTERED_AGENT_FIELD).events,
         agentId,
         input.getWorkspace().path,
       ),
@@ -73,9 +69,8 @@ export function createConnectedAgentTaskRunner(input: {
       }),
     earlierConversation: () => {
       const task = input.getTask();
-      const source = task.branchFromTaskId ? daemon.getTask?.(task.branchFromTaskId) : undefined;
-      const messages =
-        daemon.getTaskEvents?.(taskId, { types: ["user_message", "assistant_message"] }) ?? [];
+      const source = task.branchFromTaskId ? daemon.getTask(task.branchFromTaskId) : undefined;
+      const messages = daemon.getAgentReplayEvents(taskId, "messages");
       return earlierConversation(messages, firstPromptOf(source ?? task));
     },
   });

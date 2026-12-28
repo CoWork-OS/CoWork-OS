@@ -1,7 +1,12 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Search } from "lucide-react";
-import type { ConnectedAgentChoices, ConnectedAgentView } from "../../../shared/connected-agents";
 import {
+  optionsForModel,
+  type ConnectedAgentChoices,
+  type ConnectedAgentView,
+} from "../../../shared/connected-agents";
+import {
+  announceConnectedAgents,
   describeAgentProblem,
   type AgentChoice,
 } from "../../connected-agents/use-connected-agents";
@@ -25,7 +30,30 @@ export function AgentSource({
   const [draft, setDraft] = useState<ConnectedAgentChoices>(inUse ? choice.choices : agent.choices);
   const problem = describeAgentProblem(agent);
   const model = agent.options.find((option) => option.kind === "model");
-  const others = agent.options.filter((option) => option !== model);
+  const selected = model && draft[model.id];
+  const needsCheck =
+    !!selected &&
+    selected !== model?.current &&
+    !agent.modelOptions?.some((entry) => entry.model === selected) &&
+    model?.values.some(({ value }) => value === selected);
+  const others = optionsForModel(agent, draft).filter((option) => option !== model);
+
+  // Reopening the picker for a different model can reveal new settings, such as effort.
+  useEffect(() => {
+    if (problem || !needsCheck || !selected || !window.electronAPI.checkConnectedAgent) return;
+    let active = true;
+    void window.electronAPI
+      .checkConnectedAgent({ id: agent.id, model: selected })
+      .then((state) => {
+        if (active) announceConnectedAgents(state);
+      })
+      .catch((failure) => {
+        if (active) setError(ipcErrorMessage(failure));
+      });
+    return () => {
+      active = false;
+    };
+  }, [agent.id, needsCheck, problem, selected]);
 
   const save = async (choices: ConnectedAgentChoices, done?: () => void) => {
     setSaving(true);
@@ -123,7 +151,12 @@ export function AgentSource({
           <div className="msp-empty">No models match “{search.trim()}”</div>
         )}
       </div>
-      {others.length > 0 && (
+      {needsCheck && !error && (
+        <p className="msp-note" role="status">
+          Checking model options…
+        </p>
+      )}
+      {!needsCheck && others.length > 0 && (
         <div className="msp-footer agent-options">
           {others.map((option) => (
             <label key={option.id}>

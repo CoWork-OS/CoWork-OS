@@ -44,13 +44,14 @@ async function play(sessionId) {
     if (step.write) fs.writeFileSync(step.write.path, step.write.text);
     if (step.raw) process.stdout.write(step.raw);
     if (step.exit !== undefined) process.exit(step.exit);
+    if (step.reject) throw { code: -32602, message: step.reject };
     if (step.hang) return wasCancelled;
     if (step.deaf) return new Promise(() => {});
     if (step.request) {
       const { method, params } = step.request;
       note({ answer: await ask(method, { sessionId, ...params }) });
     }
-    if (step.stop) return step.stop;
+    if ("stop" in step) return step.stop;
   }
   return "end_turn";
 }

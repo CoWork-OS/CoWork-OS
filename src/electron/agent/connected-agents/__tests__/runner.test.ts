@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../../shared/types";
 import { NobodyAnswered } from "../../claude-code/permission";
+import { classifyAcpPromptResult } from "../../runtime/acp-prompt-outcome";
 import { checkAgent } from "../check";
 import { closeAgentConnections, closeTaskConnection } from "../connection";
 import { ConnectedAgentRunner, type ConnectedAgentRunnerInput } from "../runner";
@@ -426,6 +427,42 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     expect(saved).toBe("session-1");
   });
 
+  it("replays the history after a new conversation rejects its first prompt", async () => {
+    earlier = "User: Keep the headings";
+    plan({ turns: [[{ reject: "Invalid prompt" }]] });
+    await expect(run("Revise")).rejects.toThrow("Invalid prompt");
+    expect(saved).toBeUndefined();
+    plan({ sessionCapabilities: { resume: {} }, turns: [[say("Done")]] });
+    await run("Try again");
+    expect(calls("session/resume")).toEqual([]);
+    expect(calls("session/prompt")[1].params.prompt[0].text).toContain(earlier);
+    expect(saved).toBe("session-1");
+  });
+
+  it("records the conversation before an accepted turn finishes", async () => {
+    plan({ turns: [[say("Working"), { hang: true }]] });
+    const runner = create();
+    const running = run("Go", runner);
+    try {
+      await soon(() => expect(saved).toBe("session-1"));
+    } finally {
+      await runner.cancel();
+      await running;
+    }
+  });
+
+  it("does not turn a missing stop reason into success after partial output", async () => {
+    plan({ turns: [[say("Starting"), { stop: null }]] });
+    const result = await run("Go");
+    expect(
+      classifyAcpPromptResult({
+        stopReason: result.stopReason,
+        assistantText: result.assistantText,
+        verifiedArtifactPaths: [],
+      }),
+    ).toMatchObject({ kind: "failed", failureClass: "contract_error" });
+  });
+
   it("sends nothing to an agent that was turned off while it started", async () => {
     plan({ turns: [[say("Hi")]] });
     const runner = create({
@@ -525,6 +562,29 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
 
   it("sets an option that appears only with the chosen model", async () => {
     const effort = { ...model("small"), id: "effort", name: "Effort", category: "thought_level" };
+    agent.options = [
+      {
+        id: "model",
+        kind: "model",
+        current: "small",
+        name: "Model",
+        values: model("small").options,
+      },
+    ];
+    agent.modelOptions = [
+      {
+        model: "big",
+        options: [
+          {
+            id: "effort",
+            kind: "thought_level",
+            current: "small",
+            name: "Effort",
+            values: effort.options,
+          },
+        ],
+      },
+    ];
     plan({ configOptions: [model("small")], optionsWith: { big: [effort] } });
     choices = { model: "big", effort: "big" };
     await run("One");
@@ -533,6 +593,12 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
       "effort",
     ]);
     expect(notes().join()).not.toContain("no longer offers");
+    choices = { model: "big" };
+    await run("Reset effort");
+    expect(calls("session/set_config_option").at(-1)?.params).toMatchObject({
+      configId: "effort",
+      value: "small",
+    });
     choices = { model: "small", speed: "fast" };
     await run("Two");
     expect(notes().join()).toContain("no longer offers speed: fast");
@@ -616,6 +682,14 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
   describe("the check", () => {
     const check = (signInWith?: string) =>
       checkAgent(agent, { env, locate: { homedir: base }, signInWith });
+
+    it("discovers options of a selected model without sending a prompt", async () => {
+      const effort = { ...model("small"), id: "effort", category: "thought_level" };
+      plan({ configOptions: [model("small")], optionsWith: { big: [effort] } });
+      const result = await checkAgent(agent, { env, locate: { homedir: base }, model: "big" });
+      expect(result.options?.map((o) => o.id)).toEqual(["model", "effort"]);
+      expect(calls("session/prompt")).toEqual([]);
+    });
 
     it("reads the version and models in an empty folder, sends nothing and cleans up", async () => {
       plan({

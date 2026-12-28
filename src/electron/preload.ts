@@ -4620,7 +4620,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.UPDATE, data),
   removeConnectedAgent: (data: { id: string }) =>
     ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.REMOVE, data),
-  checkConnectedAgent: (data: { id: string }) =>
+  checkConnectedAgent: (data: { id: string; model?: string }) =>
     ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.CHECK, data),
   signInConnectedAgent: (data: { id: string; methodId: string }) =>
     ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.SIGN_IN, data),
@@ -8853,6 +8853,7 @@ export interface ElectronAPI {
   }) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
   checkConnectedAgent?: (data: {
     id: string;
+    model?: string;
   }) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
   signInConnectedAgent?: (data: {
     id: string;

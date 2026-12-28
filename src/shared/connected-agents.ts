@@ -54,6 +54,23 @@ export interface ConnectedAgentOption {
 /** The person's choices, by option id. A missing one is left to the agent. */
 export type ConnectedAgentChoices = Record<string, string>;
 
+/** Options returned after selecting a particular model, excluding the model list itself. */
+export interface ConnectedAgentModelOptions {
+  model: string;
+  options: ConnectedAgentOption[];
+}
+
+export function optionsForModel(
+  agent: Pick<ConnectedAgentView, "options" | "modelOptions">,
+  choices: ConnectedAgentChoices,
+): ConnectedAgentOption[] {
+  const model = agent.options.find((option) => option.kind === "model");
+  if (!model || !model.values.some(({ value }) => value === choices[model.id]))
+    return agent.options;
+  const selected = agent.modelOptions?.find((entry) => entry.model === choices[model.id]);
+  return selected ? [model, ...selected.options] : agent.options;
+}
+
 export interface ConnectedAgentSignIn {
   id: string;
   name: string;
@@ -80,6 +97,7 @@ export interface ConnectedAgentView {
   variables: string[];
   status: ConnectedAgentStatus;
   options: ConnectedAgentOption[];
+  modelOptions?: ConnectedAgentModelOptions[];
   /** The last choices, for the next new session. */
   choices: ConnectedAgentChoices;
 }

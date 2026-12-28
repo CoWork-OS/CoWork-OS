@@ -891,7 +891,7 @@ import {
   descriptionNamesCodeSourceFile,
   extractArtifactExtensionsFromText,
   extractArtifactPathCandidates,
-  extractExtensionlessAbsolutePaths,
+  extractUnlistedAbsolutePaths,
   extractArtifactPathAlternativeGroups,
   hasArtifactExtensionMention,
   isReadOnlyConstraintOnlyStep,
@@ -15560,8 +15560,24 @@ ${transcript}
       return "none";
     }
 
+    // "resolves sqlite3 on PATH" is about the environment variable, unless the step also gives
+    // the file's own path. "The response has the JSON keys" is about a response, not a file.
+    const namesWorkspaceFile = extractUnlistedAbsolutePaths(step.description).some((candidate) =>
+      this.isPathInsideWorkspace(candidate),
+    );
+    let fileDescription = namesWorkspaceFile
+      ? description
+      : String(step.description || "")
+          .replace(/\bPATH\b/g, " ")
+          .toLowerCase();
+    if (/https?:\/\/|\b(?:endpoint|api|requests?|responses?)\b/.test(description)) {
+      fileDescription = fileDescription.replace(
+        /(?<![.\w-])json\s+(?:keys?|fields?|responses?|bod(?:y|ies)|payloads?)\b/g,
+        " ",
+      );
+    }
     // "...and no file-writing operations" forbids a file; it does not ask to verify one.
-    const positiveDescription = description.replace(
+    const positiveDescription = fileDescription.replace(
       /\b(?:no|without|never|do\s+not|don't|must\s+not|should\s+not)\b(?:[^,.;!?\n]|\.(?=[a-z0-9_/-]))*/g,
       " ",
     );
@@ -28996,13 +29012,18 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   /**
-   * "Confirm /app/sqlite/sqlite3 exists" names a program, which has no file extension, so the
-   * artifact path patterns never see it. The step is about that file when every path it names
-   * this way exists and at least one is a non-empty file in the workspace.
+   * "Confirm /app/sqlite/sqlite3 exists" names a program without a file extension, and
+   * "/app/meeting.ics" a type the artifact path patterns don't list, so they never see it. The
+   * step is about that file when every path it names this way exists and at least one is a
+   * non-empty file in the workspace.
    */
-  private stepReferencesExistingExtensionlessFile(step: PlanStep): boolean {
+  private stepReferencesExistingUnlistedFile(step: PlanStep): boolean {
     let namesWorkspaceFile = false;
-    for (const candidate of extractExtensionlessAbsolutePaths(step.description)) {
+    const namesListedFile = extractArtifactPathCandidates(step.description).length > 0;
+    for (const candidate of extractUnlistedAbsolutePaths(step.description)) {
+      // In "out.pdf matches /app/notes.ics" the second file may be the input, so it says
+      // nothing about the first.
+      if (namesListedFile && path.posix.extname(candidate)) continue;
       if (!this.isPathInsideWorkspace(candidate) || !this.canReadWorkspacePath(candidate)) continue;
       const stat = fs.statSync(candidate, { throwIfNoEntry: false });
       if (!stat) return false;
@@ -38382,7 +38403,7 @@ Return ONLY a JSON object:
           artifactVerificationTargets,
           requiredArtifactExtensions,
         );
-        if (this.stepReferencesExistingExtensionlessFile(step)) {
+        if (this.stepReferencesExistingUnlistedFile(step)) {
           foundArtifactVerificationEvidence = true;
         }
         if (priorReadExtensions.size > 0) {

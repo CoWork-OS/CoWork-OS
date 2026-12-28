@@ -621,9 +621,23 @@ try {
           value: { writeText: async (url) => { window.copiedLink = url; } },
         });
       });
+      const choose = async (name) => {
+        await report.click({ button: "right" });
+        await menu.getByText(name, { exact: true }).click();
+        await menu.waitFor({ state: "hidden" });
+      };
       try {
         await menu.getByText("Copy link").click();
         assert.equal(await page.evaluate(() => window.copiedLink), "https://x.com/example/status/123");
+        await choose("Copy message");
+        const plain = await page.evaluate(() => window.copiedLink);
+        assert.match(plain, /Sales rose 11% in April/);
+        assert.match(plain, /Sales report/);
+        assert(!plain.includes("**"));
+        await choose("Copy message as Markdown");
+        const markdown = await page.evaluate(() => window.copiedLink);
+        assert(markdown.includes("**11% in April**"));
+        assert(markdown.includes("[Sales report](https://example.org/report)"));
       } finally {
         await page.evaluate(() => {
           delete navigator.clipboard;
@@ -632,6 +646,11 @@ try {
       }
       await menu.waitFor({ state: "hidden" });
       assert.equal(await quote.count(), 0);
+      await choose("Pin as a chapter");
+      await choose("Unpin chapter");
+      await choose("Attach message as context");
+      await page.locator(".composer-quoted-assistant").filter({ hasText: "Sales rose" }).waitFor();
+      await page.getByRole("button", { name: "Remove quoted message" }).click();
       const selectPassage = async () => {
         await report.evaluate((passage) => {
           window.getSelection().selectAllChildren(passage);
@@ -723,6 +742,17 @@ try {
       await atWidth(width - 32).waitFor();
       await page.locator(".spreadsheet-viewer-close").click();
       await verifyProjectDraft();
+    }
+    if (scenario === "edges") {
+      const link = page.getByRole("link", { name: "Sales report", exact: true }).first();
+      const eventId = await link.evaluate((node) => node.closest("[data-reply-event-id]").dataset.replyEventId);
+      assert(eventId);
+      await link.click({ button: "right" });
+      await page.getByRole("menuitem", { name: /Fork from here/ }).click();
+      await page.locator(".main-header-title").filter({ hasText: reportTitle + " (fork)" }).waitFor();
+      const tasks = await page.evaluate(() => window.electronAPI.listTasks());
+      assert(tasks.some((task) => task.id === ids.report));
+      assert(tasks.some((task) => task.branchFromTaskId === ids.report && task.branchFromEventId === eventId));
     }
     if (revisedHome && visualTheme === "warm") {
       if (!extended)

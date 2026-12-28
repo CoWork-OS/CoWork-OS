@@ -1,3 +1,4 @@
+import { messageMenuRef } from "./message-menu-source";
 import { generatedPlanStepLabel } from "../../../shared/generated-plan-steps";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
@@ -1576,7 +1577,15 @@ export function renderEventDetails(
           data-reply-event-id={event.id || undefined}
           data-reply-task-id={event.taskId || undefined}
         >
-          <div className="markdown-content">
+          <div
+            className="markdown-content"
+            ref={messageMenuRef({
+              markdown: linkedMessage,
+              event,
+              bookmarkId: event.id,
+              assistant: true,
+            })}
+          >
             <AssistantMessageContent
               message={linkedMessage}
               markdownComponents={markdownComponents}

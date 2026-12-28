@@ -1,3 +1,4 @@
+import { messageMenuRef } from "./message-menu-source";
 import { getFollowUpHold } from "../../utils/task-working-state";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { createPortal, flushSync } from "react-dom";
@@ -1425,8 +1426,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     return `${version.root}/${version.version}/${count}/${shownReplyVersion[version.root] ?? -1}`;
   };
   /** The text a version shows: its last reply, a message or a completion summary. */
-  const replyVersionText = (ids: readonly string[]): string => {
-    const found = events.find((candidate) => candidate.id === ids[ids.length - 1]);
+  const replyVersionText = (found: TaskEvent | undefined): string => {
     if (!found) return "";
     const summary = getCompletionSummaryText(found);
     if (summary) return summary;
@@ -3525,7 +3525,15 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 );
                 return (
                   <Fragment key={event.id || `event-${item.eventIndex}`}>
-                    <div className="chat-message user-message">
+                    <div
+                      className="chat-message user-message"
+                      ref={messageMenuRef({
+                        markdown: messageText,
+                        event,
+                        bookmarkId: event.id,
+                        assistant: false,
+                      })}
+                    >
                       {(surfaceOrigin === "answer" ||
                         surfaceOrigin === "page" ||
                         surfaceOrigin === "browser_page" ||
@@ -3674,10 +3682,16 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                         versions.length - 1,
                       )
                     : -1;
-                const cleanedMessageText =
+                const previousVersion =
                   shownVersion >= 0 && shownVersion !== versions.length - 1
-                    ? replyVersionText(versions[shownVersion])
-                    : cleanAssistantMessageForDisplay(messageText);
+                    ? versions[shownVersion]
+                    : undefined;
+                const displayedEvent = previousVersion
+                  ? events.find((candidate) => candidate.id === previousVersion.at(-1))
+                  : event;
+                const cleanedMessageText = previousVersion
+                  ? replyVersionText(displayedEvent)
+                  : cleanAssistantMessageForDisplay(messageText);
                 const inlineFrames = getTaskEventInlineFrames(event);
                 const sourceUserMessage = getPreviousUserMessageText(events, item.eventIndex);
                 const isLastAssistant = isLastAssistantMessageEvent(event, lastAssistantMessage);
@@ -3761,7 +3775,15 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                 <span className="chat-status">{assistantStatusLabel}</span>
                               </div>
                             )}
-                            <div className="chat-bubble-content markdown-content">
+                            <div
+                              className="chat-bubble-content markdown-content"
+                              ref={messageMenuRef({
+                                markdown: cleanedMessageText,
+                                event: displayedEvent,
+                                bookmarkId: event.id,
+                                assistant: true,
+                              })}
+                            >
                               <AssistantMessageContent
                                 message={cleanedMessageText}
                                 markdownComponents={answerMarkdownComponents(

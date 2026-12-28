@@ -1,3 +1,4 @@
+import { messageMenuRef } from "./message-menu-source";
 import { RunRecoveryPanel } from "../RunRecoveryPanel";
 import { canRetryVerification } from "../../../shared/run-recovery";
 import {
@@ -475,6 +476,7 @@ import {
 } from "./task-citations";
 import {
   CollapsibleUserBubble,
+  createQuotedAssistantMessage,
   MessageCopyButton,
   UserMessageImageGallery,
   UserMessageText,
@@ -8108,7 +8110,15 @@ function MainContentComponent({
       initialPromptAttachmentMetadata,
     );
     return (
-      <div className="chat-message user-message" data-session-find-root={SESSION_FIND_PROMPT_KEY}>
+      <div
+        className="chat-message user-message"
+        data-session-find-root={SESSION_FIND_PROMPT_KEY}
+        ref={messageMenuRef({
+          markdown: cleanedDisplayPrompt,
+          bookmarkId: INITIAL_PROMPT_TURN_ID,
+          assistant: false,
+        })}
+      >
         <UserMessageImageGallery
           attachments={initialPromptAttachmentMetadata}
           workspacePath={workspace?.path}
@@ -10582,6 +10592,28 @@ function MainContentComponent({
             key={task?.id}
             containerRef={mainBodyRef}
             onOpenInPane={onOpenWebLinkInSidebar}
+            bookmarks={isBotConversation ? undefined : sessionTurnBookmarks}
+            onFork={
+              isBotConversation || taskHeaderForkUnavailableReason || isReplayMode
+                ? undefined
+                : handleForkTaskSessionFromEvent
+            }
+            onAttach={
+              isBotConversation || followUpHold || isReplayMode
+                ? undefined
+                : (message) => {
+                    const quote = createQuotedAssistantMessage(
+                      message.markdown,
+                      message.event?.id,
+                      message.event?.taskId || task?.id,
+                    );
+                    if (!quote) return;
+                    setQuotedAssistantMessage(quote);
+                    recordDraftMutation(onDraftPatch?.({ quotedAssistantMessage: quote }));
+                    promptInputRef.current?.focus();
+                  }
+            }
+            onError={setHeaderActionError}
           />
           {/* Find in session (Cmd/Ctrl+F) renders its bar here, pinned to the top. */}
           <div className="session-find-host" data-session-find-host="" />

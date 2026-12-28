@@ -1,16 +1,44 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Copy, ExternalLink, PanelRight } from "lucide-react";
+import {
+  Bookmark,
+  BookmarkMinus,
+  Copy,
+  ExternalLink,
+  FileText,
+  GitFork,
+  Link2,
+  PanelRight,
+  Paperclip,
+} from "lucide-react";
 import { bindMenuKeyboard } from "../calm/useMenuKeyboard";
+import type { TaskEvent } from "../../../shared/types";
+import type { useTurnBookmarks } from "../../hooks/useTurnBookmarks";
+import { messageForLink, type MessageMenuSource } from "./message-menu-source";
 import "../file-action-menu.css";
+import "./link-action-menu.css";
 
-type LinkTarget = { anchor: HTMLAnchorElement; url: string; x: number; y: number };
+type LinkTarget = {
+  anchor: HTMLAnchorElement;
+  url: string;
+  message: ReturnType<typeof messageForLink>;
+  x: number;
+  y: number;
+};
 
 export function LinkActionMenu({
   containerRef,
   onOpenInPane,
+  bookmarks,
+  onFork,
+  onAttach,
+  onError,
 }: {
   containerRef: React.RefObject<HTMLElement | null>;
+  bookmarks?: ReturnType<typeof useTurnBookmarks>;
+  onFork?: (event: TaskEvent) => void;
+  onAttach?: (message: MessageMenuSource) => void;
+  onError: (message: string) => void;
   onOpenInPane?: (url: string) => void;
 }) {
   const [target, setTarget] = useState<LinkTarget | null>(null);
@@ -29,7 +57,13 @@ export function LinkActionMenu({
       event.preventDefault();
       event.stopPropagation();
       window.getSelection()?.removeAllRanges();
-      setTarget({ anchor, url, x: event.clientX, y: event.clientY });
+      setTarget({
+        anchor,
+        url,
+        message: messageForLink(anchor),
+        x: event.clientX,
+        y: event.clientY,
+      });
     };
     container.addEventListener("contextmenu", open);
     return () => container.removeEventListener("contextmenu", open);
@@ -46,29 +80,43 @@ export function LinkActionMenu({
       if (!menu.contains(event.target as Node)) close();
     };
     window.addEventListener("pointerdown", outside, true);
-    window.addEventListener("scroll", close, true);
+    const scroll = (event: Event) => {
+      if (!menu.contains(event.target as Node)) close();
+    };
+    window.addEventListener("scroll", scroll, true);
     window.addEventListener("resize", close);
     window.addEventListener("blur", close);
     return () => {
       unbind();
       window.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", scroll, true);
       window.removeEventListener("resize", close);
       window.removeEventListener("blur", close);
     };
   }, [target, close]);
 
   if (!target) return null;
+  const { message } = target;
+  const event = message?.event;
+  const bookmarkId = message?.bookmarkId;
+  const pinned = bookmarkId && bookmarks?.isBookmarked(bookmarkId);
+  const canAttach = message?.assistant && onAttach;
+  const canPin = bookmarkId && bookmarks;
   const run = async (action: (url: string) => unknown) => {
     close();
     try {
       await action(target.url);
-    } catch (error) {
-      console.error("Link action failed", error);
+    } catch {
+      onError("Could not complete the selected action. Please try again.");
     }
   };
   return createPortal(
-    <div className="file-action-menu" ref={menuRef} role="menu" aria-label="Link actions">
+    <div
+      className="file-action-menu link-action-menu"
+      ref={menuRef}
+      role="menu"
+      aria-label="Link actions"
+    >
       <button
         type="button"
         role="menuitem"
@@ -86,8 +134,58 @@ export function LinkActionMenu({
         role="menuitem"
         onClick={() => run((url) => navigator.clipboard.writeText(url))}
       >
-        <Copy size={14} aria-hidden="true" /> Copy link
+        <Link2 size={14} aria-hidden="true" /> Copy link
       </button>
+      {message && (
+        <>
+          <div className="file-action-menu-separator" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => run(() => navigator.clipboard.writeText(message.text))}
+          >
+            <Copy size={14} aria-hidden="true" /> Copy message
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => run(() => navigator.clipboard.writeText(message.markdown))}
+          >
+            <FileText size={14} aria-hidden="true" /> Copy message as Markdown
+          </button>
+          {(canAttach || canPin) && <div className="file-action-menu-separator" role="separator" />}
+          {canAttach && (
+            <button type="button" role="menuitem" onClick={() => run(() => onAttach(message))}>
+              <Paperclip size={14} aria-hidden="true" /> Attach message as context
+            </button>
+          )}
+          {canPin && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => run(() => bookmarks.toggle(bookmarkId, message.text))}
+            >
+              {pinned ? (
+                <BookmarkMinus size={14} aria-hidden="true" />
+              ) : (
+                <Bookmark size={14} aria-hidden="true" />
+              )}
+              {pinned ? "Unpin chapter" : "Pin as a chapter"}
+            </button>
+          )}
+          {event?.id && onFork && (
+            <>
+              <div className="file-action-menu-separator" role="separator" />
+              <button type="button" role="menuitem" onClick={() => run(() => onFork(event))}>
+                <GitFork size={14} aria-hidden="true" />
+                <span>
+                  Fork from here<small>Starts a new session and keeps this one</small>
+                </span>
+              </button>
+            </>
+          )}
+        </>
+      )}
     </div>,
     document.body,
   );

@@ -1654,7 +1654,10 @@ export class AgentDaemon extends EventEmitter {
   }
 
   markWorktreeClosed(taskId: string, worktreeStatus: "merged" | "cleaned", sha?: string): void {
-    this.taskRepo.update(taskId, { worktreeStatus });
+    // Removing the checkout after a merge does not undo the merge. The session still needs
+    // to know that its files are in the project folder.
+    if (worktreeStatus === "merged" || this.taskRepo.findById(taskId)?.worktreeStatus !== "merged")
+      this.taskRepo.update(taskId, { worktreeStatus });
     if (!this.activeTasks.get(taskId)?.executor.isRunning) this.dropIdleExecutor(taskId);
     if (worktreeStatus === "merged") {
       this.logEvent(taskId, "worktree_merged", {
@@ -3772,6 +3775,15 @@ export class AgentDaemon extends EventEmitter {
             "blocked",
           ])
         : [];
+    // No auto-commit survives a restart. Reopen the checkout with whatever Git saved, or the
+    // session would refuse every follow-up and review for good.
+    for (const task of Array.isArray(candidateTasks) ? candidateTasks : []) {
+      if (protectedIds.has(task.id) || task.worktreeStatus !== "committing") continue;
+      this.taskRepo.update(task.id, { worktreeStatus: "active" });
+      this.logEvent(task.id, "worktree_ready", {
+        message: "Saving was interrupted. Review any uncommitted changes in this checkout.",
+      });
+    }
     // Never replay the original delivery or an interrupted check on launch. Require its
     // own recorded start in this run before restoring a previously completed result.
     for (const task of Array.isArray(candidateTasks) ? candidateTasks : []) {

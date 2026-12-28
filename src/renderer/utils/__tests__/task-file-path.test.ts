@@ -41,6 +41,19 @@ describe("file actions and previews for isolated tasks", () => {
     }
   });
 
+  it("opens a merged task's files from the project folder", () => {
+    const merged = taskFilePrefix(workspace, {
+      worktreeStatus: "merged",
+      worktreePath: "/private/var/tmp/project/.cowork-worktrees/12345678",
+    });
+    for (const file of ["src/app.ts", expected, workspace + "/" + expected]) {
+      expect(taskFilePath(merged, workspace, file)).toBe("src/app.ts");
+    }
+    for (const file of ["../app.ts", ".cowork-worktrees/other/src/app.ts", "/other/src/app.ts"]) {
+      expect(taskFilePath(merged, workspace, file)).toBeNull();
+    }
+  });
+
   it("preserves ordinary workspace file and library paths", () => {
     expect(taskFilePrefix(workspace, {})).toBe("");
     expect(taskFilePath("", workspace, "/path/to/attachment")).toBe("/path/to/attachment");

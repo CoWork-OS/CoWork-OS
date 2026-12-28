@@ -607,6 +607,61 @@ describe("AgentDaemon structured input requests", () => {
     );
   });
 
+  it("reopens a checkout whose auto-commit was cut off by a restart", async () => {
+    const saving = (id: string) => ({ id, status: "completed", worktreeStatus: "committing" });
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: {
+        findByStatus: vi
+          .fn()
+          .mockReturnValue([
+            saving("task-saving"),
+            saving("task-protected"),
+            { id: "task-merged", status: "completed", worktreeStatus: "merged" },
+          ]),
+        findById: vi.fn(),
+        update: vi.fn(),
+      },
+      approvalRepo: { findPending: vi.fn().mockReturnValue([]) },
+      inputRequestRepo: { list: vi.fn().mockReturnValue([]) },
+      logEvent: vi.fn(),
+    }) as Any;
+
+    await AgentDaemon.prototype["reconcileDurableWaitsOnStartup"].call(
+      daemonLike,
+      new Set(["task-protected"]),
+    );
+
+    expect(daemonLike.taskRepo.update.mock.calls).toEqual([
+      ["task-saving", { worktreeStatus: "active" }],
+    ]);
+    expect(daemonLike.logEvent).toHaveBeenCalledWith(
+      "task-saving",
+      "worktree_ready",
+      expect.anything(),
+    );
+  });
+
+  it("keeps a merged task merged when its checkout is removed", () => {
+    const task = { id: "task-1", worktreeStatus: "active" };
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: {
+        findById: () => task,
+        update: (_id: string, change: object) => Object.assign(task, change),
+      },
+      activeTasks: new Map(),
+      dropIdleExecutor: vi.fn(),
+      logEvent: vi.fn(),
+    }) as Any;
+
+    daemonLike.markWorktreeClosed("task-1", "merged", "a".repeat(40));
+    daemonLike.markWorktreeClosed("task-1", "cleaned");
+    expect(task.worktreeStatus).toBe("merged");
+
+    task.worktreeStatus = "active";
+    daemonLike.markWorktreeClosed("task-1", "cleaned");
+    expect(task.worktreeStatus).toBe("cleaned");
+  });
+
   it("preserves work without requeuing a task when only verification was interrupted", async () => {
     const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
       taskRepo: {

@@ -152,7 +152,6 @@ import {
   getFeedTailSpacing,
   getTaskFeedRowSpacing,
   assignTimelineRef,
-  captureTaskFeedReadingAnchor,
   collectInlineRunCommandSessionIds,
   deriveAgentReasoningPanelState,
   estimateTaskFeedRowHeight,
@@ -161,7 +160,6 @@ import {
   getCommandOutputSessionsRevision,
   getMidTurnReplyEventIds,
   getStepMessageEventIds,
-  getTaskFeedReadingAnchorDrift,
   getTaskFeedRowVisiblePerfEventId,
   hasAgentReasoningPanelContent,
   isPlanStepLifecycleEvent,
@@ -170,11 +168,11 @@ import {
   selectVisibleTaskFeedRows,
   shouldShowBootstrapProgressRow,
   shouldUseTurnDisclosures,
-  type TaskFeedReadingAnchor,
   type TaskFeedRow,
   type TaskTimelineItem,
   type TranscriptMode,
 } from "./task-feed-logic";
+import { TaskFeedReadingAnchorKeeper } from "./reading-anchor";
 import { feedRowSignaturesChanged } from "./effect-update-guards";
 import {
   canStepEventOwnParallelChildren,
@@ -889,23 +887,24 @@ const TaskConversationRenderedRows = memo(
     // sees the content shift. A reader on the latest message is followed by the bottom pin
     // instead.
     const virtualFeedListRef = useRef<HTMLDivElement | null>(null);
-    const readingAnchorRef = useRef<TaskFeedReadingAnchor | null>(null);
+    const readingAnchorRef = useRef<TaskFeedReadingAnchorKeeper | null>(null);
+    const readingAnchor = (readingAnchorRef.current ??= new TaskFeedReadingAnchorKeeper());
     const captureReadingAnchor = useCallback(() => {
-      readingAnchorRef.current = captureTaskFeedReadingAnchor(mainBodyRef.current, taskId);
-    }, [mainBodyRef, taskId]);
+      readingAnchor.noteScroll(mainBodyRef.current, taskId);
+    }, [mainBodyRef, readingAnchor, taskId]);
     useEffect(() => {
       const container = mainBodyRef.current;
       if (!container) return;
       container.addEventListener("scroll", captureReadingAnchor, { passive: true });
       return () => container.removeEventListener("scroll", captureReadingAnchor);
     }, [captureReadingAnchor, mainBodyRef]);
-    useLayoutEffect(() => {
+    const keepReadingPosition = () => {
       const container = mainBodyRef.current;
-      const anchor = readingAnchorRef.current;
+      if (!container) return;
       // A reader following the latest message stays on it through every commit, before paint;
       // rows still loading or being measured keep growing the feed under them.
-      if (container?.dataset.followingLatest === "true") {
-        readingAnchorRef.current = null;
+      if (container.dataset.followingLatest === "true") {
+        readingAnchor.clear();
         const target = getAutoScrollTargetTop(container.scrollHeight, container.clientHeight);
         if (Math.abs(container.scrollTop - target) >= 2) {
           container.scrollTop = target;
@@ -913,39 +912,39 @@ const TaskConversationRenderedRows = memo(
         }
         return;
       }
-      if (container && anchor && anchor.taskId === taskId) {
-        let drift = getTaskFeedReadingAnchorDrift(container, anchor);
-        // The virtualized list may not render the anchored row in this commit: it windows by
-        // the previous scroll position, and the row moved (earlier history arrived, or the feed
-        // just switched to its virtualized layout). Place it from its laid-out offset instead,
-        // then re-window at once so the reader never sees the rows from the old position.
-        let rewindow = false;
+      // The virtualized list may not render the anchored row in this commit: it windows by the
+      // previous scroll position, and the row moved (earlier history arrived, or the feed just
+      // switched to its virtualized layout). Place it from its laid-out offset instead, then
+      // re-window at once so the reader never sees the rows from the old position.
+      const rewindow = readingAnchor.restore(container, taskId, (key) => {
         const virtualList = virtualFeedListRef.current;
-        if (drift === null && useVirtualizedFeed && virtualList) {
-          const offset = getVirtualFeedRowOffset(
-            renderableFeedRows.findIndex((row) => row.key === anchor.key),
-          );
-          if (offset !== null) {
-            const listTop =
-              virtualList.getBoundingClientRect().top - container.getBoundingClientRect().top;
-            drift = listTop + offset - anchor.top;
-            rewindow = true;
-          }
-        }
-        if (drift !== null && Math.abs(drift) >= 1) {
-          container.scrollTop += drift;
-          // This correction can land exactly on the bottom of a feed that just shrank; it
-          // must not read as the reader choosing to follow the latest message.
-          container.dataset.readingAnchorAdjusted = "true";
-          if (rewindow) {
-            // Keep the anchor: the re-windowed commit runs this effect again and checks it.
-            syncVirtualFeedScroll();
-            return;
-          }
-        }
-      }
-      captureReadingAnchor();
-    });
+        if (!useVirtualizedFeed || !virtualList) return null;
+        const offset = getVirtualFeedRowOffset(
+          renderableFeedRows.findIndex((row) => row.key === key),
+        );
+        if (offset === null) return null;
+        return (
+          virtualList.getBoundingClientRect().top - container.getBoundingClientRect().top + offset
+        );
+      });
+      if (rewindow) syncVirtualFeedScroll();
+    };
+    useLayoutEffect(keepReadingPosition);
+    const keepReadingPositionRef = useRef(keepReadingPosition);
+    keepReadingPositionRef.current = keepReadingPosition;
+    // A panel or divider that changes the feed's width wraps the text again without a commit.
+    useEffect(() => {
+      const container = mainBodyRef.current;
+      if (!container || typeof ResizeObserver === "undefined") return;
+      let width = container.clientWidth;
+      const observer = new ResizeObserver(() => {
+        if (container.clientWidth === width) return;
+        width = container.clientWidth;
+        keepReadingPositionRef.current();
+      });
+      observer.observe(container);
+      return () => observer.disconnect();
+    }, [mainBodyRef]);
     // Find in session (Cmd/Ctrl+F). A row outside the virtualized window is scrolled in first.
     const revealFindRow = useCallback(
       (key: string) => {
@@ -957,7 +956,7 @@ const TaskConversationRenderedRows = memo(
         if (offset === null) return false;
         const listTop =
           virtualList.getBoundingClientRect().top - container.getBoundingClientRect().top;
-        readingAnchorRef.current = null;
+        readingAnchor.clear();
         container.scrollTop += listTop + offset - container.clientHeight / 3;
         syncVirtualFeedScroll();
         return true;
@@ -965,6 +964,7 @@ const TaskConversationRenderedRows = memo(
       [
         getVirtualFeedRowOffset,
         mainBodyRef,
+        readingAnchor,
         renderableFeedRows,
         syncVirtualFeedScroll,
         useVirtualizedFeed,
@@ -979,7 +979,10 @@ const TaskConversationRenderedRows = memo(
       virtualized: useVirtualizedFeed,
       containerRef: mainBodyRef,
       revealRow: revealFindRow,
-      captureAnchor: captureReadingAnchor,
+      captureAnchor: () => {
+        readingAnchor.clear();
+        captureReadingAnchor();
+      },
       onResult: onSearchJumpResult,
       onDismiss: onDismissSearchJump,
     });

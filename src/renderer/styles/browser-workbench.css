@@ -3039,6 +3039,8 @@ html:not(.theme-light) .browser-newtab-idea-icon {
    The page is a main-process view drawn over the tab frame; the frame only
    shows a still image of the page while app UI covers it. */
 .browser-workbench-tab-frame.is-native {
+  /* The still image of a page keeps its size while the frame around it resizes. */
+  overflow: hidden;
   background: transparent;
 }
 

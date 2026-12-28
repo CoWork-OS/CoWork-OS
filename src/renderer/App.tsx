@@ -216,6 +216,7 @@ import {
   clampResizableSidebarWidth,
   getResizableSidebarWidthConstraints,
   getWorkbenchSidebarWidth,
+  toPreferredSidebarWidth,
   RESIZABLE_SIDEBAR_MIN_WIDTH,
 } from "./utils/resizable-sidebar-layout";
 import {
@@ -1371,6 +1372,7 @@ const SelectedTaskWorkspaceView = memo(
     const [spreadsheetOptimisticWorkingStartedAt, setSpreadsheetOptimisticWorkingStartedAt] =
       useState<number | null>(null);
     const splitLayoutRef = useRef<HTMLDivElement | null>(null);
+    const [rightPanelDockPreview, setRightPanelDockPreview] = useState(false);
     // Width a docked task panel takes beside the workbench sidebar (0 when it isn't there).
     const reservedRightWidthRef = useRef(0);
     const calmLayout = useIsCalmTheme();
@@ -1758,8 +1760,11 @@ const SelectedTaskWorkspaceView = memo(
       };
     }, [canReplaceArtifact, dockedPanelCrowdedOut, showArtifact, workbenchNavigation]);
     const showRightPanel = !effectiveRightCollapsed && !remoteTaskView && !botRailActive;
+    // Also while a drag holds the dock column open, so the columns do not move again on release.
     const rightPanelBesideWorkbench =
-      showRightPanel && workbenchOpen && rightPanelPlacement === "docked";
+      showRightPanel &&
+      workbenchOpen &&
+      (rightPanelPlacement === "docked" || rightPanelDockPreview);
     const canDockRightPanel =
       !workbenchOpen ||
       canDockBesideWorkbench(splitLayoutWidth || window.innerWidth, RIGHT_PANEL_WIDTH);
@@ -1831,7 +1836,11 @@ const SelectedTaskWorkspaceView = memo(
           rect.right;
         const reserved = reservedRightWidthRef.current;
         const clampWidth = (width: number) =>
-          clampResizableSidebarWidth(width, rect.width, reserved);
+          toPreferredSidebarWidth(
+            clampResizableSidebarWidth(width, rect.width, reserved),
+            rect.width,
+            reserved,
+          );
         setIsSpreadsheetResizing(true);
         setPreferredSidebarWidth(clampWidth(sidebarRight - event.clientX));
 
@@ -1864,8 +1873,12 @@ const SelectedTaskWorkspaceView = memo(
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
         setPreferredSidebarWidth(
-          clampResizableSidebarWidth(
-            spreadsheetSidebarWidth + (event.key === "ArrowLeft" ? 32 : -32),
+          toPreferredSidebarWidth(
+            clampResizableSidebarWidth(
+              spreadsheetSidebarWidth + (event.key === "ArrowLeft" ? 32 : -32),
+              layoutWidth,
+              reservedRightWidth,
+            ),
             layoutWidth,
             reservedRightWidth,
           ),
@@ -2421,7 +2434,9 @@ const SelectedTaskWorkspaceView = memo(
                 canDock={canDockRightPanel}
                 anchorRef={rightPanelAnchorRef}
                 containerRef={splitLayoutRef}
+                browserSlot={visibleBrowserWorkbench ? browserWorkbenchSlot : null}
                 onModeChange={onRightPanelModeChange}
+                onDockPreviewChange={setRightPanelDockPreview}
                 onClose={onCloseRightPanel}
               >
                 {(rightPanelHeader) => (

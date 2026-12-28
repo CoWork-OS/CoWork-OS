@@ -163,6 +163,23 @@ describe("persistent workbench dock", () => {
     expect(render("sidebar", slot).props.style?.width).toBe(560);
   });
 
+  it("moves with its slot in the same frame when only the conversation beside it resizes", () => {
+    let left = 700;
+    const conversation = { previousElementSibling: null };
+    const divider = { previousElementSibling: conversation };
+    const slot = {
+      getBoundingClientRect: () => ({ left, top: 70, width: 420, height: 690 }),
+      parentElement: { previousElementSibling: divider },
+    } as unknown as HTMLElement;
+    render("sidebar", slot);
+    expect(observe).toHaveBeenCalledWith(conversation);
+
+    left = 500;
+    observerCallback();
+    expect(frames).toHaveLength(0);
+    expect(render("sidebar", slot).props.style?.left).toBe(483);
+  });
+
   it("hides a dock until the new sidebar slot is mounted", () => {
     const result = render("sidebar", null);
     expect(result.props.className).toContain("is-unplaced");

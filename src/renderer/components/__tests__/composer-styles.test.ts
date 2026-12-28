@@ -69,4 +69,16 @@ describe("Composer styles", () => {
       /\.input-row\s+\.prompt-composer-input,\s*\.cli-input-wrapper\s+\.prompt-composer-input\s*\{[^}]*overflow-y:\s*auto;/s,
     );
   });
+
+  it("gives the text its own line when the conversation is too narrow for one row", () => {
+    const source = readFileSync(mainContentStylesPath, "utf8");
+    const start = source.indexOf("@container (max-width: 480px)");
+    const narrow = source.slice(start, source.indexOf("/* Keyboard shortcut hint */", start));
+
+    expect(start).toBeGreaterThan(source.lastIndexOf("flex-wrap: nowrap;", start));
+    expect(narrow).toMatch(/\.input-row \{[^}]*flex-wrap: wrap;/s);
+    expect(narrow).toMatch(
+      /\.input-row > \.mention-autocomplete-wrapper \{[^}]*order: -1;[^}]*flex: 1 0 100%;/s,
+    );
+  });
 });

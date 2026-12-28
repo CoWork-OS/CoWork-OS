@@ -5,6 +5,26 @@ export const RESIZABLE_DIVIDER_WIDTH = 8;
 export const WORKBENCH_READING_WIDTH = 580;
 export const CONVERSATION_READING_WIDTH = 460;
 
+/**
+ * How much of the two-column width is left for the conversation and the sidebar when a docked
+ * task panel takes `reservedRightWidth`. A divider position is saved as a two-column width, so
+ * the panel takes its room from both columns instead of from the conversation alone.
+ */
+function getColumnScale(containerWidth: number, reservedRightWidth: number): number {
+  const twoColumns = containerWidth - RESIZABLE_DIVIDER_WIDTH;
+  const remaining = twoColumns - Math.max(0, reservedRightWidth);
+  return twoColumns > 0 && remaining > 0 ? remaining / twoColumns : 1;
+}
+
+/** The preference to save for a sidebar that is shown `width` wide right now. */
+export function toPreferredSidebarWidth(
+  width: number,
+  containerWidth: number,
+  reservedRightWidth: number,
+): number {
+  return width / getColumnScale(containerWidth, reservedRightWidth);
+}
+
 /** Automatic layout is temporary. Only a deliberate divider adjustment sets a preference. */
 export function getWorkbenchSidebarWidth(
   containerWidth: number,
@@ -20,7 +40,9 @@ export function getWorkbenchSidebarWidth(
         ? available - CONVERSATION_READING_WIDTH
         : Math.min(800, Math.round(available * 0.56));
   return clampResizableSidebarWidth(
-    preferredWidth ?? automatic,
+    preferredWidth === null
+      ? automatic
+      : Math.round(preferredWidth * getColumnScale(containerWidth, reservedRightWidth)),
     containerWidth,
     reservedRightWidth,
   );

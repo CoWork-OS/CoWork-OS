@@ -32,6 +32,20 @@ See [execution and receipts](execution-runtime-model.md#tool-attempts-and-unknow
 [project revision review](project-delivery.md), [CLI results](cli.md), and
 [how to check run outcomes](verified-run-checks.md).
 
+## Device runs and team rooms
+
+The Devices panel uses the Control Plane to coordinate paired desktop and daemon workers.
+Each worker owns its tasks, approvals and workspace files. The desktop coordinator tracks
+assignments and delivery receipts, reserves a destination before migrating work and relays
+opted-in outbox revisions. For protected runs, a conditional write to the configured cloud
+bucket selects one coordinator. A replacement must verify worker identities and acquire the
+lease before dispatching work. See [device runs](remote-access.md#run-tasks-across-devices)
+and [coordinator recovery](remote-access.md#automatic-coordinator-failover).
+
+[Team rooms](remote-access.md#team-rooms) replicate signed events between members. Each host
+reconciles its own assignments through the task runtime. The desktop, CLI and agent tools
+share the room protocol and membership rules.
+
 ## Bounded phone voice
 
 The opt-in Control Plane `/ui` voice preview uses shared registration in desktop and Node hosts. The host owns the Realtime connection and existing provider credentials. A profile-local durable ledger reserves a full response bound before audio forwarding, and retains unknown usage across failures/restarts. Scoped open-task snapshots and inert drafts are the only model capabilities; review fills the existing task form and never dispatches work. Session identifiers isolate stale phone messages after reconnect. See [Live phone voice](live-phone-voice.md) for protocol, pricing assumptions, recovery and release limitations.

@@ -9,6 +9,7 @@ const make = (db: Database.Database) => new UsageTelemetryStore(db);
 export const USAGE_TELEMETRY_UNITS = {
   usageTelemetry_insertLlmCall: storeUnit(make, "insertLlmCall", { readonly: false }),
   usageTelemetry_insertJevCall: storeUnit(make, "insertJevCall", { readonly: false }),
+  usageTelemetry_taskUsage: storeUnit(make, "taskUsage", { readonly: true }),
   usageTelemetry_taskCostTotals: storeUnit(make, "taskCostTotals", { readonly: true }),
   usageTelemetry_taskDurations: storeUnit(make, "taskDurations", { readonly: true }),
 } satisfies UnitCatalog;

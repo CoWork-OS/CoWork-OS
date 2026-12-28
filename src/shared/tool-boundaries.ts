@@ -165,6 +165,7 @@ const EXACT_CLASSES: Readonly<Record<string, ToolBoundaryClass>> = {
   scratchpad_read: "app",
   scratchpad_write: "app",
   send_agent_message: "app",
+  team_room: "app",
   spawn_agent: "app",
   speculative_runs: "app",
   switch_workspace: "app",

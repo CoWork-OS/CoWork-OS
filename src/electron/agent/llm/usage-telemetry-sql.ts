@@ -69,6 +69,14 @@ export class UsageTelemetryStore {
       );
   }
 
+  taskUsage(taskId: string): { tokens: number; cost: number } {
+    return this.db
+      .prepare(
+        "SELECT coalesce(sum(input_tokens+output_tokens),0) tokens,coalesce(sum(cost),0) cost FROM llm_call_events WHERE task_id=?",
+      )
+      .get(taskId) as { tokens: number; cost: number };
+  }
+
   // Look up candidate tasks using the timestamp index, including every tie at the
   // boundary. Once 30 qualify, no older task can displace them. Use the complete
   // history for sparse models or short histories. Sum ALL calls of each candidate.

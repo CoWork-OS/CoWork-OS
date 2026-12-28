@@ -24,7 +24,7 @@
 //              message with tool_calls; `model.requests` lists what the app sent
 //   relaunch() quits and starts the app again on the same profile; returns the new { page, app }.
 //              relaunch({ crash: true }) kills it at once instead, as a crash of the computer does;
-//              `whileClosed` runs before it starts again
+//              `whileClosed` runs before it starts again. Pass standby: true for a separate disposable profile.
 //
 // Options: --sessions=1 (how many finished sessions to start with, 0 for an empty app),
 // --theme=warm|calm|terminal, --mode=light|dark, --size=1440x900, --app=<another built checkout>,
@@ -296,13 +296,23 @@ async function main() {
   const model = await startModel();
   const errors = [];
   let current;
-  const open = async () => {
+  const open = async (standby = false) => {
+    const activeProfile = standby ? path.join(profile, "qa-standby") : profile;
+    if (standby && !fs.existsSync(activeProfile)) {
+      fs.mkdirSync(path.join(activeProfile, "home"), { recursive: true });
+      process.env.COWORK_USER_DATA_DIR = activeProfile;
+      try {
+        seedProfile({ root, profile: activeProfile, theme, mode, sessions: 0, baseUrl: model.baseUrl });
+      } finally {
+        process.env.COWORK_USER_DATA_DIR = profile;
+      }
+    }
     const onPageError = (error) => errors.push(String(error));
     current = await launch({
       electron,
       root,
-      home,
-      profile,
+      home: standby ? path.join(activeProfile, "home") : home,
+      profile: activeProfile,
       size,
       notifications,
       onPageError,
@@ -328,7 +338,7 @@ async function main() {
     });
     await open();
     if (sessions) await current.page.locator("[data-task-id]").first().waitFor();
-    const relaunch = async ({ crash = false, whileClosed } = {}) => {
+    const relaunch = async ({ crash = false, whileClosed, standby = false } = {}) => {
       if (crash) {
         const child = current.app.process();
         const exited = once(child, "exit");
@@ -340,7 +350,7 @@ async function main() {
         await closeDisposableDesktop(current.app);
       }
       await whileClosed?.();
-      return open();
+      return open(standby);
     };
     try {
       await run({ ...current, model, profile, relaunch, seeded, shot });

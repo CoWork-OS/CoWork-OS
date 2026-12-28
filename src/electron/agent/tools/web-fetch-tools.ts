@@ -1,3 +1,4 @@
+import { rooms } from "../../control-plane/room-bridge";
 import { looksBinary } from "./looks-binary";
 import { Workspace } from "../../../shared/types";
 import type { DeclaredAgentSettings } from "../../../shared/browser-settings";
@@ -261,6 +262,18 @@ export class WebFetchTools {
     }
     if (typeof credentialId !== "string" || !credentialId.trim()) {
       throw new Error("credentialId must be a non-empty protected credential id.");
+    }
+    // A room grant is already bound to this task and HTTPS host. It still
+    // uses the normal credential approval, network policy and redaction path.
+    if (credentialId.trim().startsWith("room:")) {
+      if (credentialHeader !== undefined || credentialPrefix !== undefined)
+        throw new Error("Room grants require the default bearer header.");
+      return {
+        used: true,
+        secret: rooms().credential(this.taskId, credentialId.trim(), destination),
+        headerName: "Authorization",
+        prefix: "Bearer ",
+      };
     }
     if (!this.protectedCredentialService) {
       throw new Error("Protected credential support is unavailable in this runtime.");
@@ -781,12 +794,12 @@ export class WebFetchTools {
         ).toString("utf8");
       }
 
-      // Truncate if needed
+      // Redact the complete value before cutting a window through an echo.
+      responseBody = redactSecret(responseBody, credentialSecret);
       const truncated = responseBody.length > maxLength;
       if (truncated) {
         responseBody = responseBody.substring(0, maxLength) + "\n\n... [Response truncated]";
       }
-      responseBody = redactSecret(responseBody, credentialSecret);
       if (responseBody) {
         recordUntrustedContentRead(this.daemon, this.taskId, "web", url, "http_request");
       }

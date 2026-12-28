@@ -85,6 +85,7 @@ export interface ToolPolicyContext {
    * task's swarm layer is on (not for verifiers): swarm_note may cross the plan gate.
    */
   swarmMember?: boolean;
+  roomMember?: boolean;
   /** Local review of the connector that owns dispatch. Returns undefined for native tools. */
   getMcpReadPolicy?: (
     toolName: string,
@@ -261,6 +262,7 @@ const ALWAYS_VISIBLE_TOOLS = new Set([
   "context_recall",
   // Swarm members only (the registry offers it only to them).
   "swarm_note",
+  "team_room",
   "system_info",
   "Skill",
 ]);
@@ -772,6 +774,7 @@ const ALWAYS_MUTATING = new Set([
   "android_phone_dispatch",
   // Writes a note to the memory folder; plan mode allows it only for swarm members.
   "swarm_note",
+  "team_room",
   "run_command",
   "stop_process",
   "run_applescript",
@@ -925,6 +928,9 @@ function applyModeGate(
   }
   // Read-only helpers run in plan mode but still share what they find with their swarm
   // (phase 5 §2): a note in the swarm folder, not a workspace or memory mutation.
+  // An admitted plan can read the room and return its own checkpoint or
+  // result. TeamRoomTools checks the mode, and RoomService verifies the receipt.
+  if (toolName === "team_room" && ctx.roomMember && mode === "plan") return null;
   if (toolName === "swarm_note" && ctx.swarmMember === true) {
     return null;
   }

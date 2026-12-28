@@ -1724,6 +1724,54 @@ describe("TaskExecutor executeStep failure handling", () => {
     expect((executor as Any).resolveVerificationModeForStep(step)).toBe("artifact_file");
   });
 
+  it.each([
+    [
+      "the PATH variable",
+      "Verify: a new shell resolves sqlite3 on its PATH, sqlite3 executes a SQL query successfully, and running it produces gcov coverage data for the instrumented build.",
+    ],
+    [
+      "JSON in a response",
+      "Verify: confirm the saved model files exist and send objective valid and invalid POST requests to `http://127.0.0.1:5000/sentiment`, checking for the required JSON keys, numeric confidence values, and a 400 error response for invalid input.",
+    ],
+  ])("does not ask for a file when a check only mentions %s", async (_what, description) => {
+    const runner = createExecutorWithStubs(
+      [toolUseResponse("run_command", { command: "./check.sh" }), textResponse("OK")],
+      { run_command: { success: true, stdout: "passed\n", stderr: "", exitCode: 0 } },
+    ) as Any;
+    const step: Any = { id: "verify", kind: "verification", description, status: "pending" };
+    runner.plan = { description: "Check the result", steps: [step] };
+
+    await runner.executeStep(step);
+
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it.each([
+    "Verify: confirm the file path printed by the script is correct.",
+    "Verify: confirm the results JSON was saved and has the required JSON keys.",
+    "Verify: confirm the report file exists and the tool is on PATH.",
+    "Verify: the JSON fields are present.",
+    "Verify: confirm results.json fields match the API response.",
+    "Verify: the exported JSON payload from the API exists.",
+  ])("still asks for the file in: %s", (description) => {
+    const runner = createExecutorWithStubs([], {}) as Any;
+    const step = { id: "verify", kind: "verification", description, status: "pending" };
+    expect(runner.resolveVerificationModeForStep(step)).toBe("artifact_file");
+  });
+
+  it("asks for the file when the plan saves the JSON that a response returned", () => {
+    const runner = createExecutorWithStubs([], {}) as Any;
+    const step = {
+      id: "verify",
+      kind: "verification",
+      description: "Verify: the saved API response has the required JSON fields.",
+      status: "pending",
+    };
+    const save = { id: "save", description: "Save it", outputs: ["out.json"], status: "completed" };
+    runner.plan = { description: "Save the response", steps: [save, step] };
+    expect(runner.resolveVerificationModeForStep(step)).toBe("artifact_file");
+  });
+
   it("verifies inline CRM sections without interpreting the verb report as a file", async () => {
     const runner = createExecutorWithStubs([textResponse("OK")], {}) as Any;
     runner.task.prompt = runner.task.rawPrompt =
@@ -2773,6 +2821,49 @@ describe("TaskExecutor executeStep failure handling", () => {
 
     it("fails a check of a program that was never built", async () => {
       const step = await verifyProgram(["build/README"]);
+
+      expect(step.status).toBe("failed");
+      expect(String(step.error || "")).toContain("expected artifact file evidence");
+    });
+
+    const verifyCalendar = (files: string[]) =>
+      runVerification({
+        createdFiles: [],
+        files,
+        description: `Verify: ${workspaceDir}/meeting.ics starts with BEGIN:VCALENDAR and does not change any input calendar file.`,
+        calls: [["run_command", { command: "head -1 meeting.ics" }]],
+        results: () => ({ success: true, stdout: "BEGIN:VCALENDAR\n", stderr: "", exitCode: 0 }),
+      });
+
+    it("accepts a check of a file whose type is not a listed document type", async () => {
+      const step = await verifyCalendar(["meeting.ics"]);
+
+      expect(String(step.error || "")).toBe("");
+      expect(step.status).toBe("completed");
+    });
+
+    it("does not take an existing input as proof of another file", () => {
+      fs.writeFileSync(path.join(workspaceDir, "meeting.ics"), "BEGIN:VCALENDAR");
+      executor = createExecutorWithStubs([], {});
+      (executor as Any).workspace.path = workspaceDir;
+      const provesFile = (description: string) =>
+        (executor as Any).stepReferencesExistingUnlistedFile({ description });
+
+      expect(provesFile(`Verify: ${workspaceDir}/meeting.ics is valid.`)).toBe(true);
+      expect(provesFile(`Verify: agenda.pdf matches ${workspaceDir}/meeting.ics.`)).toBe(false);
+      expect(provesFile(`Verify: the report file covers ${workspaceDir}/meeting.ics.`)).toBe(false);
+    });
+
+    it("accepts a program when the check also says that another file is gone", () => {
+      fs.writeFileSync(path.join(workspaceDir, "server"), "program");
+      executor = createExecutorWithStubs([], {});
+      (executor as Any).workspace.path = workspaceDir;
+      const description = `Verify: ${workspaceDir}/server exists and ${workspaceDir}/server.lock is gone.`;
+      expect((executor as Any).stepReferencesExistingUnlistedFile({ description })).toBe(true);
+    });
+
+    it("fails that check when the file was never written", async () => {
+      const step = await verifyCalendar(["other.ics"]);
 
       expect(step.status).toBe("failed");
       expect(String(step.error || "")).toContain("expected artifact file evidence");

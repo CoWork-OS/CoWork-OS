@@ -8,7 +8,11 @@ import {
   getProfileUserDataDir,
   getUserDataRootDir,
 } from "../utils/user-data-dir";
-import type { AppProfileSummary, ProfileExportResult } from "../../shared/types";
+import {
+  TEMP_WORKSPACE_ROOT_DIR_NAME,
+  type AppProfileSummary,
+  type ProfileExportResult,
+} from "../../shared/types";
 
 const logger = createLogger("ProfileManager");
 const PROFILE_META_FILE = ".cowork-profile.json";
@@ -159,8 +163,12 @@ export class ProfileManager {
       recursive: true,
       errorOnExist: true,
       filter: (source) => {
-        if (!summary.isDefault) return true;
-        return path.resolve(source) !== path.resolve(path.join(summary.userDataDir, "profiles"));
+        const resolved = path.resolve(source);
+        // Files of sessions without a folder can be tens of gigabytes and are deleted after a while.
+        if (resolved === path.resolve(summary.userDataDir, TEMP_WORKSPACE_ROOT_DIR_NAME)) {
+          return false;
+        }
+        return !summary.isDefault || resolved !== path.resolve(summary.userDataDir, "profiles");
       },
     });
     await fs.writeFile(

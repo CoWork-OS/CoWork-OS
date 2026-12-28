@@ -254,10 +254,6 @@ Local-first inbox workspace that turns email into an action queue while preservi
 
 Location-aware work is available when explicitly approved for the current session. CoWork can use native desktop location helpers on macOS, Windows, and Linux, fall back to IP-based location when configured, and pass coordinates into Maps MCP tools for geocoding, reverse geocoding, route estimates, and nearby-place search. Location permission cannot be auto-approved or persisted, so local errands, travel planning, route comparisons, and nearby search remain deliberate user-approved actions. [Learn more](features.md#desktop-location)
 
-### Web Scraping
-
-Advanced web scraping powered by [Scrapling](https://github.com/D4Vinci/Scrapling) with JavaScript rendering and structured data extraction. Two fetcher modes — fast HTTP and full Playwright browser. It does not bypass bot protection or CAPTCHAs. Includes batch scraping, persistent sessions, proxy support, and five built-in skills (web scraper, price tracker, site mapper, lead scraper, content monitor). Configure in **Settings** > **Web Scraping**. [Learn more](features.md#web-scraping-scrapling)
-
 ### Integrations
 
 - **Cloud Storage/Productivity**: 6 integrations, including Notion, Box, OneDrive, Google Workspace, Dropbox, and SharePoint
@@ -409,7 +405,7 @@ See [Architecture](architecture.md) for the full technical deep-dive.
 - **Sandbox isolation**: macOS `sandbox-exec` (native), Docker containers, or process-level isolation on Windows
 - **Managed deployment hardening**: Headless Control Plane access is loopback-first and blocks unsafe public binds unless Tailscale, private container context, or an explicit break-glass override is configured
 - **Encrypted storage**: OS keychain + AES-256 fallback
-- **26,000+ automated tests**, including security suites under `tests/security/` and `src/electron/security/` and Control Plane suites under `src/electron/control-plane/`
+- **29,000+ automated tests**, including security suites under `tests/security/` and `src/electron/security/` and Control Plane suites under `src/electron/control-plane/`
 
 See [Security Guide](security-guide.md) and [Security Architecture](security/README.md) for details.
 

@@ -73,6 +73,7 @@ const NAMED_CATEGORIES: Record<string, StorageCategoryId> = {
   "composer-draft-attachments": "files",
   "space-runs": "files",
   "scheduled-workspaces": "files",
+  "cowork-os-temp": "files",
   "company-workspaces": "files",
   skills: "skills_tools",
   extensions: "skills_tools",

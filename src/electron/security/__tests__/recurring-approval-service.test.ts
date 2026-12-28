@@ -166,6 +166,57 @@ describe("RecurringApprovalService", () => {
     db.close();
   });
 
+  it("lists only rules that still apply unless the history is asked for", async () => {
+    const db = createDb();
+    const service = new RecurringApprovalService(db);
+    const create = (workspaceId: string, expiresAt: number) =>
+      service.create(
+        { ...baseInput, workspaceId, effect: "allow", scopePreview: "api.example.com", expiresAt },
+        1_000,
+      );
+    const active = await create("workspace-active", 9_000);
+    const expired = await create("workspace-expired", 2_000);
+    const revoked = await create("workspace-revoked", 9_000);
+    await service.revoke(revoked.id, 1_500);
+
+    const ids = async (options: { workspaceId?: string; includeRevoked?: boolean }) =>
+      (await service.list(options, 3_000)).map((rule) => rule.id).sort();
+    expect(await ids({})).toEqual([active.id]);
+    expect(await ids({ workspaceId: "workspace-expired" })).toEqual([]);
+    expect(await ids({ includeRevoked: true })).toEqual([active.id, expired.id, revoked.id].sort());
+    db.close();
+  });
+
+  it("lists the exact request without its secrets and survives an unreadable record", async () => {
+    const db = createDb();
+    const service = new RecurringApprovalService(db);
+    const create = (workspaceId: string, toolInput: unknown) =>
+      service.create(
+        { ...baseInput, workspaceId, toolInput, effect: "allow", scopePreview: "api.example.com" },
+        1_000,
+      );
+    await create("workspace-secret", {
+      headers: { Authorization: "Bearer hidden-value" },
+      url: "https://api.example.com/items",
+    });
+    await create("workspace-long", {
+      rows: Array.from({ length: 500 }, (_, row) => `row number ${row}`),
+    });
+    const broken = await create("workspace-broken", { url: "https://api.example.com/x" });
+    db.prepare("UPDATE recurring_approval_rules SET operation_json = '{' WHERE id = ?").run(
+      broken.id,
+    );
+
+    const preview = async (workspaceId: string) =>
+      (await service.list({ workspaceId }, 2_000))[0].requestPreview;
+    expect(await preview("workspace-secret")).toContain("https://api.example.com/items");
+    expect(await preview("workspace-secret")).not.toContain("hidden-value");
+    expect(await preview("workspace-long")).toMatch(/\[shortened\]$/);
+    expect((await preview("workspace-long"))!.length).toBeLessThan(4_100);
+    expect(await preview("workspace-broken")).toBeUndefined();
+    db.close();
+  });
+
   it("keeps a revocation when an approval decided before it is written late", async () => {
     const db = createDb();
     const service = new RecurringApprovalService(db);

@@ -2900,93 +2900,43 @@ a,
   margin-bottom: 10px;
 }
 
+/* Same look as the quote in a sent reply: a thin line and two muted lines of text. */
 .composer-quoted-assistant {
-  position: relative;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
   width: 100%;
-  margin-bottom: 8px;
-  padding: 10px 44px 10px 12px;
-  border-radius: 12px;
-  border: none;
-  border-left: 3px solid color-mix(in srgb, var(--color-accent) 66%, var(--color-border));
-  background:
-    radial-gradient(
-      circle at 0% 0%,
-      color-mix(in srgb, var(--color-accent) 15%, transparent),
-      transparent 48%
-    ),
-    color-mix(in srgb, var(--color-bg-secondary) 90%, black 10%);
-}
-
-.composer-quoted-assistant-copy {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-}
-
-.composer-quoted-assistant-icon {
-  flex-shrink: 0;
-  color: var(--color-accent);
-  font-size: 18px;
-  line-height: 1;
+  padding: 6px 4px 6px 10px;
 }
 
 .composer-quoted-assistant-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   min-width: 0;
-  max-height: 96px;
-  overflow: auto;
+  padding-left: 10px;
+  border-left: 2px solid var(--color-border);
   color: var(--color-text-secondary);
-  font-size: 12.5px;
-  line-height: 1.35;
-}
-
-.composer-quoted-assistant-text.markdown-content > :first-child {
-  margin-top: 0;
-}
-
-.composer-quoted-assistant-text.markdown-content > :last-child {
-  margin-bottom: 0;
-}
-
-.composer-quoted-assistant-text.markdown-content :where(p, ul, ol, blockquote, pre) {
-  margin-top: 2px;
-  margin-bottom: 2px;
-}
-
-.composer-quoted-assistant-text.markdown-content .markdown-table-wrapper {
-  margin: 4px 0;
-}
-
-.composer-quoted-assistant-text.markdown-content table {
-  margin: 0;
-  font-size: 11.5px;
-}
-
-.composer-quoted-assistant-text.markdown-content th,
-.composer-quoted-assistant-text.markdown-content td {
-  padding: 3px 6px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .composer-quoted-assistant-clear {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 24px;
   height: 24px;
   flex-shrink: 0;
+  padding: 0;
   border: none;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--color-accent) 16%, white 84%);
-  color: color-mix(in srgb, var(--color-accent) 78%, black 22%);
+  background: none;
+  color: var(--color-text-muted);
   cursor: pointer;
   transition:
     color 0.15s ease,
@@ -2995,7 +2945,7 @@ a,
 
 .composer-quoted-assistant-clear:hover {
   color: var(--color-text);
-  background: color-mix(in srgb, var(--color-accent) 24%, white 76%);
+  background: var(--color-bg-hover);
 }
 
 .composer-quoted-assistant-clear:focus-visible {
@@ -3143,39 +3093,101 @@ a,
 
 /* Exact content an approval covers (for example an AppleScript), shown verbatim. */
 .input-request-preview {
+  --command-shell-bg: var(--color-bg-primary);
   margin: 0 0 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-bg-secondary);
-  overflow: hidden;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 10px;
+  background: var(--color-bg-primary);
 }
 
 .input-request-preview-label {
-  padding: 6px 10px;
-  font-size: 11px;
-  font-weight: 600;
+  padding: 8px 12px 0;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--color-text-secondary);
-  border-bottom: 1px solid var(--color-border);
 }
 
-.input-request-preview-text {
+.input-request-preview-body {
+  position: relative;
+  padding: 8px 6px 8px 12px;
+}
+
+/* Two classes, so it outranks the theme's .theme-light pre / code fill. */
+.input-request-preview .input-request-preview-text {
   margin: 0;
-  padding: 8px 10px;
-  max-height: 220px;
+  padding: 0 34px 0 0;
+  max-height: min(34vh, 300px);
   overflow: auto;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   font-family: var(--font-mono);
   font-size: 12px;
-  line-height: 1.5;
-  white-space: pre;
+  line-height: 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: var(--color-text-primary);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-text-primary) 18%, transparent) transparent;
+}
+
+.input-request-preview .input-request-preview-text code {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+}
+
+/* Six lines; the last ones fade into the button that shows the rest. */
+.input-request-preview .input-request-preview-text.folded {
+  max-height: 108px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent);
+}
+
+.input-request-preview-prompt {
+  color: var(--color-text-muted);
+  user-select: none;
+}
+
+.input-request-preview-body:hover .command-shell-copy {
+  opacity: 1;
+}
+
+.input-request-preview-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  border-top: 1px solid var(--color-border-subtle);
+  border-radius: 0 0 9px 9px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.input-request-preview-toggle:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.input-request-preview-toggle:focus-visible {
+  outline-offset: -2px;
 }
 
 .input-request-preview-note {
   margin: 0;
-  padding: 6px 10px;
-  font-size: 11px;
+  padding: 6px 12px;
+  font-size: 12px;
   color: var(--color-text-secondary);
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--color-border-subtle);
 }
 
 .input-request-options {
@@ -3469,7 +3481,7 @@ a,
   cursor: not-allowed;
 }
 
-/* Approval decision: one row (what will run + Deny / Allow), one quiet line, details on demand. */
+/* Approval decision: who asks and why beside Deny / Allow, then the exact content. */
 .input-request-card.input-request-card-approval {
   padding: 12px 14px 12px 16px;
 }
@@ -3484,31 +3496,6 @@ a,
   flex: 1 1 auto;
   min-width: 0;
   padding-top: 3px;
-}
-
-/* Scoped to the card so it outranks the theme's .theme-light pre / code fill. */
-.input-request-card-approval .input-request-approval-command,
-.input-request-card-approval .input-request-approval-command code {
-  padding: 0;
-  border: none;
-  background: transparent;
-}
-
-.input-request-approval-command {
-  margin: 0;
-  max-height: 120px;
-  overflow: auto;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--color-text-primary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.input-request-approval-command code::before {
-  content: "$ ";
-  color: var(--color-text-muted);
 }
 
 .input-request-approval-title {
@@ -3540,6 +3527,65 @@ a,
   text-wrap: pretty;
 }
 
+.input-request-approval-purpose {
+  margin: 1px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.input-request-approval-risks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.input-request-approval-risks li {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.input-request-approval-risks li > svg {
+  flex: none;
+  margin-top: 2.5px;
+  color: var(--color-warning);
+}
+
+.input-request-approval-risks li > div {
+  min-width: 0;
+}
+
+.input-request-approval-risk-reason {
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.input-request-card-approval .input-request-approval-risks code {
+  display: block;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* In line with the reasons above it, past their icon. */
+.input-request-approval-risks .input-request-approval-risks-more {
+  padding-left: 20px;
+  color: var(--color-text-muted);
+}
+
 .input-request-approval-summary {
   min-width: 0;
   overflow: hidden;
@@ -3555,20 +3601,39 @@ a,
 
 .input-request-card-approval .input-request-preview {
   margin: 10px 0 0;
-  border: none;
-  background: color-mix(in srgb, var(--color-text-primary) 4%, transparent);
 }
 
-.input-request-card-approval .input-request-preview-label {
-  padding: 7px 10px 0;
-  border-bottom: none;
-  font-weight: 500;
-  color: var(--color-text-muted);
+/* An opened text takes the height that is left and scrolls by itself, so Deny and Allow stay in
+   view above it. */
+.input-request-card-approval:has(> .input-request-preview.open) {
+  display: flex;
+  flex-direction: column;
 }
 
-.input-request-card-approval .input-request-preview-note {
-  padding-top: 0;
-  border-top: none;
+.input-request-card-approval:has(> .input-request-preview.open) > * {
+  flex: none;
+}
+
+.input-request-card-approval > .input-request-preview.open {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 160px;
+}
+
+.input-request-card-approval > .input-request-preview.open > .input-request-preview-body {
+  display: flex;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.input-request-card-approval > .input-request-preview.open .input-request-preview-text {
+  flex: 1;
+  max-height: none;
+}
+
+.input-request-card-approval > .input-request-preview.open > .input-request-preview-toggle {
+  flex: none;
 }
 
 .input-request-approval-details {
@@ -4083,13 +4148,6 @@ a,
 .pact-event-scopes {
   margin: 0;
   padding-left: 18px;
-}
-
-.theme-light .composer-quoted-assistant {
-  border-color: rgba(59, 130, 246, 0.22);
-  background:
-    radial-gradient(circle at 0% 0%, rgba(59, 130, 246, 0.1), transparent 44%),
-    rgba(255, 255, 255, 0.96);
 }
 
 @media (max-width: 768px) {
@@ -12636,7 +12694,7 @@ a,
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.6;
-  white-space: pre-wrap;
+  white-space: var(--cw-code-white-space, pre-wrap);
   word-break: break-word;
   color: var(--color-text);
   background: var(--color-bg-input);
@@ -12795,6 +12853,7 @@ a,
 
 /* JSON tree */
 .file-viewer-json-tree {
+  overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.55;
@@ -12816,7 +12875,7 @@ a,
   align-items: baseline;
   gap: 6px;
   padding-right: 8px;
-  white-space: pre-wrap;
+  white-space: var(--cw-code-white-space, pre-wrap);
   word-break: break-word;
 }
 
@@ -13821,6 +13880,15 @@ a,
   box-shadow: none;
 }
 
+/* Folded, it is one more row in the list of steps. */
+.command-output-minimal:has(> .command-shell-summary:only-child) {
+  margin-block: 0;
+}
+
+.command-output-terminal > .command-output-container {
+  margin: 0;
+}
+
 /* "Ran <command>" above the card, like the timeline's other step labels;
    clicking it folds the card away. */
 .command-shell-summary {
@@ -13830,20 +13898,34 @@ a,
   align-self: flex-start;
   max-width: 100%;
   min-width: 0;
-  padding: 2px 0;
+  padding: 3px 0;
   border: 0;
   background: transparent;
-  color: var(--color-text-secondary);
-  font-family: var(--font-ui);
-  font-size: 13px;
-  line-height: 20px;
+  color: var(--cw-transcript-activity-color);
+  font-family: var(--cw-transcript-font);
+  font-size: var(--cw-transcript-activity-size);
+  font-weight: 400;
+  line-height: 1.5;
   text-align: left;
   cursor: pointer;
 }
 
 .command-shell-summary > svg {
   flex-shrink: 0;
-  color: var(--color-text-muted);
+  width: var(--cw-transcript-icon-size);
+  height: var(--cw-transcript-icon-size);
+  color: inherit;
+}
+
+.command-shell-summary > svg:last-child {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.command-shell-summary:hover > svg:last-child,
+.command-shell-summary:focus-visible > svg:last-child,
+.command-shell-summary[aria-expanded="true"] > svg:last-child {
+  opacity: 0.7;
 }
 
 .command-shell-summary:hover,
@@ -13956,15 +14038,40 @@ a,
   word-break: break-word;
 }
 
-/* Eight lines fit whole; a longer command shows half a line more, as a sign that it scrolls. */
+/* The command and the output each scroll in a box a whole number of lines high
+   (8 and 12 lines of 20px), with the padding outside the scroller, so neither
+   is cut through a line where they meet. */
 .command-shell-command {
-  max-height: 178px;
-  overflow-y: auto;
-  padding: 8px 44px 6px 14px;
+  padding: 8px 44px 10px 14px;
+}
+
+.command-shell-output {
+  padding: 10px 0;
+  border-top: 1px solid var(--command-shell-border);
 }
 
 .command-shell .command-shell-command pre {
+  max-height: 160px;
+  overflow: auto;
   color: var(--color-text-primary);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-text-primary) 18%, transparent) transparent;
+  /* Runs only when the command overflows, so a short one is never faded. */
+  animation: command-shell-more linear both;
+  animation-timeline: scroll(self);
+}
+
+/* Fades the last line until the command is scrolled to its end. */
+@keyframes command-shell-more {
+  0%,
+  99% {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+  }
+  100% {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
 }
 
 .command-shell-prompt {
@@ -13975,7 +14082,7 @@ a,
 .command-shell-scroll {
   max-height: 240px;
   overflow: auto;
-  padding: 6px 44px 10px 14px;
+  padding: 0 44px 0 14px;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: color-mix(in srgb, var(--color-text-primary) 18%, transparent) transparent;
@@ -17064,14 +17171,12 @@ a,
   max-width: 880px;
 }
 
-.cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-  .onboarding-orb-container {
+.cinematic-onboarding.onboarding-state-final_try .onboarding-orb-container {
   width: 96px;
   height: 96px;
 }
 
-.cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-  .onboarding-orb {
+.cinematic-onboarding.onboarding-state-final_try .onboarding-orb {
   width: 72px;
   height: 72px;
 }
@@ -17090,8 +17195,7 @@ a,
 }
 
 .cinematic-onboarding.onboarding-state-recap .onboarding-typewriter,
-.cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-  .onboarding-typewriter {
+.cinematic-onboarding.onboarding-state-final_try .onboarding-typewriter {
   font-size: 1.2rem;
   min-height: 0;
 }
@@ -18967,8 +19071,7 @@ a,
     min-height: 118px;
   }
 
-  .cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-    .onboarding-content {
+  .cinematic-onboarding.onboarding-state-final_try .onboarding-content {
     gap: 14px;
     padding-top: calc(env(safe-area-inset-top, 0px) + 24px);
   }
@@ -18979,21 +19082,18 @@ a,
     padding-bottom: 28px;
   }
 
-  .cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-    .onboarding-orb-container {
+  .cinematic-onboarding.onboarding-state-final_try .onboarding-orb-container {
     width: 76px;
     height: 76px;
   }
 
-  .cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-    .onboarding-orb {
+  .cinematic-onboarding.onboarding-state-final_try .onboarding-orb {
     width: 58px;
     height: 58px;
   }
 
   .cinematic-onboarding.onboarding-state-recap .onboarding-typewriter,
-  .cinematic-onboarding:is(.onboarding-state-final_try, .onboarding-state-first_result)
-    .onboarding-typewriter {
+  .cinematic-onboarding.onboarding-state-final_try .onboarding-typewriter {
     font-size: 1.05rem;
     line-height: 1.35;
   }
@@ -21240,8 +21340,13 @@ a,
 }
 
 .density-focused .input-row {
-  padding: 8px 14px;
+  padding: 6px 10px;
   gap: 10px;
+}
+
+/* The 32px controls stay on the last line, centred on its 36px. */
+.density-focused .input-row > :not(.mention-autocomplete-wrapper) {
+  margin-bottom: 2px;
 }
 
 .density-focused .input-row > .attachment-btn-left {
@@ -21257,10 +21362,12 @@ a,
   margin-top: 6px;
 }
 
+/* The feed's text size, and a 36px line: 24px of text, 6px above and below. */
 .density-focused .input-textarea {
+  padding: 6px 0;
   font-family: var(--font-ui);
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 15px;
+  line-height: 24px;
 }
 
 /* ---- Entrance animation ---- */
@@ -23764,8 +23871,8 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
 
 .input-container .attachment-btn,
 .input-container .voice-input-btn {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   border: none;
   border-radius: 0;
   background: transparent;
@@ -23912,8 +24019,10 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
   display: none;
 }
 
+/* This is a fallback. Keep the input exclusions from raising specificity above
+   the transcript, side-chat and code editors' own typography rules. */
 html
-  :is(
+  :where(
     input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
     textarea,
     select,
@@ -23930,13 +24039,8 @@ html
     .command-stdin-input,
     [role="textbox"]
   ) {
-  font-family: var(--font-google-sans);
+  font-family: var(--font-ui);
   font-variant-ligatures: none;
-  font-variation-settings:
-    "ROND" 0,
-    "slnt" 0,
-    "wdth" 92;
-  letter-spacing: 0;
 }
 /* ==================== END CRITICAL TASK COMPOSER STARTUP STYLES ==================== */
 

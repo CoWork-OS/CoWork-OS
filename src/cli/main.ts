@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { roomUsage, roomCommand } from "./room-command";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { Methods } from "../electron/control-plane/protocol";
@@ -232,6 +233,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return configCommand(ctx);
       case "daemon":
         return await daemon(ctx);
+      case "room": {
+        if (!hasFlag(parsed, "--remote") || parsed.rest.length < 2) return usageError(roomUsage);
+        const client = await connectedClient(ctx);
+        try {
+          const payload = await roomCommand(parsed.rest, (method, params) =>
+            client.request(method, params, 15000),
+          );
+          printLinesOrJson(ctx, payload, [JSON.stringify(payload, null, 2)]);
+          return 0;
+        } finally {
+          client.close();
+        }
+      }
       case "workspace":
       case "workspaces":
         return await workspace(ctx);
@@ -2560,6 +2574,7 @@ function usage(): void {
       "  cowork doctor",
       "  cowork login --token <token> [--url ws://127.0.0.1:18789]",
       "  cowork daemon start [--background]",
+      "  " + roomUsage,
       "  cowork workspace list",
       "  cowork workspace create [path]",
       '  cowork run "task prompt" [--cwd <path>] [--workspace-id <id>] [--access-profile <id>] [--permission-mode <mode>] [--provider <type>] [--model <id>] [--effort <level>] [--context-window <tokens>] [--max-output-tokens <tokens>] [--replay-reasoning] [--trajectory <file>] [--detach] [--force] [--exit-on-input] [--no-step-limit] [--keep-background] [--timeout-ms <ms>]',

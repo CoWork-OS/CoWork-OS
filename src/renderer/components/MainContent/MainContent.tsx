@@ -1,9 +1,15 @@
+import { messageMenuRef } from "./message-menu-source";
 import { RunRecoveryPanel } from "../RunRecoveryPanel";
 import { canRetryVerification } from "../../../shared/run-recovery";
-import { AWAITING_EVENT_REASON, classifyRunOutcome } from "../../../shared/run-outcome";
+import {
+  AWAITING_EVENT_REASON,
+  classifyRunOutcome,
+  isSubAgentStillRunning,
+} from "../../../shared/run-outcome";
 import { isEventWaitMessage } from "../../../shared/event-wait-message";
 import { failureReasonForDisplay } from "../../../shared/error-diagnosis";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
+import { groupCommandsByInsertIndex } from "./command-placement";
 import { SaveTaskAsSkillDialog } from "./SaveTaskAsSkillDialog";
 import { NoticeActions, NoticeMessage, TaskNotice } from "../TaskNotice/TaskNotice";
 import type { TaskStatusNotice } from "../TaskStatusStrip";
@@ -106,6 +112,7 @@ import {
   type InteractionModeSelection,
 } from "../../../shared/interaction-mode";
 import { parseLeadingMessageAppShortcut } from "../../../shared/message-shortcuts";
+import { useSecondOpinionActions } from "../../second-opinion/context";
 import {
   detectModeSuggestions,
   type ModeSuggestion,
@@ -256,6 +263,7 @@ import { promptForText } from "../TextPromptDialog";
 import { isActiveTaskStatus, isIdleFork } from "../../../shared/task-status";
 import { ipcErrorMessage } from "../../utils/ipc-error-message";
 import {
+  deriveCommandOutputSessions,
   deriveSharedTaskEventUiState,
   reconcileBotConversationSharedTaskEventUi,
   type BaseTimelineItem,
@@ -274,7 +282,11 @@ import {
   shouldShowTaskEventInSummaryMode,
 } from "../../utils/task-event-visibility";
 import { hasTaskOutputs, resolveTaskOutputSummaryFromTask } from "../../utils/task-outputs";
-import { getFollowUpHold, isTaskActivelyWorking } from "../../utils/task-working-state";
+import {
+  getFollowUpHold,
+  isTaskActivelyWorking,
+  isTurnAwaitingAnswer,
+} from "../../utils/task-working-state";
 import { normalizeEventsForTimelineUi } from "../../utils/timeline-projection";
 import { useTitleBarContextSlot } from "../../utils/title-bar-slot";
 import { AssistantMessageContent } from "../AssistantMessageContent";
@@ -397,17 +409,31 @@ import { fitComposerMenuHeight, fitComposerMenuWidth } from "./composer-menu-fit
 import { BrowserProfileNotice } from "./BrowserProfileNotice";
 import { InteractionModePicker } from "./InteractionModePicker";
 import { ModelDropdown } from "./ModelDropdown";
-import { ClaudeCodeRuntimeChip } from "../ClaudeCodeComposer";
 import {
+  allowsConnectedAgent,
+  connectedAgentAccessMessage,
+  isPersonalRuntime,
+} from "../../../shared/connected-agents";
+import { describeAgentAccess, useAgentSessions } from "../../connected-agents/use-connected-agents";
+import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
+import { ClaudeCodeLimitRing } from "../ClaudeCodeLimits";
+import {
+  describeClaudeCodeAccess,
   describeClaudeCodeDraftProblem,
   describeClaudeCodeOffer,
+  describeUnsupportedDraft,
 } from "../../claude-code/composer";
-import { useClaudeCodeState } from "../../claude-code/use-claude-code";
+import { saveClaudeCodeNewSession, useClaudeCodeState } from "../../claude-code/use-claude-code";
 import {
+  CLAUDE_CODE_NOTICE_CHANGED_MESSAGE,
   CLAUDE_CODE_RUNTIME_CONFIG,
   isClaudeCodeRuntime,
+  withClaudeCodeOptions,
+  type ClaudeCodeNewSession,
+  type ClaudeCodeOptions,
 } from "../../../shared/claude-code-runtime";
 
+import { LinkActionMenu } from "./LinkActionMenu";
 import { SelectionReplyPopover } from "./SelectionReplyPopover";
 
 import { WorkspaceDropdownMenu } from "./WorkspaceDropdownMenu";
@@ -450,6 +476,7 @@ import {
 } from "./task-citations";
 import {
   CollapsibleUserBubble,
+  createQuotedAssistantMessage,
   MessageCopyButton,
   UserMessageImageGallery,
   UserMessageText,
@@ -478,6 +505,7 @@ import {
 import {
   getAutoScrollTargetTop,
   getDefaultTranscriptMode,
+  shouldShowLiveProgress,
   findLastAssistantResponse,
   findLastPublicAssistantMessage,
   buildTimelineEvidenceCoverage,
@@ -537,6 +565,10 @@ const PactAuthorizationCard = preloadableLazy(() =>
 const GenericLegalWorkflowPromptCard = preloadableLazy(() =>
   import("./legal-prompt-cards").then((module) => module.GenericLegalWorkflowPromptCard),
 );
+/** Loads the cards that open above the composer, so the first one is drawn at once. */
+export function preloadPromptCards(): Promise<unknown> {
+  return Promise.all([StructuredInputPromptCard.preload(), PactAuthorizationCard.preload()]);
+}
 const LegalDemandIntakePromptCard = preloadableLazy(() =>
   import("./legal-prompt-cards").then((module) => module.LegalDemandIntakePromptCard),
 );
@@ -567,6 +599,7 @@ import {
   DEFAULT_RUNNING_SEND_MODE,
   isAlternateSendChord,
   isBackgroundSendChord,
+  runningSendPlaceholder,
   shouldWaitForTurn,
 } from "../../utils/running-send";
 import type { SuggestedTaskOptionsContext } from "./SuggestedTaskOptionsPopover";
@@ -624,27 +657,6 @@ function getIntegrationMentionSearchRank(option: IntegrationMentionOption, query
   if (aliases.some((alias) => alias === query)) return 2;
   if (aliases.some((alias) => alias.startsWith(query))) return 3;
   return 4;
-}
-
-const MAX_COMMAND_OUTPUT_SESSION_CHARS = 50 * 1024;
-const MAX_COMMAND_OUTPUT_SESSIONS = 12;
-
-function appendCommandOutputTail(current: string, chunk: string): string {
-  const next = current + chunk;
-  if (next.length <= MAX_COMMAND_OUTPUT_SESSION_CHARS) return next;
-  return "[... earlier output truncated ...]\n\n" + next.slice(-MAX_COMMAND_OUTPUT_SESSION_CHARS);
-}
-
-function limitCommandOutputSessions(sessions: CommandOutputSession[]): CommandOutputSession[] {
-  if (sessions.length <= MAX_COMMAND_OUTPUT_SESSIONS) return sessions;
-  const running = sessions.filter((session) => session.isRunning);
-  const runningToKeep = running.slice(-MAX_COMMAND_OUTPUT_SESSIONS);
-  const completedBudget = Math.max(0, MAX_COMMAND_OUTPUT_SESSIONS - runningToKeep.length);
-  const recentCompleted =
-    completedBudget > 0
-      ? sessions.filter((session) => !session.isRunning).slice(-completedBudget)
-      : [];
-  return [...recentCompleted, ...runningToKeep].sort((a, b) => a.startTimestamp - b.startTimestamp);
 }
 
 interface MainContentProps {
@@ -712,6 +724,7 @@ interface MainContentProps {
     taskId: string;
     fromEventId?: string;
     initialMessage?: string;
+    draftQuote?: string;
   }) => void | Promise<void>;
   /**
    * Cmd/Ctrl+Shift+Enter while the agent works: start a new session from this conversation
@@ -749,6 +762,8 @@ interface MainContentProps {
   /** Opens the right panel scrolled to its Subagents section. */
   onViewSubAgents?: () => void;
   onTasksChanged?: () => void | Promise<void>;
+  /** A task the main process changed at this view's request. */
+  onTaskUpdated?: (task: Task) => void;
   onOpenSpreadsheetArtifact?: (path: string) => void;
   onOpenDocumentArtifact?: (path: string) => void;
   onOpenPresentationArtifact?: (path: string) => void;
@@ -813,7 +828,7 @@ export function TaskSessionLineageFooter({
     : "Open source conversation";
   const content = (
     <>
-      <GitFork size={18} strokeWidth={1.8} aria-hidden="true" />
+      <GitFork size={13} strokeWidth={1.8} aria-hidden="true" />
       <span>{lineageLabel}</span>
     </>
   );
@@ -983,6 +998,12 @@ function renderFocusedCardIcon(iconName: string, size: number): React.ReactEleme
   return <Icon size={size} />;
 }
 
+/**
+ * Set when a message starts a new session. That session's view replaces the one it was typed in,
+ * and the keyboard focus would be lost with it, so the new message box takes it over.
+ */
+let focusNewSessionComposer = false;
+
 function MainContentComponent({
   task,
   selectedTaskId,
@@ -1035,6 +1056,7 @@ function MainContentComponent({
   onViewTaskOutputs,
   onViewSubAgents,
   onTasksChanged,
+  onTaskUpdated,
   onOpenSpreadsheetArtifact,
   onOpenDocumentArtifact,
   onOpenPresentationArtifact,
@@ -1519,22 +1541,93 @@ function MainContentComponent({
     },
     [newLocalWorkspaceId, onReadDraftForSubmission, supportsTaskConnectors],
   );
-  // The person's own Claude Code, chosen for one new session at a time.
+  // The person's own Claude Code. The last choice stays for the next new session.
   const claudeCodeState = useClaudeCodeState();
+  const secondOpinionActions = useSecondOpinionActions();
+  const openClaudeCodeSettings = onOpenSettings ? () => onOpenSettings("claudecode") : undefined;
   const claudeCodeProblem = newLocalWorkspaceId
     ? describeClaudeCodeOffer(claudeCodeState)
     : undefined;
-  const [claudeCodeRequested, setClaudeCodeRequested] = useState(false);
-  const claudeCodeChosen = claudeCodeRequested && claudeCodeProblem !== undefined;
+  const claudeCodeOptions: ClaudeCodeOptions = claudeCodeState?.newSession ?? {};
+  const claudeCodeChosen =
+    claudeCodeState?.newSession.chosen === true && claudeCodeProblem !== undefined;
+  // Picking a model there changes two things in one click; the second must see the first.
+  const claudeCodeStateRef = useRef(claudeCodeState);
+  claudeCodeStateRef.current = claudeCodeState;
+  const changeClaudeCodeNewSession = (change: Partial<ClaudeCodeNewSession>) => {
+    if (!claudeCodeStateRef.current) return;
+    claudeCodeStateRef.current = saveClaudeCodeNewSession(claudeCodeStateRef.current, change);
+  };
+  // Other agents the person added. Of all these, one choice holds for the next new session.
+  const agentSessions = useAgentSessions({
+    task,
+    offerNew: Boolean(newLocalWorkspaceId),
+    offerSession: Boolean(
+      task &&
+      !isBrowserHost &&
+      !remoteSession &&
+      !task.parentTaskId &&
+      !task.agentConfig?.botConversation &&
+      task.agentConfig?.externalRuntime?.kind !== "acpx",
+    ),
+    onPicked: () => {
+      if (claudeCodeChosen) changeClaudeCodeNewSession({ chosen: false });
+    },
+    onTaskUpdated,
+    onOpenSettings: onOpenSettings ? () => onOpenSettings("agents") : undefined,
+  });
+  const agentChosen = claudeCodeChosen ? null : agentSessions.chosen;
+  const runningAgentName =
+    agentSessions.running && !remoteSession ? agentSessions.running.name || "The agent" : null;
+  const agentName = task ? runningAgentName : agentChosen?.name;
   const claudeCodeChoice =
     claudeCodeProblem === undefined
       ? undefined
       : {
           chosen: claudeCodeChosen,
           problem: claudeCodeProblem,
-          onChoose: setClaudeCodeRequested,
+          onChoose: (chosen: boolean) => {
+            if (chosen) agentSessions.clear();
+            changeClaudeCodeNewSession({ chosen });
+          },
+          onOpenSettings: openClaudeCodeSettings,
+          options: claudeCodeOptions,
+          onOptionsChange: ({ model, effort }: ClaudeCodeOptions) =>
+            changeClaudeCodeNewSession({ model, effort }),
         };
   const runsClaudeCode = isClaudeCodeRuntime(task?.agentConfig) && !remoteSession;
+  const saveSessionClaudeCodeOptions = async ({ model, effort }: ClaudeCodeOptions) => {
+    if (!task) return;
+    const updated = await window.electronAPI.setClaudeCodeTaskOptions?.({
+      taskId: task.id,
+      model,
+      effort,
+    });
+    if (!updated) throw new Error("The choice was not saved. Try again.");
+    onTaskUpdated?.(updated);
+  };
+  // A session on one of CoWork's own models can move to Claude Code, and back.
+  const sessionClaudeCodeProblem =
+    task &&
+    !isBrowserHost &&
+    !remoteSession &&
+    !task.parentTaskId &&
+    !task.agentConfig?.externalRuntime &&
+    !task.agentConfig?.botConversation
+      ? describeClaudeCodeOffer(claudeCodeState)
+      : undefined;
+  const sessionClaudeCodeChoice =
+    sessionClaudeCodeProblem === undefined
+      ? undefined
+      : {
+          chosen: false,
+          problem: sessionClaudeCodeProblem,
+          onChoose: () => {},
+          onOpenSettings: openClaudeCodeSettings,
+          options: claudeCodeOptions,
+          onOptionsChange: saveSessionClaudeCodeOptions,
+          session: { error: "" },
+        };
   const startComposerTask = useCallback(
     async (
       title: string,
@@ -1549,6 +1642,12 @@ function MainContentComponent({
       if (claudeCodeChosen && !isClaudeCodeRuntime(options?.agentConfig)) {
         setAttachmentError(
           "Claude Code can't run this kind of session. Pick another model for it first.",
+        );
+        return false;
+      }
+      if (agentChosen && !isPersonalRuntime(options?.agentConfig)) {
+        setAttachmentError(
+          `${agentChosen.name} can't run this kind of session. Pick another model for it first.`,
         );
         return false;
       }
@@ -1581,7 +1680,7 @@ function MainContentComponent({
       }
       return result;
     },
-    [createTask, captureTaskConnectorSelection, claudeCodeChosen, onDraftAccepted],
+    [createTask, captureTaskConnectorSelection, claudeCodeChosen, agentChosen, onDraftAccepted],
   );
   const onCreateTask = newLocalWorkspaceId && createTask ? startComposerTask : createTask;
   // The Calm home's Today stack: the shared "needs you" queue (approvals, questions, waiting
@@ -1913,6 +2012,13 @@ function MainContentComponent({
     approvalPromptsEnabled,
   );
   const selectedAccessProfileLabel = selectedAccessProfile.label;
+  /** The same choices stay in the menu; with Claude Code they set its own permission mode. */
+  const describeAccess = (profile: AccessProfileDefinition): string =>
+    claudeCodeChosen || runsClaudeCode
+      ? describeClaudeCodeAccess(profile)
+      : agentName
+        ? describeAgentAccess(agentName, profile)
+        : getAccessProfilePresentation(profile, approvalPromptsEnabled).description;
   const profileConstraintNotice = useMemo(() => {
     const notices: string[] = [];
     if (selectedProfileId && selectedAccessProfile.label === "Unavailable access profile") {
@@ -2059,6 +2165,7 @@ function MainContentComponent({
     state: disclosureIntents,
     intentFor: disclosureIntentFor,
     toggle: toggleDisclosureIntent,
+    setIntent: setDisclosureIntent,
   } = useTaskDisclosureIntents(task?.id, disclosureSurfaceKey);
   const [appVersion, setAppVersion] = useState<string>("");
   const [customSkills, setCustomSkills] = useState<CustomSkill[]>([]);
@@ -2700,6 +2807,11 @@ function MainContentComponent({
     () => isTaskActivelyWorking(task, events, hasActiveChildren),
     [task, events, hasActiveChildren],
   );
+  // A turn that waits for an answer goes on after it, so the feed keeps it open.
+  const isTurnOpen = useMemo(
+    () => isTaskWorking || isTurnAwaitingAnswer(task, events),
+    [isTaskWorking, task, events],
+  );
   const followUpHold = getFollowUpHold(task);
   // Commands that navigate or create a separate task do not submit a follow-up.
   const composerHold = useMemo(() => {
@@ -2728,6 +2840,8 @@ function MainContentComponent({
     !isBrowserHost &&
     !isBotConversation;
   const isMacPlatform = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+  // The app served in a browser always steers, so there is no other way to name there.
+  const showsRunningSendHint = isTaskWorking && task?.status !== "paused" && !isBrowserHost;
 
   const composerPredictionRevision = useMemo(() => predictionRevision(rawEvents), [rawEvents]);
   const composerPrediction = useComposerPrediction(
@@ -2925,7 +3039,7 @@ function MainContentComponent({
   const defaultTranscriptMode = onReturnToLatestMessages
     ? "inspect"
     : getDefaultTranscriptMode({
-        isTaskWorking,
+        isTaskWorking: isTurnOpen,
         isReplayMode,
         verboseSteps,
         isChatTask,
@@ -2954,10 +3068,10 @@ function MainContentComponent({
       resolveInitialTaskTurnTiming({
         task,
         events: rawEvents,
-        isTaskWorking,
+        isTaskWorking: isTurnOpen,
         hasMoreHistory: hasMoreTimelineHistory,
       }),
-    [task, rawEvents, isTaskWorking, hasMoreTimelineHistory],
+    [task, rawEvents, isTurnOpen, hasMoreTimelineHistory],
   );
   const liveWorkDuration = useTaskDuration(
     initialTurnTiming.startedAt,
@@ -2976,7 +3090,7 @@ function MainContentComponent({
       : "Activity";
 
   const continuationStatusChip = useMemo(() => {
-    if (!task || !isTaskWorking) return null;
+    if (!task || !isTurnOpen) return null;
     const continuationWindow =
       typeof task.continuationWindow === "number" && task.continuationWindow > 0
         ? task.continuationWindow
@@ -3041,7 +3155,7 @@ function MainContentComponent({
       loopRisk:
         typeof loopRiskRaw === "number" ? `Loop risk ${describeLoopRisk(loopRiskRaw)}` : undefined,
     };
-  }, [events, guardrailDefaultMaxAutoContinuations, isTaskWorking, task]);
+  }, [events, guardrailDefaultMaxAutoContinuations, isTurnOpen, task]);
 
   // One glyph per sub-agent, shared by the composer agent lines and transcript rows.
 
@@ -3056,25 +3170,26 @@ function MainContentComponent({
     }, pool[0]).id;
   }, [canvasSessions, latestUserMessageTimestamp]);
 
-  const baseTimelineItems = useMemo<BaseTimelineItem[]>(() => {
+  // The rows and the events they were made from. Rows and commands find each other by position in
+  // that list, and `filteredEvents` can hold a few more or fewer, so it must not stand in for it.
+  const { baseTimelineItems, filteredEvents: timelineEvents } = useMemo<
+    Pick<SharedTaskEventUiState, "baseTimelineItems" | "filteredEvents">
+  >(() => {
     if (
       !verboseSteps &&
       effectiveSharedTaskEventUi &&
       task?.agentConfig?.botConversation !== true
     ) {
-      return effectiveSharedTaskEventUi.baseTimelineItems;
+      return effectiveSharedTaskEventUi;
     }
-    return measureRendererPerf(
-      "MainContent.baseTimelineItems",
-      rendererPerfLoggingEnabled,
-      () =>
-        deriveSharedTaskEventUiState({
-          rawEvents,
-          task,
-          workspace,
-          verboseSteps,
-          isReplayMode,
-        }).baseTimelineItems,
+    return measureRendererPerf("MainContent.baseTimelineItems", rendererPerfLoggingEnabled, () =>
+      deriveSharedTaskEventUiState({
+        rawEvents,
+        task,
+        workspace,
+        verboseSteps,
+        isReplayMode,
+      }),
     );
   }, [
     rawEvents,
@@ -3216,83 +3331,7 @@ function MainContentComponent({
       "MainContent.commandOutputSessions",
       rendererPerfLoggingEnabled,
       () => {
-        const commandOutputEvents = events.filter(
-          (event) => getEffectiveTaskEventType(event) === "command_output",
-        );
-        if (commandOutputEvents.length === 0) return [];
-
-        const sessions: CommandOutputSession[] = [];
-        let currentSession: CommandOutputSession | null = null;
-        let syntheticIdCounter = 0;
-
-        const finalizeCurrentSession = () => {
-          if (!currentSession) return;
-          sessions.push(currentSession);
-          currentSession = null;
-        };
-
-        for (const event of commandOutputEvents) {
-          const payload =
-            event.payload && typeof event.payload === "object" && !Array.isArray(event.payload)
-              ? (event.payload as Record<string, unknown>)
-              : {};
-          const payloadType = typeof payload.type === "string" ? payload.type : "";
-          const payloadCommand = typeof payload.command === "string" ? payload.command : "";
-          const payloadOutput = typeof payload.output === "string" ? payload.output : "";
-          const payloadCwd = typeof payload.cwd === "string" ? payload.cwd : undefined;
-
-          if (payloadType === "start") {
-            finalizeCurrentSession();
-            currentSession = {
-              id: event.id || `command-${event.timestamp}-${syntheticIdCounter++}`,
-              command: payloadCommand,
-              output: payloadOutput,
-              isRunning: true,
-              exitCode: null,
-              startTimestamp: event.timestamp,
-              cwd: payloadCwd,
-            };
-            continue;
-          }
-
-          if (!currentSession) {
-            currentSession = {
-              id: event.id || `command-${event.timestamp}-${syntheticIdCounter++}`,
-              command: payloadCommand,
-              output: "",
-              isRunning: payloadType !== "end",
-              exitCode: null,
-              startTimestamp: event.timestamp,
-              cwd: payloadCwd,
-            };
-          } else {
-            if (payloadCommand) currentSession.command = payloadCommand;
-            if (payloadCwd) currentSession.cwd = payloadCwd;
-          }
-
-          if (
-            payloadType === "stdout" ||
-            payloadType === "stderr" ||
-            payloadType === "stdin" ||
-            payloadType === "error"
-          ) {
-            currentSession.output = appendCommandOutputTail(currentSession.output, payloadOutput);
-            continue;
-          }
-
-          if (payloadType === "end") {
-            currentSession.isRunning = false;
-            currentSession.exitCode =
-              typeof payload.exitCode === "number" ? payload.exitCode : null;
-            finalizeCurrentSession();
-          }
-        }
-
-        if (currentSession) {
-          sessions.push(currentSession);
-        }
-
-        return limitCommandOutputSessions(sessions);
+        return deriveCommandOutputSessions(events);
       },
     );
   }, [events, effectiveSharedTaskEventUi, rendererPerfLoggingEnabled]);
@@ -3306,25 +3345,15 @@ function MainContentComponent({
   );
 
   // Group command outputs by insertion point in the timeline.
-  const commandOutputSessionsByInsertIndex = useMemo(() => {
-    const grouped = new Map<number, CommandOutputSession[]>();
-    for (const session of visibleCommandOutputSessions) {
-      let insertIndex = -1;
-      for (let i = filteredEvents.length - 1; i >= 0; i--) {
-        if (filteredEvents[i].timestamp <= session.startTimestamp) {
-          insertIndex = i;
-          break;
-        }
-      }
-      const existing = grouped.get(insertIndex);
-      if (existing) {
-        existing.push(session);
-      } else {
-        grouped.set(insertIndex, [session]);
-      }
-    }
-    return grouped;
-  }, [filteredEvents, visibleCommandOutputSessions]);
+  const commandOutputSessionsByInsertIndex = useMemo(
+    () =>
+      groupCommandsByInsertIndex(
+        timelineEvents,
+        visibleCommandOutputSessions,
+        toolCallPairing.claimedResultIds,
+      ),
+    [timelineEvents, toolCallPairing.claimedResultIds, visibleCommandOutputSessions],
+  );
 
   // Toggle verbose mode and persist to appearance settings
   const toggleVerboseSteps = () => {
@@ -3681,24 +3710,39 @@ function MainContentComponent({
   }, []);
 
   const renderCommandOutputs = useCallback(
-    (sessions: CommandOutputSession[] | undefined) => {
+    (sessions: CommandOutputSession[] | undefined, options?: { defaultOpen?: boolean }) => {
       if (!sessions || sessions.length === 0) return null;
       return sessions.map((session) => (
         <CommandOutput
           key={session.id}
           command={session.command}
+          description={session.description}
           output={session.output}
           isRunning={session.isRunning}
           exitCode={session.exitCode}
+          stopped={session.stopped}
           cwd={session.cwd}
           workspacePath={workspace?.path}
           taskId={task?.id}
+          commandId={session.commandId}
+          acceptsInput={session.acceptsInput}
+          canStop={session.canStop}
           variant={commandOutputStyle}
+          defaultOpen={options?.defaultOpen}
           onClose={() => handleDismissCommandOutput(session.id)}
+          onOpenChange={(open) =>
+            setDisclosureIntent("activity", session.id, open ? "expanded" : "collapsed")
+          }
         />
       ));
     },
-    [commandOutputStyle, handleDismissCommandOutput, task?.id, workspace?.path],
+    [
+      commandOutputStyle,
+      handleDismissCommandOutput,
+      setDisclosureIntent,
+      task?.id,
+      workspace?.path,
+    ],
   );
 
   // Filter skills based on search query
@@ -4257,7 +4301,7 @@ function MainContentComponent({
   // status affordance. Summary mode uses a quiet activity row, so keep the turn-level timer
   // visible above the conversation like the reference transcript.
   const liveActivityHeaderVisible = useMemo(() => {
-    if (!isTaskWorking || !verboseSteps) return false;
+    if (!isTurnOpen || !verboseSteps) return false;
     for (let i = timelineItems.length - 1; i >= 0; i -= 1) {
       const item = timelineItems[i];
       if (item.kind !== "action_block") continue;
@@ -4269,7 +4313,7 @@ function MainContentComponent({
     }
     return false;
   }, [
-    isTaskWorking,
+    isTurnOpen,
     parallelGroupsByAnchorEventId,
     shouldRenderTimelineEventInStepFeed,
     suppressedParallelEventIds,
@@ -4339,7 +4383,8 @@ function MainContentComponent({
         const failed =
           result &&
           typeof result === "object" &&
-          ((result as Any).success === false || Boolean((result as Any).error));
+          ((result as Any).success === false || Boolean((result as Any).error)) &&
+          !isSubAgentStillRunning(event.payload?.tool, result);
         return verboseSteps || Boolean(failed);
       }
       return [
@@ -4381,6 +4426,14 @@ function MainContentComponent({
   const lastAutoScrollTargetRef = useRef<number | null>(null);
   const activeScrollbarTimeoutRef = useRef<number | null>(null);
   const promptInputRef = useRef<PromptComposerInputHandle>(null);
+  useEffect(() => {
+    if (!task?.id || !focusNewSessionComposer || !promptInputRef.current) return;
+    focusNewSessionComposer = false;
+    // Not when the person has gone on to something else meanwhile.
+    if (!document.activeElement || document.activeElement === document.body) {
+      promptInputRef.current.focus();
+    }
+  }, [task?.id]);
   const mentionContainerRef = useRef<HTMLDivElement>(null);
   const mentionDropdownRef = useRef<HTMLDivElement>(null);
   const cliInputWrapperRef = useRef<HTMLDivElement>(null);
@@ -5140,32 +5193,49 @@ function MainContentComponent({
     </TaskNotice>
   );
   // Said before sending, so the draft stays put. The main process refuses the same cases.
+  const agentDraft = {
+    mode: selectedInteractionMode,
+    collaborative: !task && collaborativeModeEnabled,
+    autonomous: !task && autonomousModeEnabled,
+    temporary: !task && temporarySession,
+    mentions: integrationMentionSpans.length > 0,
+    command:
+      parseLeadingGoalSlashCommand(inputValue.trim()).matched ||
+      parseLeadingMessageAppShortcut(inputValue.trim()).matched,
+  };
   const claudeCodeDraftProblem =
     claudeCodeChosen || runsClaudeCode
-      ? (claudeCodeChosen && claudeCodeProblem) ||
-        describeClaudeCodeDraftProblem({
-          fullAccess: selectedAccessProfile.sandbox === "danger-full-access",
-          mode: selectedInteractionMode,
-          collaborative: !task && collaborativeModeEnabled,
-          autonomous: !task && autonomousModeEnabled,
-          temporary: !task && temporarySession,
-          mentions: integrationMentionSpans.length > 0,
-          command:
-            parseLeadingGoalSlashCommand(inputValue.trim()).matched ||
-            parseLeadingMessageAppShortcut(inputValue.trim()).matched,
-        })
-      : null;
+      ? // While the first check runs, sending is fine: the main process checks again.
+        (claudeCodeChosen && claudeCodeState?.status && claudeCodeProblem) ||
+        (claudeCodeState?.noticeChanged && CLAUDE_CODE_NOTICE_CHANGED_MESSAGE) ||
+        describeClaudeCodeDraftProblem({ access: selectedAccessProfile, ...agentDraft })
+      : agentName
+        ? allowsConnectedAgent(selectedAccessProfile)
+          ? describeUnsupportedDraft(agentName, agentDraft)
+          : connectedAgentAccessMessage(agentName)
+        : null;
   const claudeCodeNotice = claudeCodeDraftProblem ? (
     <TaskNotice tone="warning">
       <NoticeMessage title={claudeCodeDraftProblem} role="alert" />
     </TaskNotice>
   ) : null;
-  const claudeCodeChip = runsClaudeCode ? (
-    <ClaudeCodeRuntimeChip
-      state={claudeCodeState}
-      onOpenSettings={onOpenSettings ? () => onOpenSettings("claudecode") : undefined}
-    />
-  ) : null;
+  const claudeCodeDropdown =
+    runsClaudeCode && task ? (
+      <ClaudeCodeSessionDropdown
+        key={task.id}
+        models={availableModels}
+        selectedModel={selectedModel}
+        selectedProvider={selectedProvider}
+        selectedReasoningEffort={selectedReasoningEffort}
+        providers={availableProviders}
+        onModelChange={onModelChange}
+        onOpenSettings={onOpenSettings}
+        variant={uiDensity === "focused" ? "label" : "button"}
+        align={uiDensity === "focused" ? "right" : "left"}
+        options={(task.agentConfig?.externalRuntime as ClaudeCodeOptions | undefined) ?? {}}
+        onOptionsChange={saveSessionClaudeCodeOptions}
+      />
+    ) : null;
   const renderAttachmentPanel = () => {
     if (pendingAttachments.length === 0 && !attachmentError) return null;
     return (
@@ -5438,6 +5508,33 @@ function MainContentComponent({
       return;
     }
 
+    if (appSlashCommand.matched && appSlashCommand.shortcut?.action === "second-opinion") {
+      if (!secondOpinionActions || !lastAssistantMessage?.id || isTaskWorking) {
+        setAttachmentError(
+          !secondOpinionActions
+            ? "/second-opinion is not available in this session."
+            : "/second-opinion needs a finished reply.",
+        );
+        return;
+      }
+      if (hasAttachments) {
+        setAttachmentError("/second-opinion takes a text question only.");
+        return;
+      }
+      pendingProgrammaticResizeRef.current = true;
+      setInputValue("");
+      void onDraftAccepted?.(draftRevision);
+      setIntegrationMentionSpans([]);
+      setSlashOpen(false);
+      setSlashQuery("");
+      setSlashTarget(null);
+      setModeSuggestions([]);
+      setQuotedAssistantMessage(null);
+      setAttachmentError(null);
+      secondOpinionActions.ask(lastAssistantMessage.id, String(appSlashCommand.args || "").trim());
+      return;
+    }
+
     // Cmd/Ctrl+Shift+Enter: the message runs in a new session forked from this one. Slash
     // commands still run here.
     if (
@@ -5512,6 +5609,7 @@ function MainContentComponent({
     setIsPreparingMessage(true);
     setAttachmentError(null);
     let sendFailed = false;
+    focusNewSessionComposer = !task;
     const submittedInputValue = inputValue;
     let submittedDraftKey = draftKeyRef.current;
     let submittedDraftRevision = draftRevisionRef.current;
@@ -5882,7 +5980,16 @@ function MainContentComponent({
               ? { humanInputPolicy: "legacy_interactive" as const }
               : {}),
             ...(temporarySession ? { temporary: true, retainMemory: false } : {}),
-            ...(claudeCodeChosen ? { externalRuntime: { ...CLAUDE_CODE_RUNTIME_CONFIG } } : {}),
+            ...(claudeCodeChosen
+              ? {
+                  externalRuntime: withClaudeCodeOptions(
+                    CLAUDE_CODE_RUNTIME_CONFIG,
+                    claudeCodeOptions,
+                  ),
+                }
+              : agentChosen && agentSessions.chosenRuntime
+                ? { externalRuntime: agentSessions.chosenRuntime }
+                : {}),
           },
           ...createMentionOptions,
           ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
@@ -5916,7 +6023,6 @@ function MainContentComponent({
           return next;
         });
         // Reset task mode state
-        setClaudeCodeRequested(false);
         setAutonomousModeEnabled(false);
         setCollaborativeModeEnabled(false);
         setChronicleEnabledForTask(true);
@@ -5970,7 +6076,9 @@ function MainContentComponent({
             returnOnAccepted: true,
             deliveryMode: "follow_up",
             ...(shouldWaitForTurn({
-              working: isTaskWorking,
+              // A turn that waits for an approval or an answer goes on after it, so the shortcut
+              // still queues then. Plain Enter may be the reply it waits for.
+              working: isTaskWorking || (alternateSend && isTurnOpen),
               mode: runningSendMode,
               alternate: alternateSend,
             })
@@ -6083,7 +6191,9 @@ function MainContentComponent({
     } finally {
       setIsUploadingAttachments(false);
       setIsPreparingMessage(false);
-      if (!sendFailed) {
+      if (sendFailed) {
+        focusNewSessionComposer = false;
+      } else {
         setAttachmentError(null);
       }
     }
@@ -7544,7 +7654,7 @@ function MainContentComponent({
       }
     } catch (error) {
       console.error("Failed to fork task session from header:", error);
-      setHeaderActionError("Could not fork this task. Please try again.");
+      setHeaderActionError(ipcErrorMessage(error) || "Could not fork this task. Please try again.");
     }
   }, [
     closeTaskHeaderMenu,
@@ -7589,7 +7699,9 @@ function MainContentComponent({
           onSelectTask?.(forkedTask.id);
         }
       } catch (error) {
-        void error;
+        setHeaderActionError(
+          ipcErrorMessage(error) || "Could not fork this task. Please try again.",
+        );
       }
     },
     [onSelectTask, onTasksChanged, remoteSession, task, workspace?.permissions.write],
@@ -7998,7 +8110,15 @@ function MainContentComponent({
       initialPromptAttachmentMetadata,
     );
     return (
-      <div className="chat-message user-message" data-session-find-root={SESSION_FIND_PROMPT_KEY}>
+      <div
+        className="chat-message user-message"
+        data-session-find-root={SESSION_FIND_PROMPT_KEY}
+        ref={messageMenuRef({
+          markdown: cleanedDisplayPrompt,
+          bookmarkId: INITIAL_PROMPT_TURN_ID,
+          assistant: false,
+        })}
+      >
         <UserMessageImageGallery
           attachments={initialPromptAttachmentMetadata}
           workspacePath={workspace?.path}
@@ -8007,7 +8127,6 @@ function MainContentComponent({
         <CollapsibleUserBubble
           actions={
             <div className="message-actions">
-              <MessageCopyButton text={cleanedDisplayPrompt} />
               {task?.id && (
                 <TurnBookmarkButton
                   active={sessionTurnBookmarks.isBookmarked(INITIAL_PROMPT_TURN_ID)}
@@ -8016,6 +8135,7 @@ function MainContentComponent({
                   }
                 />
               )}
+              <MessageCopyButton text={cleanedDisplayPrompt} />
             </div>
           }
         >
@@ -8138,7 +8258,7 @@ function MainContentComponent({
     options: [...BUILTIN_ACCESS_PROFILES, ...accessProfiles].map((profile) => ({
       id: profile.id,
       label: profile.label || getAccessProfileLabel(profile.id),
-      description: getAccessProfilePresentation(profile, approvalPromptsEnabled).description,
+      description: describeAccess(profile),
       danger: profile.id === BUILTIN_ACCESS_PROFILE_IDS.fullAccess,
     })),
     onSelect: (id) => handlePermissionProfileSelect(id as AccessProfileId),
@@ -8355,6 +8475,9 @@ function MainContentComponent({
         onModelChange={onModelChange}
         onOpenSettings={onOpenSettings}
         claudeCode={claudeCodeChoice}
+        agents={
+          agentSessions.forNewSession && { ...agentSessions.forNewSession, chosen: agentChosen }
+        }
         variant={modelOnLeft ? "button" : "label"}
         align={modelOnLeft ? "left" : "right"}
       />
@@ -8767,10 +8890,6 @@ function MainContentComponent({
                         aria-label="Permission access profiles"
                       >
                         {BUILTIN_ACCESS_PROFILES.map((profile) => {
-                          const presentation = getAccessProfilePresentation(
-                            profile,
-                            approvalPromptsEnabled,
-                          );
                           return (
                             <button
                               key={profile.id}
@@ -8783,7 +8902,7 @@ function MainContentComponent({
                               }}
                               role="menuitemradio"
                               aria-checked={selectedProfileId === profile.id}
-                              title={presentation.description}
+                              title={describeAccess(profile)}
                             >
                               {profile.id === BUILTIN_ACCESS_PROFILE_IDS.fullAccess ? (
                                 <ShieldAlert size={16} aria-hidden="true" />
@@ -8802,10 +8921,6 @@ function MainContentComponent({
                           <div className="permission-access-custom-label">Custom profiles</div>
                         )}
                         {accessProfiles.map((profile) => {
-                          const presentation = getAccessProfilePresentation(
-                            profile,
-                            approvalPromptsEnabled,
-                          );
                           return (
                             <button
                               key={profile.id}
@@ -8818,7 +8933,7 @@ function MainContentComponent({
                               }}
                               role="menuitemradio"
                               aria-checked={selectedProfileId === profile.id}
-                              title={presentation.description}
+                              title={describeAccess(profile)}
                             >
                               <SlidersHorizontal size={16} aria-hidden="true" />
                               <span className="permission-access-option-copy">
@@ -9526,12 +9641,20 @@ function MainContentComponent({
         handleMessageFeedback={handleMessageFeedback}
         handleStepFeedback={handleStepFeedback}
         isChatTask={isChatTask}
-        isTaskWorking={isTaskWorking}
+        isTaskWorking={isTurnOpen}
         newActivityCount={newActivityCount}
         onNewActivityCountChange={setNewActivityCount}
         isReplayMode={isReplayMode}
         defaultTranscriptMode={defaultTranscriptMode}
         transcriptMode={transcriptMode}
+        showLiveProgress={shouldShowLiveProgress({
+          isTaskWorking,
+          isReplayMode,
+          isChatTask,
+          transcriptMode,
+          followsLatest: !activeSearchJump && !onReturnToLatestMessages,
+          verboseSteps,
+        })}
         returnToDefaultTranscript={returnToDefaultTranscript}
         markdownComponents={markdownComponents}
         answerMarkdownComponents={answerMarkdownComponents}
@@ -9874,7 +9997,7 @@ function MainContentComponent({
                     }
                   }}
                 >
-                  <Ellipsis size={18} strokeWidth={2.4} aria-hidden="true" />
+                  <Ellipsis size={16} strokeWidth={2.4} aria-hidden="true" />
                 </button>
                 {showTaskHeaderMenu && (
                   <div
@@ -10465,13 +10588,50 @@ function MainContentComponent({
           </div>
         )}
         <div className="main-body" ref={mainBodyRef} onScroll={handleScroll}>
+          <LinkActionMenu
+            key={task?.id}
+            containerRef={mainBodyRef}
+            onOpenInPane={onOpenWebLinkInSidebar}
+            bookmarks={isBotConversation ? undefined : sessionTurnBookmarks}
+            onFork={
+              isBotConversation || taskHeaderForkUnavailableReason || isReplayMode
+                ? undefined
+                : handleForkTaskSessionFromEvent
+            }
+            onAttach={
+              isBotConversation || followUpHold || isReplayMode
+                ? undefined
+                : (message) => {
+                    const quote = createQuotedAssistantMessage(
+                      message.markdown,
+                      message.event?.id,
+                      message.event?.taskId || task?.id,
+                    );
+                    if (!quote) return;
+                    setQuotedAssistantMessage(quote);
+                    recordDraftMutation(onDraftPatch?.({ quotedAssistantMessage: quote }));
+                    promptInputRef.current?.focus();
+                  }
+            }
+            onError={setHeaderActionError}
+          />
           {/* Find in session (Cmd/Ctrl+F) renders its bar here, pinned to the top. */}
           <div className="session-find-host" data-session-find-host="" />
-          {!isBotConversation && !followUpHold && (
+          {!isBotConversation && !followUpHold && !isReplayMode && (
             <SelectionReplyPopover
+              key={task?.id}
               containerRef={mainBodyRef}
               agentName={agentContext.agentName || "CoWork"}
               onReply={handleReplyToSelection}
+              onAskInSideChat={
+                task &&
+                !remoteSession &&
+                onOpenSideChat &&
+                hasHostMethod("forkTaskSession") &&
+                (window.coworkBrowserHost !== true || workspace?.permissions.write === true)
+                  ? (quote) => void onOpenSideChat({ taskId: task.id, draftQuote: quote.message })
+                  : undefined
+              }
             />
           )}
           <div
@@ -10579,8 +10739,8 @@ function MainContentComponent({
 
             {/* Timeline controls - show right after original prompt */}
             {!isBotConversation &&
-              (hasNonConversationEvents || isTaskWorking || isTaskFinished) &&
-              (!turnHeadersShown || Boolean(isTaskWorking && continuationStatusChip)) && (
+              (hasNonConversationEvents || isTurnOpen || isTaskFinished) &&
+              (!turnHeadersShown || Boolean(isTurnOpen && continuationStatusChip)) && (
                 <div className={`timeline-controls ${turnHeadersShown ? "with-turn-headers" : ""}`}>
                   <div className="timeline-controls-status">
                     {turnHeadersShown ? null : canToggleCompletedTranscript ? (
@@ -10603,13 +10763,13 @@ function MainContentComponent({
                     ) : liveActivityHeaderVisible ? null : (
                       <span
                         className={`timeline-controls-label ${
-                          isTaskWorking || isTaskFinished ? "with-duration" : ""
+                          isTurnOpen || isTaskFinished ? "with-duration" : ""
                         }`}
                       >
                         {workDurationLabel}
                       </span>
                     )}
-                    {isTaskWorking && continuationStatusChip && (
+                    {isTurnOpen && continuationStatusChip && (
                       <span
                         className="header-continuation-chip"
                         title="Adaptive continuation status"
@@ -10644,6 +10804,8 @@ function MainContentComponent({
             (task.agentConfig?.executionEnvironment ||
               task.agentConfig?.executionEnvironmentBinding) ? (
               <TaskComputerPanel task={task} />
+            ) : task?.assignedAgentRoleId && !isBotConversation && isBrowserHost ? (
+              <TaskComputerPanel task={task} botDesktop />
             ) : null}
             <Suspense
               fallback={
@@ -10765,7 +10927,8 @@ function MainContentComponent({
           {claudeCodeNotice}
           {!remoteSession && !isReplayMode && (
             <RunRecoveryPanel
-              key={`review:${task.id}:${task.runId}:${task.runRevision}`}
+              // Not by revision: each saved decision raises it, and the open list must stay.
+              key={`review:${task.id}:${task.runId}`}
               task={task}
               onChanged={onTasksChanged}
             />
@@ -10918,12 +11081,12 @@ function MainContentComponent({
         >
           {quotedAssistantMessage && (
             <div className="composer-quoted-assistant">
-              <div className="composer-quoted-assistant-copy">
-                <span className="composer-quoted-assistant-icon">↪</span>
-                <span className="composer-quoted-assistant-text">
-                  {summarizeQuotedAssistantMessage(quotedAssistantMessage.message, 420)}
-                </span>
-              </div>
+              <span
+                className="composer-quoted-assistant-text"
+                title={quotedAssistantMessage.message}
+              >
+                {summarizeQuotedAssistantMessage(quotedAssistantMessage.message, 420)}
+              </span>
               <button
                 type="button"
                 className="composer-quoted-assistant-clear"
@@ -10986,13 +11149,18 @@ function MainContentComponent({
                 placeholder={
                   composerHold
                     ? "Draft a follow-up…"
-                    : isBotConversation
-                      ? `Message ${botName}`
-                      : task.status === "paused" && task.outcomeReason !== AWAITING_EVENT_REASON
-                        ? "Reply to continue…"
-                        : !isTaskWorking && !remoteSession
-                          ? "Ask a follow-up…"
-                          : agentContext.getMessage("placeholderActive")
+                    : showsRunningSendHint
+                      ? runningSendPlaceholder({
+                          mode: runningSendMode,
+                          isMac: isMacPlatform,
+                        })
+                      : isBotConversation
+                        ? `Message ${botName}`
+                        : task.status === "paused" && task.outcomeReason !== AWAITING_EVENT_REASON
+                          ? "Reply to continue…"
+                          : !isTaskWorking && !remoteSession
+                            ? "Ask a follow-up…"
+                            : agentContext.getMessage("placeholderActive")
                 }
                 value={inputValue}
                 mentions={integrationMentionSpans}
@@ -11011,8 +11179,10 @@ function MainContentComponent({
               {renderSlashDropdown()}
             </div>
             <div className="input-actions">
-              {contextUsage && <ContextMeter usage={contextUsage} />}
-              {uiDensity === "focused" && runsClaudeCode && claudeCodeChip}
+              {contextUsage && !runsClaudeCode && !runningAgentName && (
+                <ContextMeter usage={contextUsage} />
+              )}
+              {uiDensity === "focused" && runsClaudeCode && claudeCodeDropdown}
               {uiDensity === "focused" && !runsClaudeCode && (
                 <ModelDropdown
                   models={availableModels}
@@ -11022,6 +11192,8 @@ function MainContentComponent({
                   providers={availableProviders}
                   onModelChange={onModelChange}
                   onOpenSettings={onOpenSettings}
+                  claudeCode={sessionClaudeCodeChoice}
+                  agents={agentSessions.forSession}
                   variant="label"
                   align="right"
                 />
@@ -11106,7 +11278,7 @@ function MainContentComponent({
             {uiDensity !== "focused" && (
               <>
                 {runsClaudeCode ? (
-                  claudeCodeChip
+                  claudeCodeDropdown
                 ) : (
                   <ModelDropdown
                     models={availableModels}
@@ -11116,6 +11288,8 @@ function MainContentComponent({
                     providers={availableProviders}
                     onModelChange={onModelChange}
                     onOpenSettings={onOpenSettings}
+                    claudeCode={sessionClaudeCodeChoice}
+                    agents={agentSessions.forSession}
                   />
                 )}
                 <div className="workspace-dropdown-container" ref={workspaceDropdownRef}>
@@ -11218,6 +11392,7 @@ function MainContentComponent({
                 />
               </div>
             )}
+            {runsClaudeCode && <ClaudeCodeLimitRing state={claudeCodeState} />}
             <div className="input-status-domain-wrap" ref={domainDropdownRef}>
               <button
                 type="button"

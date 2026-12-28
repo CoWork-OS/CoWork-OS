@@ -16,7 +16,10 @@ export const SUB_AGENT_TOOLS: ReadonlySet<string> = new Set([
   "get_orchestration_status",
 ]);
 
-const STARTS_SUB_AGENTS: ReadonlySet<string> = new Set(["spawn_agent", "orchestrate_agents"]);
+export const STARTS_SUB_AGENTS: ReadonlySet<string> = new Set([
+  "spawn_agent",
+  "orchestrate_agents",
+]);
 
 /**
  * Whether a plan step hands work to sub-agents. The planner declares the tool in `requiredTools`

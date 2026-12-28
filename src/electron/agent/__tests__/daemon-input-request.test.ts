@@ -256,10 +256,68 @@ describe("AgentDaemon structured input requests", () => {
         undefined,
         undefined,
         // The reply was typed on this task's approval card.
-        { deliveryMode: "follow_up", messageSource: "user", textProvenance: "user_typed" },
+        {
+          deliveryMode: "follow_up",
+          messageSource: "user",
+          messageId: expect.any(String),
+          textProvenance: "user_typed",
+        },
       );
     } else {
       expect(daemonLike.sendMessage).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each([
+    ["the shorter window of a Full access session", 15 * 60_000, "within 15 minutes", 1],
+    ["the usual window", undefined, "within 24 hours", 0],
+  ])("counts silence as a no after %s", async (_, answerWithinMs, words, told) => {
+    vi.useFakeTimers();
+    try {
+      const repo = createInMemoryInputRequestRepo("req-silence");
+      const task = { id: "task-silence", status: "executing" };
+      const daemonLike = {
+        inputRequestRepo: repo,
+        taskRepo: { findById: vi.fn().mockReturnValue(task) },
+        pendingInputRequests: new Map(),
+        updateTask: vi.fn(),
+        logEvent: vi.fn(),
+      } as Any;
+      daemonLike.requestUserInput = AgentDaemon.prototype.requestUserInput.bind(daemonLike);
+      const onUnanswered = vi.fn();
+      const answer = vi.fn();
+      const waiting = AgentDaemon.prototype["requestAssistantApproval"]
+        .call(
+          daemonLike,
+          "task-silence",
+          "run_command",
+          "Run this?",
+          { tool: "run_command", command: "rm -rf film", answerWithinMs },
+          null,
+          "run_command",
+          undefined,
+          undefined,
+          undefined,
+          answerWithinMs ? onUnanswered : undefined,
+        )
+        .then(answer);
+      await vi.advanceTimersByTimeAsync((answerWithinMs ?? 24 * 60 * 60_000) - 1000);
+      expect(answer).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      await waiting;
+      expect(answer).toHaveBeenCalledWith(false);
+      expect(onUnanswered).toHaveBeenCalledTimes(told);
+      expect(daemonLike.logEvent).toHaveBeenCalledWith(
+        "task-silence",
+        "approval_denied",
+        expect.objectContaining({ reason: "timeout", message: expect.stringContaining(words) }),
+      );
+      expect(daemonLike.updateTask).toHaveBeenLastCalledWith(
+        "task-silence",
+        expect.objectContaining({ status: "executing" }),
+      );
+    } finally {
+      vi.useRealTimers();
     }
   });
 

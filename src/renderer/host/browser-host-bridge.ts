@@ -1,3 +1,4 @@
+import { normalizeTypography } from "../../shared/typography";
 import type { ElectronAPI } from "../../electron/preload";
 import type {
   AppNotification,
@@ -22,6 +23,7 @@ import type {
 import { BrowserHostTransport, WebTransportError, webEndpoint } from "../../renderer-web/transport";
 import { createBrowserComposerDraftBridge } from "./browser-composer-draft-bridge";
 import { createBrowserFileBridge } from "./browser-file-bridge";
+import { createBrowserComputerBridge } from "./browser-computer-bridge";
 import { createBrowserDecisionBridge } from "./browser-decision-bridge";
 import { createBrowserTerminalBridge } from "./browser-terminal-bridge";
 import { browserVisualAttachments } from "./browser-task-input";
@@ -1727,6 +1729,22 @@ export function installBrowserHostBridge(
     };
   }
 
+  if (Object.hasOwn(session.desktopMethods ?? {}, "getComputerView")) {
+    const computers = createBrowserComputerBridge({
+      call: <T>(method: string, args: unknown[]) =>
+        rpc<T>(`desktop.${method}`, { args }, { timeoutMs: 120_000 }),
+      csrfToken: session.csrfToken,
+    });
+    Object.assign(supported, computers.methods);
+    disposeIntegrationPolling.push(computers.dispose);
+    browserInfo.desktopMethods = {
+      ...browserInfo.desktopMethods,
+      ...Object.fromEntries(
+        Object.keys(computers.methods).map((name) => [name, { mutation: false }]),
+      ),
+    };
+  }
+
   // These optional probes are used by the shared desktop App to decide whether
   // to start Electron-only workflows. Keep them absent when the browser host
   // has no corresponding RPC, so those workflows do not start and then fail.
@@ -1772,6 +1790,14 @@ export function installBrowserHostBridge(
     "getQueuedTaskInputs",
     "getSearchConfigStatus",
     "getSessionProgress",
+    // A bot's conversation and panel read these only where the host serves them.
+    "listBotMessages",
+    "getBotCapabilities",
+    "getBotMetricsSummary",
+    "getBotMemory",
+    "getBotExamples",
+    "saveBotExamples",
+    "importBotExample",
     "getTaskPullRequests",
     "getTasteProfile",
     "listTurnChanges",
@@ -2436,6 +2462,7 @@ function sanitizeBrowserAppearance(value: Record<string, unknown>): Partial<Appe
   if (value.timelineVerbosity === "summary" || value.timelineVerbosity === "verbose") {
     result.timelineVerbosity = value.timelineVerbosity;
   }
+  if (value.typography !== undefined) result.typography = normalizeTypography(value.typography);
   if (value.commandOutputStyle === "terminal" || value.commandOutputStyle === "minimal") {
     result.commandOutputStyle = value.commandOutputStyle;
   }

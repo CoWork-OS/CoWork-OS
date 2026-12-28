@@ -20,7 +20,11 @@ import {
   HTML_FILE_EXT_RE,
   MODEL_FILE_EXT_RE,
 } from "./main-content-constants";
-import { estimateOutputStripHeight, getVisibleOutputStripItems } from "./output-strip-logic";
+import {
+  estimateOutputStripHeight,
+  estimatePictureRowHeight,
+  getVisibleOutputStripItems,
+} from "./output-strip-logic";
 
 export type GeneratedInlinePreviewKind =
   | "image"
@@ -39,6 +43,10 @@ export interface GeneratedImageCard {
   eventIndex: number;
   /** Generated videos share the stack with images; a missing kind means an image. */
   kind?: GeneratedVisualKind;
+  /** The agent looked at this picture; it is no result. */
+  seen?: true;
+  /** The file it looked at, when `path` is a copy of it. */
+  sourcePath?: string;
 }
 
 export interface GeneratedImageStack {
@@ -46,8 +54,6 @@ export interface GeneratedImageStack {
   images: GeneratedImageCard[];
 }
 
-/** Most generated outputs a task pins in the transcript (older ones stay in their steps). */
-const GENERATED_OUTPUT_TASK_LIMIT = 48;
 const GENERATED_IMAGE_CARD_ESTIMATED_HEIGHT = 300;
 const GENERATED_VIDEO_CARD_ESTIMATED_HEIGHT = 420;
 const GENERATED_IMAGE_STACK_CHROME_ESTIMATED_HEIGHT = 28;
@@ -69,6 +75,11 @@ export function estimateGeneratedImageStackHeight(
   expanded: boolean,
 ): number {
   if (images.length === 0) return 0;
+  if (images.some((image) => image.seen)) {
+    return (
+      GENERATED_IMAGE_STACK_CHROME_ESTIMATED_HEIGHT + estimatePictureRowHeight(images, expanded)
+    );
+  }
   if (images.length === 1) {
     return (
       GENERATED_IMAGE_STACK_CHROME_ESTIMATED_HEIGHT +
@@ -209,13 +220,39 @@ export function getGeneratedVisualForTaskEvent(
 }
 
 /** Everything one event adds to the chat's pictures and videos. */
-function getShownVisuals(event: TaskEvent): { path: string; kind: GeneratedVisualKind }[] {
+function getShownVisuals(
+  event: TaskEvent,
+): Pick<GeneratedImageCard, "path" | "kind" | "seen" | "sourcePath">[] {
+  const { picturePath, pictureSource } = event.payload ?? {};
+  if (typeof picturePath === "string" && picturePath) {
+    return [
+      {
+        path: picturePath,
+        kind: "image",
+        seen: true,
+        ...(typeof pictureSource === "string" ? { sourcePath: pictureSource } : {}),
+      },
+    ];
+  }
   if (getEffectiveTaskEventType(event) === "gpu_preview_shown") {
     const files = (event.payload as Partial<GpuPreviewShown> | undefined)?.files;
     return Array.isArray(files) ? files.filter((file) => typeof file?.path === "string") : [];
   }
   const visual = getGeneratedVisualForTaskEvent(event);
   return visual ? [visual] : [];
+}
+
+/** Whether two paths name one file: the same path, or one absolute and one in the workspace. */
+function isSameFilePath(a: string, b: string): boolean {
+  const [left, right] = [a, b].map((value) =>
+    value.trim().replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase(),
+  );
+  const isAbsolute = (value: string) => /^(?:\/|[a-z]:)/.test(value);
+  return (
+    left === right ||
+    (isAbsolute(left) && left.endsWith(`/${right}`)) ||
+    (isAbsolute(right) && right.endsWith(`/${left}`))
+  );
 }
 
 function getFileBaseNameKey(filePath: string): string {
@@ -293,14 +330,16 @@ export function isReadableAssistantMessage(event: TaskEvent): boolean {
  * them was created, so they stay visible even when the step group holding the event is
  * folded. Outputs created with no assistant text or new turn between them share one stack,
  * which draws as a thumbnail strip once it holds two or more. Outputs an assistant answer
- * already embeds inline are skipped to avoid showing twice.
+ * already embeds inline are skipped to avoid showing twice. Pictures the agent looked at join the
+ * stacks and never leave the place where they first showed.
  */
 export function collectGeneratedImageStacks(
   eventStream: TaskEvent[],
-  limit = GENERATED_OUTPUT_TASK_LIMIT,
+  limit = Infinity,
 ): GeneratedImageStack[] {
   if (!Array.isArray(eventStream) || eventStream.length === 0 || limit <= 0) return [];
-  const byName = new Map<string, { card: GeneratedImageCard; group: number }>();
+  let entries: { card: GeneratedImageCard; group: number }[] = [];
+  const seenPaths = new Set<string>();
   let group = 0;
   eventStream.forEach((event, index) => {
     const eventType = getEffectiveTaskEventType(event);
@@ -310,22 +349,24 @@ export function collectGeneratedImageStacks(
       return;
     }
     for (const visual of getShownVisuals(event)) {
-      const name = getFileBaseNameKey(visual.path);
-      // A regenerated output moves to its latest creation.
-      byName.delete(name);
-      byName.set(name, {
-        card: { path: visual.path, eventId: event.id, eventIndex: index, kind: visual.kind },
-        group,
-      });
+      if (visual.seen) {
+        if (seenPaths.has(visual.path)) continue;
+        seenPaths.add(visual.path);
+      } else {
+        // A regenerated output moves to its latest creation.
+        entries = entries.filter(
+          ({ card }) => card.seen || !isSameFilePath(card.path, visual.path),
+        );
+      }
+      entries.push({ card: { ...visual, eventId: event.id, eventIndex: index }, group });
     }
   });
-  if (byName.size === 0) return [];
+  if (entries.length === 0) return [];
 
   const embedded = collectMarkdownEmbeddedImageNames(eventStream);
-  const outputs = Array.from(byName.entries())
-    .filter(([name]) => !embedded.has(name))
-    .map(([, entry]) => entry)
-    .sort((a, b) => a.card.eventIndex - b.card.eventIndex);
+  const outputs = entries.filter(
+    ({ card }) => card.seen || !embedded.has(getFileBaseNameKey(card.path)),
+  );
   const kept = outputs.slice(Math.max(0, outputs.length - limit));
 
   const byGroup = new Map<number, GeneratedImageCard[]>();
@@ -340,4 +381,46 @@ export function collectGeneratedImageStacks(
       images: stackImages,
     }))
     .sort((a, b) => a.anchorEventIndex - b.anchorEventIndex);
+}
+
+/**
+ * The pictures of a finished turn's folded work, as one stack. A file that the turn's answer
+ * shows, in its text or below it, is left out in its latest version only: earlier ones differ.
+ */
+export function collectFoldedTurnPictures(
+  work: readonly GeneratedImageCard[],
+  answer: { embeddedNames: ReadonlySet<string>; images: readonly GeneratedImageCard[] },
+): GeneratedImageCard[] {
+  const fileOf = (card: GeneratedImageCard) => card.sourcePath ?? card.path;
+  return work.filter((card, index) => {
+    const inAnswer =
+      answer.embeddedNames.has(getFileBaseNameKey(fileOf(card))) ||
+      answer.images.some((image) => isSameFilePath(fileOf(image), fileOf(card)));
+    return (
+      !inAnswer ||
+      work.slice(index + 1).some((later) => isSameFilePath(fileOf(later), fileOf(card)))
+    );
+  });
+}
+
+/**
+ * The event a stack is drawn after. The compact view leaves some events out, such as tool results,
+ * so a stack made by one of those goes after the last event before it that is there.
+ */
+export function findShownAnchorEventId(
+  eventStream: readonly TaskEvent[],
+  anchorEventIndex: number,
+  isShown: (eventId: string) => boolean,
+): string | undefined {
+  const own = eventStream[anchorEventIndex]?.id;
+  for (let index = anchorEventIndex; index >= 0; index -= 1) {
+    const id = eventStream[index]?.id;
+    if (id && isShown(id)) return id;
+  }
+  // Nothing before it is shown, such as when older messages are not loaded.
+  for (let index = anchorEventIndex + 1; index < eventStream.length; index += 1) {
+    const id = eventStream[index]?.id;
+    if (id && isShown(id)) return id;
+  }
+  return own;
 }

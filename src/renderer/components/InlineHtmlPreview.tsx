@@ -15,6 +15,7 @@ import {
 } from "../../shared/rich-frame-design-language";
 import { loadSurfaceState, saveSurfaceState } from "../hooks/useAnswerSurfaceState";
 import { useLiveFrameSlot } from "../hooks/useLiveFrameSlot";
+import { usePreviewFileReader } from "../utils/preview-files";
 import { toSurfaceActionRequest } from "../../shared/answer-surfaces/actions";
 import { useSurfaceActions } from "./AnswerSurface/SurfaceActions";
 import { HtmlSurfaceBridgeHost, createSurfaceNonce } from "../utils/html-surface-bridge";
@@ -530,6 +531,7 @@ export function InlineHtmlPreview({
   showChrome = false,
   onOpenViewer,
 }: InlineHtmlPreviewProps) {
+  const readFile = usePreviewFileReader();
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<FileViewerResult["data"] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -559,7 +561,7 @@ export function InlineHtmlPreview({
       setResult(null);
 
       try {
-        const response = await window.electronAPI.readFileForViewer(filePath, workspacePath);
+        const response = await readFile(filePath, workspacePath);
         if (cancelled) return;
         if (!response.success || !response.data) {
           setError(response.error || "Failed to load HTML preview");
@@ -587,7 +589,7 @@ export function InlineHtmlPreview({
     return () => {
       cancelled = true;
     };
-  }, [filePath, workspacePath]);
+  }, [filePath, workspacePath, readFile]);
 
   const handleOpen = async () => {
     if (onOpenViewer) {

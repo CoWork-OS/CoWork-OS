@@ -114,6 +114,17 @@ export class TurnOutputEvidence {
     this.writes.set(target, digest);
   }
 
+  /**
+   * Counts files that were written since `since` without a receipt: those the user named, and
+   * `alsoWritten`. The bytes on disk are checked like those of any other write.
+   */
+  observeOnDisk(alsoWritten: string[], since: number): void {
+    for (const file of [...this.paths, ...this.alternatives.flat(), ...alsoWritten]) {
+      const target = this.key(file);
+      if (this.digest(target, since)) this.observeWrite(target, undefined, since);
+    }
+  }
+
   missing(): string[] {
     const missingPaths = new Set(this.paths);
     const missingExtensions = new Set(this.extensions);

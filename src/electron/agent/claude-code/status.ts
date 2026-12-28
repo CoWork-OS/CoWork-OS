@@ -1,7 +1,10 @@
 /**
  * What CoWork asks Claude Code about itself: its version and whether it is signed in. Only the
- * fields below leave this file; account names, addresses, organizations and paths never do.
+ * fields below leave this file; account names, addresses, organizations and paths never do. To
+ * notice a switch to another account, a fingerprint of it does, which means nothing outside this
+ * run of the app and is never stored or sent to the window.
  */
+import { createHmac, randomBytes } from "node:crypto";
 import * as os from "node:os";
 import { z } from "zod";
 import {
@@ -16,11 +19,18 @@ import { runClaudeOnce } from "./process";
 
 const STATUS_TIMEOUT_MS = 30_000;
 
-/** Unknown fields, which include the account's details, are dropped by the schema. */
+const FINGERPRINT_KEY = randomBytes(32);
+
+/** The status, and which account it is about: equal for the same account, for this run only. */
+export type ClaudeCodeAccountStatus = ClaudeCodeStatus & { account?: string };
+
+/** Unknown fields are dropped by the schema. `email` and `orgId` only go into the fingerprint. */
 const authStatusSchema = z.object({
   loggedIn: z.boolean(),
   authMethod: z.string().optional(),
   apiProvider: z.string().optional(),
+  email: z.string().nullish().catch(undefined),
+  orgId: z.string().nullish().catch(undefined),
 });
 
 export function parseClaudeVersion(output: string): string | undefined {
@@ -33,7 +43,7 @@ export function isSupportedVersion(version: string | undefined): boolean {
 
 export function parseSignIn(
   output: string,
-): { signedIn: boolean; method: ClaudeCodeSignInMethod } | null {
+): { signedIn: boolean; method: ClaudeCodeSignInMethod; account?: string } | null {
   let parsed: z.infer<typeof authStatusSchema>;
   try {
     parsed = authStatusSchema.parse(JSON.parse(output));
@@ -53,7 +63,18 @@ export function parseSignIn(
     oauth_token: "long_lived_token",
     third_party: "cloud",
   };
-  return { signedIn: true, method: methods[parsed.authMethod?.toLowerCase() ?? ""] ?? "other" };
+  const { email, orgId } = parsed;
+  return {
+    signedIn: true,
+    method: methods[parsed.authMethod?.toLowerCase() ?? ""] ?? "other",
+    ...(email || orgId
+      ? {
+          account: createHmac("sha256", FINGERPRINT_KEY)
+            .update(JSON.stringify([email ?? "", orgId ?? ""]))
+            .digest("hex"),
+        }
+      : {}),
+  };
 }
 
 export async function readClaudeVersion(
@@ -71,10 +92,10 @@ export async function readClaudeVersion(
 
 export async function checkClaudeStatus(
   options: { env?: NodeJS.ProcessEnv; now?: () => number } = {},
-): Promise<ClaudeCodeStatus> {
+): Promise<ClaudeCodeAccountStatus> {
   const source = options.env ?? process.env;
   const base = { supported: false, signedIn: false, method: "none" as const };
-  const done = (status: Omit<ClaudeCodeStatus, "checkedAt">): ClaudeCodeStatus => ({
+  const done = (status: Omit<ClaudeCodeAccountStatus, "checkedAt">): ClaudeCodeAccountStatus => ({
     ...status,
     checkedAt: (options.now ?? Date.now)(),
   });
@@ -97,6 +118,7 @@ export async function checkClaudeStatus(
     supported: true,
     signedIn: signIn?.signedIn ?? false,
     method: signIn?.method ?? "none",
+    ...(signIn?.account ? { account: signIn.account } : {}),
     ...(signIn ? {} : { problem: "sign_in_unreadable" as const }),
   });
 }

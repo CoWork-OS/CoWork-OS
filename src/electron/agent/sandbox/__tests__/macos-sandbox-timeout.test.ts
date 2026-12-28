@@ -60,13 +60,13 @@ describe.skipIf(process.platform !== "darwin")("macOS sandbox command timeouts",
     try {
       const result = await sandbox.execute('sleep 20 & echo "child:$!"; wait', [], {
         cwd: workspace.path,
-        timeout: 1_000,
+        timeout: 3_000,
       });
 
       expect(result.timedOut).toBe(true);
       // Without killing the tree, the orphaned child keeps the output pipes open
       // and the call returns only when it exits on its own.
-      expect(Date.now() - startedAt).toBeLessThan(5_000);
+      expect(Date.now() - startedAt).toBeLessThan(10_000);
       const childPid = Number(result.stdout.match(/child:(\d+)/)?.[1]);
       expect(childPid).toBeGreaterThan(0);
       // An orphaned child would run for the full 20 s.
@@ -85,7 +85,8 @@ describe.skipIf(process.platform !== "darwin")("macOS sandbox command timeouts",
         // LC_ALL=C: perl refuses to start in the sandbox under some inherited locales.
         `LC_ALL=C perl -MPOSIX -e '$|=1; if (my $p = fork) { print "daemon:$p\\n"; exit } setsid; sleep 20'; sleep 20`,
         [],
-        { cwd: workspace.path, timeout: 1_000 },
+        // Long enough for perl to start and print the pid on a busy Mac.
+        { cwd: workspace.path, timeout: 3_000 },
       );
       daemonPid = Number(result.stdout.match(/daemon:(\d+)/)?.[1]);
 

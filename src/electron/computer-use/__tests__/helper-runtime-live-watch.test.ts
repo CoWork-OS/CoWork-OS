@@ -128,7 +128,6 @@ describe("startLiveWatch", () => {
 
   it.each([
     [{ ...watchOptions, pid: 0 }],
-    [{ ...watchOptions, pid: process.pid }],
     [{ ...watchOptions, windowId: 1.5 }],
     [{ ...watchOptions, windowId: 2 ** 32 }],
     [{ ...watchOptions, maxEdge: 63 }],
@@ -148,6 +147,15 @@ describe("startLiveWatch", () => {
   ])("refuses invalid options %j without spawning", async (options) => {
     const { runtime } = await freshRuntime();
     await expect(runtime.startLiveWatch(options)).rejects.toThrow(RangeError);
+    expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+
+  // Not in the table above: the pid would change that test's name on every run.
+  it("refuses to watch CoWork's own process", async () => {
+    const { runtime } = await freshRuntime();
+    await expect(runtime.startLiveWatch({ ...watchOptions, pid: process.pid })).rejects.toThrow(
+      RangeError,
+    );
     expect(mocks.spawn).not.toHaveBeenCalled();
   });
 

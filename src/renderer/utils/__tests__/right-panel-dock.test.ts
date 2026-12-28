@@ -3,7 +3,9 @@ import {
   canDockBesideWorkbench,
   getDockedRightPanelReservedWidth,
   getDockPreviewActive,
+  getRestLimitBesideBrowser,
   isDockedPanelCrowdedOut,
+  isInDockZone,
   resolveRightPanelPlacement,
   RIGHT_PANEL_WIDTH,
   shouldUndock,
@@ -13,11 +15,40 @@ import {
 const THREE_COLUMN_MIN = 1340;
 
 describe("right panel dock", () => {
-  it("turns the dock preview on once the card's right edge is within 48px of the edge", () => {
-    const container = { right: 1400 };
-    expect(getDockPreviewActive({ right: 1351 }, container)).toBe(false);
-    expect(getDockPreviewActive({ right: 1352 }, container)).toBe(true);
-    expect(getDockPreviewActive({ right: 1500 }, container)).toBe(true);
+  it("puts the last 48px before the workspace's right edge in the dock zone", () => {
+    expect(isInDockZone(1351, 1400)).toBe(false);
+    expect(isInDockZone(1352, 1400)).toBe(true);
+    expect(isInDockZone(1500, 1400)).toBe(true);
+  });
+
+  it("opens the dock column only for a card that heads for the edge", () => {
+    const containerRight = 1400;
+    // A floating panel opens under its button, inside the zone: starting a drag there, or moving
+    // away from the edge, must not open the column.
+    for (const cardRight of [1388, 1380, 1360]) {
+      expect(
+        getDockPreviewActive({ cardRight, leftmostRight: cardRight, containerRight, open: false }),
+      ).toBe(false);
+    }
+    const push = { leftmostRight: 1370, containerRight, open: false };
+    expect(getDockPreviewActive({ ...push, cardRight: 1385 })).toBe(false);
+    expect(getDockPreviewActive({ ...push, cardRight: 1386 })).toBe(true);
+    // Coming from the conversation it only has to reach the zone.
+    expect(
+      getDockPreviewActive({ cardRight: 1352, leftmostRight: 900, containerRight, open: false }),
+    ).toBe(true);
+  });
+
+  it("keeps an open dock column until the card leaves the zone", () => {
+    const drag = { leftmostRight: 1352, containerRight: 1400, open: true };
+    expect(getDockPreviewActive({ ...drag, cardRight: 1352 })).toBe(true);
+    expect(getDockPreviewActive({ ...drag, cardRight: 1351 })).toBe(false);
+  });
+
+  it("ends a floating card just before the browser", () => {
+    expect(getRestLimitBesideBrowser(280, 700)).toBe(408);
+    // Too little room beside the browser: stay on screen.
+    expect(getRestLimitBesideBrowser(280, 200)).toBe(12);
   });
 
   it("lifts a docked panel out only after a 32px drag to the left", () => {

@@ -155,6 +155,42 @@ describe("BotDesktopManager", () => {
     expect(calls.filter(isDesktopRun)).toHaveLength(2);
   });
 
+  it("sets how many dedicated computers can run from the machine's memory", async () => {
+    const withMemory = (memory: string, name = "docker", maxEnvironmentDesktops?: number) =>
+      BotDesktopManager.configure({
+        dataDir: () => dataDir,
+        resourcesDir: () => resourcesDir,
+        run: async (command, args, options) => {
+          if (args[0] === "version") return { stdout: Buffer.from("29"), stderr: "" };
+          if (args[0] === "info") {
+            expect(args[2]).toBe(name === "podman" ? "{{.Host.MemTotal}}" : "{{.MemTotal}}");
+            return { stdout: Buffer.from(`${memory}\n`), stderr: "" };
+          }
+          return runner(command, args, options);
+        },
+        runtimeCandidates: [name],
+        hostUid: 1000,
+        ...(maxEnvironmentDesktops ? { maxEnvironmentDesktops } : {}),
+      });
+    const gb = (value: number) => String(value * 1024 ** 3);
+    expect(await withMemory(gb(3.8)).taskComputerCapacity()).toEqual({
+      available: true,
+      limit: 1,
+      running: 0,
+    });
+    expect((await withMemory(gb(15.6), "podman").taskComputerCapacity()).limit).toBe(4);
+    expect((await withMemory(gb(15.6), "docker", 6).taskComputerCapacity()).limit).toBe(6);
+    expect((await withMemory("unknown").taskComputerCapacity()).limit).toBe(2);
+
+    const manager = withMemory(gb(3.8));
+    const start = (id: string) =>
+      manager.withDesktop(manager.bindEnvironment(id, undefined, "task"), async () => undefined);
+    // Two that start together still share the one place.
+    const results = await Promise.allSettled([start("a"), start("b")]);
+    expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect((await manager.taskComputerCapacity()).running).toBe(1);
+  });
+
   it("uses the first runtime whose daemon answers", async () => {
     expect(await BotDesktopManager.getInstance().detectRuntime()).toEqual({
       name: "docker",
@@ -424,10 +460,10 @@ describe("BotDesktopManager", () => {
     });
     const status = await BotDesktopManager.getInstance().getStatus("bot-1");
     expect(status.state).toBe("unavailable");
-    expect(status.reason).toMatch(/Docker Desktop or Podman/);
+    expect(status.reason).toMatch(/Docker( Desktop)? or Podman/);
     await expect(
       BotDesktopManager.getInstance().withDesktop("bot-1", async () => undefined),
-    ).rejects.toThrow(/Docker Desktop or Podman/);
+    ).rejects.toThrow(/Docker( Desktop)? or Podman/);
   });
 
   describe("on your own server", () => {
@@ -643,6 +679,147 @@ describe("BotDesktopManager", () => {
       const manager = configureShared({ "bot-1": "research-team" });
       expect(manager.desktopKey("bot-2")).toBe("bot-2");
       expect(manager.desktopKey("bot-1")).not.toBe(manager.desktopKey("bot-2"));
+    });
+  });
+
+  describe("sub-agents' own screens", () => {
+    let now: number;
+    let open: Set<string>;
+    let manager: BotDesktopManager;
+    let computer: string;
+    const screenCalls = () =>
+      calls
+        .filter((call) => call.includes("start-screen"))
+        .map((call) => call.slice(call.indexOf("start-screen") + 1).join(" "));
+    const use = (id: string) =>
+      manager.withDesktop(manager.bindScreen(computer, id), async (desktop) => desktop.screen);
+
+    beforeEach(() => {
+      now = 0;
+      open = new Set();
+      manager = BotDesktopManager.configure({
+        dataDir: () => dataDir,
+        resourcesDir: () => resourcesDir,
+        run: runner,
+        runtimeCandidates: ["docker"],
+        maxEnvironmentDesktops: 1,
+        waitMs: 1000,
+        idleStopMs: 60 * 60 * 1000,
+        now: () => now,
+        hostUid: 1000,
+        inUse: (key) => open.has(key),
+      });
+      computer = manager.bindEnvironment("parent", undefined, "task");
+    });
+
+    it("lets sub-agents work at once on one computer, each on its own screen", async () => {
+      let both = 0;
+      let release!: () => void;
+      const together = new Promise<void>((resolve) => (release = resolve));
+      const work = async (desktop: { screen?: number; exec: (args: string[]) => Promise<Any> }) => {
+        await desktop.exec(["xterm"]);
+        if (++both === 3) release();
+        await together;
+        return desktop.screen;
+      };
+      const screens = await Promise.all([
+        manager.withDesktop(computer, work),
+        manager.withDesktop(manager.bindScreen(computer, "a"), work),
+        manager.withDesktop(manager.bindScreen(computer, "b"), work),
+      ]);
+      expect(screens).toEqual([1, 2, 3]);
+      expect(calls.filter(isDesktopRun)).toHaveLength(1);
+      expect(
+        calls
+          .filter((call) => call.at(-1) === "xterm")
+          .map((call) => call[call.indexOf("--env") + 1]),
+      ).toEqual(["DISPLAY=:1", "DISPLAY=:2", "DISPLAY=:3"]);
+      expect(manager.screenKey(manager.bindScreen(computer, "a"))).toBe(
+        `${manager.desktopKey(computer)}#a`,
+      );
+    });
+
+    it("opens a screen only for a call that needs one", async () => {
+      const screen = manager.bindScreen(computer, "a");
+      const number = await manager.withDesktop(
+        screen,
+        async (desktop) => {
+          await desktop.exec(["cat", "notes.txt"]);
+          return desktop.screen;
+        },
+        { screen: "none" },
+      );
+      expect(number).toBeUndefined();
+      expect(calls.at(-1)).toContain("DISPLAY=");
+      expect(manager.hasScreen(screen)).toBe(false);
+      expect(screenCalls()).toEqual([]);
+      await manager.withDesktop(screen, async () => undefined, { screen: "optional" });
+      expect(manager.hasScreen(screen)).toBe(true);
+    });
+
+    it("gives each screen its own viewer address and passwords", async () => {
+      const urls = await Promise.all(
+        [computer, manager.bindScreen(computer, "a"), manager.bindScreen(computer, "b")].map(
+          async (id) => new URL(await manager.viewerUrl(id)),
+        ),
+      );
+      expect(urls.map((url) => url.searchParams.get("path"))).toEqual([
+        "websockify?token=1",
+        "websockify?token=2",
+        "websockify?token=3",
+      ]);
+      expect(new Set(urls.map((url) => url.searchParams.get("password"))).size).toBe(3);
+    });
+
+    it("closes a sub-agent's screen and keeps the computer", async () => {
+      await use("a");
+      await use("b");
+      await manager.closeScreen(manager.bindScreen(computer, "a"));
+      expect(screenCalls()).toEqual(["2", "3", "2 stop"]);
+      expect(calls.some((call) => call[1] === "stop")).toBe(false);
+      expect(await use("c")).toBe(2);
+      await expect(manager.deleteEnvironment(manager.bindScreen(computer, "b"))).rejects.toThrow(
+        /persistent/,
+      );
+    });
+
+    it("hands on the screen unused for longest, never one in use", async () => {
+      for (const id of ["a", "b", "c", "d", "e", "f", "g", "h"]) {
+        await use(id);
+        now += 1000;
+      }
+      await expect(use("i")).rejects.toMatchObject({ notDispatched: true });
+      const optional = manager.bindScreen(computer, "i");
+      expect(
+        await manager.withDesktop(optional, async (desktop) => desktop.screen, {
+          screen: "optional",
+        }),
+      ).toBeUndefined();
+      now += 5 * 60 * 1000;
+      open.add(`${manager.desktopKey(computer)}#a`);
+      expect(await use("i")).toBe(3);
+      expect(manager.hasScreen(manager.bindScreen(computer, "b"))).toBe(false);
+    });
+
+    it("frees the number again when a screen does not start", async () => {
+      await manager.withDesktop(computer, async () => undefined);
+      runner.mockRejectedValueOnce(new Error("The virtual screen did not start"));
+      await expect(use("a")).rejects.toMatchObject({ notDispatched: true });
+      expect(await use("b")).toBe(2);
+    });
+
+    it("closes idle screens while the computer itself is still used", async () => {
+      await use("a");
+      now += 59 * 60 * 1000;
+      await use("b");
+      now += 60 * 1000;
+      await (manager as Any).stopIdleDesktops();
+      expect(screenCalls()).toEqual(["2", "3", "2 stop"]);
+      expect(calls.some((call) => call[1] === "stop")).toBe(false);
+    });
+
+    it("refuses a screen id that is no plain name", () => {
+      expect(() => manager.bindScreen(computer, "a#b")).toThrow(/Invalid computer placement/);
     });
   });
 });

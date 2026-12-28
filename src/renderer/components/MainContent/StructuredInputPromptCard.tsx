@@ -1,5 +1,7 @@
 import { InlineApprovalDraftReview } from "../ApprovalDraftReview";
 import { ApprovalActionCard } from "../ApprovalActionCard/ApprovalActionCard";
+import { AppAccessCard } from "../AppAccessCard/AppAccessCard";
+import { normalizeApprovalAppCard } from "../../../shared/approval-app-card";
 import {
   actionCardButtonLabel,
   normalizeApprovalActionCard,
@@ -11,12 +13,10 @@ import {
   isApprovalDecisionQuestionId,
 } from "../../../shared/approval-draft-presentation";
 import type { InputRequest } from "../../../shared/types";
+import { CommandRisks, QuestionPreview } from "./QuestionPreview";
+import { QuestionOptionContent, StructuredQuestionCard } from "./StructuredQuestionCard";
 import {
-  QuestionOptionContent,
-  QuestionPreview,
-  StructuredQuestionCard,
-} from "./StructuredQuestionCard";
-import {
+  appCardKeyDecision,
   enterConfirmsDecision,
   isClickableTarget,
   isTypingTarget,
@@ -215,6 +215,13 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
     () => (activeQuestion && Array.isArray(activeQuestion.options) ? activeQuestion.options : []),
     [activeQuestion],
   );
+  const appCard = useMemo(
+    () =>
+      questions.length === 1 && activeQuestion?.id === ASSISTANT_APPROVAL_QUESTION_ID
+        ? normalizeApprovalAppCard(activeQuestion.appCard)
+        : undefined,
+    [activeQuestion, questions.length],
+  );
   const activeIsResponsibilityReview =
     activeQuestion?.id === RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID;
   const visibleOptions = useMemo(
@@ -295,6 +302,19 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
       if (!questions.length || !activeQuestion) return;
       // A modal on top (e.g. the image lightbox) handles Esc and the other shortcuts itself.
       if (keyEventFromModalDialog(event.target)) return;
+
+      const appDecision = appCard && appCardKeyDecision(event, document.activeElement);
+      if (appDecision) {
+        const option = activeQuestion.options.find((entry) =>
+          entry.label.trim().toLowerCase().startsWith(appDecision),
+        );
+        if (option) {
+          event.preventDefault();
+          event.stopPropagation();
+          onSubmit({ [activeQuestion.id]: { optionLabel: option.label } });
+          return;
+        }
+      }
 
       if (event.key === "Escape") {
         event.preventDefault();
@@ -385,6 +405,7 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
   }, [
     activeQuestion,
     activeQuestionIndex,
+    appCard,
     buildAnswers,
     canSubmit,
     currentQuestionAnswered,
@@ -438,24 +459,29 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
     />
   ) : null;
 
-  // Ordinary approvals get a one-row decision card: what will run, one quiet line, and Deny /
-  // Allow as the actions themselves. The full approval text is one click away under Details.
+  // Ordinary approvals get a compact decision card: who asks and why beside Deny / Allow, then the
+  // exact content. The full approval text is one click away under Details.
   // The marked exact-write review keeps the full layout below, which carries its review gate.
   if (questions.length === 1 && activeQuestion.id === ASSISTANT_APPROVAL_QUESTION_ID) {
     const parts = splitApprovalQuestion(activeQuestion.question);
-    const command =
-      activeQuestion.preview?.label === "Command" && !activeQuestion.preview.omittedChars
-        ? activeQuestion.preview.text
-        : "";
-    const summary = command
+    const isCommand = activeQuestion.preview?.label === "Command";
+    // Claude Code's request already says who asks and where it runs. CoWork's own is an
+    // instruction to the reader, which stays under Details.
+    const title =
+      isCommand && !parts.title.startsWith("Claude Code ")
+        ? "CoWork wants to run a command."
+        : parts.title;
+    const summary = isCommand
       ? [
-          "Shell command",
-          /\bnetwork\b/i.test(activeQuestion.question) ? "may use the network" : "",
-          /\bin the background\b/i.test(activeQuestion.question) ? "keeps running" : "",
+          activeQuestion.preview?.why ?? "",
+          /\bnetwork\b/i.test(activeQuestion.question) ? "May use the network" : "",
+          /\bin the background\b/i.test(activeQuestion.question) ? "Keeps running" : "",
         ]
           .filter(Boolean)
           .join(" · ")
       : parts.detail;
+    // Without more to tell, the link leads straight to the reply it would otherwise hide.
+    const hasDetails = Boolean(parts.scope || parts.detail || title !== parts.title);
     const submitOption = (optionIndex: number) =>
       onSubmit({ [activeQuestion.id]: { optionLabel: activeOptions[optionIndex]?.label } });
     const actionCard = normalizeApprovalActionCard(activeQuestion.actionCard);
@@ -498,6 +524,29 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
         </button>
       </>
     );
+    if (appCard) {
+      return (
+        <div className="input-request-composer-shell" role="region" aria-label="Your input needed">
+          <div
+            ref={cardRef}
+            className="input-request-card input-request-card-inline input-request-card-approval input-request-card-app"
+          >
+            <AppAccessCard
+              card={appCard}
+              options={visibleOptions}
+              selected={activeSelected}
+              onChoose={submitOption}
+              replyActions={activeOtherSelected ? replyActions : undefined}
+              detailsOpen={approvalDetailsOpen}
+              onToggleDetails={() => setApprovalDetailsOpen((open) => !open)}
+            >
+              {approvalDetails}
+              {otherField}
+            </AppAccessCard>
+          </div>
+        </div>
+      );
+    }
     // A calendar change is drawn as the event, with buttons named for what each one does. The
     // buttons still answer with the approval's own option labels.
     if (actionCard) {
@@ -577,26 +626,40 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
           />
           <div className="input-request-approval-row">
             <div className="input-request-approval-subject">
-              {command ? (
-                <pre className="input-request-approval-command" tabIndex={0}>
-                  <code>{command}</code>
-                </pre>
-              ) : (
-                <div className="input-request-approval-title">{parts.title}</div>
+              <div className="input-request-approval-title">{title}</div>
+              {activeQuestion.preview?.purpose && (
+                <p className="input-request-approval-purpose">“{activeQuestion.preview.purpose}”</p>
+              )}
+              {activeQuestion.preview?.unanswered && (
+                <p className="input-request-approval-purpose">
+                  {activeQuestion.preview.unanswered}
+                </p>
               )}
               {parts.coverage && (
                 <p className="input-request-approval-coverage">{parts.coverage}</p>
               )}
               <div className="input-request-approval-meta">
                 {summary && <span className="input-request-approval-summary">{summary}</span>}
-                <button
-                  type="button"
-                  className="input-request-link"
-                  aria-expanded={approvalDetailsOpen}
-                  onClick={() => setApprovalDetailsOpen((open) => !open)}
-                >
-                  {approvalDetailsOpen ? "Hide details" : "Details"}
-                </button>
+                {hasDetails ? (
+                  <button
+                    type="button"
+                    className="input-request-link"
+                    aria-expanded={approvalDetailsOpen}
+                    onClick={() => setApprovalDetailsOpen((open) => !open)}
+                  >
+                    {approvalDetailsOpen ? "Hide details" : "Details"}
+                  </button>
+                ) : (
+                  !activeOtherSelected && (
+                    <button
+                      type="button"
+                      className="input-request-link"
+                      onClick={() => updateSelection(activeQuestion.id, activeOptions.length)}
+                    >
+                      Reply instead
+                    </button>
+                  )
+                )}
               </div>
             </div>
             <div className="input-request-approval-actions" role="group" aria-label={parts.title}>
@@ -625,7 +688,8 @@ function DecisionPromptCard({ request, onSubmit, onDismiss }: StructuredInputPro
                   ))}
             </div>
           </div>
-          {!command && <QuestionPreview preview={activeQuestion.preview} />}
+          <CommandRisks preview={activeQuestion.preview} />
+          <QuestionPreview preview={activeQuestion.preview} />
           {approvalDetails}
           {otherField}
         </div>

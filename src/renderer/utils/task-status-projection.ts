@@ -1,7 +1,12 @@
-import { AWAITING_EVENT_REASON, classifyRunOutcome } from "../../shared/run-outcome";
+import {
+  AWAITING_EVENT_REASON,
+  classifyRunOutcome,
+  isSubAgentStillRunning,
+} from "../../shared/run-outcome";
 import {
   canRespondToTaskRequest,
   describeOutcomeFollowUp,
+  SUB_AGENT_STILL_RUNNING_LABEL,
 } from "../../shared/run-outcome-presentation";
 import type {
   ActivityGroupViewModel,
@@ -298,6 +303,26 @@ export function labelsAreEquivalent(a: string | undefined, b: string | undefined
   return left.length > 0 && left === normalize(b);
 }
 
+/** What a finished group is called when nothing in it says what was done. */
+const UNNAMED_ACTIVITY = "Activity complete";
+
+/** A group's label, or undefined when it says nothing and the reader is better off without it. */
+export function namedActivityLabel(label: string | undefined): string | undefined {
+  return label && label !== UNNAMED_ACTIVITY ? label : undefined;
+}
+
+/** The newest thing a finished group did that has a name. */
+function finishedActivityLabel(latest: TaskEvent, events: TaskEvent[]): string {
+  const label = activityLabel(latest, false);
+  if (label !== UNNAMED_ACTIVITY) return label;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const earlier = findLatestActivityEvent([events[index]]);
+    const name = earlier && namedActivityLabel(activityLabel(earlier, false));
+    if (name) return name;
+  }
+  return label;
+}
+
 function activityLabel(event: TaskEvent, running: boolean): string {
   const payload = asObject(event.payload);
   const step = asObject(payload.step);
@@ -314,6 +339,7 @@ function activityLabel(event: TaskEvent, running: boolean): string {
   if (type === "tool_call" || type === "tool_result" || type === "tool_error") {
     const tool = typeof payload.tool === "string" ? payload.tool : undefined;
     if (type === "tool_call") return friendlyToolRunningLabel(tool);
+    if (isSubAgentStillRunning(tool, payload.result)) return SUB_AGENT_STILL_RUNNING_LABEL;
     return friendlyToolLaneCompletedLabel(tool, type === "tool_error" || eventIsFailure(event));
   }
   if (type === "approval_requested") return "Waiting for approval";
@@ -328,8 +354,33 @@ function activityLabel(event: TaskEvent, running: boolean): string {
   }
   return (
     inferTimelineSubStageLabel(type as TaskEvent["type"]) ||
-    (running ? "Working" : "Activity complete")
+    (running ? "Working" : UNNAMED_ACTIVITY)
   );
+}
+
+/**
+ * What happens now, while the task works. After a finished tool that is not the tool any more:
+ * another one that still runs, or else the model, which has the turn.
+ */
+function currentActivityLabel(latest: TaskEvent, events: TaskEvent[]): string {
+  if (getEffectiveTaskEventType(latest) !== "tool_result" || eventIsFailure(latest)) {
+    return activityLabel(latest, true);
+  }
+  const callId = (event: TaskEvent) => {
+    const { toolUseId, callId: id } = asObject(event.payload);
+    return typeof toolUseId === "string" ? toolUseId : typeof id === "string" ? id : "";
+  };
+  const finished = new Set<string>();
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    const type = getEffectiveTaskEventType(event);
+    if (type === "user_message") break;
+    const id = callId(event);
+    if (!id) continue;
+    if (type === "tool_result" || type === "tool_error") finished.add(id);
+    else if (type === "tool_call" && !finished.has(id)) return activityLabel(event, true);
+  }
+  return "Thinking";
 }
 
 function eventIsFailure(event: TaskEvent): boolean {
@@ -445,13 +496,15 @@ export function deriveActivityGroups(args: {
           ? "Activity failed"
           : status === "blocked"
             ? "Waiting"
-            : stepLabel || "Activity complete";
+            : stepLabel || UNNAMED_ACTIVITY;
     return {
       id: block.blockId,
       status,
       summary,
       latestActivityLabel: latestEvent
-        ? activityLabel(latestEvent, status === "running")
+        ? status === "running"
+          ? currentActivityLabel(latestEvent, block.events)
+          : finishedActivityLabel(latestEvent, block.events)
         : stepLabel || summary,
       activityIds: block.events.map((event) => event.id).filter(Boolean),
       startedAt: block.events[0]?.timestamp ?? block.timestamp,
@@ -483,7 +536,11 @@ export function deriveActivityGroups(args: {
   const latestGroup = groups[groups.length - 1];
   const latestGroupTimestamp = latestGroup?.finishedAt ?? latestGroup?.startedAt ?? 0;
   if (latestGroup && !(fallbackEvent.timestamp >= latestGroupTimestamp)) return groups;
-  const fallbackLabel = activityLabel(fallbackEvent, taskWorking);
+  const fallbackLabel =
+    // Without a group the finished step shows nowhere else, so it keeps its name.
+    latestGroup && taskWorking && !args.isReplayMode
+      ? currentActivityLabel(fallbackEvent, fallbackEvents)
+      : activityLabel(fallbackEvent, taskWorking);
   if (latestGroup) {
     latestGroup.latestActivityLabel = fallbackLabel;
     latestGroup.activityIds = Array.from(new Set([...latestGroup.activityIds, fallbackEvent.id]));
@@ -612,6 +669,30 @@ const MODEL_PROGRESS_EVENT_TYPES = new Set([
 ]);
 
 /**
+ * What the live line in the conversation says, when that is CoWork's own ("Waiting for a command
+ * to finish"), without its running time. The strip then says the same thing.
+ */
+function liveActivityLabel(events: TaskEvent[]): string | undefined {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const type = getEffectiveTaskEventType(events[index]);
+    if (type === "log" || type === "llm_usage" || type === "command_output") continue;
+    const payload = asObject(events[index].payload);
+    if (type !== "llm_streaming" || payload.activity !== true) return undefined;
+    // Sorted by time, a tool call of the same millisecond can come first. It ended this line.
+    const previous = events[index - 1];
+    if (
+      previous?.timestamp === events[index].timestamp &&
+      getEffectiveTaskEventType(previous) === "tool_call"
+    ) {
+      return undefined;
+    }
+    const text = typeof payload.text === "string" ? payload.text.trim() : "";
+    return text.replace(/ (?:\([^()]*\)|for (?:\d+ min )?\d+ s)$/, "") || undefined;
+  }
+  return undefined;
+}
+
+/**
  * While the latest model call is being retried and nothing has answered since, say so:
  * otherwise a failing provider shows only "Thinking" for minutes.
  */
@@ -703,6 +784,7 @@ export function deriveTaskStatusStrip(args: {
   let updatedAt = args.task?.updatedAt ?? 0;
   let lastUserAt = 0;
   let lastTerminalAt = 0;
+  let lastReplyAt = 0;
   let hasApprovalRequest = false;
   let input: TaskEvent | undefined;
   let verificationLabel: string | undefined;
@@ -711,6 +793,7 @@ export function deriveTaskStatusStrip(args: {
     if (!live && args.task?.status !== "completed") continue;
     const type = getEffectiveTaskEventType(event);
     if (type === "user_message") lastUserAt = Math.max(lastUserAt, event.timestamp);
+    else if (type === "assistant_message") lastReplyAt = Math.max(lastReplyAt, event.timestamp);
     else if (type === "task_completed" || type === "task_cancelled" || type === "error")
       lastTerminalAt = Math.max(lastTerminalAt, event.timestamp);
     if (!live) continue;
@@ -754,8 +837,12 @@ export function deriveTaskStatusStrip(args: {
   const activeStep = ordinalIndex >= 0 ? args.planSteps[ordinalIndex] : undefined;
   const totalPlanSteps = args.planSteps.length;
   const currentGroup = args.activityGroups[args.activityGroups.length - 1];
+  // A follow-up is recorded a moment before its run starts. Until there is a reply to it, the
+  // result stays, or the strip would leave and come back above the message box.
   const recentlyCompleted =
-    state !== "completed" || Math.max(lastTerminalAt, args.task?.completedAt ?? 0) >= lastUserAt;
+    state !== "completed" ||
+    Math.max(lastTerminalAt, args.task?.completedAt ?? 0) >= lastUserAt ||
+    lastReplyAt < lastUserAt;
   const visible =
     state === "working" ||
     state === "paused" ||
@@ -782,36 +869,41 @@ export function deriveTaskStatusStrip(args: {
   const retryLabel =
     taskRetryLabel ??
     (state === "working" ? deriveModelRetryLabel(args.retryEvents ?? args.events) : undefined);
+  const activityLabel =
+    !retryLabel && state === "working"
+      ? liveActivityLabel(args.retryEvents ?? args.events)
+      : undefined;
+  const nowLabel = retryLabel ?? activityLabel;
+  let phaseLabel = guidance || waitedFor || undefined;
+  if (!phaseLabel && !failureLabel && !automaticWait) {
+    const groupLabel = currentGroup?.latestActivityLabel;
+    if (nowLabel) phaseLabel = nowLabel;
+    // The strip already shows `primaryLabel`; a phase label that reads the same (a running
+    // group whose latest event resolves to "Working") would print the state twice.
+    else if (
+      groupLabel &&
+      !labelsAreEquivalent(groupLabel, primaryLabel) &&
+      (state === "working" || !readsAsInProgress(groupLabel))
+    ) {
+      phaseLabel = groupLabel;
+    } else if (
+      activeStep?.description &&
+      !labelsAreEquivalent(activeStep.description, primaryLabel)
+    ) {
+      phaseLabel =
+        state === "working"
+          ? planStepLabel(activeStep.description)
+          : // "Running …" would read as still running next to "Paused".
+            plainStepDescription(activeStep.description);
+    }
+  }
   return {
     visible,
     state,
     tone: state === "completed" && !outcome?.successful ? "warning" : toneForState(state),
     primaryLabel,
     ...(failureLabel ? { failureLabel } : {}),
-    // The strip already shows `primaryLabel`; a phase label that reads the same (a running
-    // group whose latest event resolves to "Working") would print the state twice.
-    ...(guidance
-      ? { phaseLabel: guidance }
-      : waitedFor
-        ? { phaseLabel: waitedFor }
-        : failureLabel || automaticWait
-          ? {}
-          : retryLabel
-            ? { phaseLabel: retryLabel }
-            : currentGroup?.latestActivityLabel &&
-                !labelsAreEquivalent(currentGroup.latestActivityLabel, primaryLabel) &&
-                (state === "working" || !readsAsInProgress(currentGroup.latestActivityLabel))
-              ? { phaseLabel: currentGroup.latestActivityLabel }
-              : activeStep?.description &&
-                  !labelsAreEquivalent(activeStep.description, primaryLabel)
-                ? {
-                    phaseLabel:
-                      state === "working"
-                        ? planStepLabel(activeStep.description)
-                        : // "Running …" would read as still running next to "Paused".
-                          plainStepDescription(activeStep.description),
-                  }
-                : {}),
+    ...(phaseLabel ? { phaseLabel } : {}),
     compactMetricSlots: selectTaskStatusMetricSlots(
       args.outcomeMetrics,
       guidance || waitedFor ? 1 : 2,

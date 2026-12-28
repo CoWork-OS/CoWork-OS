@@ -19,6 +19,7 @@ import {
   Zap,
   Mail,
 } from "lucide-react";
+import { markdownTableComponents } from "./MarkdownTable";
 import { BotGlyph } from "./BotGlyph";
 import type { FileViewerResult } from "../../electron/preload";
 import type { LLMProviderInfo, LLMProviderType, Task, Workspace } from "../../shared/types";
@@ -977,7 +978,10 @@ export function HomeDashboard({
                       Subject: {selectedCompanionItem.title}
                     </div>
                     <div className="home-automation-inbox-reader-body markdown-content">
-                      <ReactMarkdown remarkPlugins={inboxMarkdownPlugins}>
+                      <ReactMarkdown
+                        remarkPlugins={inboxMarkdownPlugins}
+                        components={markdownTableComponents}
+                      >
                         {normalizeMarkdownForCollab(selectedCompanionItem.description || "")}
                       </ReactMarkdown>
                     </div>

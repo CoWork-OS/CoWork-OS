@@ -50,6 +50,23 @@ function safeCanonicalize(value: unknown, key?: string, hashSensitiveValues = fa
   return String(value);
 }
 
+const MAX_REQUEST_PREVIEW_CHARS = 4_000;
+
+/** The request in a stored operation, which was redacted for display when it was saved. */
+function previewStoredRequest(operationJson: unknown): string | undefined {
+  try {
+    const { toolInput } = JSON.parse(String(operationJson)) as { toolInput?: unknown };
+    if (toolInput === null || toolInput === undefined) return undefined;
+    const text = JSON.stringify(toolInput, null, 2);
+    return text.length > MAX_REQUEST_PREVIEW_CHARS
+      ? `${text.slice(0, MAX_REQUEST_PREVIEW_CHARS)}\n[shortened]`
+      : text;
+  } catch {
+    // An unreadable record still has its scope text, and can still be revoked.
+    return undefined;
+  }
+}
+
 export interface RecurringApprovalFingerprintInput {
   workspaceId: string;
   toolName: string;
@@ -220,11 +237,15 @@ export class RecurringApprovalStore {
     return this.mapSummary(row);
   }
 
+  /** The rules that still apply; `includeRevoked` adds the revoked and expired ones. */
   list(
     options: { workspaceId?: string; includeRevoked?: boolean } = {},
+    now = Date.now(),
   ): RecurringApprovalRuleSummary[] {
-    const predicates = options.includeRevoked ? ["1 = 1"] : ["revoked_at IS NULL"];
-    const values: unknown[] = [];
+    const predicates = options.includeRevoked
+      ? ["1 = 1"]
+      : ["revoked_at IS NULL", "expires_at > ?"];
+    const values: unknown[] = options.includeRevoked ? [] : [now];
     if (options.workspaceId?.trim()) {
       predicates.push("workspace_id = ?");
       values.push(options.workspaceId.trim());
@@ -237,7 +258,10 @@ export class RecurringApprovalStore {
          LIMIT 500`,
       )
       .all(...values) as Record<string, unknown>[];
-    return rows.map((row) => this.mapSummary(row));
+    return rows.map((row) => {
+      const requestPreview = previewStoredRequest(row.operation_json);
+      return { ...this.mapSummary(row), ...(requestPreview ? { requestPreview } : {}) };
+    });
   }
 
   revoke(id: string, now = Date.now()): boolean {

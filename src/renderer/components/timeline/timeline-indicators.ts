@@ -5,12 +5,14 @@ import {
   Bot,
   Check,
   Circle,
+  CircleStop,
   FileOutput,
   FileText,
   Link2,
   ListTree,
   Loader2,
   Package,
+  Play,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -206,6 +208,14 @@ export function resolveTimelineIndicator(
     return { icon: RotateCcw, tone: "active", label: "Retry started" };
   }
 
+  if (effectiveType === "task_interrupted") {
+    return { icon: CircleStop, tone: "warning", label: "Stopped" };
+  }
+
+  if (effectiveType === "task_resumed") {
+    return { icon: Play, tone: "neutral", label: "Resumed" };
+  }
+
   if (effectiveType === "context_compaction_started") {
     return {
       icon: ListTree,
@@ -259,7 +269,12 @@ export function resolveTimelineIndicator(
   }
 
   if (
-    event.type === "timeline_step_updated" ||
+    // A tool's result is the end of that tool, whatever carries it, and a follow-up that was
+    // queued or started is a note of what happened, not work that goes on.
+    (event.type === "timeline_step_updated" &&
+      effectiveType !== "tool_result" &&
+      effectiveType !== "agent_follow_up_scheduled" &&
+      effectiveType !== "agent_follow_up_started") ||
     effectiveType === "progress_update" ||
     effectiveType === "executing"
   ) {

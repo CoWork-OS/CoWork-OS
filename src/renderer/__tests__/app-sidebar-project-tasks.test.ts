@@ -46,6 +46,20 @@ describe("Sidebar project sessions", () => {
     expect(loadTasks).toContain("if (sidebarListGenerationRef.current !== generation) return;");
   });
 
+  it("keeps the sessions already paged in when the list reloads", () => {
+    const source = readFileSync(appPath, "utf8");
+    const loadTasks = sliceBetween(
+      source,
+      "const loadTasks = useCallback(",
+      "const handleSidebarProjectWorkspaceIdsChange",
+    );
+
+    // Every new sub-agent reloads the list. Going back to the first page made older sessions
+    // vanish from "Needs you" and return a second later.
+    expect(loadTasks).toContain("getSidebarReloadLimit(\n        taskOffsetRef.current,");
+    expect(loadTasks).not.toContain("taskOffsetRef.current = 0");
+  });
+
   it("drops stale project fetches and reloads when a project is removed", () => {
     const source = readFileSync(appPath, "utf8");
     const handler = sliceBetween(

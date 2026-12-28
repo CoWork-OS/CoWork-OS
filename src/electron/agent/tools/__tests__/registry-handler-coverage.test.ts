@@ -34,7 +34,6 @@ import { MailboxTools } from "../mailbox-tools";
 import { NotionTools } from "../notion-tools";
 import { OneDriveTools } from "../onedrive-tools";
 import { PactTools } from "../pact-tools";
-import { ScrapingTools } from "../scraping-tools";
 import { SharePointTools } from "../sharepoint-tools";
 import { SpeculativeRunTools } from "../speculative-run-tools";
 import { VideoTools } from "../video-tools";
@@ -62,22 +61,8 @@ const TOOLS_WITH_IS_ENABLED = [
   KnowledgeGraphTools,
   NotionTools,
   OneDriveTools,
-  ScrapingTools,
   SharePointTools,
   VoiceCallTools,
-];
-
-/**
- * Defined tools that cannot run yet. The scraping tools were never connected to the registry.
- * Connecting them opens a network path that first needs its approval and untrusted-content
- * handling reviewed. Remove a name here once its handler exists; don't add new ones.
- */
-const KNOWN_TOOLS_WITHOUT_HANDLER = [
-  "scrape_extract",
-  "scrape_multiple",
-  "scrape_page",
-  "scrape_session",
-  "scraping_status",
 ];
 
 function registryWithEveryOptionalTool(): Any {
@@ -134,7 +119,6 @@ describe("ToolRegistry handler coverage", () => {
         "notion_action",
         "pact_discover",
         "proof_lab_verify",
-        "scrape_page",
         "swarm_note",
         "voice_call",
         "x_search",
@@ -144,6 +128,6 @@ describe("ToolRegistry handler coverage", () => {
     const withoutHandler = defined.filter(
       (name) => !registry.handlerRegistry.hasPrimaryHandler(name),
     );
-    expect(withoutHandler.sort()).toEqual(KNOWN_TOOLS_WITHOUT_HANDLER);
+    expect(withoutHandler).toEqual([]);
   });
 });

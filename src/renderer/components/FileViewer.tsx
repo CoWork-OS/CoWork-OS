@@ -103,6 +103,11 @@ const EXT_LANG_MAP: Record<string, string> = {
   css: "css",
   scss: "css",
   diff: "diff",
+  patch: "diff",
+  mjs: "javascript",
+  cjs: "javascript",
+  mts: "typescript",
+  cts: "typescript",
   tex: "plaintext",
 };
 
@@ -196,8 +201,8 @@ const formatDuration = (seconds: number): string => {
   return `${m}:${s.toString().padStart(2, "0")}`;
 };
 
-const IMAGE_PATH_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif|heic|tiff?)$/i;
-const VIDEO_PATH_RE = /\.(mp4|webm)$/i;
+const IMAGE_PATH_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif|hei[cf]|tiff?)$/i;
+const VIDEO_PATH_RE = /\.(mp4|mov|m4v|webm|mkv|avi|mpe?g)$/i;
 
 interface JsonNodeProps {
   value: unknown;

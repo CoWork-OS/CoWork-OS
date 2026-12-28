@@ -76,7 +76,10 @@ describe("sidebar session activity", () => {
     });
     expect(getSidebarSessionActivity(task("done"))).toBeNull();
     expect(getSidebarSessionRowHeight(task("done"))).toBe(32);
-    expect(getSidebarSessionRowHeight(task("working", { status: "executing" }))).toBe(46);
+    // A run that starts or ends leaves the row's height alone, so the rows below stay put.
+    const working = task("working", { status: "executing" });
+    expect(getSidebarSessionRowHeight(working)).toBe(32);
+    expect(getSidebarSessionRowHeight(working, undefined, false, true)).toBe(46);
   });
 
   it("doesn't surface stale action metadata on failed or cancelled tasks", () => {

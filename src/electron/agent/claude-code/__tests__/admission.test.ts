@@ -1,10 +1,21 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { CLAUDE_CODE_RUNTIME_CONFIG } from "../../../../shared/claude-code-runtime";
 import type { AgentConfig, Task } from "../../../../shared/types";
 import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "../admission";
 import { ClaudeCodeTurnPermits } from "../provenance";
 
 const task = (agentConfig: AgentConfig = {}, more: Partial<Task> = {}) =>
   ({ id: "t1", title: "T", prompt: "Do it", agentConfig, ...more }) as Task;
+
+const REVIEW = {
+  source: "side_chat",
+  branchFromTaskId: "s",
+  agentConfig: {
+    readOnlyExecution: true,
+    externalRuntime: CLAUDE_CODE_RUNTIME_CONFIG,
+    secondOpinion: { reviewer: { label: "Opus 5.6", runtime: "claude-code", modelKey: "opus" } },
+  },
+} as unknown as Partial<Task>;
 
 describe("Claude Code admission", () => {
   let permits: ClaudeCodeTurnPermits;
@@ -22,6 +33,15 @@ describe("Claude Code admission", () => {
     now = 1_000_000;
     permits = new ClaudeCodeTurnPermits(() => now);
     deps = { isEnabled: () => true, headless: () => false, permits };
+  });
+
+  it("revokes only the deleted message when two queued messages have identical text", () => {
+    permits.permitMessage("t1", "same", "keep");
+    permits.permitMessage("t1", "same", "delete");
+    permits.revokeMessage("t1", "delete");
+    expect(permits.hasMessage("t1", "edited", "delete")).toBe(false);
+    expect(permits.takeMessage("t1", "edited", "keep")).toBe(true);
+    expect(permits.hasMessage("t1", "same")).toBe(false);
   });
 
   it("lets one start through for each task the person creates", () => {
@@ -110,6 +130,26 @@ describe("Claude Code admission", () => {
   ])("refuses %s even when the person started it", (what, config) => {
     permits.permitTask("t1");
     expect(() => admitClaudeCodeTurn(task(config), initial, deps)).toThrow(what);
+  });
+
+  it("lets a second opinion be read-only, but only one the person asked for", () => {
+    const ask = followUp("Check this");
+    expect(() => admitClaudeCodeTurn(task({}, REVIEW), ask, deps)).toThrow("you send yourself");
+    permits.permitMessage("t1", "Check this");
+    expect(() => admitClaudeCodeTurn(task({}, REVIEW), ask, deps)).not.toThrow();
+  });
+
+  it.each<[string, Partial<Task>, Partial<AgentConfig>]>([
+    ["is not a side session", { source: "manual" }, {}],
+    ["is about no session", { branchFromTaskId: undefined }, {}],
+    ["belongs to another agent", { parentTaskId: "p" }, {}],
+    ["has no reviewer", {}, { secondOpinion: undefined }],
+  ])("keeps refusing a read-only session that %s", (_name, more, config) => {
+    permits.permitMessage("t1", "Check this");
+    const session = { ...REVIEW, ...more, agentConfig: { ...REVIEW.agentConfig, ...config } };
+    expect(() =>
+      admitClaudeCodeTurn(task({}, session as Partial<Task>), followUp("Check this"), deps),
+    ).toThrow("a read-only task");
   });
 
   it("does not mistake CoWork's own guess about a prompt for a chosen mode", () => {

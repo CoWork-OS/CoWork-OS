@@ -6,7 +6,7 @@
  * This reads the command text, so it guards against an agent's mistakes, not against code that
  * hides what it does (a package script, an alias, a script file).
  */
-import { someShellInvocation } from "./shell-network";
+import { someShellInvocation, type ShellInvocation } from "./shell-network";
 
 const PROGRAMS: ReadonlySet<string> = new Set([
   "git",
@@ -197,15 +197,79 @@ function isInfrastructureDestroy(args: readonly string[]): boolean {
   );
 }
 
+/**
+ * `git checkout main -- src/a.ts` or `git restore src/a.ts`: puts back files that are each named.
+ * Not `.`, a folder, a pattern or an option that reaches further.
+ */
+function putsBackNamedFiles({ name, args }: ShellInvocation): boolean {
+  if (name !== "git") return false;
+  let index = 0;
+  while (index < args.length && args[index].startsWith("-")) {
+    index += GIT_OPTIONS_WITH_VALUE.has(args[index]) ? 2 : 1;
+  }
+  const subcommand = args[index];
+  const rest = args.slice(index + 1);
+  const separator = rest.indexOf("--");
+  const isNamedFile = (file: string) =>
+    FILE_NAME.test(file) && !/[*?[\]{}$`]|^:|^\.{1,2}$|(?:^|\/)\.{1,2}\/?$/.test(file);
+  if (subcommand === "checkout") {
+    const files = rest.slice(separator + 1);
+    const before = rest.slice(0, separator);
+    return (
+      separator >= 0 &&
+      files.length > 0 &&
+      files.every(isNamedFile) &&
+      before.length <= 1 &&
+      before.every((arg) => !arg.startsWith("-") && !/[$`]/.test(arg))
+    );
+  }
+  if (subcommand !== "restore") return false;
+  const files = separator >= 0 ? rest.filter((_, at) => at !== separator) : rest;
+  return files.length > 0 && files.every((arg) => !arg.startsWith("-") && isNamedFile(arg));
+}
+
+export interface IrreversibleCommandOptions {
+  /** Full access of an external runtime: putting back files by name is everyday work. */
+  allowNamedFiles?: boolean;
+}
+
+function isIrreversibleInvocation(
+  invocation: ShellInvocation,
+  { allowNamedFiles }: IrreversibleCommandOptions,
+): boolean {
+  const { name, args } = invocation;
+  if (allowNamedFiles && putsBackNamedFiles(invocation)) return false;
+  if (args.some((arg) => /^(?:-h|--?help)$/.test(arg))) return false;
+  if (name === "git") return isIrreversibleGit(args);
+  if (name === "gh") return isIrreversibleGh(args);
+  if (name === "terraform" || name === "tofu") return isInfrastructureDestroy(args);
+  return isPackagePublish(args);
+}
+
 /** Whether a shell command does something that can't be taken back. */
-export function isIrreversibleShellCommand(command: string | undefined | null): boolean {
+export function isIrreversibleShellCommand(
+  command: string | undefined | null,
+  options: IrreversibleCommandOptions = {},
+): boolean {
   const text = typeof command === "string" ? command.trim() : "";
   if (!text) return false;
-  return someShellInvocation(text, PROGRAMS, ({ name, args }) => {
-    if (args.some((arg) => /^(?:-h|--?help)$/.test(arg))) return false;
-    if (name === "git") return isIrreversibleGit(args);
-    if (name === "gh") return isIrreversibleGh(args);
-    if (name === "terraform" || name === "tofu") return isInfrastructureDestroy(args);
-    return isPackagePublish(args);
+  return someShellInvocation(text, PROGRAMS, (invocation) =>
+    isIrreversibleInvocation(invocation, options),
+  );
+}
+
+/** The parts of a shell command that can't be taken back, each as "program arguments". */
+export function irreversibleShellInvocations(
+  command: string,
+  options: IrreversibleCommandOptions = {},
+): string[] {
+  const found = new Set<string>();
+  someShellInvocation(command.trim(), PROGRAMS, (invocation) => {
+    if (isIrreversibleInvocation(invocation, options)) {
+      found.add([invocation.name, ...invocation.args].join(" "));
+    }
+    // Never "true": the walk stops there, and every such part is wanted.
+    return false;
   });
+  return [...found];
 }

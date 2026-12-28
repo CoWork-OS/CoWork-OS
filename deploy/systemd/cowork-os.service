@@ -11,6 +11,10 @@ WorkingDirectory=/opt/cowork-os
 # Optional env file (LLM keys, data dir, control plane host/port, etc).
 EnvironmentFile=-/etc/cowork-os.env
 
+# The home folder is hidden below, and Docker needs a writable place for its settings to build
+# the image of bots' own desktops. See "Private desktops for bots" in docs/vps-linux.md.
+Environment=DOCKER_CONFIG=/var/lib/cowork-os/docker
+
 # Headless Electron can fail on some servers without a DISPLAY. Xvfb provides a virtual display.
 ExecStart=/usr/bin/xvfb-run -a /usr/bin/node /opt/cowork-os/bin/coworkd.js
 
@@ -20,6 +24,9 @@ RestartSec=5
 # Run as an unprivileged user (recommended).
 User=cowork
 Group=cowork
+# Uncomment to let bots use their own desktops (Docker). Members of this group can control the
+# whole machine through Docker, so only do this on a machine that CoWork OS may control.
+# SupplementaryGroups=docker
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

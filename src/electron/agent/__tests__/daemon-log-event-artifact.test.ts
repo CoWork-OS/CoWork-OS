@@ -210,6 +210,30 @@ describe("AgentDaemon.logEvent artifact normalization", () => {
     expect((daemonLike.persistTimelineEvent as Any).mock.calls).toHaveLength(3);
   });
 
+  it("previews the same video again when a later run makes it again", () => {
+    const daemonLike = createDaemonLike();
+    const make = (runId: string) => {
+      daemonLike.taskRepo.findById.mockReturnValue({
+        id: "task-1",
+        workspaceId: "workspace-1",
+        runId,
+      });
+      for (let i = 0; i < 2; i += 1) {
+        AgentDaemon.prototype.logEvent.call(daemonLike, "task-1", "file_created", {
+          path: "out/film.mp4",
+        });
+      }
+    };
+    const previews = () =>
+      (daemonLike.persistTimelineEvent as Any).mock.calls.filter(
+        ([, options]: Any[]) => options.legacyType === "assistant_message",
+      ).length;
+    make("run-1");
+    expect(previews()).toBe(1);
+    make("run-2");
+    expect(previews()).toBe(2);
+  });
+
   it("emits an internal assistant frame preview for HTML outputs that fit inline surfaces", () => {
     const daemonLike = createDaemonLike({
       title: "Show an investment performance chart",

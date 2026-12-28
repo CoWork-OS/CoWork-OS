@@ -1,5 +1,6 @@
 import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
 import { AgentConfigSchema } from "../../electron/utils/validation";
+import { ExecutionEnvironmentSelectionSchema } from "../../shared/execution-environment";
 import type { AgentConfig, Task, Workspace } from "../../shared/types";
 import { isTempWorkspaceId } from "../../shared/types";
 import { LLM_PROVIDER_TYPES } from "../../shared/types";
@@ -52,6 +53,9 @@ type SafeAgentConfig = Pick<
   | "multitaskAssignmentMode"
   | "researchWorkflow"
   | "qualityPasses"
+  | "taskOrigin"
+  | "worktreeMode"
+  | "executionEnvironment"
 >;
 
 interface CreateTaskRequest {
@@ -316,6 +320,9 @@ function parseSafeAgentConfig(value: unknown): SafeAgentConfig {
     "multitaskAssignmentMode",
     "researchWorkflow",
     "qualityPasses",
+    "taskOrigin",
+    "worktreeMode",
+    "executionEnvironment",
   ]);
   if (Object.keys(record).some((key) => !allowed.has(key))) throw invalidRequest();
 
@@ -377,6 +384,30 @@ function parseSafeAgentConfig(value: unknown): SafeAgentConfig {
   if (record.llmProfileForced !== undefined) {
     if (typeof record.llmProfileForced !== "boolean") throw invalidRequest();
     config.llmProfileForced = record.llmProfileForced;
+  }
+
+  // The Build view's options. A browser session builds in the folder itself or on a fresh
+  // computer; worktrees and existing or remotely placed computers stay in the desktop app.
+  if (record.taskOrigin !== undefined) {
+    if (record.taskOrigin !== "build") throw invalidRequest();
+    config.taskOrigin = "build";
+  }
+  if (record.worktreeMode !== undefined) {
+    if (record.worktreeMode !== "local") throw invalidRequest();
+    config.worktreeMode = "local";
+  }
+  if (record.executionEnvironment !== undefined) {
+    const computer = ExecutionEnvironmentSelectionSchema.safeParse(record.executionEnvironment);
+    if (!computer.success) {
+      throw new WebApplicationError(
+        "INVALID_REQUEST",
+        (computer.error.issues[0]?.message ?? "Invalid computer.").slice(0, 400),
+        400,
+      );
+    }
+    const { lifetime, space, on, image } = computer.data;
+    if (lifetime !== "task" || space || on || image) throw invalidRequest();
+    config.executionEnvironment = computer.data;
   }
 
   const additional = BrowserTaskOptionsSchema.safeParse(

@@ -133,3 +133,17 @@ export function mergeSidebarInitialPageWithSelectedTask(
   const selectedTask = existingTasks.find((task) => task.id === selectedTaskId);
   return selectedTask ? [...merged, selectedTask] : merged;
 }
+
+/**
+ * How many sessions a sidebar reload asks for: everything already paged in, rounded up to a
+ * whole page so sessions added since do not push the last ones out. Asking for only the first
+ * page emptied the rest of the list on every new sub-agent and then paged it back in.
+ */
+export function getSidebarReloadLimit(
+  loadedCount: number,
+  firstPageSize: number,
+  pageSize: number,
+): number {
+  const extraPages = Math.ceil(Math.max(0, loadedCount - firstPageSize) / pageSize);
+  return firstPageSize + extraPages * pageSize;
+}

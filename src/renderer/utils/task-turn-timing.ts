@@ -1,4 +1,5 @@
 import type { Task, TaskEvent } from "../../shared/types";
+import { deriveRunStops, stoppedMsBetween } from "./run-stops";
 import { getEffectiveTaskEventType } from "./task-event-compat";
 
 /** Run endings also fence activity lookups: the next user turn may arrive much later. */
@@ -101,21 +102,32 @@ export function resolveInitialTaskTurnTiming({
       getEffectiveTaskEventType(event) === "user_message" &&
       (!terminal || event.timestamp <= terminal.timestamp),
   );
-  const startedAt = firstUser?.timestamp ?? task.createdAt;
+  const openedAt = firstUser?.timestamp ?? task.createdAt;
+  // The time CoWork was closed is not work, so it moves the start of the count forward.
+  const stops = deriveRunStops(taskEvents);
+  const startedAt = openedAt + stoppedMsBetween(stops, openedAt, terminal?.timestamp ?? Infinity);
+  // A saved duration is the plain time from the last message to the end of the run.
+  const workedMs = (saved: unknown, endedAt: number): number | undefined => {
+    const elapsed = readDuration(saved);
+    if (elapsed === undefined) return undefined;
+    return Math.max(0, elapsed - stoppedMsBetween(stops, endedAt - elapsed, endedAt));
+  };
   if (terminal) {
     return {
       startedAt,
       completedAt: terminal.timestamp,
-      durationMs: readDuration(terminal.payload?.lastRunDurationMs),
+      durationMs: workedMs(terminal.payload?.lastRunDurationMs, terminal.timestamp),
       isWorking: false,
       isFinished: true,
     };
   }
   const isFinished = ["completed", "failed", "cancelled"].includes(task.status);
+  const completedAt = isFinished ? (task.completedAt ?? task.updatedAt) : undefined;
   return {
     startedAt,
-    completedAt: isFinished ? (task.completedAt ?? task.updatedAt) : undefined,
-    durationMs: isFinished ? readDuration(task.lastRunDurationMs) : undefined,
+    completedAt,
+    durationMs:
+      completedAt === undefined ? undefined : workedMs(task.lastRunDurationMs, completedAt),
     isWorking: isTaskWorking && !isFinished,
     isFinished,
   };

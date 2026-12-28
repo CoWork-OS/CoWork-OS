@@ -174,7 +174,9 @@ export function buildAutomationLibrary(sources: AutomationSources): AutomationLi
         run:
           structured && !routine.activeWorkflowVersionId
             ? denied("Activate a reviewed workflow version before running this structured routine.")
-            : available,
+            : !routine.enabled
+              ? denied("Turn triggers on before running this routine.")
+              : available,
         pause: routine.triggers.some((trigger) =>
           ["connector_event", "channel_event", "mailbox_event", "github_event"].includes(
             trigger.type,

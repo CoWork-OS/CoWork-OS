@@ -5,9 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../../shared/types";
 import { GuardrailManager } from "../../../guardrails/guardrail-manager";
 import {
+  checkHardLimits,
   CLAUDE_CODE_TOOLS,
   decidePermission,
   neutralizeMentions,
+  NobodyAnswered,
   type PermissionDeps,
   type PermissionQuestion,
 } from "../permission";
@@ -91,6 +93,41 @@ describe("Claude Code permission requests", () => {
     expect(asked()).toMatchObject([{ type: "external_file_access" }]);
   });
 
+  it("lets it read the output of its own background command, and nothing in its place", async () => {
+    const output = path.join(base, "b1.output");
+    fs.writeFileSync(output, "done");
+    const commandOutputs = new Set([output]);
+    const read = (file: string) =>
+      decidePermission("Read", { file_path: file }, deps({ commandOutputs }));
+    expect((await read(output)).behavior).toBe("allow");
+    expect(ask).not.toHaveBeenCalled();
+    ask.mockResolvedValue(false);
+    expect((await read(path.join(base, "outside.txt"))).behavior).toBe("deny");
+    fs.rmSync(output);
+    fs.symlinkSync(path.join(base, "outside.txt"), output);
+    expect((await read(output)).behavior).toBe("deny");
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks before a background command and says where it runs", async () => {
+    await decidePermission("Bash", { command: "npm start", run_in_background: true }, deps());
+    expect(asked()[0].description).toContain("in the background");
+  });
+
+  it("tells it to go on when nobody answered, and when a decision failed", async () => {
+    const run = () => decidePermission("Bash", { command: "rm -rf film" }, deps());
+    ask.mockRejectedValue(new NobodyAnswered());
+    expect(await run()).toMatchObject({
+      behavior: "deny",
+      message: expect.stringContaining("Go on with everything that doesn't need it"),
+    });
+    ask.mockRejectedValue(new Error("no database"));
+    expect(await run()).toMatchObject({
+      behavior: "deny",
+      message: expect.stringContaining("could not get a decision"),
+    });
+  });
+
   it("asks when a link inside the workspace points outside", async () => {
     fs.symlinkSync(path.join(base, "outside.txt"), path.join(root, "link.txt"));
     await decidePermission("Read", { file_path: path.join(root, "link.txt") }, deps());
@@ -139,7 +176,6 @@ describe("Claude Code permission requests", () => {
     ["a write into an OS folder", "Write", () => ({ file_path: "/usr/bin/x", content: "" })],
     ["an SSH key", "Read", () => ({ file_path: path.join(os.homedir(), ".ssh/id_rsa") })],
     ["a blocked command", "Bash", () => ({ command: "BLOCKED now" })],
-    ["a background command", "Bash", () => ({ command: "sleep 1", run_in_background: true })],
     ["a command too long to review", "Bash", () => ({ command: "x".repeat(30_000) })],
     ["a blocked address", "WebFetch", () => ({ url: "https://blocked.example" })],
     ["an unknown tool", "Agent", () => ({ prompt: "x" })],
@@ -259,6 +295,15 @@ describe("Claude Code permission requests", () => {
     expect(clean('@"link.txt"')).toBe('@ "link.txt"');
   });
 
+  it("loads no file that a second opinion's quoted text mentions", () => {
+    fs.writeFileSync(path.join(root, ".env"), "x");
+    const clean = (prompt: string) => neutralizeMentions(prompt, workspace, true);
+    expect(clean("the key is in @.env, see @notes.txt#L1")).toBe(
+      "the key is in @ .env, see @ notes.txt#L1",
+    );
+    expect(clean("@Component stays")).toBe("@Component stays");
+  });
+
   it("asks for a home path or an outer space, and answers with the path it judged", async () => {
     vi.stubEnv("HOME", base);
     vi.stubEnv("USERPROFILE", base);
@@ -297,5 +342,52 @@ describe("Claude Code permission requests", () => {
     const input = { file_path: path.join(root, "a.txt"), content: "x".repeat(20_001) };
     expect((await decidePermission("Write", input, deps())).behavior).toBe("deny");
     expect(ask).not.toHaveBeenCalled();
+    // Nobody has to read it in Full access.
+    const unattended = deps({ unattended: true });
+    expect((await decidePermission("Write", input, unattended)).behavior).toBe("allow");
+  });
+
+  it.each([true, false])("keeps the hard limits in auto mode (Full access: %s)", async (full) => {
+    if (!full) {
+      Object.assign(workspace.permissions, {
+        unrestrictedFileAccess: false,
+        accessSandboxMode: "workspace-write",
+      });
+    }
+    const refused = [
+      ["Write", { file_path: path.join(root, ".git/config"), content: "x" }],
+      ["Edit", { file_path: path.join(root, ".cowork/policy/a.json") }],
+      ["Write", { file_path: "/etc/hosts", content: "x" }],
+      ["Read", { file_path: path.join(os.homedir(), ".ssh/id_ed25519") }],
+      ["Bash", { command: "BLOCKED" }],
+      ["Bash", { command: "BLOCKED", run_in_background: true }],
+      ["Agent", {}],
+    ] as const;
+    for (const [tool, input] of refused) {
+      expect((await checkHardLimits(tool, input, deps())).refusal).toEqual(expect.any(String));
+      const answer = await decidePermission(tool, input, deps({ unattended: true }));
+      expect(answer.behavior).toBe("deny");
+    }
+    for (const [tool, input] of [
+      ["Write", { file_path: path.join(root, "a.txt"), content: "x".repeat(20_001) }],
+      ["Read", { file_path: path.join(base, "outside.txt") }],
+      ["Bash", { command: "npm test" }],
+      ["AskUserQuestion", {}],
+    ] as const) {
+      expect((await checkHardLimits(tool, input, deps())).refusal).toBeNull();
+    }
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("still asks for a place outside the workspace in a profile that is limited to it", async () => {
+    workspace.permissions.unrestrictedFileAccess = false;
+    workspace.permissions.accessSandboxMode = "workspace-write";
+    const outside = path.join(base, "outside.txt");
+    await decidePermission("Read", { file_path: outside }, deps());
+    await decidePermission("Write", { file_path: outside, content: "x" }, deps());
+    expect(asked().map((question) => question.type)).toEqual([
+      "external_file_access",
+      "external_file_access",
+    ]);
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   EMPTY_STRUCTURED_INPUT_FLOW,
   answerQuestion,
+  appCardKeyDecision,
   buildAnswers,
   canOpenNextQuestion,
   enterConfirmsDecision,
@@ -197,5 +198,31 @@ describe("focused elements", () => {
     expect(enterConfirmsDecision(row(1), 1)).toBe(true);
     expect(enterConfirmsDecision(row(0), 1)).toBe(false);
     expect(enterConfirmsDecision(otherButton, 1)).toBe(false);
+  });
+});
+
+describe("appCardKeyDecision", () => {
+  const press = (key: string, extra: Partial<KeyboardEvent> = {}) => ({
+    key,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    repeat: false,
+    isComposing: false,
+    ...extra,
+  });
+  const field = (value: string) => ({ tagName: "TEXTAREA", value }) as unknown as Element;
+
+  it("denies with Esc and allows with Command or Control and Enter", () => {
+    expect(appCardKeyDecision(press("Escape"), null)).toBe("deny");
+    expect(appCardKeyDecision(press("Enter", { metaKey: true }), null)).toBe("allow");
+    expect(appCardKeyDecision(press("Enter", { ctrlKey: true }), field(""))).toBe("allow");
+  });
+
+  it("never allows with plain Enter, a held key, or a message waiting to be sent", () => {
+    expect(appCardKeyDecision(press("Enter"), null)).toBeNull();
+    expect(appCardKeyDecision(press("Enter", { metaKey: true, repeat: true }), null)).toBeNull();
+    expect(appCardKeyDecision(press("Enter", { metaKey: true }), field("wait"))).toBeNull();
   });
 });

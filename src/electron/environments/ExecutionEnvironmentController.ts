@@ -16,7 +16,8 @@ import {
 import { isSpaceRelativePath } from "../../shared/space-sandbox";
 import { assertWorkspaceFilesystemAccess } from "../security/access-profile-paths";
 import { ComputerViewService } from "../computer-use/computer-view-service";
-import { BotDesktopManager, findBotDesktopResources } from "../computer-use/bot-desktop-manager";
+import { BotDesktopManager } from "../computer-use/bot-desktop-manager";
+import { botDesktopDeps } from "../computer-use/host-desktops";
 import { getUserDataDir } from "../utils/user-data-dir";
 import { loadPolicies } from "../admin/policies";
 import { canEnableSubprocessNetwork } from "../security/subprocess-network-policy";
@@ -57,13 +58,14 @@ const READ_TOOLS = new Set([
   "browser_screenshot",
 ]);
 const activeTasks = new Set<string>();
+/** By task: its own calls and its sub-agents, through their own controllers, can ask at once. */
+const allocations = new Map<string, Promise<ExecutionEnvironmentBinding>>();
 const resourceLocks = new Map<string, Promise<void>>();
 const activeOperations = new Map<string, AbortController>();
 
 /** Task-bound routing beneath the existing tool policy; not a second task orchestrator. */
 export class ExecutionEnvironmentController {
   private backend?: EnvironmentBackend;
-  private allocating?: Promise<ExecutionEnvironmentBinding>;
 
   static async quiesce(resourceId: string): Promise<void> {
     activeOperations.get(resourceId)?.abort(new Error("The person is taking over this computer."));
@@ -163,13 +165,7 @@ export class ExecutionEnvironmentController {
         try {
           BotDesktopManager.getInstance();
         } catch {
-          BotDesktopManager.configure({
-            dataDir: getUserDataDir,
-            resourcesDir: findBotDesktopResources,
-            desktopHostFor: (id) => this.daemon.getAgentRoleById?.(id)?.desktopHost,
-            desktopGroupFor: (id) => this.daemon.getAgentRoleById?.(id)?.desktopGroup,
-            desktopNetworkFor: (id) => this.daemon.getAgentRoleById?.(id)?.desktopNetwork,
-          });
+          BotDesktopManager.configure(botDesktopDeps(this.daemon, getUserDataDir));
         }
       }
       this.backend = this.backendFactory(binding.selection);
@@ -178,7 +174,8 @@ export class ExecutionEnvironmentController {
   }
 
   async ensure(): Promise<ExecutionEnvironmentBinding> {
-    if (this.allocating) return this.allocating;
+    const running = allocations.get(this.taskId);
+    if (running) return running;
     const existing = this.read();
     if (existing && existing.state !== "released") {
       if (existing.taskId !== this.taskId || existing.workspaceId !== this.workspace.id)
@@ -193,10 +190,11 @@ export class ExecutionEnvironmentController {
       );
       return existing;
     }
-    this.allocating = this.allocate(existing?.generation ?? 0).finally(() => {
-      this.allocating = undefined;
-    });
-    return this.allocating;
+    const allocation = this.allocate(existing?.generation ?? 0).finally(() =>
+      allocations.delete(this.taskId),
+    );
+    allocations.set(this.taskId, allocation);
+    return allocation;
   }
 
   private async allocate(generation: number) {
@@ -242,7 +240,14 @@ export class ExecutionEnvironmentController {
     };
     // Placement is pinned before provisioning. Names remain recoverable after a lost reply.
     if (ancestorBinding) {
-      binding.resourceId = ancestorBinding.resourceId;
+      // Files are shared with the ancestor; the screen, browser and pointer are not.
+      if (ancestorBinding.selection.backend === "bot-desktop") {
+        this.getBackend(ancestorBinding);
+        binding.resourceId = BotDesktopManager.getInstance().bindScreen(
+          ancestorBinding.resourceId,
+          binding.id,
+        );
+      } else binding.resourceId = ancestorBinding.resourceId;
       binding.cwd = ancestorBinding.cwd;
     } else if (selection.backend === "bot-desktop") {
       this.getBackend(binding);
@@ -263,7 +268,7 @@ export class ExecutionEnvironmentController {
     this.save(binding);
     try {
       const result = ancestorBinding
-        ? { resourceId: ancestorBinding.resourceId, cwd: ancestorBinding.cwd }
+        ? { resourceId: binding.resourceId, cwd: binding.cwd }
         : await this.getBackend(binding).allocate(binding);
       binding.resourceId = result.resourceId;
       binding.cwd = result.cwd;
@@ -493,6 +498,12 @@ export class ExecutionEnvironmentController {
       return { ...result, environmentId: binding.id, environmentGeneration: binding.generation };
     } catch (error) {
       if (mutating && binding.pending?.id === operation) {
+        if ((error as { notDispatched?: boolean })?.notDispatched) {
+          // Nothing was sent, so there is no outcome to reconcile.
+          delete binding.pending;
+          this.save(binding);
+          throw error;
+        }
         binding.state = "unknown";
         binding.error =
           "The computer's response was interrupted. Reconcile the original operation before continuing.";
@@ -687,7 +698,9 @@ export class ExecutionEnvironmentController {
       ComputerViewService.getInstance().isHeldByPerson(this.taskId)
     )
       return null;
-    return (await this.getBackend(binding).screenshot?.(binding)) ?? null;
+    const backend = this.getBackend(binding);
+    if (backend.hasScreen?.(binding) === false) return null;
+    return (await backend.screenshot?.(binding)) ?? null;
   }
 
   /** Send Stop once. A busy guest can acknowledge it before its monitor
@@ -737,6 +750,33 @@ export class ExecutionEnvironmentController {
     return stopped;
   }
 
+  /** The sub-agents, at any depth, that work on this task's computer. */
+  private async delegatedTasks(): Promise<Task[]> {
+    const found: Task[] = [];
+    if (!this.daemon.getChildTasks) return found;
+    const queue = [this.taskId];
+    const visited = new Set<string>();
+    while (queue.length) {
+      const parent = queue.shift()!;
+      if (visited.has(parent)) continue;
+      visited.add(parent);
+      if (visited.size > 64)
+        throw new Error("Inspect delegated work before releasing this computer.");
+      for (const child of await this.daemon.getChildTasks(parent)) {
+        queue.push(child.id);
+        if (child.agentConfig?.executionEnvironmentParentTaskId === this.taskId) found.push(child);
+      }
+    }
+    return found;
+  }
+
+  /** Whether a sub-agent is still working on this computer and will end without the person. */
+  async hasRunningDelegates(): Promise<boolean> {
+    return (await this.delegatedTasks()).some((child) =>
+      ["pending", "queued", "planning", "executing"].includes(child.status),
+    );
+  }
+
   async finish() {
     const binding = this.read();
     if (!binding || binding.state === "released") return { released: true };
@@ -746,27 +786,19 @@ export class ExecutionEnvironmentController {
       throw new Error("The computer is held by the person; it was retained.");
     if (this.workspace.permissions.accessProfileUnavailable)
       throw new Error("The current access profile is unavailable; computer retained.");
-    if (binding.owned && this.daemon.getChildTasks) {
-      const queue = [this.taskId];
-      const visited = new Set<string>();
-      while (queue.length) {
-        const parent = queue.shift()!;
-        if (visited.has(parent)) continue;
-        visited.add(parent);
-        if (visited.size > 64)
-          throw new Error("Inspect delegated work before releasing this computer.");
-        for (const child of await this.daemon.getChildTasks(parent)) {
-          queue.push(child.id);
-          if (
-            child.agentConfig?.executionEnvironmentParentTaskId === this.taskId &&
-            (!["completed", "failed", "cancelled"].includes(child.status) ||
-              child.agentConfig.executionEnvironmentBinding?.pending ||
-              child.agentConfig.executionEnvironmentBinding?.state === "unknown")
-          ) {
-            throw new Error("Delegated work still uses this computer; it was retained.");
-          }
-        }
+    const delegated: ExecutionEnvironmentBinding[] = [];
+    for (const child of binding.owned ? await this.delegatedTasks() : []) {
+      const childBinding = child.agentConfig?.executionEnvironmentBinding;
+      if (
+        !["completed", "failed", "cancelled"].includes(child.status) ||
+        childBinding?.pending ||
+        childBinding?.state === "unknown"
+      ) {
+        throw new Error("Delegated work still uses this computer; it was retained.");
       }
+      if (ComputerViewService.getInstance().isHeldByPerson(child.id))
+        throw new Error("A sub-agent's screen is held by the person; it was retained.");
+      if (childBinding) delegated.push(childBinding);
     }
     try {
       for (const processId of binding.processIds || []) {
@@ -774,8 +806,10 @@ export class ExecutionEnvironmentController {
       }
       // Delegated tasks share their ancestor's files and result manifest. The ancestor
       // publishes those results after all delegated work has finished.
-      if (this.daemon.getTask(this.taskId)?.agentConfig?.executionEnvironmentParentTaskId)
+      if (this.daemon.getTask(this.taskId)?.agentConfig?.executionEnvironmentParentTaskId) {
+        await this.getBackend(binding).release(binding);
         return { retained: true };
+      }
       if (binding.publishing) {
         const [{ data }] = snapshotSpaceInputs(this.workspace, [binding.publishing.path]);
         if (createHash("sha256").update(data).digest("hex") !== binding.publishing.sha256)
@@ -792,6 +826,8 @@ export class ExecutionEnvironmentController {
           await this.exportFile(binding, output);
       }
       if (binding.selection.lifetime === "persistent" || !binding.owned) {
+        // A sub-agent that failed or was cancelled did not close its own screen.
+        for (const child of delegated) await this.getBackend(binding).release(child);
         binding.state = "ready";
         delete binding.error;
         this.save(binding);

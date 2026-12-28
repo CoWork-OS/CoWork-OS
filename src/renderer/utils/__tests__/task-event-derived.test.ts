@@ -5,6 +5,7 @@ import {
   taskSurfaceFailureStormTask,
 } from "../../perf-fixtures/task-surface-failure-storm.fixture";
 import {
+  deriveReferencedFiles,
   deriveToolUsage,
   scopeEventsToTask,
   deriveSharedTaskEventUiState,
@@ -27,6 +28,38 @@ function makeEvent(
     ...overrides,
   };
 }
+
+describe("rows and the events they came from", () => {
+  it("gives rows their place in the list it returns, so commands can be put between them", () => {
+    const shared = deriveSharedTaskEventUiState({
+      task: { id: "task-1", status: "executing" } as Any,
+      workspace: null,
+      verboseSteps: true,
+      rawEvents: [
+        makeEvent("u1", 1, "user_message", { message: "Compare the venues" }),
+        makeEvent("p1", 2, "progress_update", { message: "Thinking" }),
+        makeEvent("t1", 3, "tool_call", { tool: "read_file", input: { path: "a.md" } }),
+        makeEvent("e1", 4, "error", { message: "No connection" }),
+        makeEvent("e2", 5, "error", { message: "No connection" }),
+        makeEvent("a1", 6, "assistant_message", { message: "Compared." }),
+      ],
+    });
+    const items = shared.baseTimelineItems.filter((item) => item.kind === "event");
+    expect(items.length).toBeGreaterThan(1);
+    for (const item of items) expect(shared.filteredEvents[item.eventIndex]).toBe(item.event);
+  });
+});
+
+describe("deriveReferencedFiles", () => {
+  it("counts every file that was read, the newest first and each once", () => {
+    const read = (file: number, at: number) =>
+      makeEvent(`r${at}`, at, "tool_call", { tool: "read_file", input: { path: `${file}.md` } });
+    const events = Array.from({ length: 14 }, (_, index) => read(index, index));
+    const files = deriveReferencedFiles([...events, read(3, 20)]);
+    expect(files).toHaveLength(14);
+    expect(files.slice(0, 2)).toEqual(["3.md", "13.md"]);
+  });
+});
 
 describe("deriveToolUsage", () => {
   it("drops files Review put back from the Files list, even when the completion summary names them", () => {
@@ -385,6 +418,36 @@ describe("deriveSharedTaskEventUiState action blocks", () => {
 
     expect(shared.normalizedEvents.some((event) => event.id === "request")).toBe(true);
     expect(shared.filteredEvents.some((event) => event.id === "request")).toBe(false);
+  });
+
+  it("shows an earlier turn the same while a follow-up runs as after it ended", () => {
+    const rawEvents = [
+      makeEvent("prompt", 1, "user_message", { message: "Write the file" }),
+      makeEvent("failure", 2, "timeline_error", {
+        tool: "create_document",
+        error: "Unsupported format",
+        legacyType: "tool_error",
+      }),
+      makeEvent("answer", 3, "assistant_message", { message: "Written another way." }),
+      makeEvent("completed", 4, "task_completed", {}),
+      makeEvent("follow-up", 5, "user_message", { message: "Look again" }),
+    ];
+    const shown = (
+      events: ReturnType<typeof makeEvent>[],
+      status: string,
+      projectionMode: "live" | "inspect",
+    ) =>
+      deriveSharedTaskEventUiState({
+        rawEvents: events,
+        task: { id: "task-1", status } as Any,
+        workspace: null,
+        verboseSteps: false,
+        projectionMode,
+      }).filteredEvents.map((event) => event.id);
+
+    expect(shown(rawEvents, "executing", "live")).toEqual(shown(rawEvents, "completed", "inspect"));
+    // The turn under way still shows its failure at once.
+    expect(shown(rawEvents.slice(0, 2), "executing", "live")).toContain("failure");
   });
 
   it("surfaces connector-only work as the compact activity instead of approval narration", () => {
@@ -902,7 +965,7 @@ describe("deriveSharedTaskEventUiState action blocks", () => {
 
   it("limits command output sessions when more sessions are running than the UI budget", () => {
     const shared = deriveSharedTaskEventUiState({
-      rawEvents: Array.from({ length: 20 }, (_, index) =>
+      rawEvents: Array.from({ length: 220 }, (_, index) =>
         makeEvent(`command-${index}`, 1_000 + index, "command_output", {
           type: "start",
           command: `node script-${index}.js`,
@@ -914,9 +977,9 @@ describe("deriveSharedTaskEventUiState action blocks", () => {
       verboseSteps: false,
     });
 
-    expect(shared.commandOutputSessions).toHaveLength(12);
+    expect(shared.commandOutputSessions).toHaveLength(200);
     expect(shared.commandOutputSessions.every((session) => session.isRunning)).toBe(true);
-    expect(shared.commandOutputSessions[0].command).toBe("node script-8.js");
+    expect(shared.commandOutputSessions[0].command).toBe("node script-20.js");
   });
 
   it("retains early plan and impact state outside the bounded live transcript", () => {

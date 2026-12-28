@@ -1,3 +1,4 @@
+import { messageMenuRef } from "./message-menu-source";
 import { generatedPlanStepLabel } from "../../../shared/generated-plan-steps";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
@@ -26,6 +27,8 @@ import type { AgentContext } from "../../hooks/useAgentContext";
 import { getAgentMessageReceipt } from "../../utils/agent-message-receipt";
 import { getMessage } from "../../utils/agentMessages";
 import { findLatexPdfPair } from "../../utils/latex-artifacts";
+import { formatDuration } from "../../hooks/useTaskDuration";
+import { runStopLabel } from "../../utils/run-stops";
 import { getStepCompletionPreviewPath } from "../../utils/step-document-preview";
 import { getEffectiveTaskEventType, getTimelineErrorText } from "../../utils/task-event-compat";
 import type { CommandOutputSession } from "../../utils/task-event-derived";
@@ -819,6 +822,12 @@ export function renderEventTitle(
         return "Command failed: osascript";
       }
       return formatStepFailedTitleForDisplay(event.payload);
+    case "task_interrupted":
+      return runStopLabel(event);
+    case "task_resumed": {
+      const stoppedForMs = Number(event.payload?.stoppedForMs);
+      return stoppedForMs >= 1000 ? `Resumed after ${formatDuration(stoppedForMs)}` : "Resumed";
+    }
     case "continuation_decision":
       return "Deciding next steps";
     case "auto_continuation_started":
@@ -1147,7 +1156,10 @@ export function renderEventDetails(
     childTasks?: Task[];
     onOpenAgent?: (taskId: string) => void;
     commandOutputSessions?: CommandOutputSession[];
-    renderCommandOutput?: (sessions: CommandOutputSession[]) => React.ReactNode;
+    renderCommandOutput?: (
+      sessions: CommandOutputSession[],
+      options?: { defaultOpen?: boolean },
+    ) => React.ReactNode;
   },
 ) {
   const workspacePath = options?.workspacePath;
@@ -1474,7 +1486,7 @@ export function renderEventDetails(
         if (cmdSessions.length > 0 && renderCmd) {
           return (
             <div className="event-details event-details-run-command event-details-scrollable">
-              {renderCmd(cmdSessions)}
+              {renderCmd(cmdSessions, { defaultOpen: true })}
             </div>
           );
         }
@@ -1565,7 +1577,15 @@ export function renderEventDetails(
           data-reply-event-id={event.id || undefined}
           data-reply-task-id={event.taskId || undefined}
         >
-          <div className="markdown-content">
+          <div
+            className="markdown-content"
+            ref={messageMenuRef({
+              markdown: linkedMessage,
+              event,
+              bookmarkId: event.id,
+              assistant: true,
+            })}
+          >
             <AssistantMessageContent
               message={linkedMessage}
               markdownComponents={markdownComponents}

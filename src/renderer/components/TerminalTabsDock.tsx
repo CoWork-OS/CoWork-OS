@@ -1,3 +1,4 @@
+import { TYPOGRAPHY_CHANGED } from "../utils/typography";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -53,6 +54,13 @@ function getTabLabel(tab: ShellSessionInfo, workspace: Workspace): string {
 function readCssVar(name: string, fallback: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   return value || fallback;
+}
+
+function terminalTypography() {
+  return {
+    fontFamily: readCssVar("--font-mono", "Menlo, Monaco, Consolas, monospace"),
+    fontSize: Number.parseFloat(readCssVar("--cw-mono-size", "13")),
+  };
 }
 
 function buildTerminalTheme() {
@@ -191,6 +199,18 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
     }
   }, []);
 
+  useEffect(() => {
+    const updateFonts = () => {
+      const fonts = terminalTypography();
+      for (const [tabId, handle] of Object.entries(terminalHandlesRef.current)) {
+        handle.terminal.options = fonts;
+        fitTerminal(tabId);
+      }
+    };
+    window.addEventListener(TYPOGRAPHY_CHANGED, updateFonts);
+    return () => window.removeEventListener(TYPOGRAPHY_CHANGED, updateFonts);
+  }, [fitTerminal]);
+
   const focusActiveTerminal = useCallback(() => {
     const tabId = activeTabIdRef.current;
     if (!tabId) return;
@@ -211,8 +231,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
         cursorBlink: true,
         cursorStyle: "block",
         disableStdin: false,
-        fontFamily: readCssVar("--font-mono", '"SF Mono", Menlo, Monaco, Consolas, monospace'),
-        fontSize: 12,
+        ...terminalTypography(),
         letterSpacing: 0,
         lineHeight: 1.35,
         scrollback: 10_000,
@@ -273,8 +292,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
       convertEol: true,
       cursorBlink: false,
       disableStdin: true,
-      fontFamily: readCssVar("--font-mono", '"SF Mono", Menlo, Monaco, Consolas, monospace'),
-      fontSize: 12,
+      ...terminalTypography(),
       letterSpacing: 0,
       lineHeight: 1.35,
       scrollback: 10_000,

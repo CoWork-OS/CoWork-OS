@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, it, expect } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConnectorPauseStore } from "../connector-pause";
 const scope = { workspaceId: "sales", reason: "incident" as const };
@@ -9,7 +8,9 @@ const day = 86400000;
 describe("incident journal", () => {
   let dir: string, file: string, store: ConnectorPauseStore;
   beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "incident-"));
+    // The test run's data folder is in memory on Linux, so a slow disk can't use up the
+    // journal's 500 ms deadline.
+    dir = mkdtempSync(join(process.env.COWORK_USER_DATA_DIR!, "incident-"));
     file = join(dir, "pause.db");
     store = new ConnectorPauseStore(file);
   });

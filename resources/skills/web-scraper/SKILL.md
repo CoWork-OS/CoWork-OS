@@ -1,6 +1,6 @@
 ---
 name: web-scraper
-description: "Scrape web pages and extract structured data using Scrapling."
+description: "Read web pages and extract structured data from them."
 version: "1.0.0"
 metadata:
   author: CoWork OS Contributors <info@coworkosapp.com>
@@ -10,7 +10,7 @@ metadata:
 
 ## Purpose
 
-Scrape web pages and extract structured data using Scrapling.
+Read web pages and extract structured data from them.
 
 ## Routing
 
@@ -44,5 +44,5 @@ Scrape web pages and extract structured data using Scrapling.
 
 ## Runtime Prompt
 
-- Current runtime prompt length: 1117 characters.
+- Current runtime prompt length: 1290 characters.
 - Runtime prompt is defined directly in `../web-scraper.json`.

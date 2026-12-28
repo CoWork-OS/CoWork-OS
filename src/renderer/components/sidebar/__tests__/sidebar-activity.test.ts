@@ -116,4 +116,14 @@ describe("getSidebarSessionRowHeight", () => {
     expect(getSidebarSessionRowHeight(t, () => null)).toBe(32);
     expect(getSidebarSessionRowHeight(t, () => null, true)).toBe(46);
   });
+
+  it("keeps a row's height when its session starts or stops running", () => {
+    const t = { id: "a", status: "executing" } as Task;
+    const running = () => ({ category: "running" as const, label: "Running" });
+    const waiting = () => ({ category: "needs-you" as const, label: "Paused" });
+    expect(getSidebarSessionRowHeight(t, running)).toBe(getSidebarSessionRowHeight(t, () => null));
+    expect(getSidebarSessionRowHeight(t, waiting)).toBe(46);
+    // Grouped by activity, a finished session has a result line where a running one has its state.
+    expect(getSidebarSessionRowHeight(t, running, false, true)).toBe(46);
+  });
 });

@@ -17,6 +17,7 @@ import { BotMascot } from "./bot-mascot/BotMascot";
 import { BotFormDialog, describeDesktopHostError, type BotFormValues } from "./BotFormDialog";
 import { savableBotExamples } from "./BotExamplesField";
 import type { BotExampleDraft } from "../../shared/bot-examples";
+import { hasHostMethod } from "../host/browser-capabilities";
 import "./bot-roster.css";
 import type { MascotExpression } from "./bot-mascot/mascot-eyes";
 import { BOT_PROFILE_UPDATED_EVENT, BotProfileDialog } from "./BotProfileDialog";
@@ -640,7 +641,7 @@ export function CreateBotDialog({
       busy={isCreating}
       error={error}
       examples={examples}
-      onExamplesChange={setExamples}
+      onExamplesChange={hasHostMethod("saveBotExamples") ? setExamples : undefined}
     />
   );
 }

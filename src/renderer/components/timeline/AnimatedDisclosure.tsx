@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 interface AnimatedDisclosureProps {
   open: boolean;
@@ -19,9 +19,11 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * Small Web Animations disclosure primitive. It commits final layout first,
- * then animates compositor-friendly opacity/transform/clip-path values and
- * cancels stale animations when streaming updates race a disclosure change.
+ * Small Web Animations disclosure primitive. Layout is final at once in both directions; only
+ * opening animates, with compositor-friendly opacity/transform/clip-path values. Closing drops
+ * the content in the same commit: step groups fold by themselves as new work arrives, and
+ * content that fades while it still takes its space leaves a gap that pushes the feed up and
+ * then lets it drop.
  */
 export function AnimatedDisclosure({
   open,
@@ -32,64 +34,28 @@ export function AnimatedDisclosure({
   durationMs = 220,
   children,
 }: AnimatedDisclosureProps) {
-  const [rendered, setRendered] = useState(open);
   const elementRef = useRef<HTMLDivElement>(null);
-  const animationRef = useRef<Animation | null>(null);
   const previousOpenRef = useRef(open);
-  const shouldRender = open || rendered;
 
   useLayoutEffect(() => {
     const element = elementRef.current;
-    const changed = previousOpenRef.current !== open;
+    const opened = open && !previousOpenRef.current;
     previousOpenRef.current = open;
-    if (open) setRendered(true);
-    animationRef.current?.cancel();
-    animationRef.current = null;
-    if (!element || !changed) {
-      if (!open) setRendered(false);
-      return;
-    }
-    if (replay || prefersReducedMotion() || typeof element.animate !== "function") {
-      if (!open) setRendered(false);
-      return;
-    }
-
-    const keyframes = open
-      ? [
-          { opacity: 0, transform: "translateY(-2px)", clipPath: "inset(0 0 100% 0)" },
-          { opacity: 1, transform: "translateY(0)", clipPath: "inset(0 0 0 0)" },
-        ]
-      : [
-          { opacity: 1, transform: "translateY(0)", clipPath: "inset(0 0 0 0)" },
-          { opacity: 0, transform: "translateY(-2px)", clipPath: "inset(0 0 100% 0)" },
-        ];
-    const animation = element.animate(keyframes, {
-      duration: open ? durationMs : Math.max(160, durationMs - 30),
-      easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-      fill: "both",
-    });
-    animationRef.current = animation;
-    animation.finished
-      .then(() => {
-        if (animationRef.current !== animation) return;
-        animationRef.current = null;
-        animation.cancel();
-        if (!open) setRendered(false);
-      })
-      .catch(() => undefined);
+    if (!element || !opened) return;
+    if (replay || prefersReducedMotion() || typeof element.animate !== "function") return;
+    const animation = element.animate(
+      [
+        { opacity: 0, transform: "translateY(-2px)", clipPath: "inset(0 0 100% 0)" },
+        { opacity: 1, transform: "translateY(0)", clipPath: "inset(0 0 0 0)" },
+      ],
+      { duration: durationMs, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+    );
     return () => animation.cancel();
   }, [durationMs, open, replay]);
 
-  if (!shouldRender) return null;
+  if (!open) return null;
   return (
-    <div
-      ref={elementRef}
-      id={id}
-      className={className}
-      role="region"
-      aria-labelledby={labelledBy}
-      aria-hidden={!open}
-    >
+    <div ref={elementRef} id={id} className={className} role="region" aria-labelledby={labelledBy}>
       {children}
     </div>
   );

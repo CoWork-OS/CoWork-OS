@@ -1,3 +1,4 @@
+import "./utils/startup-pack-bootstrap";
 import "./utils/node-tls-bootstrap";
 import "./utils/direct-run-stdio";
 import { createRequire } from "node:module";
@@ -6,6 +7,8 @@ import {
   getBrowserCredentialService,
 } from "./browser/credentials/browser-credential-service";
 import { registerBrowserVaultIpc } from "./browser/credentials/browser-vault-ipc";
+import { installGuestEventGate } from "./security/guest-event-gate";
+import { installGuestIpcGate } from "./security/guest-ipc-gate";
 import { registerSecretSourcesIpc } from "./security/secret-references/secret-sources-ipc";
 import { BROWSER_VAULT_IPC } from "../shared/browser-vault";
 import {
@@ -176,12 +179,7 @@ import { ChannelGateway } from "./gateway";
 import { formatChatTranscriptForPrompt, prefetchTranscriptUsers } from "./gateway/chat-transcript";
 import { getUpdatePrompt, setUpdatePromptAnchor, updateManager } from "./updater";
 import { importProcessEnvToSettings, migrateEnvToSettings } from "./utils/env-migration";
-import {
-  TEMP_WORKSPACE_ID,
-  TEMP_WORKSPACE_ROOT_DIR_NAME,
-  IPC_CHANNELS,
-  isTempWorkspaceId,
-} from "../shared/types";
+import { TEMP_WORKSPACE_ID, IPC_CHANNELS, isTempWorkspaceId } from "../shared/types";
 import type { Task, TaskStatus } from "../shared/types";
 import { isAutomatedTaskLike } from "../shared/automated-task-detection";
 import { shouldUseNativeWindowFrame } from "../shared/native-window-frame";
@@ -333,7 +331,12 @@ import {
 } from "../shared/browser-profile";
 import { matchBrowserShortcut } from "../shared/browser-shortcuts";
 import { isAllowedWebviewUrl } from "./browser/webview-url-policy";
-import { pruneTempWorkspaces } from "./utils/temp-workspace";
+import {
+  getLegacyTempWorkspaceRoot,
+  getTempWorkspaceRoot,
+  isTempWorkspacePath,
+  pruneTempWorkspaces,
+} from "./utils/temp-workspace";
 import { getActiveTempWorkspaceLeases } from "./utils/temp-workspace-lease";
 import { getPluginRegistry } from "./extensions/registry";
 import { getCustomSkillLoader } from "./agent/custom-skill-loader";
@@ -664,6 +667,10 @@ const IMPORT_ENV_SETTINGS = shouldImportEnvSettingsFromArgsOrEnv();
 const IMPORT_ENV_SETTINGS_MODE = getEnvSettingsImportModeFromArgsOrEnv();
 const logger = createLogger("Main");
 const cronLogger = createLogger("Cron");
+// Before any handler is registered: a guest window reaches only allowlisted channels.
+installGuestIpcGate(ipcMain);
+// Before any window is created: a guest window receives only allowlisted events.
+installGuestEventGate(app);
 let startupLaneStartedAt = Date.now();
 
 function shouldAutoEnableDesktopControlPlane(): boolean {
@@ -2553,12 +2560,12 @@ if (isMacSafeStorageMigrationWorker) {
       } else {
         deferStartupTask("database-maintenance", runDatabaseMaintenance);
       }
-      const tempWorkspaceRoot = path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME);
       const runTempWorkspacePrune = async () => {
         try {
           await pruneTempWorkspaces({
             db: dbManager.getDatabase(),
-            tempWorkspaceRoot,
+            tempWorkspaceRoot: getTempWorkspaceRoot(),
+            legacyTempWorkspaceRoot: getLegacyTempWorkspaceRoot(),
             protectedWorkspaceIds: getActiveTempWorkspaceLeases(),
           });
         } catch (error) {
@@ -6329,7 +6336,6 @@ if (isMacSafeStorageMigrationWorker) {
 
     const resolveDialogDefaultPath = async (candidate?: string | null) => {
       const requested = typeof candidate === "string" ? candidate.trim() : "";
-      const tempWorkspaceRoot = path.resolve(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME);
       const homeDir = path.resolve(app.getPath("home"));
       const blockedRoots = new Set(
         [
@@ -6343,10 +6349,7 @@ if (isMacSafeStorageMigrationWorker) {
 
       const isBlockedDialogRoot = (candidatePath: string) => {
         const normalizedPath = path.resolve(candidatePath);
-        if (
-          normalizedPath === tempWorkspaceRoot ||
-          normalizedPath.startsWith(`${tempWorkspaceRoot}${path.sep}`)
-        ) {
+        if (isTempWorkspacePath(normalizedPath)) {
           return "temp-workspace";
         }
         if (blockedRoots.has(normalizedPath)) {

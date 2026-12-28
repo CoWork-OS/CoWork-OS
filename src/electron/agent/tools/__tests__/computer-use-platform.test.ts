@@ -187,8 +187,13 @@ describe("ComputerUseTools platform exposure", () => {
       expect.any(String),
       "computer_use",
       expect.stringContaining("Allow visible Computer Use"),
-      expect.objectContaining({ kind: "computer_use_foreground_control", tool: "click" }),
-      { allowAutoApprove: false },
+      expect.objectContaining({
+        kind: "computer_use_foreground_control",
+        tool: "click",
+        // The yes lasts for the window until the task ends, so the card must say so.
+        taskConsentLabel: "Allow for this task",
+      }),
+      { allowAutoApprove: false, appAccess: expect.objectContaining({ level: "visible" }) },
     );
     expect(provider.mouseClick).not.toHaveBeenCalled();
     expect(provider.activateApp).not.toHaveBeenCalled();

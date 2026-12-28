@@ -1,3 +1,5 @@
+import { assertWorkerOwnership } from "../device-run-ownership";
+import { TeamRoomTools } from "./team-room-tools";
 import {
   assertExternalActionCurrent,
   withExternalAction,
@@ -18,6 +20,7 @@ import {
 import { PLAN_STEP_FIELD_SCHEMA } from "../plan-step-fields";
 import { mayChangeWorkspace } from "../executor-finish-hooks";
 import { connectorRulesForModel, normalizeConnectorRules } from "../../../shared/connector-rules";
+import { appDisplayName, type AppAccessRequest } from "../../../shared/approval-app-card";
 import { describeToolApprovalRequest } from "../tool-approval-description";
 import {
   DELEGATED_REQUEST_HEADER,
@@ -31,7 +34,10 @@ import {
 } from "../../../shared/execution-environment";
 import { describeSpaceExecution } from "../../../shared/space-sandbox";
 import { trailingBackgroundCommand } from "./trailing-background-command";
-import { pushesSpawnedAgentResult } from "../background-process-notifications";
+import {
+  buildAgentCompletionNotice,
+  pushesSpawnedAgentResult,
+} from "../background-process-notifications";
 import { isReadOnlyHttpRequestInput } from "../security/http-permission-context";
 import { connectorPauseStore } from "../../mcp/connector-pause";
 import { mcpConfigurationCurrent } from "../../mcp/configuration-authority";
@@ -40,6 +46,7 @@ import { snapshotToolInput } from "./tool-input-snapshot";
 import { enforceResponsibilityToolPolicy } from "../../automation/responsibility-task-policy";
 import { isFullAccessProfile } from "../../../shared/access-profiles";
 import { looksLikeSecretReference } from "../../../shared/secret-references";
+import { isSubAgentStillRunning } from "../../../shared/run-outcome";
 import { isCodexComputerUseServer } from "../../mcp/codex-computer-use";
 import {
   computerToolKind,
@@ -70,6 +77,7 @@ import {
   Workspace,
   GatewayContextType,
   AgentConfig,
+  ExternalRuntimeConfig,
   AgentType as _AgentType,
   Task,
   TaskEvent,
@@ -88,7 +96,17 @@ import {
 } from "../../../shared/human-input-policy";
 import { isTerminalTaskStatus } from "../../../shared/task-status";
 import { WAIT_STOPPED, sleepUnlessAborted, stoppedWaitResult } from "../orchestration/stopped-wait";
-import { delegatedBatchResult, delegatedTaskResult } from "../runtime/delegated-outcome";
+import {
+  type StepSubAgentWaitEnd,
+  type StepSubAgentWaitHost,
+  type SubAgentLook,
+  waitForStepSubAgents,
+} from "../step-sub-agent-wait";
+import {
+  delegatedBatchResult,
+  delegatedNodeMessage,
+  delegatedTaskResult,
+} from "../runtime/delegated-outcome";
 import {
   approveExternalDelegation,
   externalDelegationBrief,
@@ -256,7 +274,6 @@ import { sanitizeStoredPreferredName } from "../../utils/preferred-name";
 import { getBrowserWorkbenchService } from "../../browser/browser-workbench-service";
 import { HooksSettingsManager } from "../../hooks/settings";
 import { KnowledgeGraphTools } from "./knowledge-graph-tools";
-import { ScrapingTools } from "./scraping-tools";
 import { DocumentTools } from "./document-tools";
 import { ComputerUseTools } from "./computer-use-tools";
 import { NativeAppTools, NATIVE_APP_TOOL } from "./native-app-tools";
@@ -819,7 +836,6 @@ export class ToolRegistry {
   private emailImapTools?: EmailImapTools;
   private gitTools: GitTools;
   private knowledgeGraphTools: KnowledgeGraphTools;
-  private scrapingTools: ScrapingTools;
   private memoryTools: MemoryTools;
   private swarmTools: SwarmTools;
   /** swarm_note is offered only to swarm members (set by the executor). */
@@ -956,7 +972,6 @@ export class ToolRegistry {
     this.voiceCallTools = new VoiceCallTools(workspace, daemon, taskId);
     this.gitTools = new GitTools(workspace, daemon, taskId);
     this.knowledgeGraphTools = new KnowledgeGraphTools(workspace, daemon, taskId);
-    this.scrapingTools = new ScrapingTools(workspace, daemon, taskId);
     this.memoryTools = new MemoryTools(workspace, daemon, taskId);
     this.swarmTools = new SwarmTools(workspace, daemon, taskId);
     this.documentTools = new DocumentTools(
@@ -1067,7 +1082,6 @@ export class ToolRegistry {
       appleReminders: AppleRemindersTools.isAvailable(),
       dropbox: DropboxTools.isEnabled(),
       sharePoint: SharePointTools.isEnabled(),
-      scraping: ScrapingTools.isEnabled(),
       voiceCall: VoiceCallTools.isEnabled(),
       imageGen: ImageTools.isAvailable(),
       videoGen: VideoTools.isAvailable(),
@@ -1496,7 +1510,6 @@ export class ToolRegistry {
     this.voiceCallTools.setWorkspace(workspace);
     this.gitTools.setWorkspace(workspace);
     this.knowledgeGraphTools.setWorkspace(workspace);
-    this.scrapingTools.setWorkspace(workspace);
     this.memoryTools.setWorkspace(workspace);
     this.swarmTools.setWorkspace(workspace);
     this.documentTools.setWorkspace(workspace);
@@ -2247,6 +2260,7 @@ export class ToolRegistry {
     // Suggested tasks: only the task the person talks to proposes; delegated work does not.
     const proposingTask =
       typeof this.daemon.getTask === "function" ? this.daemon.getTask(this.taskId) : undefined;
+    if (proposingTask?.agentConfig?.roomJob) allTools.push(...TeamRoomTools.getToolDefinitions());
     if (!proposingTask?.parentTaskId) {
       allTools.push(...TaskProposalTools.getToolDefinitions());
     }
@@ -2327,12 +2341,6 @@ export class ToolRegistry {
     // Swarm notes: only for agents that share a goal with other agents (phase 5 §2).
     if (this.swarmToolsAvailable) {
       allTools.push(...SwarmTools.getToolDefinitions());
-    }
-
-    // Scraping tools (Scrapling integration - JS rendering, structured extraction)
-    // Only add when scraping is enabled in settings
-    if (ScrapingTools.isEnabled()) {
-      allTools.push(...ScrapingTools.getToolDefinitions());
     }
 
     // Document generation tools (PDF, PPTX, XLSX)
@@ -3136,6 +3144,7 @@ export class ToolRegistry {
     description: string,
     details: Any,
     signal?: AbortSignal,
+    appAccess?: AppAccessRequest,
   ): Promise<boolean> {
     if (signal?.aborted || this.codexConsentClosed) {
       this.codexTaskConsents?.clear();
@@ -3159,7 +3168,12 @@ export class ToolRegistry {
       "external_service",
       description,
       details,
-      { allowAutoApprove: false, requireExplicitApproval: true, signal },
+      {
+        allowAutoApprove: false,
+        requireExplicitApproval: true,
+        signal,
+        ...(appAccess ? { appAccess } : {}),
+      },
     );
     if (!approved || signal?.aborted || this.codexConsentClosed) return false;
     const current = snapshot ? await snapshot(this.taskId, details) : null;
@@ -3476,9 +3490,15 @@ export class ToolRegistry {
         context.request.name,
         context.request.input,
       );
+      const opensApp =
+        context.request.name === "open_application" &&
+        Boolean(appDisplayName(context.request.input?.appName));
       const approvalDetails = {
         tool: context.request.name,
-        params: context.request.input ?? null,
+        // Why the agent wants the app open is for the card only, not part of what is approved.
+        params: opensApp
+          ? { appName: context.request.input?.appName }
+          : (context.request.input ?? null),
         // A workspace skill file the skill tool would change; an external target below wins.
         ...(skillWorkspaceTarget ? { path: skillWorkspaceTarget } : {}),
         ...(context.request.name === PROOF_LAB_TOOL_NAME && this.approvedProofLabCase
@@ -3520,6 +3540,18 @@ export class ToolRegistry {
         typeof (this.daemon as Any)?.getTaskById === "function"
           ? await (this.daemon as Any).getTaskById(this.taskId)
           : undefined;
+      if (
+        taskForApproval?.agentConfig?.deviceRun?.failover ||
+        taskForApproval?.agentConfig?.roomJob
+      )
+        await assertWorkerOwnership(
+          taskForApproval,
+          context.request.name,
+          context.request.input,
+          context.request.runtime?.signal instanceof AbortSignal
+            ? context.request.runtime.signal
+            : undefined,
+        );
       const effectiveAccessProfile =
         typeof (this.daemon as Any)?.getEffectiveAccessProfile === "function"
           ? (this.daemon as Any).getEffectiveAccessProfile(
@@ -3745,10 +3777,12 @@ export class ToolRegistry {
               ? "Allow CoWork OS to access your current location once?"
               : mcpApproval
                 ? mcpApproval.description
-                : describeToolApprovalRequest(
-                    context.request.name,
-                    asksOnMainTask ? "a sub-agent" : undefined,
-                  );
+                : opensApp
+                  ? `Open ${appDisplayName(context.request.input.appName)} on this computer?`
+                  : describeToolApprovalRequest(
+                      context.request.name,
+                      asksOnMainTask ? "a sub-agent" : undefined,
+                    );
           // A local connector that can describe its write is asked what it would do, so the
           // approval shows the effect rather than raw arguments (WP13).
           const connectorPreview = mcpApproval
@@ -3794,6 +3828,15 @@ export class ToolRegistry {
             // One approval covers one paid call in a game context: no saved rule, recurring
             // approval or always-allowed app may answer it.
             ...(gameSpendGate ? { noStandingApproval: true } : {}),
+            ...(opensApp
+              ? {
+                  appAccess: {
+                    name: context.request.input.appName,
+                    level: "open" as const,
+                    purpose: context.request.input.purpose,
+                  },
+                }
+              : {}),
           };
           const authorizer = (this.daemon as Any)?.authorizeToolAction;
           // Set when a deny rule refused the call without asking anyone (receipt "blocked").
@@ -3969,10 +4012,12 @@ export class ToolRegistry {
             runtime.sideEffectLevel === "high" ||
             runtime.approvalKind === "destructive" ||
             runtime.approvalKind === "shell_sensitive",
-          success: normalizeToolOutcome(result, undefined, {
-            toolName: context.request.name,
-            effect: resolveToolEffect(context.request.name, { input: context.request.input }),
-          }).success,
+          success:
+            isSubAgentStillRunning(context.request.name, result) ||
+            normalizeToolOutcome(result, undefined, {
+              toolName: context.request.name,
+              effect: resolveToolEffect(context.request.name, { input: context.request.input }),
+            }).success,
           durationMs: Date.now() - executionStartedAt,
           exitCode:
             result && typeof result === "object" && typeof result.exitCode === "number"
@@ -4799,6 +4844,15 @@ export class ToolRegistry {
     );
     register("schedule_task", async ({ request }) => this.cronTools.executeAction(request.input));
     register(
+      "team_room",
+      async ({ request }) =>
+        new TeamRoomTools(this.workspace, this.daemon, this.taskId).execute(
+          request.input,
+          readToolAttempt(request.runtime)?.attemptId,
+        ),
+      serialSchedulerSpec,
+    );
+    register(
       "wait_for_event",
       async ({ request }) => this.eventWaitTools.waitForEvent(request.input),
       serialSchedulerSpec,
@@ -5262,6 +5316,7 @@ export class ToolRegistry {
         this.spawnAgent(
           request.input,
           request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+          readToolAttempt(request.runtime)?.attemptId,
         ),
       exclusiveSchedulerSpec,
     );
@@ -5277,6 +5332,7 @@ export class ToolRegistry {
         this.orchestrateAgents(
           request.input,
           request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+          readToolAttempt(request.runtime)?.attemptId,
         ),
       exclusiveSchedulerSpec,
     );
@@ -7109,6 +7165,11 @@ ${skillDescriptions}`;
 
     // Cron/scheduling tools
     if (name === "schedule_task") return await this.cronTools.executeAction(input);
+    if (name === "team_room")
+      return new TeamRoomTools(this.workspace, this.daemon, this.taskId).execute(
+        input,
+        readToolAttempt(_runtime)?.attemptId,
+      );
     if (name === "wait_for_event") return await this.eventWaitTools.waitForEvent(input);
     if (name === "propose_task") return await this.taskProposalTools.proposeTask(input);
     if (name === "withdraw_task_proposal") {
@@ -7495,6 +7556,7 @@ ${skillDescriptions}`;
       return await this.spawnAgent(
         input,
         _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
+        readToolAttempt(_runtime)?.attemptId,
       );
     }
     if (name === "wait_for_agent") {
@@ -7507,6 +7569,7 @@ ${skillDescriptions}`;
       return await this.orchestrateAgents(
         input,
         _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
+        readToolAttempt(_runtime)?.attemptId,
       );
     }
     if (name === "get_agent_status") {
@@ -7793,6 +7856,7 @@ ${skillDescriptions}`;
                 taskConsentScope: `reading, clicking, typing, and dragging in ${app.name}`,
               },
               signal,
+              { name: app.name, bundleId: app.id, level: "connected" },
             );
             return approved ? { action: "accept", content: {} } : { action: "decline" };
           }
@@ -14444,7 +14508,7 @@ ${skillDescriptions}`;
     /** For the caller, when the agent does not run in the role it asked for. */
     roleNote?: string;
     extractionMode: boolean;
-    externalRuntime?: AgentConfig["externalRuntime"];
+    externalRuntime?: ExternalRuntimeConfig;
   }> {
     const {
       prompt,
@@ -14680,8 +14744,11 @@ ${skillDescriptions}`;
       max_turns?: number;
     },
     signal?: AbortSignal,
+    toolAttemptId?: string,
   ): Promise<{
     success: boolean;
+    /** False when nothing was started. */
+    dispatched?: false;
     task_id?: string;
     title?: string;
     message: string;
@@ -14783,6 +14850,7 @@ ${skillDescriptions}`;
       const message = error?.message || String(error);
       return {
         success: false,
+        dispatched: false,
         message,
         error:
           /not found/i.test(message) && typeof input.acp_agent_id === "string"
@@ -14835,7 +14903,11 @@ ${skillDescriptions}`;
           kind: "delegation",
           maxParallel: 1,
           // wait: true returns the result from this call; otherwise it arrives as an event.
-          metadata: { createdBy: "spawn_agent", ...(wait ? { resultDelivery: "inline" } : {}) },
+          metadata: {
+            createdBy: "spawn_agent",
+            ...(wait ? { resultDelivery: "inline" } : {}),
+            ...(toolAttemptId ? { toolAttemptId } : {}),
+          },
           nodes: [
             {
               key: "spawn-1",
@@ -14924,7 +14996,12 @@ ${skillDescriptions}`;
           ...(result.error === WAIT_STOPPED ? { status: result.status } : {}),
           task_id: handle,
           title: prepared.taskTitle,
-          message: result.message + roleNote,
+          message:
+            result.message +
+            (result.error === "TIMEOUT"
+              ? " The agent is still running; do not start it again. Use wait_for_agent with this task_id for its result."
+              : "") +
+            roleNote,
           result: result.resultSummary,
           error: result.error,
         };
@@ -15157,6 +15234,16 @@ ${skillDescriptions}`;
       const result = await this.whileWaitingForAgents(() =>
         this.waitForAgentInternal(task_id, input.timeout_seconds ?? 300, signal),
       );
+      if (result.status === "timeout") {
+        return {
+          success: true,
+          status: "running",
+          task_id,
+          message:
+            "The agent is still running; only this wait ended. Its result does not arrive as an event: " +
+            "do other work meanwhile, then call wait_for_agent again to collect it.",
+        };
+      }
       return {
         success: result.success,
         status: result.status,
@@ -15186,15 +15273,12 @@ ${skillDescriptions}`;
         : {
             success: pushedNode.status === "completed",
             status: nodeTerminal ? pushedNode.status : "running",
-            message:
-              pushedNode.status === "completed"
-                ? "Delegated work completed successfully"
-                : `Delegated work ${pushedNode.status}`,
+            message: delegatedNodeMessage(pushedNode),
             resultSummary: pushedNode.summary || pushedNode.output,
             error: pushedNode.error,
           };
     if (result.status === "running" || result.status === "timeout") {
-      const note = this.agentResultArrivalNote();
+      const note = this.agentResultArrivalNote(task_id);
       return {
         success: true,
         status: "running",
@@ -15217,8 +15301,88 @@ ${skillDescriptions}`;
   /** A spawn_agent child's result arrives as an event, so wait_for_agent waits at most this long. */
   private static readonly PUSHED_AGENT_WAIT_CAP_SECONDS = 15;
 
+  /** A plan step runs, and it waits for the sub-agents it needs (step-sub-agent-wait.ts). */
+  private stepWaitsForAgents = false;
+  /** They ran past the time limit of a wait, so no step waits for them again. */
+  private readonly agentsGivenUp = new Set<string>();
+  private stepAgentWaitTotalMs = 0;
+  private stepAgentWaitSince: number | undefined;
+
+  setStepWaitsForAgents(waits: boolean): void {
+    this.stepWaitsForAgents = waits;
+  }
+
+  /** How long plan steps have waited for sub-agents, including a wait that is still going on. */
+  stepAgentWaitMs(): number {
+    const since = this.stepAgentWaitSince;
+    return this.stepAgentWaitTotalMs + (since === undefined ? 0 : Date.now() - since);
+  }
+
+  /** The ones among these sub-agents that a plan step can wait for: their result is an event. */
+  async findPushedAgents(needed: readonly string[]): Promise<string[]> {
+    const handles = needed.filter((handle) => !this.agentsGivenUp.has(handle));
+    const nodes = await Promise.all(handles.map((handle) => this.findPushedAgentNode(handle)));
+    return handles.filter((_handle, index) => nodes[index] !== undefined);
+  }
+
+  /** Holds a plan step until one of these sub-agents has a result or something else comes up. */
+  async waitForStepAgents(
+    handles: readonly string[],
+    host: Pick<StepSubAgentWaitHost, "signal" | "hasNews" | "deliver" | "limitMs">,
+  ): Promise<StepSubAgentWaitEnd> {
+    const cards = this.pictureConsentCards();
+    const over = cards?.waitForAgent(this.taskId);
+    this.stepAgentWaitSince = Date.now();
+    try {
+      const end = await waitForStepSubAgents(handles, {
+        ...host,
+        look: (handle) => this.lookAtPushedAgent(handle, host.signal),
+        isPaused: async () => (await this.daemon.getTaskById(this.taskId))?.status === "paused",
+        isAnswerPending: () =>
+          cards?.isWaiting(this.taskId) === true ||
+          handles.some((handle) => this.daemon.hasPendingUserDecisionForTask?.(handle) === true),
+      });
+      if (end.reason === "limit") for (const handle of handles) this.agentsGivenUp.add(handle);
+      return end;
+    } finally {
+      this.stepAgentWaitTotalMs = this.stepAgentWaitMs();
+      this.stepAgentWaitSince = undefined;
+      over?.();
+    }
+  }
+
+  private async lookAtPushedAgent(handle: string, signal: AbortSignal): Promise<SubAgentLook> {
+    const node = await this.findPushedAgentNode(handle);
+    if (!node) return undefined;
+    const result = await this.daemon.lookAtDelegatedNode(this.taskId, handle, signal);
+    if (result.status === "timeout" || result.error === WAIT_STOPPED) return "running";
+    if (result.status === "not_found") return undefined;
+    this.takeOnOutputOfNode(result.node ?? node);
+    return buildAgentCompletionNotice({
+      handle,
+      label: formatSpawnedAgentLabel({
+        title: node.title,
+        workerRole: node.workerRole,
+        fallback: "the agent",
+      }),
+      status: result.status,
+      resultSummary: result.resultSummary,
+      error: result.error,
+    });
+  }
+
   /** What the model should do while a child's result is on its way as an event. */
-  private agentResultArrivalNote(): string {
+  private agentResultArrivalNote(asked?: string): string {
+    if (this.stepWaitsForAgents && !(asked && this.agentsGivenUp.has(asked))) {
+      return (
+        "Its result will arrive automatically in this session as an event when it finishes, so do not poll. " +
+        "First do the work of this step that does not need the result. " +
+        (asked
+          ? "Then end your turn: the step does not finish yet, it waits for the agent and goes on when the result arrives. "
+          : "If the rest of the plan needs the result, then call wait_for_agent and end your turn: the step waits for the agent and goes on when the result arrives. ") +
+        "Do not start work that needs the result before that."
+      );
+    }
     // A child agent or automation run ends with its turn, and a later result would be lost.
     return this.daemon.canReceiveCompletionAfterTurn?.(this.taskId) === false
       ? "Its result will arrive automatically in this session as an event while you are still working, so continue with other work meanwhile. This task ends when your turn ends: if nothing else remains, call wait_for_agent with timeout_seconds (at most 15) instead of ending the turn."
@@ -15325,6 +15489,7 @@ ${skillDescriptions}`;
       timeout_seconds?: number;
     },
     signal?: AbortSignal,
+    toolAttemptId?: string,
   ): Promise<{
     success: boolean;
     status?: string;
@@ -15437,7 +15602,7 @@ ${skillDescriptions}`;
       workspaceId: this.workspace.id,
       kind: "delegation",
       maxParallel,
-      metadata: { createdBy: "orchestrate_agents" },
+      metadata: { createdBy: "orchestrate_agents", ...(toolAttemptId ? { toolAttemptId } : {}) },
       nodes: preparedNodes.map((entry) => entry.node),
     });
 
@@ -17421,7 +17586,8 @@ ${skillDescriptions}`;
           "memory after completion. Returns immediately with the spawned task ID. When the agent finishes, " +
           "its result arrives in this session automatically as an event (agent output, not user input), " +
           "so polling with wait_for_agent is unnecessary: keep working or end your turn, and use " +
-          "get_agent_status for a progress check. Maximum nesting depth is 3 levels. Active child fanout is capped.",
+          "get_agent_status for a progress check. When the current plan step needs the result, call " +
+          "wait_for_agent once and end your turn: the step waits for it. Maximum nesting depth is 3 levels. Active child fanout is capped.",
         input_schema: {
           type: "object",
           properties: {
@@ -17574,7 +17740,8 @@ ${skillDescriptions}`;
           "an agent started with spawn_agent sends its result to this session automatically as an event, " +
           'so do not poll. If the agent is still running this returns at once with status "running"; ' +
           "pass a short timeout_seconds (at most 15) only when you have nothing else to do and want to " +
-          "wait briefly. Returns the final status, result summary and any error once it has finished.",
+          "wait briefly. In a plan step this call also marks that the step needs the result: when you end " +
+          "your turn, the step waits for the agent and goes on with its result. Returns the final status, result summary and any error once it has finished.",
         input_schema: {
           type: "object",
           properties: {

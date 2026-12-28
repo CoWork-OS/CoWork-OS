@@ -43,3 +43,8 @@ export function shouldWaitForTurn(input: {
   if (!input.working) return false;
   return (input.mode === "queue") !== input.alternate;
 }
+
+/** What the empty message box says while the agent works: what the other Enter does. */
+export function runningSendPlaceholder(input: { mode: RunningSendMode; isMac: boolean }): string {
+  return `${input.isMac ? "⌘↵" : "Ctrl+Enter"} to ${input.mode === "steer" ? "queue" : "steer"}`;
+}

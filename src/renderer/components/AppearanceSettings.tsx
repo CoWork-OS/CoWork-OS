@@ -1,3 +1,4 @@
+import { TypographySettings, type TypographyProps } from "./TypographySettings";
 import { useState } from "react";
 import { TodayPrepSetting } from "./TodayPrepSetting";
 import { useComposerPredictionsEnabled } from "../hooks/useComposerPredictions";
@@ -17,7 +18,7 @@ import {
   type SupportedLanguage,
 } from "../i18n";
 
-interface AppearanceSettingsProps {
+interface AppearanceSettingsProps extends TypographyProps {
   themeMode: ThemeMode;
   visualTheme: VisualTheme;
   accentColor: AccentColor;
@@ -61,6 +62,8 @@ export function AppearanceSettings({
   onTransparencyEffectsEnabledChange,
   uiDensity,
   onUiDensityChange,
+  typography,
+  onTypographyChange,
   commandOutputStyle,
   onCommandOutputStyleChange,
   devRunLoggingEnabled,
@@ -216,6 +219,8 @@ export function AppearanceSettings({
       </div>
 
       {/* Interface Density */}
+      <TypographySettings typography={typography} onTypographyChange={onTypographyChange} />
+
       <div className="appearance-section">
         <h4>Interface density</h4>
         <p className="settings-description">
@@ -298,9 +303,9 @@ export function AppearanceSettings({
       <div className="appearance-section">
         <h4>Command output</h4>
         <p className="settings-description">
-          How shell commands are shown inside steps. Terminal shows a full window with scrollback.
-          Minimal shows a compact shell card: the command stays pinned while the output scrolls, and
-          both can be copied.
+          What opens when you click a shell command in a task. Terminal shows a full window with
+          scrollback. Minimal shows a compact shell card: the command stays pinned while the output
+          scrolls, and both can be copied.
         </p>
         <div className="theme-switcher">
           <button

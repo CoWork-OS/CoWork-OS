@@ -1,0 +1,117 @@
+// Stands in for an installed agent in these tests. It speaks the Agent Client Protocol on its
+// standard input and output, plays FAKE_AGENT.turns and writes what it receives to FAKE_LOG.
+import fs from "node:fs";
+import readline from "node:readline";
+
+const plan = JSON.parse(process.env.FAKE_AGENT || "{}");
+const note = (entry) => fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify(entry)}\n`);
+note({ start: process.argv.slice(2), cwd: process.cwd(), pid: process.pid, env: process.env });
+if (plan.crash) {
+  console.error(plan.crash);
+  process.exit(3);
+}
+
+const send = (message) =>
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+const waiting = new Map();
+let nextId = 0;
+let signedIn = !plan.needsSignIn;
+let options = plan.configOptions;
+let cancelled = () => {};
+const session = plan.sessionId ?? "session-1";
+
+const ask = (method, params) =>
+  new Promise((resolve) => {
+    const id = `agent-${(nextId += 1)}`;
+    waiting.set(id, resolve);
+    send({ id, method, params });
+  });
+
+const known = () => ({
+  ...(options ? { configOptions: options } : {}),
+  ...(plan.models ? { models: plan.models } : {}),
+  ...(plan.modes ? { modes: plan.modes } : {}),
+});
+
+async function play(sessionId) {
+  const turns = plan.turns ?? [];
+  const steps = turns.length > 1 ? turns.shift() : (turns[0] ?? []);
+  const wasCancelled = new Promise((resolve) => {
+    cancelled = () => resolve("cancelled");
+  });
+  for (const step of steps) {
+    if (step.update) send({ method: "session/update", params: { sessionId, update: step.update } });
+    if (step.write) fs.writeFileSync(step.write.path, step.write.text);
+    if (step.raw) process.stdout.write(step.raw);
+    if (step.exit !== undefined) process.exit(step.exit);
+    if (step.reject) throw { code: -32602, message: step.reject };
+    if (step.hang) return wasCancelled;
+    if (step.deaf) return new Promise(() => {});
+    if (step.request) {
+      const { method, params } = step.request;
+      note({ answer: await ask(method, { sessionId, ...params }) });
+    }
+    if ("stop" in step) return step.stop;
+  }
+  return "end_turn";
+}
+
+const handlers = {
+  initialize: () => ({
+    protocolVersion: plan.protocolVersion ?? 1,
+    agentCapabilities: {
+      loadSession: plan.load === true,
+      promptCapabilities: { image: plan.image === true },
+      sessionCapabilities: plan.sessionCapabilities ?? {},
+    },
+    agentInfo: { name: "fake", version: "9.8.7" },
+    authMethods: plan.authMethods ?? [],
+  }),
+  authenticate: () => {
+    signedIn = true;
+    return {};
+  },
+  "session/new": () => {
+    if (!signedIn) throw { code: -32000, message: "Authentication required: code ABCD" };
+    return { sessionId: session, ...known() };
+  },
+  "session/resume": ({ sessionId }) => {
+    if (plan.lost) throw { code: -32602, message: `No session ${sessionId}` };
+    return known();
+  },
+  "session/load": ({ sessionId }) => {
+    const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Old" } };
+    send({ method: "session/update", params: { sessionId, update } });
+    return known();
+  },
+  "session/set_config_option": ({ configId, value }) => {
+    options = options.map((option) =>
+      option.id === configId ? { ...option, currentValue: value } : option,
+    );
+    if (configId === "model") options.push(...(plan.optionsWith?.[value] ?? []));
+    return { configOptions: options };
+  },
+  "session/set_model": () => ({}),
+  "session/close": () => ({}),
+  "session/delete": () => ({}),
+  "session/prompt": async ({ sessionId }) => ({ stopReason: await play(sessionId) }),
+};
+
+readline.createInterface({ input: process.stdin }).on("line", async (line) => {
+  const message = JSON.parse(line);
+  if (!message.method) {
+    waiting.get(message.id)?.(message.result ?? { error: message.error });
+    return;
+  }
+  note({ method: message.method, params: message.params });
+  if (message.method === "session/cancel") return cancelled();
+  if (message.id === undefined) return;
+  try {
+    const handler = handlers[message.method];
+    if (!handler) throw { code: -32601, message: "Unknown method" };
+    send({ id: message.id, result: await handler(message.params) });
+  } catch (error) {
+    send({ id: message.id, error: { code: error.code ?? 1, message: error.message } });
+  }
+});
+process.stdin.on("end", () => process.exit(0));

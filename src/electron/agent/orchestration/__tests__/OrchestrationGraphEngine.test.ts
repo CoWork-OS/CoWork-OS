@@ -709,6 +709,40 @@ describeWithSqlite("OrchestrationGraphEngine dispatch and cancellation recovery"
     }
   });
 
+  it.each([
+    ["VERDICT: PARTIAL\nFrame 1 is fine; frame 2 could not be opened.", true],
+    [undefined, false],
+  ])("gives the waiting parent a partial child's own report: %s", async (report, reported) => {
+    const { deps, tasks } = makeDeps();
+    const engine = new OrchestrationGraphEngine(db, deps);
+    const { run } = await engine.createRun({
+      rootTaskId: "root-partial",
+      workspaceId: "workspace-1",
+      kind: "delegation",
+      maxParallel: 2,
+      nodes: [makeNode("source"), makeNode("consumer")],
+      edges: [{ fromNodeKey: "source", toNodeKey: "consumer" }],
+    });
+    tasks.set("child-1", {
+      ...makeTask("child-1", "completed"),
+      terminalStatus: "partial_success",
+      failureClass: "contract_error",
+      resultSummary: report,
+    });
+    const reason = "Partly done. The result cannot advance dependent work.";
+    const result = await engine.waitForHandle("root-partial", "child-1", 5);
+    expect(result).toMatchObject({
+      success: false,
+      status: "blocked",
+      resultSummary: report ?? reason,
+      error: reason,
+    });
+    expect(result.message.includes("what is missing")).toBe(reported);
+    const after = await engine.getRepository().findSnapshotByRunId(run.id);
+    expect(after?.nodes.map((node) => node.status)).toEqual(["blocked", "blocked"]);
+    expect(deps.createChildTask).toHaveBeenCalledTimes(1);
+  });
+
   it("preserves completed dependency behavior after persisted task recovery", async () => {
     const { deps, tasks } = makeDeps();
     const engine = new OrchestrationGraphEngine(db, deps);

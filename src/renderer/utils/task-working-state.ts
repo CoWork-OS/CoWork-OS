@@ -1,6 +1,10 @@
 import { getTaskEventStatus } from "../../shared/task-event-status-map";
 import { isIdleFork } from "../../shared/task-status";
 import type { EventType, Task, TaskEvent } from "../../shared/types";
+import {
+  deriveApprovalEventState,
+  isApprovalRequestResolvedAtEmission,
+} from "./approval-event-state";
 import { getEffectiveTaskEventType } from "./task-event-compat";
 
 const ACTIVE_WORK_SIGNAL_WINDOW_MS = 30_000;
@@ -178,6 +182,14 @@ export function isTaskActivelyWorking(
       const event = events[i];
       if (event.taskId !== task.id) continue;
       const effectiveType = getEffectiveTaskEventType(event);
+      // The answer ends the wait before the approved work reports anything, and an approval
+      // the app gives by itself never waits.
+      if (effectiveType === "approval_granted" || effectiveType === "input_request_resolved") {
+        return true;
+      }
+      if (effectiveType === "approval_requested" && isApprovalRequestResolvedAtEmission(event)) {
+        continue;
+      }
       if (TERMINAL_WORK_EVENT_TYPES.has(effectiveType)) {
         return false;
       }
@@ -216,4 +228,41 @@ export function isTaskActivelyWorking(
   }
 
   return false;
+}
+
+/**
+ * Whether the latest turn waits for the person's answer to a question or an approval. The
+ * answer lets the same turn go on, unlike a reply that ends in a question.
+ */
+export function isTurnAwaitingAnswer(
+  task: Pick<Task, "id" | "status"> | null | undefined,
+  events: TaskEvent[],
+): boolean {
+  if (!task || (task.status !== "paused" && task.status !== "blocked")) return false;
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event.taskId !== task.id) continue;
+    const type = getEffectiveTaskEventType(event);
+    if (type === "input_request_created") return true;
+    if (type === "input_request_resolved" || type === "input_request_dismissed") break;
+  }
+  return deriveApprovalEventState(events).pendingRequests.some(
+    (request) => request.taskId === task.id,
+  );
+}
+
+export interface LiveProjectionEvents {
+  events: TaskEvent[];
+  taskId: string | undefined;
+  status: Task["status"] | undefined;
+}
+
+/** The deferred events, unless they belong to another task or to an earlier status. */
+export function selectLiveProjectionEvents(
+  current: LiveProjectionEvents,
+  deferred: LiveProjectionEvents,
+): TaskEvent[] {
+  return deferred.taskId === current.taskId && deferred.status === current.status
+    ? deferred.events
+    : current.events;
 }

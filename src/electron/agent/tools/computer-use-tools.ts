@@ -464,8 +464,14 @@ export class ComputerUseTools {
         bundleId: target.bundleId,
         windowId: target.windowId,
         windowTitle: target.windowTitle,
+        // The yes is kept for this window until the task ends (rememberVisibleControlGrant).
+        taskConsentScope: `visible clicking and typing in this window of ${target.appName}`,
+        taskConsentLabel: "Allow for this task",
       },
-      { allowAutoApprove: false },
+      {
+        allowAutoApprove: false,
+        appAccess: { name: target.appName, bundleId: target.bundleId, level: "visible" },
+      },
     );
   }
 

@@ -62,6 +62,11 @@ export class NotCheckedLedger {
     return [...this.entries.values()];
   }
 
+  /** Whether the runtime refused to run a check, rather than a check covering only a part. */
+  hasBlocked(): boolean {
+    return [...this.entries.keys()].some((key) => key.endsWith("\nblocked"));
+  }
+
   /** The summary block, or "" when every check covered its scope. */
   render(): string {
     const entries = this.list();

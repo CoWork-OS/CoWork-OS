@@ -32,6 +32,20 @@ See [execution and receipts](execution-runtime-model.md#tool-attempts-and-unknow
 [project revision review](project-delivery.md), [CLI results](cli.md), and
 [how to check run outcomes](verified-run-checks.md).
 
+## Device runs and team rooms
+
+The Devices panel uses the Control Plane to coordinate paired desktop and daemon workers.
+Each worker owns its tasks, approvals and workspace files. The desktop coordinator tracks
+assignments and delivery receipts, reserves a destination before migrating work and relays
+opted-in outbox revisions. For protected runs, a conditional write to the configured cloud
+bucket selects one coordinator. A replacement must verify worker identities and acquire the
+lease before dispatching work. See [device runs](remote-access.md#run-tasks-across-devices)
+and [coordinator recovery](remote-access.md#automatic-coordinator-failover).
+
+[Team rooms](remote-access.md#team-rooms) replicate signed events between members. Each host
+reconciles its own assignments through the task runtime. The desktop, CLI and agent tools
+share the room protocol and membership rules.
+
 ## Bounded phone voice
 
 The opt-in Control Plane `/ui` voice preview uses shared registration in desktop and Node hosts. The host owns the Realtime connection and existing provider credentials. A profile-local durable ledger reserves a full response bound before audio forwarding, and retains unknown usage across failures/restarts. Scoped open-task snapshots and inert drafts are the only model capabilities; review fills the existing task form and never dispatches work. Session identifiers isolate stale phone messages after reconnect. See [Live phone voice](live-phone-voice.md) for protocol, pricing assumptions, recovery and release limitations.
@@ -105,6 +119,7 @@ The opt-in Control Plane `/ui` voice preview uses shared registration in desktop
 - **Lifecycle reconciliation**: completion persists terminal task state before emitting terminal events, and resume paths re-derive canonical persisted status before writing `executing`, so late approval or follow-up resumes cannot reopen completed tasks
 - **Completion hardening**: verified-mode evidence bundles, a model review of whether plan steps serve the task, step decomposition heuristics, read-only entropy sweeps, and verifier verdict/report projection make completion checks more explicit without mutating the task's final result
 - **Outcome classification**: ACP (acpx) prompt results pass through one classifier (`src/electron/agent/runtime/acp-prompt-outcome.ts`) shared by initial prompts and follow-ups. A stop reason is not success: `end_turn` completes only with a final response or a reported file that exists in the workspace, limits become budget-exhausted partial success, refusals and missing/unknown reasons fail, and externally reported cancellation is persisted through the daemon's shared cancellation cleanup. A local cancellation always wins, and ACP completion never records learning success
+- **Agents the person added**: `src/electron/agent/connected-agents/` runs a session in OpenCode, Hermes Agent or Factory Droid over the Agent Client Protocol, without acpx. `ConnectedAgentRunner` has the same shape as the Claude Code runner, so the executor treats both alike; each turn passes `admitConnectedAgentTurn` and the Full access check. See [Running a session in another agent](connected-agents.md)
 - **Scheduled-run accounting**: each cron job keeps versioned per-category outcome counts (`src/shared/cron-outcomes.ts`, `src/electron/cron/outcome-counts.ts`) recorded together with each run's history entry. Run success is `ok / classified attempts`; partial, needs-attention, failed, cancelled, skipped, and unknown-outcome runs are reported separately, follow-ups are classified from the thread's durable result, and legacy aggregates keep their old semantics for existing callers
 - **Learning evidence**: Playbook promotion and success context read the `playbook_success_evidence` ledger (`src/electron/memory/PlaybookEvidenceStore.ts`) instead of searching memory text. Outcomes are `playbook_entries` rows, not archive memories, written only when memory settings allow (privacy redaction applied); only terminal-ok executions with a durably recorded entry create success evidence; one row per task; the ledger holds no text, so readable fields come from the source entry and private entries are never served; reinforcement is a durable link that requires a deterministic relevance gate plus a matching approach key; corrections and deleted/edited source entries invalidate dependent evidence. Playbook outcomes never reach generic prompt recall or archive synthesis, and skill proposals carry evidence provenance (legacy auto-proposals are `unverified` and cannot be approved until revalidated)
 
@@ -577,7 +592,8 @@ See [Editable queued inputs](queued-inputs.md).
 
 Long work reports back as an event instead of being polled. Tracked jobs promote repeated
 quiet polls into completion delivery, and a `spawn_agent` child pushes its result to the
-parent when its orchestration node ends, so `wait_for_agent` never blocks on it. Every
+parent when its orchestration node ends, so `wait_for_agent` never blocks on it. A plan step
+that needs the child waits for that event between its turns before it is judged. Every
 running session (Desktop, gateway, bot, headless, child) drains these follow-ups at its next
 iteration. Finished notices wait in the task journal during a pause or block and retry on
 lifecycle changes; a notice for a task that has ended is logged with the reason and

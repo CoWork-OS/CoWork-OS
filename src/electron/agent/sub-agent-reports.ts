@@ -21,7 +21,7 @@ export interface SubAgentReport {
   finished: boolean;
 }
 
-/** `unknown` is how an answer of "still running" reaches the step. */
+/** `unknown`: how events of earlier versions recorded the answer "still running". */
 const UNFINISHED_STATUSES = new Set([
   "unknown",
   "running",

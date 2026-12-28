@@ -1,0 +1,349 @@
+/**
+ * One running agent program and its conversation. It stays up for a while after a turn, because
+ * some need many seconds to start; after that, or in another process, the conversation is resumed
+ * by its id. CoWork offers the agent no file or terminal access of its own.
+ */
+import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { createHash } from "node:crypto";
+import type { ConnectedAgentSignIn } from "../../../shared/connected-agents";
+import { createLogger } from "../../utils/logger";
+import type { LocateOptions } from "../claude-code/locate";
+import { redactForHistory, redactForLog, spawnClaude, stopClaude } from "../claude-code/process";
+import { connectedAgentErrors } from "./errors";
+import { readSessionOptions, type SessionOption } from "./options";
+import { buildAgentEnvironment, locateAgent, PROGRAMS } from "./programs";
+import {
+  AUTH_REQUIRED,
+  isRecord,
+  METHOD_NOT_FOUND,
+  RpcConnection,
+  RpcError,
+  RpcTimeoutError,
+  text,
+  type RpcParams,
+} from "./rpc";
+import type { SavedAgent } from "./settings";
+
+const log = createLogger("ConnectedAgents");
+
+const PROTOCOL_VERSION = 1;
+const INITIALIZE_TIMEOUT_MS = 90_000;
+const SESSION_TIMEOUT_MS = 120_000;
+const SETTING_TIMEOUT_MS = 60_000;
+/** The person signs in on a web page meanwhile. */
+const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
+const IDLE_MS = 10 * 60_000;
+const MAX_IDLE = 4;
+const MAX_STDERR_CHARS = 64 * 1024;
+
+export interface AgentTurnHandlers {
+  onUpdate: (update: Record<string, unknown>) => void;
+  /** The `outcome` of an agent's permission request. */
+  onPermission: (params: RpcParams) => Promise<Record<string, unknown>>;
+  onActivity: () => void;
+}
+
+/** What the agent said about itself, in one bounded line without secrets. */
+export function agentWords(value: string, maxLength = 500): string {
+  return redactForHistory(value.replace(/[\p{C}\s]+/gu, " ").trim(), maxLength);
+}
+
+export function describeFailure(name: string, error: unknown): Error {
+  if (error instanceof RpcError) {
+    const detail = agentWords(error.message);
+    return error.code === AUTH_REQUIRED
+      ? connectedAgentErrors.signedOut(name, detail)
+      : connectedAgentErrors.agent(name, detail || "it gave no reason.");
+  }
+  if (error instanceof RpcTimeoutError) {
+    return connectedAgentErrors.startup(name, "it did not answer in time.");
+  }
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+const live = new Set<AgentConnection>();
+
+export class AgentConnection {
+  readonly rpc: RpcConnection;
+  /** Set while a turn runs. Outside one, updates are ignored and requests are declined. */
+  turn: AgentTurnHandlers | undefined;
+  sessionId: string | undefined;
+  options: SessionOption[] = [];
+  /** What the agent itself had chosen when this conversation was made here. */
+  ownChoices: Record<string, string> | undefined;
+  version: string | undefined;
+  signIn: ConnectedAgentSignIn[] = [];
+  takesImages = false;
+  private canLoad = false;
+  private abilities: Record<string, unknown> = {};
+  private stderr = "";
+  private stopped = false;
+
+  private constructor(
+    readonly agent: SavedAgent,
+    readonly cwd: string,
+    readonly key: string,
+    readonly child: ChildProcessWithoutNullStreams,
+  ) {
+    live.add(this);
+    child.once("close", (code) => {
+      live.delete(this);
+      if (this.stderr.trim() && !this.stopped) {
+        log.warn(`${agent.program} (exit ${code}): ${redactForLog(this.stderr)}`);
+      }
+    });
+    child.once("error", () => live.delete(this));
+    child.stderr.on("data", (chunk: Buffer) => {
+      this.stderr = (this.stderr + chunk.toString("utf8")).slice(-MAX_STDERR_CHARS);
+      this.turn?.onActivity();
+    });
+    this.rpc = new RpcConnection(
+      child,
+      {
+        onActivity: () => this.turn?.onActivity(),
+        onRequest: (method, params) => this.answer(method, params),
+        onNotification: (method, params) => {
+          if (method !== "session/update" || params.sessionId !== this.sessionId) return;
+          if (isRecord(params.update)) this.turn?.onUpdate(params.update);
+        },
+      },
+      () => void this.stop(),
+    );
+  }
+
+  /** Starts the program and agrees on the protocol. `onStarted` gets it early, to stop it. */
+  static async start(
+    agent: SavedAgent,
+    cwd: string,
+    input: {
+      source?: NodeJS.ProcessEnv;
+      locate?: LocateOptions;
+      onStarted?: (connection: AgentConnection) => void;
+    } = {},
+  ): Promise<AgentConnection> {
+    const source = input.source ?? process.env;
+    const launcher = await locateAgent(agent.program, {
+      env: source,
+      ...input.locate,
+      excludedRoots: [cwd, ...(input.locate?.excludedRoots ?? [])],
+    });
+    if (!launcher) throw connectedAgentErrors.notInstalled(agent.name);
+    const child = spawnClaude(launcher, PROGRAMS[agent.program].args, {
+      cwd,
+      env: buildAgentEnvironment(source, launcher, agent.variables),
+    });
+    const connection = new AgentConnection(agent, cwd, connectionKey(agent, cwd), child);
+    input.onStarted?.(connection);
+    try {
+      await connection.initialize();
+      return connection;
+    } catch (error) {
+      await connection.stop();
+      if (error instanceof RpcError || error instanceof RpcTimeoutError) {
+        throw describeFailure(agent.name, error);
+      }
+      const words = agentWords(connection.stderr.slice(-1_000), 300);
+      throw connectedAgentErrors.startup(
+        agent.name,
+        words ? `it ended at once and said: ${words}` : "the program could not be run.",
+      );
+    }
+  }
+
+  private async initialize(): Promise<void> {
+    const answer = await this.rpc.request(
+      "initialize",
+      {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: { name: "cowork-os", title: "CoWork OS", version: "1" },
+      },
+      INITIALIZE_TIMEOUT_MS,
+    );
+    const init = isRecord(answer) ? answer : {};
+    if (init.protocolVersion !== PROTOCOL_VERSION) {
+      throw new RpcError(0, "It uses another version of the Agent Client Protocol.");
+    }
+    const able = isRecord(init.agentCapabilities) ? init.agentCapabilities : {};
+    this.canLoad = able.loadSession === true;
+    this.abilities = isRecord(able.sessionCapabilities) ? able.sessionCapabilities : {};
+    this.takesImages = isRecord(able.promptCapabilities) && able.promptCapabilities.image === true;
+    const info = isRecord(init.agentInfo) ? init.agentInfo : {};
+    this.version = agentWords(text(info.version), 40) || undefined;
+    this.signIn = this.readSignIn(init.authMethods);
+  }
+
+  private readSignIn(methods: unknown): ConnectedAgentSignIn[] {
+    const { command, signInCommands = {} } = PROGRAMS[this.agent.program];
+    return (Array.isArray(methods) ? methods : [])
+      .filter(isRecord)
+      .slice(0, 10)
+      .flatMap((method) => {
+        const id = text(method.id);
+        if (!id) return [];
+        const args = (Array.isArray(method.args) ? method.args : []).map(String);
+        // Only shown to the person, who runs it. An argument that needs quoting is left out.
+        const plain = args.every((arg) => /^[\w./:=@-]+$/.test(arg));
+        const own = method.type === "terminal" ? [command, ...(plain ? args : [])].join(" ") : "";
+        const run = signInCommands[id] ?? own;
+        const description = agentWords(text(method.description), 300);
+        return [
+          {
+            id,
+            name: agentWords(text(method.name), 80) || id,
+            ...(description ? { description } : {}),
+            ...(run ? { command: run } : {}),
+          },
+        ];
+      });
+  }
+
+  /** Asks the agent to sign in, which usually opens a page in the person's browser. */
+  async authenticate(methodId: string): Promise<void> {
+    await this.rpc.request("authenticate", { methodId }, SIGN_IN_TIMEOUT_MS);
+  }
+
+  async newSession(): Promise<void> {
+    const result = await this.rpc.request(
+      "session/new",
+      { cwd: this.cwd, mcpServers: [] },
+      SESSION_TIMEOUT_MS,
+    );
+    const id = isRecord(result) ? text(result.sessionId) : "";
+    if (!id) throw new RpcError(0, "It reported no conversation id.");
+    this.sessionId = id;
+    this.options = readSessionOptions(result);
+    this.ownChoices = Object.fromEntries(this.options.map((o) => [o.id, o.current]));
+  }
+
+  /** Goes on with an earlier conversation. False when the agent can't or no longer has it. */
+  async continueSession(sessionId: string): Promise<boolean> {
+    const method = isRecord(this.abilities.resume)
+      ? "session/resume"
+      : this.canLoad
+        ? "session/load"
+        : null;
+    if (!method) return false;
+    try {
+      const params = { sessionId, cwd: this.cwd, mcpServers: [] };
+      const result = await this.rpc.request(method, params, SESSION_TIMEOUT_MS);
+      this.sessionId = sessionId;
+      this.options = readSessionOptions(result);
+      return true;
+    } catch (error) {
+      if (error instanceof RpcError && error.code !== AUTH_REQUIRED) return false;
+      throw error;
+    }
+  }
+
+  async choose(option: SessionOption, value: string): Promise<void> {
+    const { sessionId } = this;
+    const result =
+      option.via === "model"
+        ? await this.rpc.request(
+            "session/set_model",
+            { sessionId, modelId: value },
+            SETTING_TIMEOUT_MS,
+          )
+        : await this.rpc.request(
+            "session/set_config_option",
+            {
+              sessionId,
+              configId: option.id,
+              ...(option.via === "boolean"
+                ? { type: "boolean", value: value === "true" }
+                : { value }),
+            },
+            SETTING_TIMEOUT_MS,
+          );
+    // A model can change which other options there are.
+    const next = readSessionOptions(result);
+    if (next.length > 0) this.options = next;
+    else option.current = value;
+  }
+
+  /** Drops the conversation that a check made, where the agent can do that. */
+  async discardSession(): Promise<void> {
+    const { sessionId } = this;
+    if (!sessionId) return;
+    for (const ability of ["close", "delete"]) {
+      if (!isRecord(this.abilities[ability])) continue;
+      await this.rpc.request(`session/${ability}`, { sessionId }, 5_000).catch(() => {});
+    }
+  }
+
+  private async answer(method: string, params: RpcParams): Promise<unknown> {
+    if (method !== "session/request_permission") {
+      throw new RpcError(METHOD_NOT_FOUND, "CoWork does not offer this.");
+    }
+    if (!this.turn || params.sessionId !== this.sessionId) {
+      return { outcome: { outcome: "cancelled" } };
+    }
+    return { outcome: await this.turn.onPermission(params) };
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    live.delete(this);
+    await stopClaude(this.child);
+  }
+}
+
+/** Two connections with the same key are interchangeable. */
+export function connectionKey(agent: SavedAgent, cwd: string): string {
+  const variables = Object.entries(agent.variables).sort(([a], [b]) => (a < b ? -1 : 1));
+  return createHash("sha256")
+    .update(JSON.stringify([agent.id, agent.program, cwd, variables]))
+    .digest("hex");
+}
+
+const idle = new Map<string, { connection: AgentConnection; timer: NodeJS.Timeout }>();
+
+function dropIdle(taskId: string): AgentConnection | undefined {
+  const kept = idle.get(taskId);
+  if (!kept) return undefined;
+  clearTimeout(kept.timer);
+  idle.delete(taskId);
+  return kept.connection;
+}
+
+/** Keeps the program of a finished turn for the task's next message. */
+export function keepConnection(
+  taskId: string,
+  connection: AgentConnection,
+  idleMs = IDLE_MS,
+): void {
+  connection.turn = undefined;
+  const other = dropIdle(taskId);
+  if (other && other !== connection) void other.stop();
+  const timer = setTimeout(() => void dropIdle(taskId)?.stop(), idleMs);
+  timer.unref();
+  idle.set(taskId, { connection, timer });
+  // The one that waited longest goes first.
+  for (const [oldest] of idle) {
+    if (idle.size <= MAX_IDLE) break;
+    void dropIdle(oldest)?.stop();
+  }
+}
+
+/** The task's waiting program, unless it ended or was started for something else. */
+export function takeConnection(taskId: string, key: string): AgentConnection | undefined {
+  const connection = dropIdle(taskId);
+  if (!connection) return undefined;
+  if (connection.key === key && !connection.rpc.isClosed) return connection;
+  void connection.stop();
+  return undefined;
+}
+
+export async function closeTaskConnection(taskId: string): Promise<void> {
+  await dropIdle(taskId)?.stop();
+}
+
+/** The person turned the agent off or removed it, so nothing of it may go on. */
+export async function closeAgentConnections(agentId: string): Promise<void> {
+  for (const [taskId, { connection }] of idle) {
+    if (connection.agent.id === agentId) dropIdle(taskId);
+  }
+  const running = [...live].filter((connection) => connection.agent.id === agentId);
+  await Promise.all(running.map((connection) => connection.stop()));
+}

@@ -297,6 +297,36 @@ describe("approval content preview", () => {
     expect(question.preview?.omittedChars).toBe(50);
   });
 
+  it("carries a long command whole, with what the agent says it is for", () => {
+    const text = `cat > a.metal <<'EOF'\n${"x".repeat(39_000)}\nEOF`;
+    const preview = (label: string) =>
+      buildAssistantApprovalRequest("run_command", "Run a command", {
+        approvalPreview: { label, text, purpose: "Write  the\nkernels" },
+      }).questions[0].preview;
+    expect(preview("Command")).toEqual({ label: "Command", text, purpose: "Write the kernels" });
+    expect(preview("AppleScript")?.omittedChars).toBeGreaterThan(0);
+    expect(preview("AppleScript")?.purpose).toBeUndefined();
+  });
+
+  it("says what in a command needs the yes, and otherwise which setting asks", () => {
+    const preview = (text: string, profile: string) =>
+      buildAssistantApprovalRequest("run_command", "Run a command", {
+        command: text,
+        approvalPreview: { label: "Command", text },
+        accessProfile: { id: profile },
+      }).questions[0].preview;
+    expect(preview("ls && rm -r old", "ask_for_approval")).toEqual({
+      label: "Command",
+      text: "ls && rm -r old",
+      risks: [{ reason: "Deletes files for good", text: "rm -r old" }],
+    });
+    expect(preview("ls", "ask_for_approval")?.why).toBe("Ask for approval is on");
+    expect(preview('r"m" -r old', "ask_for_approval")?.why).toBe(
+      "Runs a command that always needs approval",
+    );
+    expect(preview("ls", "full_access")).toEqual({ label: "Command", text: "ls" });
+  });
+
   it("adds no preview when the tool supplies none", () => {
     const question = buildAssistantApprovalRequest("run_command", "Run", { command: "ls" })
       .questions[0];
@@ -448,5 +478,58 @@ describe("calendar action cards", () => {
       command: "ls",
     });
     expect(request.questions[0].actionCard).toBeUndefined();
+  });
+});
+
+describe("app cards", () => {
+  const card = (details: Record<string, unknown>) =>
+    buildAssistantApprovalRequest("computer_use", "Open TextEdit on this computer?", details)
+      .questions[0];
+  const workspaceRule = {
+    scope: { kind: "tool", toolName: "open_application" },
+    suggestedActions: [{ action: "allow_workspace", label: "Always allow" }],
+  };
+
+  it("says that Always allow on opening an app covers every app", () => {
+    const question = card({
+      appAccess: { name: "TextEdit", level: "open", purpose: "Show the letter." },
+      permissionPrompt: workspaceRule,
+    });
+    expect(question.options.map((option) => option.label)).toEqual([
+      "Deny",
+      "Always allow",
+      "Allow once",
+    ]);
+    expect(question.appCard).toEqual({
+      name: "TextEdit",
+      level: "open",
+      purpose: "Show the letter.",
+      alwaysCovers: "Always allow covers opening any app in this workspace.",
+    });
+  });
+
+  it("names the one app when Always allow covers only that", () => {
+    const question = card({
+      appAccess: { name: "TextEdit", bundleId: "com.apple.TextEdit", level: "background" },
+      alwaysAllowApp: { bundleId: "com.apple.TextEdit", name: "TextEdit" },
+      taskConsentScope: "clicking and typing",
+    });
+    expect(question.appCard?.alwaysCovers).toBe(
+      "Always allow covers controlling TextEdit in every session you start.",
+    );
+  });
+
+  it("promises nothing about Always allow when the card does not offer it", () => {
+    expect(
+      card({ appAccess: { name: "TextEdit", level: "open" } }).appCard?.alwaysCovers,
+    ).toBeUndefined();
+  });
+
+  it("introduces the card with one short line", () => {
+    expect(
+      buildAssistantApprovalMessage("computer_use", "Open it?", {
+        appAccess: { name: "TextEdit", level: "open" },
+      }),
+    ).toBe("Asking to open TextEdit");
   });
 });

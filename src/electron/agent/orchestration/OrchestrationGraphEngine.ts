@@ -25,6 +25,7 @@ import {
   MISSION_BOARD_WORKER_KEY,
   type MissionBoardArtifactEvidence,
 } from "../../../shared/mission-board-workflow";
+import { delegatedNodeMessage } from "../runtime/delegated-outcome";
 import { parseVerificationVerdict } from "../runtime/worker-role-registry";
 import { getACPRegistry, type ACPAgentCard } from "../../acp";
 import { RemoteAgentInvoker } from "../../acp/remote-invoker";
@@ -555,9 +556,7 @@ export class OrchestrationGraphEngine extends EventEmitter {
         return {
           success,
           status: refreshed.status,
-          message: success
-            ? "Delegated work completed successfully"
-            : `Delegated work ${refreshed.status}`,
+          message: delegatedNodeMessage(refreshed),
           resultSummary: refreshed.summary || refreshed.output,
           error: refreshed.error,
           node: refreshed,
@@ -1421,9 +1420,13 @@ export class OrchestrationGraphEngine extends EventEmitter {
     });
     const status = taskGraphStatus(task);
     if (status === "blocked") {
-      return blocked(
+      const result = blocked(
         `${classifyRunOutcome(task).label}. The result cannot advance dependent work.`,
       );
+      // The status keeps dependent nodes from starting. Whoever asked for the work still gets
+      // the report, which says what was done and what is missing.
+      const report = task.resultSummary?.trim();
+      return report ? { ...result, summary: report, output: report } : result;
     }
     if (status !== "completed" || run.kind !== "workspace_project") return undefined;
     try {

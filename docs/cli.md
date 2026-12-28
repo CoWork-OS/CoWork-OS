@@ -18,6 +18,15 @@ Remote Control Plane mode is explicit:
 cowork run "summarize the active project" --remote
 ```
 
+For [team rooms](remote-access.md#team-rooms) with external access enabled, use the connected Control Plane to read public messages, wait for updates, post or check delivery. Use the same UUID as the retry key if a response is lost. For moderated rooms, connect to the owner.
+
+```bash
+cowork room read <room-id> "release" --remote
+cowork room wait <room-id> <last-message-id> --remote
+cowork room post <room-id> <retry-key> "Review complete" --remote
+cowork room receipt <room-id> <retry-key> --remote
+```
+
 Use `--remote` only when you intentionally want the CLI to call a running remote Control Plane endpoint. In that mode, configure `COWORK_CONTROL_PLANE_URL` and `COWORK_CONTROL_PLANE_TOKEN`, or pass the equivalent CLI options.
 
 ## CoWork Pulse controls

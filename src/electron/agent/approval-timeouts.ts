@@ -6,6 +6,13 @@
  */
 export const APPROVAL_REQUEST_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * How long Claude Code waits for an answer in Full access. The person chose not to be asked there,
+ * so a request that nobody answers counts as a no and the work goes on without that step, where
+ * it would otherwise stand still for a night.
+ */
+export const UNATTENDED_ANSWER_MS = 15 * 60 * 1000;
+
 /** How long a granted approval may wait to be used once the person decided. */
 export const APPROVAL_GRANT_TTL_MS = 5 * 60 * 1000;
 

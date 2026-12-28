@@ -12,6 +12,28 @@ import {
 const DEFAULT_ROW_HEIGHT = 42;
 const OVERSCAN_PX = 280;
 const VIRTUALIZE_THRESHOLD = 60;
+const NEAR_BOTTOM_PX = 36;
+
+interface ScrollPosition {
+  top: number;
+  height: number;
+  viewport: number;
+}
+
+/**
+ * Whether the list goes on following the newest step after a scroll event. Only the reader moving
+ * up stops it: content that grew below also leaves the bottom behind, and nobody scrolled then.
+ */
+export function followsAfterScroll(
+  following: boolean,
+  last: Pick<ScrollPosition, "top" | "height">,
+  now: ScrollPosition,
+): boolean {
+  if (now.height - now.top - now.viewport <= NEAR_BOTTOM_PX) return true;
+  // A list that got shorter is moved up by the browser.
+  const movedUp = now.top < last.top - 1 && now.height >= last.height;
+  return following && !movedUp;
+}
 
 function MeasuredActivityRow({
   index,
@@ -55,6 +77,7 @@ export function VirtualizedActivityList({
   const previousCountRef = useRef(items.length);
   const didInitialAnchorRef = useRef(false);
   const followLatestRef = useRef(!replay);
+  const lastScrollRef = useRef({ top: 0, height: 0 });
   const [measurementRevision, setMeasurementRevision] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(360);
@@ -98,12 +121,23 @@ export function VirtualizedActivityList({
     const added = Math.max(0, items.length - previousCountRef.current);
     previousCountRef.current = items.length;
     if (added === 0 || replay) return;
-    if (followLatestRef.current) {
-      const frame = requestAnimationFrame(() => scrollToLatest("auto"));
-      return () => cancelAnimationFrame(frame);
-    }
-    setNewActivityCount((count) => count + added);
-  }, [items.length, replay, scrollToLatest]);
+    // Following is done by the observer below, once the new row has its height.
+    if (!followLatestRef.current) setNewActivityCount((count) => count + added);
+  }, [items.length, replay]);
+
+  // A step grows after it was added: its output arrives, a picture loads, it unfolds.
+  const virtualized = items.length >= VIRTUALIZE_THRESHOLD;
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    const content = viewport?.firstElementChild;
+    if (!viewport || !content || replay || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (followLatestRef.current) viewport.scrollTop = viewport.scrollHeight;
+    });
+    observer.observe(content);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [replay, virtualized]);
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
@@ -117,12 +151,15 @@ export function VirtualizedActivityList({
     const viewport = event.currentTarget;
     const nextTop = viewport.scrollTop;
     setScrollTop(nextTop);
-    const nearBottom = viewport.scrollHeight - nextTop - viewport.clientHeight <= 36;
-    followLatestRef.current = !replay && nearBottom;
+    const now = { top: nextTop, height: viewport.scrollHeight, viewport: viewport.clientHeight };
+    const nearBottom = now.height - now.top - now.viewport <= NEAR_BOTTOM_PX;
+    followLatestRef.current =
+      !replay && followsAfterScroll(followLatestRef.current, lastScrollRef.current, now);
+    lastScrollRef.current = now;
     if (nearBottom) setNewActivityCount(0);
   };
 
-  if (items.length < VIRTUALIZE_THRESHOLD) {
+  if (!virtualized) {
     return (
       <div ref={viewportRef} className="activity-group-viewport" onScroll={handleScroll}>
         <div className="action-block-events">{items}</div>

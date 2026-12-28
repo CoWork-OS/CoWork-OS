@@ -1,16 +1,10 @@
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import {
-  ExecutionEnvironmentSelectionSchema,
-  environmentControlKey,
-} from "../../shared/execution-environment";
-import {
   loadSessionRetentionSettings,
   saveSessionRetentionSettings,
 } from "../sessions/session-retention-settings";
 import { normalizeSessionCleanupSettings } from "../../shared/session-cleanup";
 import { injectWebElementPicker } from "../../shared/web-element-picker";
-import { ExecutionEnvironmentController } from "../environments/ExecutionEnvironmentController";
-import { getSafeStorage } from "../utils/safe-storage";
 import { mapBounded, WORKSPACE_READ_CONCURRENCY } from "../utils/bounded-concurrency";
 import { closeBrowserTabViewsForTask } from "../browser/browser-tab-views";
 import { ComposerPredictionCoordinator } from "../agent/ComposerPredictionCoordinator";
@@ -292,6 +286,11 @@ import { createTaskDeleter } from "../sessions/task-deletion";
 import { ActivityRepository } from "../activity/activity-repository-facades";
 
 import { resolveSelectedAgentRoleIds } from "../agents/mentions";
+import {
+  newAgentRoleComputerFields,
+  normalizeAgentRoleComputerFields,
+  normalizeAgentRoleModelFields,
+} from "../agents/agent-role-request";
 
 import {
   SessionMembershipService,
@@ -323,7 +322,6 @@ import {
   UpdateInfo,
   UpdatePreferences,
   TEMP_WORKSPACE_NAME,
-  TEMP_WORKSPACE_ROOT_DIR_NAME,
   Workspace,
   AgentRole as _AgentRole,
   Task,
@@ -340,7 +338,6 @@ import {
   isTempWorkspaceId,
   AgentConfig,
   LLMReasoningEffort,
-  LLMProviderType,
   PdfReviewSummary,
   TaskLearningProgress,
   UnifiedRecallQuery,
@@ -438,13 +435,12 @@ import {
   WorkspaceCreateSchema,
   WorkspacePermissionsUpdateSchema,
   TaskCreateSchema,
+  TaskKillCommandSchema,
   TaskRenameSchema,
   TaskWorkspaceUpdateSchema,
   TaskModelSelectionSchema,
   TaskConnectorOffSchema,
-  AgentRoleModelFieldsSchema,
   TaskMessageSchema,
-  EditQueuedTaskInputSchema,
   DiscardInterruptedTaskSchema,
   TaskRecoverySchema,
   FileImportSchema,
@@ -480,11 +476,6 @@ import {
   WorkspaceIdSchema,
   StringIdSchema,
   AgentRoleAccessProfileIdSchema,
-  AgentRoleWorksOnSchema,
-  AgentRoleDesktopHostSchema,
-  AgentRoleDesktopGroupSchema,
-  AgentRoleFileAccessSchema,
-  AgentRoleDesktopNetworkSchema,
   MCPConnectorOAuthSchema,
   ChatGPTImportSchema,
   TextMemoryImportSchema,
@@ -544,12 +535,14 @@ import {
 import { FileHubService } from "../file-hub/FileHubService";
 import { setupApprovalControlHandlers } from "./approval-control-handlers";
 import { setupManagedSessionHandlers } from "./managed-session-handlers";
+import { setupSessionInviteAcceptHandler } from "./session-invite-handlers";
 import { setupFileHubHandlers } from "./file-hub-handlers";
 import { setupWorkspaceProjectHandlers } from "./workspace-project-handlers";
 import { admitFirstTask } from "./first-task-admission";
 import { WorkspaceProjectService } from "../projects/WorkspaceProjectService";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
+import { setupAppIconHandlers } from "./app-icon-handlers";
 import { setupSidebarIconHandlers } from "./sidebar-icon-handlers";
 import { pickTasteImages, setupTasteHandlers } from "./taste-handlers";
 import { setupLiveSessionHandlers } from "./live-session-handlers";
@@ -559,13 +552,18 @@ import { getBotExamplesStore } from "../agents/bot-examples-store";
 import { defaultBotExampleExtractors, importBotExampleFile } from "../agents/bot-example-import";
 import { getTasteManager } from "../settings/taste-manager";
 import { describeAndStoreTaste } from "../settings/taste-describe";
+import { followUpAccessOptions } from "./follow-up-access";
+import { visibleWorkspaces } from "./workspace-visibility";
 import { createTaskReadHandler } from "./task-read-authorization";
+import { registerQueuedInputHandlers } from "./queued-input-handlers";
+import { registerTaskToolUsageHandlers } from "./task-tool-usage-handlers";
+import { setGuestEventAuthorizer } from "../security/guest-event-gate";
+import { setGuestClientLookup } from "../security/guest-ipc-gate";
 import { PrincipalCapabilityMiddleware } from "../security/PrincipalCapabilityMiddleware";
-import {
-  buildVideoPreviewProbeArgs,
-  buildVideoPreviewTranscodeArgs,
-  canPlayVideoAsIs,
-} from "./video-preview-transcode";
+import { prepareVideoPreviewCopy } from "./video-preview-transcode";
+import { CONVERTED_IMAGE_EXTENSIONS, prepareImagePreviewCopy } from "./image-preview-convert";
+import { PREVIEW_CACHE_DIR } from "./preview-copy";
+import { decodeText, looksLikeText, TEXT_CHECK_BYTES } from "./text-preview";
 import { YouTubeQuestionService } from "../youtube";
 import { assertYouTubeIngestionAccess, createYouTubeIngestionOptions } from "../youtube/access";
 
@@ -606,12 +604,14 @@ import {
 } from "../chronicle/ChronicleSettingsManager";
 import { ComputerUseSessionManager } from "../computer-use/session-manager";
 import { ComputerViewService } from "../computer-use/computer-view-service";
-import { BotDesktopManager, findBotDesktopResources } from "../computer-use/bot-desktop-manager";
+import { BotDesktopManager } from "../computer-use/bot-desktop-manager";
 import {
-  BotTaskRecordings,
-  normalizeTaughtTaskName,
-  parseRecording,
-} from "../computer-use/bot-task-recordings";
+  botDesktopDeps,
+  configureTaughtTasks,
+  isDesktopInUse,
+} from "../computer-use/host-desktops";
+import { computerScreens } from "../computer-use/computer-screens";
+import { HostComputers } from "../computer-use/host-computers";
 import { registerAndroidPhoneHandlers } from "./android-phone-handlers";
 import { ComputerUseHelperRuntime } from "../computer-use/helper-runtime";
 import { CuaSpaceClient, testCuaSpaceConnection } from "../computer-use/cua-space/client";
@@ -710,9 +710,17 @@ import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
 import { setupGpuMachineHandlers } from "./gpu-machine-handlers";
 import { isMainWindowSender, setupClaudeCodeHandlers } from "./claude-code-handlers";
+import { setupOnboardingHandlers } from "./onboarding-handlers";
+import { setupSecondOpinionHandlers } from "./second-opinion-handlers";
 import { setWorkspaceRootsSource } from "../agent/claude-code/locate";
 import { claudeCodeTurnPermits } from "../agent/claude-code/provenance";
-import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
+import {
+  getConnectedAgentRuntime,
+  isPersonalRuntime,
+  personalRuntimeName,
+} from "../../shared/connected-agents";
+import { connectedAgentRuntime } from "../agent/connected-agents/settings";
+import { setupConnectedAgentHandlers } from "./connected-agent-handlers";
 import { setupMeshyHandlers } from "./meshy-handlers";
 import { AnswerDataError, readAnswerDataTable } from "../answer-surfaces/answer-data";
 import { AnswerToolDataStore } from "../answer-surfaces/AnswerToolDataStore";
@@ -757,7 +765,10 @@ import { VoiceSettingsManager } from "../voice/voice-settings-manager";
 import { getVoiceService } from "../voice/VoiceService";
 import {
   createUniqueScopedTempWorkspaceDirectorySync,
-  ensureTempWorkspaceDirectoryPathSync,
+  emptyTempWorkspaceDirectory,
+  ensureSavedTempWorkspaceDirectorySync,
+  getLegacyTempWorkspaceRoot,
+  getTempWorkspaceRoot,
   pruneTempWorkspaces,
 } from "../utils/temp-workspace";
 import type { TriggerEvent } from "../triggers/types";
@@ -777,6 +788,8 @@ type FileViewerRequestOptions = {
   enableImageOcr?: boolean;
   imageOcrMaxChars?: number;
   includeImageContent?: boolean;
+  /** Only the text of a known document type is wanted: convert nothing, guess nothing. */
+  textOnly?: boolean;
   includePdfBase64?: boolean;
   presentationRenderMode?: PptxPreviewRenderMode;
 };
@@ -938,104 +951,6 @@ function warnLargeTaskEventPayloads(
   );
 }
 const ProfileNameSchema = z.string().trim().min(1).max(80);
-const VIDEO_PREVIEW_CACHE_DIR = path.join(os.tmpdir(), "cowork-video-preview-cache");
-const VIDEO_PREVIEW_FFMPEG_TIMEOUT_MS = 60_000;
-const MAX_TRANSCODED_VIDEO_PREVIEW_SIZE = 64 * 1024 * 1024;
-
-let ffmpegCheckedAt = 0;
-let ffmpegAvailable: boolean | null = null;
-
-const isFfmpegInstalled = async (): Promise<boolean> => {
-  const now = Date.now();
-  if (ffmpegAvailable !== null && now - ffmpegCheckedAt < 5 * 60 * 1000) {
-    return ffmpegAvailable;
-  }
-
-  ffmpegCheckedAt = now;
-  try {
-    await execFileAsync("ffmpeg", ["-version"], { timeout: 5_000 });
-    ffmpegAvailable = true;
-    return true;
-  } catch {
-    ffmpegAvailable = false;
-    return false;
-  }
-};
-
-const sanitizeVideoPreviewBaseName = (resolvedPath: string): string => {
-  const baseName = path.basename(resolvedPath, path.extname(resolvedPath));
-  const normalized = baseName.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^_+|_+$/g, "");
-  return normalized.length > 0 ? normalized.slice(0, 80) : "video-preview";
-};
-
-const getCachedVideoPreviewPath = (resolvedPath: string, stats: fsSync.Stats): string => {
-  const safeBase = sanitizeVideoPreviewBaseName(resolvedPath);
-  return path.join(
-    VIDEO_PREVIEW_CACHE_DIR,
-    `${safeBase}-${stats.size}-${Math.floor(stats.mtimeMs)}.webm`,
-  );
-};
-
-const generateTranscodedVideoPreviewDataUrl = async (
-  resolvedPath: string,
-  stats: fsSync.Stats,
-): Promise<string | null> => {
-  if (stats.size > MAX_TRANSCODED_VIDEO_PREVIEW_SIZE) {
-    return null;
-  }
-
-  const hasFfmpeg = await isFfmpegInstalled();
-  if (!hasFfmpeg) {
-    return null;
-  }
-
-  try {
-    const { stdout } = await execFileAsync("ffprobe", buildVideoPreviewProbeArgs(resolvedPath), {
-      timeout: VIDEO_PREVIEW_FFMPEG_TIMEOUT_MS,
-    });
-    if (canPlayVideoAsIs(String(stdout))) return null;
-  } catch {
-    // Without an answer from ffprobe, make the copy that is sure to play.
-  }
-
-  try {
-    await fs.mkdir(VIDEO_PREVIEW_CACHE_DIR, { recursive: true });
-    const previewPath = getCachedVideoPreviewPath(resolvedPath, stats);
-
-    try {
-      await fs.access(previewPath);
-    } catch {
-      const tempOutputPath = `${previewPath}.${process.pid}.tmp.webm`;
-      try {
-        await execFileAsync(
-          "ffmpeg",
-          buildVideoPreviewTranscodeArgs(resolvedPath, tempOutputPath),
-          {
-            timeout: VIDEO_PREVIEW_FFMPEG_TIMEOUT_MS,
-            maxBuffer: 8 * 1024 * 1024,
-          },
-        );
-        await fs.rename(tempOutputPath, previewPath);
-      } catch (ffmpegError) {
-        // Clean up partial output before re-throwing so the outer catch can log and return null.
-        try {
-          await fs.unlink(tempOutputPath);
-        } catch {
-          /* ignore if never created */
-        }
-        throw ffmpegError;
-      }
-    }
-
-    const previewBuffer = await fs.readFile(previewPath);
-    return `data:video/webm;base64,${previewBuffer.toString("base64")}`;
-  } catch (error) {
-    logger.warn(
-      `Video preview transcode failed for ${resolvedPath}: ${error instanceof Error ? error.message : String(error)}`,
-    );
-    return null;
-  }
-};
 
 const isMacSystemSettingsTarget = (value: unknown): value is MacSystemSettingsTarget =>
   value === "microphone" || value === "dictation" || value === "accessibility";
@@ -1157,26 +1072,6 @@ export function getNotificationService(): NotificationService | null {
 }
 
 // Helper to check rate limit and throw if exceeded
-/**
- * A bot's own model from the renderer: a known provider and a model key, or cleared (empty or
- * null becomes null, "follow the default model"). Fields that were not sent stay absent.
- */
-function normalizeAgentRoleModelFields(request: unknown): {
-  providerType?: LLMProviderType | null;
-  modelKey?: string | null;
-} {
-  const raw = (request && typeof request === "object" ? request : {}) as Record<string, unknown>;
-  const value = validateInput(
-    AgentRoleModelFieldsSchema,
-    { providerType: raw.providerType, modelKey: raw.modelKey },
-    "bot model",
-  );
-  return {
-    ...(value.providerType !== undefined ? { providerType: value.providerType || null } : {}),
-    ...(value.modelKey !== undefined ? { modelKey: value.modelKey || null } : {}),
-  };
-}
-
 function checkRateLimit(
   channel: string,
   _config: {
@@ -1340,11 +1235,14 @@ rateLimiter.configure(
 rateLimiter.configure(IPC_CHANNELS.PROTECTED_CREDENTIAL_DELETE, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MEETING_RECORDER_STOP, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.MEETING_RECORDER_WRITE_NOTES, RATE_LIMIT_CONFIGS.expensive);
-rateLimiter.configure(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_QUEUED_INPUTS, RATE_LIMIT_CONFIGS.frequent);
 rateLimiter.configure(IPC_CHANNELS.TASK_STEP_FEEDBACK, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_DISCARD_INTERRUPTED, RATE_LIMIT_CONFIGS.limited);
-rateLimiter.configure(IPC_CHANNELS.TASK_RECOVER_RUN, RATE_LIMIT_CONFIGS.limited);
+// Reviewing changes takes one call per change and only reads or updates the local database. A
+// verification retry runs a model, so it has its own, lower limit.
+export const TASK_RETRY_VERIFICATION_LIMIT = `${IPC_CHANNELS.TASK_RECOVER_RUN}:retry_verification`;
+rateLimiter.configure(IPC_CHANNELS.TASK_RECOVER_RUN, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(TASK_RETRY_VERIFICATION_LIMIT, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_WRAP_UP, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_FORK_SESSION, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_UPDATE_WORKSPACE, RATE_LIMIT_CONFIGS.limited);
@@ -1600,29 +1498,18 @@ export async function setupIpcHandlers(
   // Each bot's own desktop (Works on: Its own desktop), in containers on this computer.
   const desktopViewers = new Map<string, BrowserWindow>();
   const botDesktops = BotDesktopManager.configure({
-    dataDir: () => _app.getPath("userData"),
-    resourcesDir: findBotDesktopResources,
-    desktopHostFor: (botId) => agentDaemon.getAgentRoleById(botId)?.desktopHost,
-    desktopGroupFor: (botId) => agentDaemon.getAgentRoleById(botId)?.desktopGroup,
-    desktopNetworkFor: (botId) => agentDaemon.getAgentRoleById(botId)?.desktopNetwork,
-    desktopHosts: () =>
-      agentDaemon
-        .getActiveAgentRoles()
-        .map((role) => role.desktopHost)
-        .filter((host): host is string => typeof host === "string" && host.length > 0),
-    hostUid: process.getuid?.(),
+    ...botDesktopDeps(agentDaemon, () => _app.getPath("userData")),
     // An open viewer window (after take-over) is use: the desktop is not stopped as idle.
-    // Viewers are per bot, desktops per key (bots can share one).
-    inUse: (desktopKey) =>
-      [...desktopViewers].some(
-        ([botId, viewer]) => !viewer.isDestroyed() && botDesktops.desktopKey(botId) === desktopKey,
-      ),
+    inUse: isDesktopInUse,
   });
   void botDesktops.stopLeftovers();
   _app.on("will-quit", () => botDesktops.stopAllOnQuit());
+  configureTaughtTasks(() => _app.getPath("userData"));
   const computerView = ComputerViewService.getInstance();
+  const computers = new HostComputers(agentDaemon);
   computerView.configure({
     revokeViewer: (taskId) => {
+      computerScreens.revokeControl(taskId);
       desktopViewers.get(taskId)?.destroy();
       const botId = agentDaemon.getTask(taskId)?.assignedAgentRoleId;
       if (botId) desktopViewers.get(botId)?.destroy();
@@ -1633,23 +1520,7 @@ export async function setupIpcHandlers(
     },
     logEvent: (taskId, type, payload) => agentDaemon.logEvent(taskId, type as Any, payload),
     captureBrowser: (taskId) => getBrowserWorkbenchService().capturePreview(taskId),
-    captureDesktop: async (taskId) => {
-      const task = agentDaemon.getTask(taskId);
-      if (task?.agentConfig?.executionEnvironmentBinding) {
-        const workspace = agentDaemon.getEffectiveWorkspaceForTask(taskId);
-        if (!workspace) return null;
-        const computer = new ExecutionEnvironmentController(workspace, agentDaemon, taskId);
-        try {
-          const png = await computer.capture();
-          return png ? { png, label: "Task computer" } : null;
-        } finally {
-          await computer.close();
-        }
-      }
-      const botId = task?.assignedAgentRoleId;
-      const png = botId ? await botDesktops.captureIfRunning(botId) : null;
-      return png ? { png, label: "Its own desktop" } : null;
-    },
+    captureDesktop: (taskId) => computers.capture(taskId),
     setBrowserPaused: (taskId, paused) =>
       getBrowserWorkbenchService().setPausedByUserForTask(taskId, paused),
   });
@@ -1672,17 +1543,7 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_WATCH, (event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_WATCH);
     const id = readComputerViewTaskId(taskId);
-    const binding = agentDaemon.getTask(id)?.agentConfig?.executionEnvironmentBinding;
-    if (binding) {
-      computerView.bindEnvironment(id, environmentControlKey(binding));
-      computerView.publishEnvironment(id, {
-        id: binding.id,
-        backend: binding.selection.backend,
-        lifetime: binding.selection.lifetime,
-        state: binding.state,
-        error: binding.error,
-      });
-    }
+    computers.syncEnvironment(id);
     const senderId = event.sender.id;
     let watched = computerViewWatches.get(senderId);
     if (!watched) {
@@ -1714,200 +1575,106 @@ export async function setupIpcHandlers(
   });
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_TAKE_OVER, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_TAKE_OVER);
-    const id = readComputerViewTaskId(taskId);
-    if (!(await agentDaemon.getTaskById(id))) throw new Error("Task not found");
-    const binding = agentDaemon.getTask(id)?.agentConfig?.executionEnvironmentBinding;
-    if (binding) computerView.bindEnvironment(id, environmentControlKey(binding));
-    const state = computerView.takeOver(id);
-    if (binding) await ExecutionEnvironmentController.quiesce(environmentControlKey(binding));
-    return state;
+    return computers.takeOver(readComputerViewTaskId(taskId));
   });
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_HAND_BACK, (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_HAND_BACK);
-    const id = readComputerViewTaskId(taskId);
-    return computerView.handBack(id);
+    return computers.handBack(readComputerViewTaskId(taskId));
   });
-  const taskComputer = async (taskId: unknown): Promise<ExecutionEnvironmentController | null> => {
-    const task = await agentDaemon.getTaskById(readComputerViewTaskId(taskId));
-    if (!task) throw new Error("Task not found");
-    const role = task.assignedAgentRoleId
-      ? agentDaemon.getAgentRoleById(task.assignedAgentRoleId)
-      : undefined;
-    if (
-      !task.agentConfig?.executionEnvironment &&
-      !task.agentConfig?.executionEnvironmentBinding &&
-      !role?.executionEnvironment
-    )
-      return null;
-    const workspace = agentDaemon.getEffectiveWorkspaceForTask(task.id);
-    if (!workspace) throw new Error("Task workspace not found");
-    return new ExecutionEnvironmentController(workspace, agentDaemon, task.id);
-  };
   ipcMain.handle(
     IPC_CHANNELS.COMPUTER_ENVIRONMENT_ACTION,
-    async (_event, taskId: unknown, action: unknown) => {
-      const id = readComputerViewTaskId(taskId);
-      if (!["status", "reconcile", "finish"].includes(String(action)))
-        throw new Error("Unsupported computer action");
-      const computer = await taskComputer(id);
-      if (!computer) throw new Error("This task has no isolated computer");
-      try {
-        return await computer.execute("computer_environment", { action });
-      } finally {
-        await computer.close();
-      }
-    },
+    (_event, taskId: unknown, action: unknown) =>
+      computers.environmentAction(readComputerViewTaskId(taskId), action),
   );
   // The bot's own desktop in a window of its own: the full, interactive view for take-over.
-  const desktopBotForTask = async (taskId: unknown): Promise<{ botId: string; name: string }> => {
-    const task = await agentDaemon.getTaskById(readComputerViewTaskId(taskId));
-    const botId = task?.assignedAgentRoleId;
-    const role = botId ? agentDaemon.getAgentRoleById(botId) : undefined;
-    if (
-      task?.agentConfig?.executionEnvironment ||
-      task?.agentConfig?.executionEnvironmentBinding ||
-      role?.executionEnvironment
-    )
-      throw new Error(
-        "Use the task computer file tools; legacy desktop teaching is unavailable for this environment.",
-      );
-    if (!botId || role?.worksOn !== "own_desktop") {
-      throw new Error("This bot doesn't work on its own desktop.");
-    }
-    return { botId, name: role.displayName || "Bot" };
-  };
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_OPEN_DESKTOP, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_OPEN_DESKTOP);
-    const computer = await taskComputer(taskId);
-    try {
-      const { botId, name } = computer
-        ? { botId: readComputerViewTaskId(taskId), name: "Task computer" }
-        : await desktopBotForTask(taskId);
-      // Establish the current generation's resource mapping before checking viewer authority.
-      if (computer) await computer.ensure();
-      const viewOnly = !computerView.ownsControl(readComputerViewTaskId(taskId));
-      const url = computer
-        ? await computer.viewer(viewOnly)
-        : await botDesktops.viewerUrl(botId, { viewOnly });
-      // A hand-back may have happened while the backend prepared its viewer URL.
-      if (!viewOnly && !computerView.ownsControl(readComputerViewTaskId(taskId))) {
-        throw new Error("Computer control changed while opening the desktop. Open it again.");
-      }
-      if (!url) return { opened: true };
-      const origin = new URL(url).origin;
-      if (await reuseDesktopViewer(desktopViewers.get(botId), url)) return { opened: true };
-      const viewer = new BrowserWindow({
-        width: 1300,
-        height: 860,
-        title: `${name}'s desktop`,
-        autoHideMenuBar: true,
-        webPreferences: {
-          sandbox: true,
-          contextIsolation: true,
-          nodeIntegration: false,
-          partition: "cowork-bot-desktop-viewer",
-        },
-      });
-      // The viewer stays on the desktop's own loopback address.
-      viewer.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-      viewer.webContents.on("will-navigate", (navigation, target) => {
-        if (new URL(target).origin !== origin) navigation.preventDefault();
-      });
-      viewer.on("page-title-updated", (titleEvent) => titleEvent.preventDefault());
-      viewer.on("closed", () => desktopViewers.delete(botId));
-      desktopViewers.set(botId, viewer);
-      await viewer.loadURL(url);
-      return { opened: true };
-    } finally {
-      await computer?.close();
-    }
+    const id = readComputerViewTaskId(taskId);
+    const { viewerId, name, url, desktopKey, viewOnly } = await computers.openScreen(id);
+    if (!url) return { opened: true };
+    const origin = new URL(url).origin;
+    if (await reuseDesktopViewer(desktopViewers.get(viewerId), url)) return { opened: true };
+    const viewer = new BrowserWindow({
+      width: 1300,
+      height: 860,
+      title: `${name}'s desktop`,
+      autoHideMenuBar: true,
+      webPreferences: {
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        partition: "cowork-bot-desktop-viewer",
+      },
+    });
+    // The viewer stays on the desktop's own loopback address.
+    viewer.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    viewer.webContents.on("will-navigate", (navigation, target) => {
+      if (new URL(target).origin !== origin) navigation.preventDefault();
+    });
+    viewer.on("page-title-updated", (titleEvent) => titleEvent.preventDefault());
+    const forgetScreen = computerScreens.add({
+      taskId: id,
+      desktopKey,
+      interactive: !viewOnly,
+      close: () => viewer.destroy(),
+    });
+    viewer.on("closed", () => {
+      forgetScreen();
+      desktopViewers.delete(viewerId);
+    });
+    desktopViewers.set(viewerId, viewer);
+    await viewer.loadURL(url);
+    return { opened: true };
   });
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_DESKTOP_FILES, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_DESKTOP_FILES);
-    const { botId } = await desktopBotForTask(taskId);
-    return botDesktops.listFiles(botId, 20);
+    return computers.listFiles(readComputerViewTaskId(taskId));
   });
   ipcMain.handle(
     IPC_CHANNELS.COMPUTER_VIEW_REVEAL_DESKTOP_FILE,
     async (_event, taskId: unknown, filePath: unknown) => {
       checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_REVEAL_DESKTOP_FILE);
-      const { botId } = await desktopBotForTask(taskId);
-      // Resolved inside the bot's own work folder only (no "..", no links out of it).
-      shell.showItemInFolder(botDesktops.localFilePath(botId, filePath));
+      shell.showItemInFolder(
+        await computers.localFilePath(readComputerViewTaskId(taskId), filePath),
+      );
       return { revealed: true };
     },
   );
-  // Teach a task: after taking over, the person records doing a task once on the bot's own
-  // desktop, and the bot can replay it. Recordings live in CoWork's app data, never on the
-  // desktop, encrypted with the OS keychain when it is available.
-  const taughtTasks = BotTaskRecordings.configure({
-    dataDir: () => _app.getPath("userData"),
-    cipher: () => {
-      const storage = getSafeStorage();
-      return storage?.isEncryptionAvailable()
-        ? {
-            encrypt: (plain) => storage.encryptString(plain.toString("utf8")),
-            decrypt: (sealed) => Buffer.from(storage.decryptString(sealed), "utf8"),
-          }
-        : null;
-    },
-  });
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_START_RECORDING, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_START_RECORDING);
-    const { botId } = await desktopBotForTask(taskId);
-    // You teach by doing the task yourself, so the bot must be handed off first.
-    if (!computerView.isHeldByPerson(readComputerViewTaskId(taskId))) {
-      throw new Error("Take over first, then record the task on the bot's desktop.");
-    }
-    await botDesktops.startRecording(botId);
+    await computers.startRecording(readComputerViewTaskId(taskId));
     return { recording: true };
   });
   ipcMain.handle(
     IPC_CHANNELS.COMPUTER_VIEW_FINISH_RECORDING,
     async (_event, taskId: unknown, name: unknown) => {
       checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_FINISH_RECORDING);
-      const { botId } = await desktopBotForTask(taskId);
-      if (name === null) {
-        await botDesktops.finishRecording(botId, false);
-        return null;
-      }
-      // Checked before stopping, so a bad name doesn't lose the recording.
-      const taskName = normalizeTaughtTaskName(name);
-      const events = parseRecording(await botDesktops.finishRecording(botId, true));
-      return taughtTasks.save(botId, taskName, events);
+      return computers.finishRecording(readComputerViewTaskId(taskId), name);
     },
   );
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_TAUGHT_TASKS, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_TAUGHT_TASKS);
-    const { botId } = await desktopBotForTask(taskId);
-    return taughtTasks.list(botId);
+    return computers.listTaughtTasks(readComputerViewTaskId(taskId));
   });
   ipcMain.handle(
     IPC_CHANNELS.COMPUTER_VIEW_DELETE_TAUGHT_TASK,
     async (_event, taskId: unknown, taughtTaskId: unknown) => {
       checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_DELETE_TAUGHT_TASK);
-      const { botId } = await desktopBotForTask(taskId);
       return {
-        deleted: taughtTasks.delete(botId, validateInput(UUIDSchema, taughtTaskId, "taught task")),
+        deleted: await computers.deleteTaughtTask(
+          readComputerViewTaskId(taskId),
+          validateInput(UUIDSchema, taughtTaskId, "taught task"),
+        ),
       };
     },
   );
   ipcMain.handle(IPC_CHANNELS.COMPUTER_VIEW_STOP_DESKTOP, async (_event, taskId: unknown) => {
     checkRateLimit(IPC_CHANNELS.COMPUTER_VIEW_STOP_DESKTOP);
-    const computer = await taskComputer(taskId);
-    if (computer) {
-      try {
-        desktopViewers.get(readComputerViewTaskId(taskId))?.close();
-        await computer.finish();
-        return { stopped: true };
-      } finally {
-        await computer.close();
-      }
-    }
-    const { botId } = await desktopBotForTask(taskId);
-    desktopViewers.get(botId)?.close();
-    await botDesktops.stop(botId);
-    computerView.noteReleased(readComputerViewTaskId(taskId), "own_desktop");
+    const id = readComputerViewTaskId(taskId);
+    const botId = agentDaemon.getTask(id)?.assignedAgentRoleId;
+    desktopViewers.get(id)?.close();
+    if (botId) desktopViewers.get(botId)?.close();
+    await computers.stop(id);
     return { stopped: true };
   });
 
@@ -1949,8 +1716,8 @@ export async function setupIpcHandlers(
       if (typeof request?.revision !== "string" || request.revision.length > 200) return null;
       const task = await taskRepo.findById(taskId);
       if (!task || !classifyRunOutcome(task).canAdvance) return null;
-      // A Claude Code session is never sent to another provider.
-      if (isClaudeCodeRuntime(task.agentConfig)) return null;
+      // A session in Claude Code or another agent is never sent to another provider.
+      if (isPersonalRuntime(task.agentConfig)) return null;
       const events = await taskEventRepo.findByTaskIdAndTypes(
         taskId,
         ["user_message", "assistant_message", "task_completed"],
@@ -2069,6 +1836,15 @@ export async function setupIpcHandlers(
   const inputRequestRepo = new InputRequestRepository(db);
   const workContextService = new WorkContextService(db);
   const sessionMembershipService = new SessionMembershipService(db);
+  // From here on the gate in front of every IPC handler knows which windows are guests.
+  setGuestEventAuthorizer((clientId, taskId) =>
+    sessionMembershipService.authorizeTaskAction(
+      taskId,
+      "view",
+      sessionMembershipService.principalForClient(clientId),
+    ),
+  );
+  setGuestClientLookup((clientId) => sessionMembershipService.isGuestClient(clientId));
   const principalCapabilities = new PrincipalCapabilityMiddleware(db, sessionMembershipService);
   const handleTaskRead = <Args extends unknown[], Result>(
     channel: string,
@@ -2647,8 +2423,6 @@ export async function setupIpcHandlers(
     }
   };
 
-  const tempWorkspaceRoot = path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME);
-
   const normalizeTempPermissions = (existing?: Workspace): Workspace["permissions"] => ({
     ...existing?.permissions,
     read: true,
@@ -2664,10 +2438,7 @@ export async function setupIpcHandlers(
     workspacePath: string,
     existing?: Workspace,
   ): Promise<Workspace> => {
-    const safeWorkspacePath = ensureTempWorkspaceDirectoryPathSync(
-      tempWorkspaceRoot,
-      workspacePath,
-    );
+    const safeWorkspacePath = ensureSavedTempWorkspaceDirectorySync(workspacePath);
     const createdAt = existing?.createdAt ?? Date.now();
     const lastUsedAt = Date.now();
     const permissions = normalizeTempPermissions(existing);
@@ -2701,17 +2472,19 @@ export async function setupIpcHandlers(
     let workspace: Workspace;
 
     if (!createNew) {
-      const existingTemp = (await workspaceRepo.findAll()).find((workspace) =>
-        isTempWorkspaceInScope(workspace.id, "ui"),
+      // One whose folder is gone belongs to a session that still needs its path to resume.
+      const existingTemp = (await workspaceRepo.findAll()).find(
+        (workspace) =>
+          isTempWorkspaceInScope(workspace.id, "ui") && fsSync.existsSync(workspace.path),
       );
       if (existingTemp) {
         workspace = await ensureTempWorkspace(existingTemp.id, existingTemp.path, existingTemp);
       } else {
-        const created = createUniqueScopedTempWorkspaceDirectorySync(tempWorkspaceRoot, "ui");
+        const created = createUniqueScopedTempWorkspaceDirectorySync(getTempWorkspaceRoot(), "ui");
         workspace = await ensureTempWorkspace(created.workspaceId, created.path);
       }
     } else {
-      const created = createUniqueScopedTempWorkspaceDirectorySync(tempWorkspaceRoot, "ui");
+      const created = createUniqueScopedTempWorkspaceDirectorySync(getTempWorkspaceRoot(), "ui");
       workspace = await ensureTempWorkspace(created.workspaceId, created.path);
     }
 
@@ -2720,7 +2493,8 @@ export async function setupIpcHandlers(
     try {
       await pruneTempWorkspaces({
         db,
-        tempWorkspaceRoot,
+        tempWorkspaceRoot: getTempWorkspaceRoot(),
+        legacyTempWorkspaceRoot: getLegacyTempWorkspaceRoot(),
         currentWorkspaceId: workspace.id,
         protectedWorkspaceIds: getActiveTempWorkspaceLeases(),
       });
@@ -3013,6 +2787,7 @@ export async function setupIpcHandlers(
         enableImageOcr,
         imageOcrMaxChars,
         includeImageContent = true,
+        textOnly = false,
         includePdfBase64 = false,
         presentationRenderMode = "full",
       } = data;
@@ -3105,8 +2880,18 @@ export async function setupIpcHandlers(
           ".prettierrc",
           ".eslintrc",
         ];
-        const imageExtensions = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico"];
-        const videoExtensions = [".mp4", ".webm"];
+        const imageExtensions = [
+          ".png",
+          ".jpg",
+          ".jpeg",
+          ".gif",
+          ".webp",
+          ".avif",
+          ".svg",
+          ".bmp",
+          ".ico",
+        ];
+        const videoExtensions = [".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mpg", ".mpeg"];
         const audioExtensions = [".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac"];
 
         if (ext === ".md" || ext === ".markdown") return "markdown";
@@ -3138,7 +2923,7 @@ export async function setupIpcHandlers(
         if (ext === ".xlsx" || ext === ".xls" || ext === ".xlsm") return "xlsx";
         if (ext === ".json" || ext === ".jsonl" || ext === ".geojson") return "json";
         if (ext === ".csv" || ext === ".tsv") return "csv";
-        if (imageExtensions.includes(ext)) return "image";
+        if (imageExtensions.includes(ext) || CONVERTED_IMAGE_EXTENSIONS.has(ext)) return "image";
         if (videoExtensions.includes(ext)) return "video";
         if (audioExtensions.includes(ext)) return "audio";
         if (codeExtensions.includes(ext)) return "code";
@@ -3168,6 +2953,22 @@ export async function setupIpcHandlers(
           fileType = "json";
         }
       }
+      // Files without a known extension, such as Dockerfile, LICENSE or .gitignore, are shown
+      // when what they hold is text.
+      const isGuessedText =
+        fileType === "unsupported" && !textOnly && stats.isFile()
+          ? await (async () => {
+              const handle = await fs.open(fileReadPath, "r");
+              try {
+                const head = Buffer.alloc(Math.min(TEXT_CHECK_BYTES, stats.size));
+                const { bytesRead } = await handle.read(head, 0, head.length, 0);
+                return looksLikeText(head.subarray(0, bytesRead));
+              } finally {
+                await handle.close();
+              }
+            })()
+          : false;
+      if (isGuessedText) fileType = "code";
       const shouldAttemptImageOcr = shouldRunImageOcr({
         enableImageOcr,
         extension,
@@ -3178,8 +2979,8 @@ export async function setupIpcHandlers(
       const MAX_TEXT_SIZE = 5 * 1024 * 1024; // 5MB
       const MAX_PDF_SIZE = 75 * 1024 * 1024; // 75MB
       const MAX_PDF_BASE64_SIZE = 25 * 1024 * 1024; // 25MB for inline review surfaces
-      const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB
-      const MAX_VIDEO_SIZE = 500 * 1024 * 1024; // 500MB
+      const MAX_IMAGE_SIZE = 50 * 1024 * 1024; // 50MB
+      const MAX_CONVERTED_IMAGE_SIZE = 500 * 1024 * 1024; // The copy that is shown is far smaller
       const MAX_AUDIO_SIZE = 200 * 1024 * 1024; // 200MB
       const MAX_PPTX_VIEWER_SIZE = 50 * 1024 * 1024; // 50MB before hard-stop
       const MAX_XLSX_SIZE = 20 * 1024 * 1024; // 20MB for spreadsheets
@@ -3187,16 +2988,12 @@ export async function setupIpcHandlers(
       const MAX_INLINE_VIDEO_DATA_URL_SIZE = 25 * 1024 * 1024; // 25MB for reliable in-app playback
       const MAX_INLINE_AUDIO_DATA_URL_SIZE = 25 * 1024 * 1024;
 
-      if (fileType === "image" && stats.size > MAX_IMAGE_SIZE) {
+      const convertsImage = CONVERTED_IMAGE_EXTENSIONS.has(extension);
+      const maxImageSize = convertsImage ? MAX_CONVERTED_IMAGE_SIZE : MAX_IMAGE_SIZE;
+      if (fileType === "image" && stats.size > maxImageSize) {
         return {
           success: false,
-          error: "File too large for preview (max 10MB for images)",
-        };
-      }
-      if (fileType === "video" && stats.size > MAX_VIDEO_SIZE) {
-        return {
-          success: false,
-          error: "File too large for preview (max 500MB for videos)",
+          error: `File too large for preview (max ${maxImageSize / (1024 * 1024)}MB for this kind of image)`,
         };
       }
       if (fileType === "audio" && stats.size > MAX_AUDIO_SIZE) {
@@ -3273,12 +3070,13 @@ export async function setupIpcHandlers(
           case "code":
           case "text":
           case "json": {
-            content = await fs.readFile(fileReadPath, "utf-8");
+            // The extension determines presentation, not the file's character encoding.
+            content = decodeText(await fs.readFile(fileReadPath));
             break;
           }
 
           case "csv": {
-            content = await fs.readFile(fileReadPath, "utf-8");
+            content = decodeText(await fs.readFile(fileReadPath));
             spreadsheetPreview = buildDelimitedSpreadsheetPreview(content, {
               delimiter: extension === ".tsv" ? "\t" : ",",
               sheetName: path.basename(fileReadPath, extension),
@@ -3324,12 +3122,30 @@ export async function setupIpcHandlers(
               ".jpeg": "image/jpeg",
               ".gif": "image/gif",
               ".webp": "image/webp",
+              ".avif": "image/avif",
               ".svg": "image/svg+xml",
               ".bmp": "image/bmp",
               ".ico": "image/x-icon",
             };
 
-            if (includeImageContent) {
+            if (includeImageContent && convertsImage && !textOnly) {
+              try {
+                const copy = await prepareImagePreviewCopy(fileReadPath, stats);
+                const buffer = await fs.readFile(copy.path);
+                content = `data:${copy.mimeType};base64,${buffer.toString("base64")}`;
+              } catch (error) {
+                logger.warn(
+                  `Image preview copy failed for ${fileReadPath}: ${error instanceof Error ? error.message : String(error)}`,
+                );
+                return {
+                  success: false,
+                  error:
+                    process.platform !== "darwin" && extension.startsWith(".hei")
+                      ? "This photo can't be previewed here. HEIC photos need heif-convert on this computer."
+                      : "This picture can't be previewed here.",
+                };
+              }
+            } else if (includeImageContent && !convertsImage) {
               const buffer = await fs.readFile(fileReadPath);
               const mimeType = mimeTypes[extension] || "image/png";
               content = `data:${mimeType};base64,${buffer.toString("base64")}`;
@@ -3343,6 +3159,7 @@ export async function setupIpcHandlers(
           }
 
           case "audio": {
+            if (textOnly) break;
             mimeType =
               ((mime.lookup(fileReadPath) || undefined) as string | undefined) || undefined;
             if (!mimeType || !mimeType.startsWith("audio/")) {
@@ -3381,18 +3198,33 @@ export async function setupIpcHandlers(
           }
 
           case "video": {
-            mimeType =
-              ((mime.lookup(fileReadPath) || undefined) as string | undefined) || undefined;
-            if (!mimeType || (mimeType !== "video/mp4" && mimeType !== "video/webm")) {
-              return { success: false, error: "Unsupported video type" };
-            }
-            if (mimeType === "video/mp4") {
-              const transcodedPreviewUrl = await generateTranscodedVideoPreviewDataUrl(
-                fileReadPath,
-                stats,
-              );
-              if (transcodedPreviewUrl) {
-                playbackUrl = transcodedPreviewUrl;
+            // A message with a video attached must not wait for a conversion.
+            if (textOnly) break;
+            // A MOV that plays as it is holds the same streams as an MP4, and is served as one.
+            mimeType = extension === ".webm" ? "video/webm" : "video/mp4";
+            if (extension !== ".webm") {
+              let copyPath: string | null = null;
+              try {
+                copyPath = await prepareVideoPreviewCopy(fileReadPath, stats);
+              } catch (error) {
+                logger.warn(
+                  `Video preview copy failed for ${fileReadPath}: ${error instanceof Error ? error.message : String(error)}`,
+                );
+                if (![".mp4", ".mov", ".m4v"].includes(extension)) {
+                  return {
+                    success: false,
+                    error:
+                      "This video couldn't be converted for a preview. Check that ffmpeg is installed, or open it in another app.",
+                  };
+                }
+                // The player then tries the file itself, and says so if it can't play it.
+              }
+              if (copyPath) {
+                playbackUrl = createLocalPreviewFileUrl({
+                  resolvedPath: copyPath,
+                  rootPath: PREVIEW_CACHE_DIR,
+                  mimeType,
+                });
                 content = null;
                 break;
               }
@@ -4736,11 +4568,13 @@ export async function setupIpcHandlers(
     );
   });
 
-  ipcMain.handle(IPC_CHANNELS.WORKSPACE_LIST, async () => {
+  ipcMain.handle(IPC_CHANNELS.WORKSPACE_LIST, async (event) => {
     // Filter out temp workspaces from user workspace lists.
     const allWorkspaces = await workspaceRepo.findAll();
-    return allWorkspaces.filter(
-      (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
+    return visibleWorkspaces(
+      event,
+      allWorkspaces.filter((workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id)),
+      listVisibleTasks,
     );
   });
 
@@ -4749,8 +4583,11 @@ export async function setupIpcHandlers(
     return getOrCreateTempWorkspace(options);
   });
 
-  ipcMain.handle(IPC_CHANNELS.WORKSPACE_SELECT, async (_, id: string) => {
+  ipcMain.handle(IPC_CHANNELS.WORKSPACE_SELECT, async (event, id: string) => {
     const workspace = await workspaceRepo.findById(id);
+    if (workspace && !(await visibleWorkspaces(event, [workspace], listVisibleTasks)).length) {
+      throw new Error("None of the sessions shared with you are in this folder.");
+    }
     if (workspace) {
       try {
         await workspaceRepo.updateLastUsedAt(workspace.id);
@@ -5040,6 +4877,14 @@ export async function setupIpcHandlers(
             : {}),
         }
       : undefined;
+    const connectedAgent = getConnectedAgentRuntime(normalizedAgentConfig);
+    if (normalizedAgentConfig && connectedAgent) {
+      // The name and the offered choices come from the saved agent, not from the window.
+      normalizedAgentConfig.externalRuntime = connectedAgentRuntime(
+        connectedAgent.agentId,
+        connectedAgent.options,
+      );
+    }
 
     const mentionedAgentRoleIds = validated.agentMentions?.length
       ? resolveSelectedAgentRoleIds(
@@ -5077,7 +4922,7 @@ export async function setupIpcHandlers(
     // A reply may be lost after the durable insert. The original owner alone starts side effects.
     if (!submission.created) return submission.task;
     const task = submission.task;
-    // The Claude Code runtime starts only for a person at this app's own window.
+    // Claude Code and other added agents start only for a person at this app's own window.
     if (isMainWindowSender(event, computerUseMainWindow()))
       claudeCodeTurnPermits.permitTask(task.id);
 
@@ -5085,7 +4930,7 @@ export async function setupIpcHandlers(
       generateTitle &&
       !normalizedAgentConfig?.botConversation &&
       // Writing a title would send the prompt to another provider.
-      !isClaudeCodeRuntime(normalizedAgentConfig)
+      !isPersonalRuntime(normalizedAgentConfig)
     ) {
       scheduleTaskTitleGeneration(task, prompt, normalizedAgentConfig);
     }
@@ -5193,7 +5038,10 @@ export async function setupIpcHandlers(
     return { accepted, draft: await composerDraftRepo.get(draft.draftKey, owner) };
   }
 
-  ipcMain.handle(IPC_CHANNELS.COMPOSER_DRAFT_CLEAR, async (_, request: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.COMPOSER_DRAFT_CLEAR, async (event, request: unknown) => {
+    // Saved drafts are the owner's. A guest has none, and their composer waits for this answer
+    // after a send before it empties the message box.
+    if (!isLocalOwner(event)) return { cleared: false, releasedAttachments: 0 };
     const owner = validateComposerDraftOwner(request);
     await assertComposerDraftOwner(owner);
     const revision =
@@ -5770,6 +5618,7 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.TASK_RECOVER_RUN, async (event, data: unknown) => {
     checkRateLimit(IPC_CHANNELS.TASK_RECOVER_RUN);
     const input = validateInput(TaskRecoverySchema, data, "run recovery");
+    if (input.action === "retry_verification") checkRateLimit(TASK_RETRY_VERIFICATION_LIMIT);
     const authorization = await authorizeTaskForEvent(event, input.taskId, "manage");
     const actor = authorization.actor.principalId;
     const result = await agentDaemon.recoverTaskRun(input, actor);
@@ -5791,7 +5640,9 @@ export async function setupIpcHandlers(
     const authorization = await authorizeTaskForEvent(event, validated, "manage");
     // Resume daemon first. The daemon owns lifecycle transitions and may finish the
     // task before this call returns, so do not force a stale "executing" write here.
-    const resumed = await agentDaemon.resumeTask(validated);
+    const resumed = isMainWindowSender(event, computerUseMainWindow())
+      ? await agentDaemon.resumeTask(validated, { byPerson: true })
+      : await agentDaemon.resumeTask(validated);
     if (!resumed) {
       logger.warn(
         `[IPC] TASK_RESUME ignored for task ${validated}: no active executor available to resume`,
@@ -5953,12 +5804,10 @@ export async function setupIpcHandlers(
     },
   );
 
-  ipcMain.handle(
-    IPC_CHANNELS.TASK_KILL_COMMAND,
-    async (_, data: { taskId: string; force?: boolean }) => {
-      return agentDaemon.killCommandInTask(data.taskId, data.force);
-    },
-  );
+  ipcMain.handle(IPC_CHANNELS.TASK_KILL_COMMAND, async (_, data) => {
+    const { taskId, force, commandId } = validateInput(TaskKillCommandSchema, data, "stop command");
+    return agentDaemon.killCommandInTask(taskId, force, commandId);
+  });
 
   ipcMain.handle(IPC_CHANNELS.TASK_RENAME, async (_, data) => {
     const validated = validateInput(TaskRenameSchema, data, "task rename");
@@ -6016,6 +5865,8 @@ export async function setupIpcHandlers(
     sessions: sessionRetentionService,
   });
 
+  setupAppIconHandlers({ assertTrustedSender: assertTrustedMailboxSender });
+
   setupSidebarIconHandlers({
     findTask: (id) => taskRepo.findById(id),
     findWorkspace: (id) => workspaceRepo.findById(id),
@@ -6058,6 +5909,7 @@ export async function setupIpcHandlers(
     daemon: agentDaemon,
     closeBrowserTabViews: closeBrowserTabViewsForTask,
     purgeTaskFiles: (params) => MemoryWorkspacePurgeService.purgeTaskFiles(params),
+    emptyTempFolder: emptyTempWorkspaceDirectory,
     logger,
   });
 
@@ -6425,6 +6277,8 @@ export async function setupIpcHandlers(
     },
   );
 
+  registerTaskToolUsageHandlers(principalCapabilities, taskEventRepo);
+
   /** True when `eventId` is one of the task's own replies (a message or completion summary). */
   const replyEventRepo = new TaskEventReplayRepository(db);
   const isTaskReplyEvent = async (taskId: string, eventId: string): Promise<boolean> => {
@@ -6549,11 +6403,22 @@ export async function setupIpcHandlers(
     await authorizeTaskForEvent(event, taskId, "view");
     return agentDaemon.getQueuedTaskInputs(taskId);
   });
-  ipcMain.handle(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, async (event, data) => {
-    checkRateLimit(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT);
-    const input = validateInput(EditQueuedTaskInputSchema, data, "queued message edit");
-    await authorizeTaskForEvent(event, input.taskId, "contribute");
-    return agentDaemon.editQueuedTaskInput(input);
+  registerQueuedInputHandlers({
+    checkRateLimit,
+    authorize: async (event, taskId) => {
+      await authorizeTaskForEvent(event, taskId, "contribute");
+      // A message waiting for the owner's own agent carries their permission to start a turn.
+      const config = isLocalOwner(event)
+        ? undefined
+        : (await taskRepo.findById(taskId))?.agentConfig;
+      if (isPersonalRuntime(config)) {
+        throw new Error(
+          `Only the owner can change a message that is waiting for ${personalRuntimeName(config)}.`,
+        );
+      }
+    },
+    edit: (input) => agentDaemon.editQueuedTaskInput(input),
+    delete: (input) => agentDaemon.deleteQueuedTaskInput(input),
   });
 
   // Send follow-up message to a task
@@ -6592,9 +6457,7 @@ export async function setupIpcHandlers(
               }
             : {}),
           ...(validated.messageId ? { messageId: validated.messageId } : {}),
-          ...(validated.permissionMode ? { permissionMode: validated.permissionMode } : {}),
-          ...(validated.shellAccess !== undefined ? { shellAccess: validated.shellAccess } : {}),
-          ...(validated.accessProfileId ? { accessProfileId: validated.accessProfileId } : {}),
+          ...followUpAccessOptions(validated, isLocalOwner(event)),
           ...(validated.integrationMentions !== undefined
             ? { integrationMentions: validated.integrationMentions }
             : {}),
@@ -6979,13 +6842,9 @@ export async function setupIpcHandlers(
     const principalId = sessionMembershipService.principalForClient(event.sender.id);
     return sessionMembershipService.updateMember(request, principalId);
   });
-  ipcMain.handle(IPC_CHANNELS.SESSION_INVITE_ACCEPT_IPC, async (event, request: Any) => {
-    const result = await sessionMembershipService.acceptInvite({
-      token: requireString(request?.token, "token"),
-      displayName: requireString(request?.displayName, "displayName"),
-    });
-    sessionMembershipService.registerClientPrincipal(event.sender.id, result.principal.principalId);
-    return result;
+  setupSessionInviteAcceptHandler({
+    memberships: sessionMembershipService,
+    workContexts: workContextService,
   });
 
   ipcMain.handle(IPC_CHANNELS.PROTECTED_CREDENTIAL_REQUEST_CREATE, async (event, request: Any) => {
@@ -9977,34 +9836,11 @@ export async function setupIpcHandlers(
     if (request.companyId !== undefined && request.companyId !== null) {
       request.companyId = validateInput(UUIDSchema, request.companyId, "company ID");
     }
-    if (request.executionEnvironment)
-      request.executionEnvironment = ExecutionEnvironmentSelectionSchema.parse(
-        request.executionEnvironment,
-      );
-    Object.assign(request, normalizeAgentRoleModelFields(request));
-    if (request.worksOn !== undefined) {
-      request.worksOn =
-        validateInput(AgentRoleWorksOnSchema, request.worksOn, "works on") ?? undefined;
-    }
-    if (request.desktopHost !== undefined) {
-      request.desktopHost =
-        validateInput(AgentRoleDesktopHostSchema, request.desktopHost, "desktop server") ??
-        undefined;
-    }
-    if (request.desktopGroup !== undefined) {
-      request.desktopGroup =
-        validateInput(AgentRoleDesktopGroupSchema, request.desktopGroup, "shared desktop") ??
-        undefined;
-    }
-    if (request.fileAccess !== undefined) {
-      request.fileAccess =
-        validateInput(AgentRoleFileAccessSchema, request.fileAccess, "files") ?? undefined;
-    }
-    if (request.desktopNetwork !== undefined) {
-      request.desktopNetwork =
-        validateInput(AgentRoleDesktopNetworkSchema, request.desktopNetwork, "desktop network") ??
-        undefined;
-    }
+    Object.assign(
+      request,
+      normalizeAgentRoleModelFields(request),
+      newAgentRoleComputerFields(request),
+    );
     return agentRoleRepo.create(request);
   });
 
@@ -10015,11 +9851,8 @@ export async function setupIpcHandlers(
       ...request,
       id: validated,
       ...normalizeAgentRoleModelFields(request),
+      ...normalizeAgentRoleComputerFields(request),
     };
-    if (normalizedRequest.executionEnvironment)
-      normalizedRequest.executionEnvironment = ExecutionEnvironmentSelectionSchema.parse(
-        normalizedRequest.executionEnvironment,
-      );
     if (normalizedRequest.companyId !== undefined && normalizedRequest.companyId !== null) {
       normalizedRequest.companyId = validateInput(
         UUIDSchema,
@@ -10044,43 +9877,6 @@ export async function setupIpcHandlers(
         throw new Error("That access profile does not exist.");
       }
       normalizedRequest.accessProfileId = profileId;
-    }
-    // "Works on": which computer the bot's tasks may drive. Running sessions pick up a change
-    // on their next tool call, because the executor reads it from the role.
-    if (normalizedRequest.worksOn !== undefined) {
-      normalizedRequest.worksOn = validateInput(
-        AgentRoleWorksOnSchema,
-        normalizedRequest.worksOn,
-        "works on",
-      );
-    }
-    if (normalizedRequest.desktopHost !== undefined) {
-      normalizedRequest.desktopHost = validateInput(
-        AgentRoleDesktopHostSchema,
-        normalizedRequest.desktopHost,
-        "desktop server",
-      );
-    }
-    if (normalizedRequest.desktopGroup !== undefined) {
-      normalizedRequest.desktopGroup = validateInput(
-        AgentRoleDesktopGroupSchema,
-        normalizedRequest.desktopGroup,
-        "shared desktop",
-      );
-    }
-    if (normalizedRequest.fileAccess !== undefined) {
-      normalizedRequest.fileAccess = validateInput(
-        AgentRoleFileAccessSchema,
-        normalizedRequest.fileAccess,
-        "files",
-      );
-    }
-    if (normalizedRequest.desktopNetwork !== undefined) {
-      normalizedRequest.desktopNetwork = validateInput(
-        AgentRoleDesktopNetworkSchema,
-        normalizedRequest.desktopNetwork,
-        "desktop network",
-      );
     }
     const result = await agentRoleRepo.update(normalizedRequest);
     if (!result) {
@@ -11860,7 +11656,28 @@ export async function setupIpcHandlers(
   setWorkspaceRootsSource(async () =>
     (await workspaceRepo.findAll()).map((workspace) => workspace.path),
   );
-  setupClaudeCodeHandlers({ getMainWindow: computerUseMainWindow });
+  setupClaudeCodeHandlers({
+    getMainWindow: computerUseMainWindow,
+    authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
+    setTaskOptions: (taskId, options) => agentDaemon.setClaudeCodeOptions(taskId, options),
+    sendQueuedNow: (input) => agentDaemon.sendQueuedInputNow(input),
+  });
+
+  // Settings > AI & Models > Agents: other agents the person installed, as runtimes.
+  setupConnectedAgentHandlers({
+    getMainWindow: computerUseMainWindow,
+    authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
+    setTaskAgent: (taskId, agentId, choices) =>
+      agentDaemon.setConnectedAgent(taskId, agentId, choices),
+  });
+
+  setupOnboardingHandlers({ getMainWindow: computerUseMainWindow, workspaces: workspaceRepo });
+
+  setupSecondOpinionHandlers({
+    getMainWindow: computerUseMainWindow,
+    authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
+    service: () => agentDaemon.getSecondOpinions(),
+  });
 
   // 3D model cards in chat and the Meshy connector's cards and gallery.
   setupMeshyHandlers({

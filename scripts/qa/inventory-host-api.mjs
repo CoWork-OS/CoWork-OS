@@ -18,6 +18,12 @@ const checkOnly = process.argv.includes("--check");
 const markdownTick = String.fromCharCode(96);
 
 const previewMethods = new Set([
+  "watchComputerView",
+  "unwatchComputerView",
+  "onComputerViewEvent",
+  "takeOverComputer",
+  "handBackComputer",
+  "openBotDesktop",
   "getAppearanceSettings",
   "saveAppearanceSettings",
   "getLLMConfigStatus",
@@ -706,6 +712,7 @@ function renderMarkdown() {
     "| In progress | Queued follow-up recovery across host restarts. | Focused tests cover terminal-task receipt discovery and snapshot-ahead-of-receipt recovery, including attachment restoration; fresh real-model crash/restart acceptance remains open. |",
     "| Planned | Media artifact previews. | Workspace video file previews are implemented; media embedded in generated task artifacts still needs a browser adapter and real acceptance. |",
     "| Preview | Host folder picker for workspaces: browse host folders from the home folder or a readable workspace's folder, and add the chosen folder as a workspace (or reopen the workspace it already is). | `src/host/services/browser-host-folder-methods.ts` serves `listHostFolders` and the keyed `openHostFolderWorkspace` under `workspaces.select`. A request names a root and folder names, never an absolute path; the host re-resolves the folder on every call and refuses OS locations, `.git`, `.cowork/policy` and transcript segments, credential stores, CoWork's data folder, and symlinks that leave the root. One listing returns at most 500 folders and reads at most 10,000 entries. The composer, Build panel and sidebar open `BrowserFolderPicker` only in browser sessions; desktop keeps the native dialog. Focused host and bridge tests cover traversal, protected paths, limits and the RPC mapping. MCP server paths and profile export/import still need the native dialog. |",
+    "| Preview | Live view, take-over and hand-back of a bot's own desktop or a task computer. | `src/host/services/browser-computer-methods.ts` and `src/host/web/computer-screen-bridge.ts`. Stills are polled; the live screen is a separate socket on the same listener, opened with a one-use name bound to the browser session. `scripts/qa/smoke-daemon-bot-desktop.cjs` drives it in a real browser against a Node host with real containers. Task computers use the same path but are covered by focused tests only. Showing a file in the host's file manager stays desktop-only. |",
     "| Native-only today | Native window controls, the native folder dialog (browser workspaces use the host folder picker instead), Finder reveal, desktop update checks, tray callback, and system-settings launch. | These methods express Electron/OS UI behavior and are gated in the browser. The bridge reads host platform from the authenticated host identity, not the browser client. |",
     "| Host handler source; UI unverified | Direct renderer methods with a registered browser RPC handler but no explicit preview-flow acceptance evidence. | Handler presence does not prove the method is available in every host configuration or that a user-facing flow works. |",
     "| Unreviewed | Direct bridge members with no classified browser-host handler source, and declared members with no direct renderer access. | The direct inventory and unreferenced declaration appendix below expose the remaining names; no capability parity is inferred. |",

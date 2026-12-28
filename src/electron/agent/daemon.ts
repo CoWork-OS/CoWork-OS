@@ -1,3 +1,4 @@
+import { migrationCandidate } from "./device-run-migration";
 import { evidenceOrigin } from "./runtime/run-evidence";
 import { assertFollowUpAdmission } from "./runtime/run-admission";
 import {
@@ -63,9 +64,19 @@ import {
 } from "./background-process-notifications";
 import { formatSpawnedAgentLabel } from "../../shared/subagent-presentation";
 import type { BackgroundProcessSummary } from "./tools/background-processes";
-import { editQueuedFollowUp, listQueuedTaskInputs } from "./queued-task-input";
+import {
+  deleteQueuedFollowUp,
+  editQueuedFollowUp,
+  listQueuedTaskInputs,
+} from "./queued-task-input";
 import { findUndeliveredFollowUpIds, withoutPendingFollowUps } from "./fork-history";
-import type { EditQueuedTaskInput, QueuedTaskInput } from "../../shared/queued-task-input";
+import {
+  isDeletedQueuedFollowUp,
+  type DeleteQueuedTaskInput,
+  type EditQueuedTaskInput,
+  type QueuedTaskInput,
+  type SendQueuedNowInput,
+} from "../../shared/queued-task-input";
 import {
   botWorkspaceId,
   isBotWorkspaceId,
@@ -246,7 +257,35 @@ import type { LlmCallRow } from "../database/llm-call-events";
 import { TaskMutationLedger } from "./task-mutation-ledger";
 import { USER_TYPED_FOLLOW_UP } from "./follow-up-provenance";
 import { claudeCodeTurnPermits } from "./claude-code/provenance";
-import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
+import { assertConnectedAgentMode } from "./connected-agents/admission";
+import { closeTaskConnection } from "./connected-agents/connection";
+import { ENTERED_AGENT_FIELD } from "./connected-agents/history";
+import { connectedAgentRuntime } from "./connected-agents/settings";
+import {
+  isPersonalRuntime,
+  personalRuntimeName,
+  type ConnectedAgentChoices,
+} from "../../shared/connected-agents";
+import { SecondOpinionService } from "./second-opinion/service";
+import {
+  heldAfterRestartMessage,
+  SENT_IN_WINDOW_FIELD,
+  messagesAtRestart,
+  type MessagesAtRestart,
+} from "./claude-code/resume";
+import {
+  CLAUDE_CODE_EFFORT_LABELS,
+  CLAUDE_CODE_MODEL_LABELS,
+  CLAUDE_CODE_RUNTIME_CONFIG,
+  isClaudeCodeRuntime,
+  withClaudeCodeOptions,
+  type ClaudeCodeOptions,
+} from "../../shared/claude-code-runtime";
+import { isClaudeCodeReview } from "../../shared/second-opinion";
+import { assertClaudeCodeMode } from "./claude-code/admission";
+import { claudeCodeErrors } from "./claude-code/errors";
+import { ClaudeCodeSettingsManager } from "./claude-code/settings";
+import { ENTERED_CLAUDE_CODE_FIELD } from "./claude-code/history";
 import { USER_TYPED_TASK_PROMPT, forkedTaskPromptProvenance } from "./task-prompt-provenance";
 import { LLMRefusalError, LLM_REFUSAL_MESSAGE } from "./llm/provider-error-classifier";
 import { LLMProviderFactory } from "./llm/provider-factory";
@@ -342,6 +381,7 @@ import {
   ComputerUseAppAllowlist,
   computerUseAlwaysAllowCandidate,
   type AlwaysAllowAppCandidate,
+  sensitiveAppCategory,
 } from "../computer-use/always-allowed-apps";
 import { normalizeBotConversationAgentConfig } from "../../shared/bot-conversation-config";
 import { findUnfinishedBotUserTurn, findUnfinishedUserFollowUp } from "../agents/bot-turn-recovery";
@@ -388,6 +428,7 @@ import { mainTaskCanAnswerPictureQuestion } from "./sub-agent-picture-question";
 import { rulesForTaskConsent } from "./runtime/task-consent-rules";
 import { isStandingVisualConsent } from "./runtime/visual-standing-consent";
 import { isHeadlessMode } from "../utils/runtime-mode";
+import type { AppAccessRequest } from "../../shared/approval-app-card";
 import { normalizeApprovalActionCard } from "../../shared/approval-action-card";
 import {
   buildAssistantApprovalMessage,
@@ -401,6 +442,13 @@ import {
   shouldUseAssistantApprovalInput,
 } from "./assistant-approval";
 import { TaskQueueManager } from "./queue-manager";
+import {
+  finishedHelperResult,
+  HELPER_LOST_ON_RESTART_MESSAGE,
+  helperTimeoutMessage,
+  isAbandonedHelper,
+  stopHelperTask,
+} from "./helper-task-stop";
 import type { TerminalKind } from "./runtime/TerminalState";
 import { BuiltinToolsSettingsManager } from "./tools/builtin-settings";
 import { loadPolicies } from "../admin/policies";
@@ -472,6 +520,7 @@ import {
   createVerificationRuntime,
   type VerificationRuntimeResult,
 } from "./runtime/VerificationRuntime";
+import { CHILD_PROGRESS_EVENT_TYPES, createChildWaitClock } from "./runtime/verification-scope";
 import {
   INITIAL_TASK_ATTACHMENT_MESSAGE_ID,
   QueuedAttachmentStore,
@@ -785,6 +834,7 @@ const RESUME_STATE_EVENT_TYPES = [
 ] as const;
 const MAX_RESUME_TAIL_EVENTS = 200;
 const MAX_RESUME_PLAN_STATE_EVENTS = 400;
+const MAX_RESUME_RETURN_LOOKUP = 500;
 
 // Memory management constants
 const MAX_CACHED_EXECUTORS = 2; // Maximum number of completed task executors to keep in memory
@@ -846,6 +896,8 @@ function buildStructuredInputSelectionMessage(
 
 // Activity throttling constants
 const ACTIVITY_THROTTLE_WINDOW_MS = 2000; // 2 seconds - window for deduping similar activities
+/** How often a finished turn looks whether its sub-agents are done with the computer they share. */
+const DELEGATED_COMPUTER_POLL_MS = 1000;
 const THROTTLED_ACTIVITY_TYPES = new Set([
   "tool_call",
   "file_created",
@@ -1126,6 +1178,7 @@ export class AgentDaemon extends EventEmitter {
   private annotationRepo: AnnotationRepository;
   private annotationResults?: AnnotationResultService;
   private turnChangeJournal?: TurnChangeJournal;
+  private secondOpinions?: SecondOpinionService;
   private activityRepo: ActivityStore;
   private agentRoleRepo: AgentRoleStore;
   private mentionRepo: MentionStore;
@@ -1737,7 +1790,8 @@ export class AgentDaemon extends EventEmitter {
         // The next page reads only rows still marked started.
       }
       await repository.reconcileApplications?.();
-      return new Set(await repository.unresolvedTaskIds());
+      const agentTaskIds = (await repository.reconcileAgentStarts?.()) ?? [];
+      return new Set([...(await repository.unresolvedTaskIds()), ...agentTaskIds]);
     } catch (error) {
       log.warn("Could not recover interrupted tool attempts:", error);
       return null;
@@ -1782,7 +1836,17 @@ export class AgentDaemon extends EventEmitter {
             outcomeReason: "provider_refusal",
             failureClass: "contract_error",
           });
-        } else protectedIds.delete(id);
+          continue;
+        }
+        // Only sub-agent starts were unclear, and CoWork's own records settled them.
+        if (task.outcomeReason === "tool_outcome_unknown") {
+          this.commitRunTransition(task, { outcomeReason: "effects_reviewed" }, "task_status", {
+            status: task.status,
+            terminalStatus: task.terminalStatus,
+            message: "CoWork checked its own records of the sub-agents. No action was repeated.",
+          });
+        }
+        protectedIds.delete(id);
         continue;
       }
       const reason = open ? "tool_outcome_unknown" : "ledger_unavailable";
@@ -2398,9 +2462,9 @@ export class AgentDaemon extends EventEmitter {
   private resolveRequiredWorktreeWorkspace(task: Task, workspace: Workspace): Workspace {
     const requiresWorktree =
       task.agentConfig?.requireWorktree === true || task.agentConfig?.worktreeMode === "worktree";
-    const hasActiveWorktree = task.worktreeStatus === "active" && Boolean(task.worktreePath);
-    if (requiresWorktree || hasActiveWorktree) {
-      const worktreePath = task.worktreePath?.trim();
+    const activeWorktree = this.activeWorktreePath(task);
+    if (requiresWorktree || activeWorktree) {
+      const worktreePath = (activeWorktree ?? task.worktreePath)?.trim();
       if (!worktreePath || !fs.existsSync(worktreePath)) {
         throw new Error(
           `Task ${task.id} requires its isolated worktree, but the checkout is missing. Recreate the worktree before continuing.`,
@@ -2409,6 +2473,19 @@ export class AgentDaemon extends EventEmitter {
       return this.applyTaskWorkspaceOverridesForPath(task, workspace, worktreePath);
     }
     return this.applyTaskWorkspaceOverrides(task, workspace);
+  }
+
+  /**
+   * The checkout a task works in, or undefined for the workspace folder. A second opinion reads
+   * the checkout of the session it reviews, without owning it: its own row names none, so
+   * nothing that merges or removes a task's worktree can act on it through the review.
+   */
+  private activeWorktreePath(task: Task): string | undefined {
+    const owner =
+      task.agentConfig?.secondOpinion && task.branchFromTaskId
+        ? this.taskRepo.findById(task.branchFromTaskId)
+        : task;
+    return owner?.worktreeStatus === "active" ? owner.worktreePath || undefined : undefined;
   }
 
   /** Return the live task workspace, resolving profile rules against its checkout. */
@@ -2424,9 +2501,7 @@ export class AgentDaemon extends EventEmitter {
     if (!baseWorkspace) return undefined;
 
     const liveWorkspace = this.getExecutorForTask(taskId)?.getWorkspace?.();
-    const runtimePath =
-      liveWorkspace?.path ||
-      (task.worktreeStatus === "active" && task.worktreePath ? task.worktreePath : undefined);
+    const runtimePath = liveWorkspace?.path || this.activeWorktreePath(task);
     return this.applyTaskWorkspaceOverridesForPath(task, baseWorkspace, runtimePath);
   }
 
@@ -2947,8 +3022,8 @@ export class AgentDaemon extends EventEmitter {
       };
     }
     if (
-      // The prompt goes to the person's own Claude Code only, not to a CoWork decision model.
-      isClaudeCodeRuntime(config) ||
+      // The prompt goes to the person's own agent only, not to a CoWork decision model.
+      isPersonalRuntime(config) ||
       config.collaborativeMode ||
       config.multitaskMode ||
       config.verificationAgent ||
@@ -3098,7 +3173,7 @@ export class AgentDaemon extends EventEmitter {
     const config = task.agentConfig;
     if (!config) return { task, changed: false, status: "skipped", reason: "no_agent_config" };
     if (
-      isClaudeCodeRuntime(config) ||
+      isPersonalRuntime(config) ||
       config.modelKey ||
       config.llmProfile ||
       config.llmProfileForced ||
@@ -3347,6 +3422,13 @@ export class AgentDaemon extends EventEmitter {
       }
     }
 
+    // The final check or sweep of a task reports to a wait that ended with the last run of
+    // the app. Queued, retrying or waiting ones would otherwise start again for nobody.
+    for (const task of [...activeAndIncompleteTasks, ...this.taskRepo.findByStatus("pending")]) {
+      if (available(task) && isAbandonedHelper(task))
+        this.cancelTaskRecord(task.id, HELPER_LOST_ON_RESTART_MESSAGE);
+    }
+
     // Approval/input Promises live only in memory.  Rehydrate their durable
     // rows before queue recovery so a restart leaves the task visibly blocked
     // and response handlers can safely resolve the persisted request.
@@ -3467,7 +3549,10 @@ export class AgentDaemon extends EventEmitter {
                 })),
               );
         const recovery = orphanedTaskRecovery({
-          hasSavedState: Boolean(hasSnapshot || hasPlan || unfinishedUserTurn),
+          hasSavedState:
+            // Claude Code and other agents keep the conversation themselves.
+            isPersonalRuntime(task.agentConfig) ||
+            Boolean(hasSnapshot || hasPlan || unfinishedUserTurn),
           resumesOnStartup: this.shouldResumeTaskOnStartup(task),
           task,
         });
@@ -3876,16 +3961,7 @@ export class AgentDaemon extends EventEmitter {
     // Delete the marked executors
     for (const taskId of toDelete) {
       console.log(`[AgentDaemon] Cleaning up cached executor for task ${taskId}`);
-      // Release any MCP server connections held by this executor to prevent process leaks
-      try {
-        void MCPClientManager.getInstance()
-          ?.releaseForExecutor(taskId)
-          .catch(() => {
-            // Ignore release failures during cache cleanup.
-          });
-      } catch {
-        // Ignore — MCPClientManager may not be initialized
-      }
+      this.releaseExecutorConnections(taskId);
       this.activeTasks.delete(taskId);
     }
 
@@ -4133,7 +4209,9 @@ export class AgentDaemon extends EventEmitter {
       // slot now held by this queue entry, including for rows saved by older hosts.
       if (
         task.status === "queued" &&
-        this.attemptStore.hasUncheckpointedEffect(task.id, task.runId ?? task.id)
+        (this.attemptStore.hasUncheckpointedEffect(task.id, task.runId ?? task.id) ||
+          // The person's Resume had to wait for a free slot.
+          (isPersonalRuntime(task.agentConfig) && claudeCodeTurnPermits.hasResume(task.id)))
       ) {
         if (
           !this.commitRunTransition(task, { status: "interrupted" }, "task_interrupted", {
@@ -4814,6 +4892,15 @@ export class AgentDaemon extends EventEmitter {
       return;
     }
 
+    const runsInOwnAgent = isPersonalRuntime(currentTask.agentConfig);
+    if (runsInOwnAgent && !claudeCodeTurnPermits.hasResume(task.id)) {
+      // Only the person may start it, so it waits, interrupted, for their Resume.
+      const name = personalRuntimeName(currentTask.agentConfig);
+      this.updateTask(task.id, { error: heldAfterRestartMessage(name) });
+      this.finishQueueSlotIfTracked(task.id);
+      return;
+    }
+
     const workspace = this.workspaceRepo.findById(task.workspaceId);
     if (!workspace) {
       throw new Error(`Workspace ${task.workspaceId} not found - cannot resume task`);
@@ -4859,7 +4946,9 @@ export class AgentDaemon extends EventEmitter {
       recoveredBotHandoff?.messageSource === "user" ? undefined : hasPlan,
       events,
     );
+    // The agent's own conversation records what it already did.
     if (
+      !runsInOwnAgent &&
       this.attemptStore.hasUncheckpointedEffect(
         task.id,
         task.runId ?? task.id,
@@ -4904,6 +4993,7 @@ export class AgentDaemon extends EventEmitter {
     // yet. Let resumeAfterInterruption replay that exact handoff instead of
     // falling back to the bot persona's synthetic starter prompt.
     if (
+      !runsInOwnAgent &&
       shouldRestartInterruptedTask({
         hasSnapshot,
         hasPlan: Boolean(hasPlan),
@@ -5425,6 +5515,12 @@ export class AgentDaemon extends EventEmitter {
       throw new Error("Open one of the project's tasks to branch from it.");
     }
     if (sourceTask.agentConfig?.liveSession) throw new Error(LIVE_SESSION_RECORD_MESSAGE);
+    // Outside a review, Claude Code takes no read-only session, so the fork could never answer.
+    if (!params.sideChat && isClaudeCodeReview(sourceTask)) {
+      throw new Error(
+        "A second opinion from Claude Code can't be forked. Ask it more here, or open a side chat.",
+      );
+    }
     const sourceEvents = this.getTaskEventsForReplay(sourceTask.id);
     const explicitPrompt =
       typeof params.prompt === "string" && params.prompt.trim().length > 0
@@ -5456,9 +5552,15 @@ export class AgentDaemon extends EventEmitter {
       params.keepPromptProvenance === true && !explicitPrompt && !forkHistory.prefillPrompt,
     );
 
+    // A branch of a second opinion is a conversation of its own, not another review.
+    const { secondOpinion: _review, ...copiedConfig } = sourceTask.agentConfig ?? {};
+    const sourceAgentConfig = sourceTask.agentConfig && copiedConfig;
     const sideChatAgentConfig: AgentConfig | undefined = params.sideChat
       ? {
-          ...sourceTask.agentConfig,
+          ...sourceAgentConfig,
+          // A side chat only talks, and an outside runtime has no such mode: a connected
+          // model answers instead.
+          externalRuntime: undefined,
           conversationMode: "chat",
           executionMode: "chat",
           executionModeSource: "user",
@@ -5476,7 +5578,7 @@ export class AgentDaemon extends EventEmitter {
           windowTurnCap: 2,
           lifetimeMaxTurns: 8,
         }
-      : sourceTask.agentConfig;
+      : sourceAgentConfig;
 
     const { task: forkedTask, derived } = this.createTaskRecord({
       title: `${sourceTask.title} (${branchLabel})`,
@@ -5533,6 +5635,67 @@ export class AgentDaemon extends EventEmitter {
     }
 
     return forkedTask;
+  }
+
+  /** Reviews of a session's replies by another model, each in a hidden session of its own. */
+  getSecondOpinions(): SecondOpinionService {
+    this.secondOpinions ??= new SecondOpinionService({
+      getTask: (taskId) => this.taskRepo.findById(taskId),
+      getEvents: (taskId, types) => this.getTaskEvents(taskId, types ? { types } : undefined),
+      getWorkspace: (taskId) => this.getEffectiveWorkspaceForTask(taskId),
+      findReviews: (taskId) =>
+        this.taskRepo
+          .findSideSessions(taskId)
+          .filter((task) => Boolean(task.agentConfig?.secondOpinion)),
+      createReview: (source, { title, agentConfig }) =>
+        this.createTaskRecord({
+          title,
+          prompt: "Give a second opinion on a reply. The request is in the first message.",
+          workspaceId: source.workspaceId,
+          agentConfig,
+          // Hidden everywhere a side chat is: it belongs to the session it is about.
+          source: "side_chat",
+          taskOverrides: {
+            sessionId: crypto.randomUUID(),
+            branchFromTaskId: source.id,
+            branchFromEventId: agentConfig.secondOpinion?.eventId,
+            branchLabel: "second opinion",
+          },
+        }).task,
+      saveConfig: (taskId, agentConfig) => this.taskRepo.update(taskId, { agentConfig }),
+      isWorking: (taskId) => this.getExecutorForTask(taskId)?.isRunning === true,
+      // CoWork wrote this request and it quotes the session, so it isn't marked as typed.
+      sendRequest: (taskId, message, { fromMainWindow }) => {
+        // The person pressed Ask in the app's own window, which is what a Claude Code turn needs.
+        if (fromMainWindow) claudeCodeTurnPermits.permitMessage(taskId, message);
+        return this.sendMessage(taskId, message, undefined, undefined, { messageSource: "user" });
+      },
+      stop: (taskId) => this.cancelTask(taskId),
+      carryUntrustedSources: (from, to) => this.carryUntrustedSources(from, to),
+      sendToSession: (taskId, message, { messageId, fromMainWindow }) => {
+        // The person chose these points and pressed Send in the app's own window, which is what
+        // a Claude Code turn needs. The words are the reviewer's, so the message is not marked
+        // "user_typed": it can't expose the tools that change the person's own settings.
+        if (fromMainWindow) claudeCodeTurnPermits.permitMessage(taskId, message, messageId);
+        return this.sendMessage(taskId, message, undefined, undefined, {
+          messageId,
+          messageSource: "user",
+          returnOnAccepted: true,
+        });
+      },
+      onStartFailed: (taskId, error) => {
+        log.error(`[AgentDaemon] Second opinion ${taskId} failed to run:`, error);
+        const task = this.taskRepo.findById(taskId);
+        // A review that never began would wait for its first message forever.
+        if (task?.status === "pending") {
+          this.taskRepo.update(taskId, {
+            status: "failed",
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      },
+    });
+    return this.secondOpinions;
   }
 
   private buildForkHistory(
@@ -5719,8 +5882,9 @@ export class AgentDaemon extends EventEmitter {
     });
   }
 
+  /** A second opinion is stored like a side chat, but never takes in the session's history. */
   private isSideChatTask(task: Task): boolean {
-    return task.source === "side_chat";
+    return task.source === "side_chat" && !task.agentConfig?.secondOpinion;
   }
 
   private isSideChatStatusQuestion(message: string): boolean {
@@ -7237,6 +7401,11 @@ export class AgentDaemon extends EventEmitter {
     );
   }
 
+  /** Waits about a second at most, also while a person's answer holds the node's task up. */
+  async lookAtDelegatedNode(rootTaskId: string, handle: string, signal?: AbortSignal) {
+    return this.orchestrationGraphEngine.waitForHandle(rootTaskId, handle, 1, undefined, signal);
+  }
+
   async cancelDelegatedNode(rootTaskId: string, handle: string): Promise<boolean> {
     return this.orchestrationGraphEngine.cancelHandle(rootTaskId, handle);
   }
@@ -8297,6 +8466,51 @@ export class AgentDaemon extends EventEmitter {
    */
   private interruptedDiscards?: Set<string>;
 
+  /** Fence the original generation before another device may start its successor.
+   * Only idle work with no recorded writes or outstanding decisions can move. */
+  releaseDeviceRunTask(expected: Task, targetTaskId: string): boolean {
+    const task = this.taskRepo.findById(expected.id);
+    if (
+      !task ||
+      !sameRunState(task, expected) ||
+      task.workspaceId !== expected.workspaceId ||
+      !migrationCandidate(task) ||
+      this.shutdownRequested ||
+      this.interruptedDiscards?.has(task.id) ||
+      this.pendingRetries.has(task.id) ||
+      this.activeTasks.get(task.id)?.executor.isRunning ||
+      this.queueManager.isRunning(task.id) ||
+      this.hasPendingUserDecisionForTask(task.id) ||
+      this.pictureConsentCards.isWaiting(task.id) ||
+      this.attemptStore.listForTask(task.id, 1).length ||
+      this.taskRepo.findByParent(task.id).length
+    )
+      return false;
+    const outcomeReason = `device_run_moved:${targetTaskId}`;
+    const failed = task.status === "failed";
+    if (
+      !this.commitRunTransition(
+        task,
+        {
+          outcomeReason,
+          ...(failed
+            ? {}
+            : { status: "cancelled" as const, terminalStatus: undefined, completedAt: Date.now() }),
+        },
+        failed ? "task_status" : "task_cancelled",
+        {
+          message: "Released to another device in this run.",
+          outcomeReason,
+          status: failed ? "failed" : "cancelled",
+        },
+      )
+    )
+      return false;
+    this.queueManager.cancelQueuedTask(task.id);
+    this.clearRetryState(task.id);
+    return this.taskRepo.findById(task.id)?.outcomeReason === outcomeReason;
+  }
+
   async discardInterruptedTask(taskId: string, expectedUpdatedAt: number): Promise<void> {
     const discards = (this.interruptedDiscards ??= new Set());
     if (discards.has(taskId)) throw new Error("This interrupted turn is already being discarded.");
@@ -8317,6 +8531,8 @@ export class AgentDaemon extends EventEmitter {
       scopeWorkspaceId?: string;
       controlAuthority?: BotWorkCancellationAuthority;
       expectedInterruptedUpdatedAt?: number;
+      /** Set when the app itself stops the task: why, without a final period. */
+      systemReason?: string;
     } = {},
   ): Promise<void> {
     if (options.controlAuthority)
@@ -8341,7 +8557,8 @@ export class AgentDaemon extends EventEmitter {
     }
     const interruptRequestedAt = Date.now();
     const stopping = !isTerminalTaskStatus(deriveCanonicalTaskStatus(existing));
-    const request = { taskId, reason: "cancel", actor: "user", requestedAt: interruptRequestedAt };
+    const actor = options.systemReason ? "system" : "user";
+    const request = { taskId, reason: "cancel", actor, requestedAt: interruptRequestedAt };
     if (stopping && typeof this.taskRepo.transition === "function") {
       // Retain runtime ownership until cleanup is idle, but prevent a concurrent result, new
       // dispatch, verification or retry from winning after the user's stop was accepted.
@@ -8433,11 +8650,11 @@ export class AgentDaemon extends EventEmitter {
         this.cancelTaskRecord(taskId, "Task removed from queue", {
           controlAuthority: options.controlAuthority,
         });
-      else this.cancelTaskRecord(taskId, "Task removed from queue");
+      else this.cancelTaskRecord(taskId, options.systemReason ?? "Task removed from queue");
       this.logEvent(taskId, "agent_interrupt_confirmed", {
         taskId,
         reason: "cancel",
-        actor: "user",
+        actor,
         requestedAt: interruptRequestedAt,
         confirmedAt: Date.now(),
         status: "cancelled",
@@ -8462,7 +8679,7 @@ export class AgentDaemon extends EventEmitter {
     // Task is running - cancel it
     const cached = this.activeTasks.get(taskId);
     if (cached) {
-      const cancelled = await cleanup("executor", () => cached.executor.cancel("user"));
+      const cancelled = await cleanup("executor", () => cached.executor.cancel(actor));
       const idle = options.waitForIdle
         ? await cleanup("executor idle", () => cached.executor.waitForIdle())
         : cancelled;
@@ -8473,9 +8690,9 @@ export class AgentDaemon extends EventEmitter {
       taskId,
       {
         message: cleanupFailures.length
-          ? "Stopped by user. Some cleanup is unconfirmed. Check outstanding activity."
-          : "Task was stopped by user",
-        actor: "user",
+          ? `${options.systemReason ?? "Stopped by user"}. Some cleanup is unconfirmed. Check outstanding activity.`
+          : (options.systemReason ?? "Task was stopped by user"),
+        actor,
         requestedAt: interruptRequestedAt,
       },
       graphCancellation,
@@ -8514,7 +8731,11 @@ export class AgentDaemon extends EventEmitter {
   /** Shared persistence and cleanup once a running task's execution has stopped. */
   private async settleRunningTaskCancellation(
     taskId: string,
-    input: { message: string; actor: "user" | "external_runtime"; requestedAt: number },
+    input: {
+      message: string;
+      actor: "user" | "system" | "external_runtime";
+      requestedAt: number;
+    },
     existingGraphCancellation?: Promise<unknown>,
     cascade = true,
     controlAuthority?: BotWorkCancellationAuthority,
@@ -8978,7 +9199,7 @@ export class AgentDaemon extends EventEmitter {
   }
 
   /** Resume only the paused generation the person saw. A separate command retries verification. */
-  async resumeTask(taskId: string): Promise<boolean> {
+  async resumeTask(taskId: string, options?: { byPerson?: boolean }): Promise<boolean> {
     if (this.shutdownRequested || this.interruptedDiscards?.has(taskId)) return false;
     const task = this.taskRepo.findById(taskId);
     if (task?.agentConfig?.liveSession) throw new Error(LIVE_SESSION_RECORD_MESSAGE);
@@ -9018,10 +9239,12 @@ export class AgentDaemon extends EventEmitter {
       return false;
     const interrupted = this.taskRepo.findById(taskId);
     if (interrupted?.status !== "interrupted") return false;
+    if (options?.byPerson) claudeCodeTurnPermits.permitResume(taskId);
     try {
       await this.resumeInterruptedTask(interrupted);
       return this.taskRepo.findById(taskId)?.outcomeReason !== "review_before_replay";
     } catch (error) {
+      claudeCodeTurnPermits.takeResume(taskId);
       if (task.status === "paused" && !this.interruptedDiscards?.has(taskId))
         this.commitRunTransition(interrupted, { status: "paused" }, "task_paused", {
           message: "The saved task could not be restored.",
@@ -9045,12 +9268,18 @@ export class AgentDaemon extends EventEmitter {
    * Kill the running command in a task (send SIGINT like Ctrl+C)
    * @param taskId - The task ID
    * @param force - If true, send SIGKILL immediately instead of graceful escalation
+   * @param commandId - One of the commands an external runtime runs, which can be several
    */
-  killCommandInTask(taskId: string, force?: boolean): boolean {
+  killCommandInTask(
+    taskId: string,
+    force?: boolean,
+    commandId?: string,
+  ): boolean | Promise<boolean> {
     const cached = this.activeTasks.get(taskId);
     if (!cached) {
       return false;
     }
+    if (commandId) return cached.executor.stopRuntimeCommand(commandId, force);
     return cached.executor.killShellProcess(force);
   }
 
@@ -9639,8 +9868,10 @@ export class AgentDaemon extends EventEmitter {
         // Unavailable or unknown drivers retain ordinary MCP policy.
       }
     }
-    let evaluation = PermissionEngine.evaluate({
+    const engineRequest: Parameters<typeof PermissionEngine.evaluate>[0] = {
       trustedLocalComputerUse,
+      askInFullAccess: details?.askInFullAccess === true,
+      allowOrdinaryDeletes: details?.allowOrdinaryDeletes === true,
       trustedTaskComputer: Boolean(
         task &&
         workspace &&
@@ -9689,7 +9920,15 @@ export class AgentDaemon extends EventEmitter {
             ),
           )
         : undefined,
-    });
+    };
+    let evaluation = PermissionEngine.evaluate(engineRequest);
+    // One action on several files is only as free as the file with the strictest rule.
+    for (const rulePath of Array.isArray(details?.rulePaths) ? details.rulePaths : []) {
+      if (evaluation.decision === "deny") break;
+      if (typeof rulePath !== "string" || rulePath === engineRequest.path) continue;
+      const other = PermissionEngine.evaluate({ ...engineRequest, path: rulePath });
+      if (other.decision === "deny" || evaluation.decision === "allow") evaluation = other;
+    }
     const scope = PermissionEngine.inferScope({
       workspace:
         workspace ||
@@ -9984,9 +10223,11 @@ export class AgentDaemon extends EventEmitter {
     scope: PermissionRule["scope"],
   ): RecurringApprovalFingerprintInput {
     const toolName = this.inferPermissionToolName(type, details);
+    // The app card's wording changes from one request to the next; the operation does not.
+    const { appAccess: _appAccess, ...operation } = details;
     const toolInput = Object.prototype.hasOwnProperty.call(details, "permissionInput")
       ? details.permissionInput
-      : (details.params ?? details);
+      : (details.params ?? operation);
     return {
       workspaceId: workspace.id,
       toolName,
@@ -10014,6 +10255,9 @@ export class AgentDaemon extends EventEmitter {
       {
         ...(opts.details && typeof opts.details === "object" ? opts.details : {}),
         tool: opts.toolName,
+        // Only requestApproval sets this (see its option).
+        askInFullAccess: undefined,
+        allowOrdinaryDeletes: undefined,
       },
       opts.allowPersistence !== false,
     );
@@ -10124,6 +10368,7 @@ export class AgentDaemon extends EventEmitter {
       signal?: AbortSignal;
       requireExplicitApproval?: boolean;
       noStandingApproval?: boolean;
+      appAccess?: AppAccessRequest;
       /** Called when a permission rule refused the action without asking anyone. */
       onPolicyDeny?: () => void;
     },
@@ -10161,6 +10406,7 @@ export class AgentDaemon extends EventEmitter {
         signal: request.signal,
         requireExplicitApproval: request.requireExplicitApproval,
         ...(request.noStandingApproval ? { noStandingApproval: true } : {}),
+        ...(request.appAccess ? { appAccess: request.appAccess } : {}),
       },
     );
   }
@@ -10801,6 +11047,7 @@ export class AgentDaemon extends EventEmitter {
     signal?: AbortSignal,
     validateDecision?: (approved: boolean, action: ApprovalResponseAction) => Promise<boolean>,
     approvalBinding?: { approvalId: string; revisionHash: string },
+    onUnanswered?: () => void,
   ): Promise<boolean> {
     if (signal?.aborted) {
       throw new Error("Approval request cancelled because tool execution ended");
@@ -10836,6 +11083,10 @@ export class AgentDaemon extends EventEmitter {
     let abortListener: (() => void) | undefined;
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     let timedOut = false;
+    const answerWithinMs: number = details?.answerWithinMs ?? APPROVAL_REQUEST_TIMEOUT_MS;
+    const timeoutMessage = details?.answerWithinMs
+      ? `Nobody answered this within ${formatApprovalWindow(answerWithinMs)}, so it counted as a no. The work goes on without it.`
+      : INLINE_APPROVAL_TIMEOUT_MESSAGE;
     // The tool continues with the denial, so the task is running again.
     const resumeAfterDenial = () => {
       const currentTask = this.taskRepo.findById(taskId);
@@ -10865,8 +11116,8 @@ export class AgentDaemon extends EventEmitter {
         new Promise<never>((_, reject) => {
           timeoutHandle = setTimeout(() => {
             timedOut = true;
-            reject(new Error(INLINE_APPROVAL_TIMEOUT_MESSAGE));
-          }, APPROVAL_REQUEST_TIMEOUT_MS);
+            reject(new Error(timeoutMessage));
+          }, answerWithinMs);
         }),
       ];
       if (signal) {
@@ -10938,10 +11189,11 @@ export class AgentDaemon extends EventEmitter {
     } catch (error) {
       if (timedOut && !signal?.aborted) {
         await dismissPendingCard.call(this, taskId, error, "approval_timeout");
+        onUnanswered?.();
         runtime?.recordPermissionDenial?.(trackingKey);
         resumeAfterDenial();
         this.logEvent(taskId, "assistant_message", {
-          message: INLINE_APPROVAL_TIMEOUT_MESSAGE,
+          message: timeoutMessage,
           source: "assistant_approval_timeout",
           approvalType: type,
         });
@@ -10949,7 +11201,7 @@ export class AgentDaemon extends EventEmitter {
           assistantInput: true,
           approvalType: type,
           reason: "timeout",
-          message: INLINE_APPROVAL_TIMEOUT_MESSAGE,
+          message: timeoutMessage,
         });
         return false;
       }
@@ -11003,14 +11255,17 @@ export class AgentDaemon extends EventEmitter {
       .find(Boolean);
     if (!reply || typeof (this as Any).sendMessage !== "function") return;
     const message = buildApprovalReplyMessage(reply);
-    if (response.origin === "desktop") claudeCodeTurnPermits.permitMessage(taskId, message);
+    const messageId = crypto.randomUUID();
+    if (response.origin === "desktop") {
+      claudeCodeTurnPermits.permitMessage(taskId, message, messageId);
+    }
     void this.sendMessage(
       taskId,
       message,
       undefined,
       undefined,
       // The person answering this task's approval card typed the reply.
-      { deliveryMode: "follow_up", messageSource: "user", ...USER_TYPED_FOLLOW_UP },
+      { deliveryMode: "follow_up", messageSource: "user", messageId, ...USER_TYPED_FOLLOW_UP },
     ).catch((error) => {
       log.warn(`Could not deliver the approval reply to task ${taskId}:`, error);
     });
@@ -11592,6 +11847,13 @@ export class AgentDaemon extends EventEmitter {
        * and a task that can't show a card is still refused.
        */
       askInFullAccess?: boolean;
+      /** Full access of an external runtime: everyday deletes ask nothing (ordinary-deletes.ts). */
+      allowOrdinaryDeletes?: boolean;
+      /** Counts as a no when nobody answers for this long, in place of the usual window. */
+      answerWithinMs?: number;
+      onUnanswered?: () => void;
+      /** The app this opens or controls, for the card to show. Never part of the decision. */
+      appAccess?: AppAccessRequest;
     },
   ): Promise<boolean> {
     if (opts?.signal?.aborted) {
@@ -11617,8 +11879,13 @@ export class AgentDaemon extends EventEmitter {
         : { value: details };
     // Only this method marks a request as one the card may offer "Always allow <app>" for.
     delete enrichedDetails.alwaysAllowApp;
+    delete enrichedDetails.appAccess;
     // Likewise, only a caller's option lets a Full access task show and honor this card.
     delete enrichedDetails.askInFullAccess;
+    delete enrichedDetails.allowOrdinaryDeletes;
+    delete enrichedDetails.answerWithinMs;
+    if (opts?.allowOrdinaryDeletes === true) enrichedDetails.allowOrdinaryDeletes = true;
+    if (opts?.answerWithinMs) enrichedDetails.answerWithinMs = opts.answerWithinMs;
     if (opts?.askInFullAccess === true) enrichedDetails.askInFullAccess = true;
     const alwaysAllowApp = computerUseAlwaysAllowCandidate(
       this.taskRepo,
@@ -11639,6 +11906,12 @@ export class AgentDaemon extends EventEmitter {
       enrichedDetails,
       allowAutoApprove,
     );
+    // An answer kept for later would never be used, so the card must not offer one.
+    if (opts?.askInFullAccess === true && opts.noStandingApproval === true) {
+      permission.promptDetails.suggestedActions = (
+        permission.promptDetails.suggestedActions ?? []
+      ).filter(({ action }) => action === "allow_once" || action === "deny_once");
+    }
     // Optional: tests drive requestApproval on a stand-in daemon.
     const openPictureCard = () =>
       (this as Partial<Pick<AgentDaemon, "pictureConsentCards">>).pictureConsentCards?.open(
@@ -11725,6 +11998,14 @@ export class AgentDaemon extends EventEmitter {
     const permissionDetails = {
       ...enrichedDetails,
       ...(alwaysAllowApp ? { alwaysAllowApp } : {}),
+      ...(opts?.appAccess
+        ? {
+            appAccess: {
+              ...opts.appAccess,
+              sensitive: sensitiveAppCategory(opts.appAccess.bundleId),
+            },
+          }
+        : {}),
       permissionPrompt: permission.promptDetails,
       ...(permission.authorizationKey
         ? { authorization: { version: 1, key: permission.authorizationKey } }
@@ -12106,6 +12387,7 @@ export class AgentDaemon extends EventEmitter {
           opts?.signal,
           validateDecision,
           { approvalId: approval.id, revisionHash: approvalRequestRevisionHash(approval) },
+          ...(opts?.onUnanswered ? [opts.onUnanswered] : []),
         );
         // Denied, dismissed or lapsed; a cancelled request throws, and an Allow that no longer
         // held keeps its own action.
@@ -13849,7 +14131,8 @@ export class AgentDaemon extends EventEmitter {
     }
 
     const previewKind = isPreviewableVideo ? "video" : "frame";
-    const dedupeKey = `${previewKind}:${normalizedPath}`;
+    // Once per run: a later message can make the same file again, and its answer shows that one.
+    const dedupeKey = `${previewKind}:${storedTask?.runId ?? taskId}:${normalizedPath}`;
     let emittedForTask = this.mediaPreviewMessagesByTask.get(taskId);
     if (!emittedForTask) {
       emittedForTask = new Set<string>();
@@ -16571,6 +16854,16 @@ export class AgentDaemon extends EventEmitter {
       previousTerminalAt = Math.max(previousTerminalAt ?? 0, ts);
     }
 
+    // The event that opened the run is its start. A follow-up message is stored just before that,
+    // still under the previous run, and one sent meanwhile does not begin the run again.
+    let runStartedAt: number | undefined;
+    for (const event of events) {
+      if (this.resolveLegacyEventType(event) !== "task_resumed") continue;
+      if (event.payload?.newRunStarted !== true || !(event.timestamp <= end)) continue;
+      if (previousTerminalAt !== undefined && event.timestamp < previousTerminalAt) continue;
+      runStartedAt = Math.max(runStartedAt ?? 0, event.timestamp);
+    }
+
     let latestUserMessageAt: number | undefined;
     for (const event of events) {
       const ts =
@@ -16587,7 +16880,7 @@ export class AgentDaemon extends EventEmitter {
       typeof fallbackStartedAt === "number" && Number.isFinite(fallbackStartedAt)
         ? Math.floor(fallbackStartedAt)
         : end;
-    const startedAt = latestUserMessageAt ?? fallbackStart;
+    const startedAt = runStartedAt ?? latestUserMessageAt ?? fallbackStart;
     let durationMs = Math.max(0, end - startedAt);
 
     if (durationMs < 1000) {
@@ -16660,6 +16953,13 @@ export class AgentDaemon extends EventEmitter {
       };
     }
 
+    // No saved state holds what another runtime said, so everything said is read instead.
+    const returned = this.eventRepo
+      .findByTaskIdAndTypes(taskId, ["log"], MAX_RESUME_RETURN_LOOKUP)
+      .findLast((event) => event.payload?.leftExternalRuntime === true);
+    const orderOf = (event: TaskEvent) => Number(event.seq ?? event.ts ?? event.timestamp) || 0;
+    if (returned && (!snapshot || orderOf(returned) > orderOf(snapshot))) boundaryCursor = null;
+
     const tailEvents = boundaryCursor
       ? this.eventRepo.findReplayTailAfterCursor(
           taskId,
@@ -16672,19 +16972,32 @@ export class AgentDaemon extends EventEmitter {
           [...RESUME_STATE_EVENT_TYPES],
           MAX_RESUME_TAIL_EVENTS,
         );
+    // A deletion updates the original receipt in place, often before the replay
+    // cursor. Include it if an older snapshot or checkpoint still has a queue.
+    const hasPending = (saved: unknown) => {
+      const pending = (saved as { queues?: { pendingFollowUps?: unknown } } | null)?.queues
+        ?.pendingFollowUps;
+      return Array.isArray(pending) && pending.length > 0;
+    };
+    const deletions =
+      hasPending(snapshot?.payload) || hasPending(checkpoint)
+        ? readDurableTaskEvents(this, taskId, "user_message").filter((event) =>
+            isDeletedQueuedFollowUp(event.payload),
+          )
+        : [];
     const events = [
+      ...deletions,
       ...(snapshot ? [snapshot] : []),
+      ...(returned ? [returned] : []),
       ...planDefinitionEvents,
       ...planStateEvents,
       ...tailEvents,
     ];
     const uniqueEvents = Array.from(
       new Map(events.map((event) => [event.eventId || event.id, event])).values(),
-    ).sort((a, b) => {
-      const aOrder = Number(a.seq ?? a.ts ?? a.timestamp) || 0;
-      const bOrder = Number(b.seq ?? b.ts ?? b.timestamp) || 0;
-      return aOrder - bOrder || a.timestamp - b.timestamp || a.id.localeCompare(b.id);
-    });
+    ).sort(
+      (a, b) => orderOf(a) - orderOf(b) || a.timestamp - b.timestamp || a.id.localeCompare(b.id),
+    );
     log.info("[TaskResumeReplay]", {
       taskId,
       source: checkpoint ? "checkpoint" : snapshot ? "snapshot" : "legacy_bounded",
@@ -16727,6 +17040,15 @@ export class AgentDaemon extends EventEmitter {
       taskId,
       ["file_created", "artifact_created", "file_modified"],
       limit,
+    );
+  }
+
+  /** Handoffs need the original delivery receipts and session markers. The compact work-session
+   * projection can omit both, as well as messages copied from a fork. Keep timeline order. */
+  getAgentReplayEvents(taskId: string, kind: "messages" | "log"): TaskEvent[] {
+    return this.eventRepo.findByTaskIdAndTypes(
+      taskId,
+      kind === "messages" ? ["user_message", "assistant_message"] : ["log"],
     );
   }
 
@@ -17367,15 +17689,20 @@ export class AgentDaemon extends EventEmitter {
     if (!task) {
       throw new Error(`Task ${taskId} not found`);
     }
+    // Picking a model in such a session is the only way it leaves Claude Code or another agent.
+    const leavesOwnAgent = isPersonalRuntime(task.agentConfig);
+    if (leavesOwnAgent) this.dropIdleExecutor(taskId);
     // Model options describe the model the task is leaving.
     const {
       llmProfileForced: _forced,
       modelOptions: _modelOptions,
+      externalRuntime,
       ...agentConfig
     } = task.agentConfig || {};
     this.taskRepo.update(taskId, {
       agentConfig: {
         ...agentConfig,
+        ...(externalRuntime && !leavesOwnAgent ? { externalRuntime } : {}),
         providerType: selection.providerType,
         modelKey: selection.modelKey,
         modelPinned: true,
@@ -17391,8 +17718,130 @@ export class AgentDaemon extends EventEmitter {
       message: `Model for this conversation set to ${selection.providerType}/${selection.modelKey}.`,
       providerType: selection.providerType,
       modelKey: selection.modelKey,
+      // Tells the next executor that no saved state holds this conversation, only its events.
+      ...(leavesOwnAgent ? { leftExternalRuntime: true } : {}),
     });
     return updatedTask;
+  }
+
+  /** The next message then builds a new executor from the task's saved settings and events. */
+  private dropIdleExecutor(taskId: string): void {
+    const cached = this.activeTasks.get(taskId);
+    if (cached?.executor.isRunning) {
+      throw new Error("This session is still working. Stop it or wait, then switch.");
+    }
+    // An agent's program outlives its executor, and must not go on without what is said meanwhile.
+    void closeTaskConnection(taskId);
+    if (!cached) return;
+    this.releaseExecutorConnections(taskId);
+    this.activeTasks.delete(taskId);
+  }
+
+  /** Releases any MCP server connections held by this executor to prevent process leaks. */
+  private releaseExecutorConnections(taskId: string): void {
+    try {
+      void MCPClientManager.getInstance()
+        ?.releaseForExecutor(taskId)
+        .catch(() => {
+          // Ignore release failures during cache cleanup.
+        });
+    } catch {
+      // Ignore — MCPClientManager may not be initialized
+    }
+  }
+
+  /**
+   * The model and effort of a Claude Code session, from its next message on. A session that runs
+   * on one of CoWork's own models moves into Claude Code. That only changes its settings: every
+   * turn still has to pass admitClaudeCodeTurn and the access check before anything starts.
+   */
+  setClaudeCodeOptions(taskId: string, options: ClaudeCodeOptions): Task {
+    const task = this.taskRepo.findById(taskId);
+    if (!task) throw new Error(`Task ${taskId} not found`);
+    const stored = task.agentConfig?.externalRuntime;
+    const enters = !isClaudeCodeRuntime(task.agentConfig);
+    const current = stored?.kind === "acpx" ? stored : undefined;
+    if (enters) {
+      if (stored || task.parentTaskId || task.source === "side_chat") {
+        throw new Error("This session can't move to Claude Code. Start a new one for it.");
+      }
+      if (!ClaudeCodeSettingsManager.isEnabled()) throw claudeCodeErrors.disabled();
+      assertClaudeCodeMode(task);
+      this.dropIdleExecutor(taskId);
+    }
+    // Claude Code has its own model; the one the session leaves must not linger.
+    const {
+      providerType: _provider,
+      modelKey: _model,
+      modelPinned: _pinned,
+      modelOptions: _modelOptions,
+      llmProfileForced: _forced,
+      ...kept
+    } = task.agentConfig || {};
+    const agentConfig: AgentConfig = {
+      ...(enters ? kept : task.agentConfig),
+      externalRuntime: withClaudeCodeOptions(current ?? CLAUDE_CODE_RUNTIME_CONFIG, options),
+    };
+    this.taskRepo.update(taskId, { agentConfig });
+    const cached = this.activeTasks.get(taskId);
+    if (cached) {
+      cached.executor.updateTaskAgentConfig(agentConfig);
+      cached.lastAccessed = Date.now();
+    }
+    const model = options.model ? CLAUDE_CODE_MODEL_LABELS[options.model] : "default";
+    const effort = options.effort ? CLAUDE_CODE_EFFORT_LABELS[options.effort] : "default";
+    this.logEvent(taskId, "log", {
+      message: enters
+        ? `This session continues in Claude Code (model ${model}, reasoning ${effort}).`
+        : `Claude Code model set to ${model}, reasoning to ${effort}.`,
+      ...(enters ? { [ENTERED_CLAUDE_CODE_FIELD]: true } : {}),
+    });
+    return { ...task, agentConfig };
+  }
+
+  /**
+   * The added agent of a session and the choices for it, from its next message on. A session on
+   * one of CoWork's own models, or in another added agent, moves there. Every turn still has to
+   * pass admitConnectedAgentTurn and the access check before anything starts.
+   */
+  setConnectedAgent(taskId: string, agentId: string, choices: ConnectedAgentChoices): Task {
+    const task = this.taskRepo.findById(taskId);
+    if (!task) throw new Error(`Task ${taskId} not found`);
+    const stored = task.agentConfig?.externalRuntime;
+    const runtime = connectedAgentRuntime(agentId, choices);
+    const name = runtime.name ?? "the agent";
+    const enters = stored?.kind !== "agent" || stored.agentId !== agentId;
+    if (enters) {
+      if ((stored && stored.kind !== "agent") || task.source === "side_chat") {
+        throw new Error(`This session can't move to ${name}. Start a new one for it.`);
+      }
+      assertConnectedAgentMode(task, name);
+      this.dropIdleExecutor(taskId);
+    }
+    // The agent has its own model; the one the session leaves must not linger.
+    const {
+      providerType: _provider,
+      modelKey: _model,
+      modelPinned: _pinned,
+      modelOptions: _modelOptions,
+      llmProfileForced: _forced,
+      ...kept
+    } = task.agentConfig || {};
+    const agentConfig: AgentConfig = { ...kept, externalRuntime: runtime };
+    this.taskRepo.update(taskId, { agentConfig });
+    const cached = this.activeTasks.get(taskId);
+    if (cached) {
+      cached.executor.updateTaskAgentConfig(agentConfig);
+      cached.lastAccessed = Date.now();
+    }
+    const chosen = Object.values(runtime.options ?? {}).join(", ");
+    this.logEvent(taskId, "log", {
+      message: enters
+        ? `This session continues in ${name}${chosen ? ` (${chosen})` : ""}.`
+        : `${name} set to ${chosen || "its own choices"}.`,
+      ...(enters ? { [ENTERED_AGENT_FIELD]: true } : {}),
+    });
+    return { ...task, agentConfig };
   }
 
   /**
@@ -18670,7 +19119,7 @@ export class AgentDaemon extends EventEmitter {
     parentTask: Task,
     parentSummary?: string,
     verificationEvidenceBundle?: TaskVerificationEvidenceBundle,
-    timeoutMs = 120_000,
+    timeoutMs?: number,
     gateContext: { explicit?: boolean; highRisk?: boolean; outputSummary?: TaskOutputSummary } = {},
   ): Promise<VerificationRuntimeResult | undefined> {
     if (parentTask.parentTaskId || (parentTask.agentType ?? "main") !== "main") {
@@ -18720,6 +19169,9 @@ export class AgentDaemon extends EventEmitter {
       requirementEvidenceManifest,
       timeoutMs,
       ...gateContext,
+      ...(gateContext.outputSummary
+        ? { workspacePath: this.getEffectiveWorkspaceForTask?.(parentTask.id)?.path }
+        : {}),
     });
     if (!result.gated) return result;
 
@@ -18820,6 +19272,8 @@ export class AgentDaemon extends EventEmitter {
     title: string;
     prompt: string;
     timeoutMs?: number;
+    /** Also stop once the child records no progress for this long; queue time is then not counted. */
+    idleTimeoutMs?: number;
     agentConfig?: AgentConfig;
     workerRole?: WorkerRoleKind;
   }): Promise<{
@@ -18843,6 +19297,7 @@ export class AgentDaemon extends EventEmitter {
       // read-only contract must survive role/config overrides and retain the
       // caller's actual worker prompt (for example researcher for entropy).
       readOnlyExecution: true,
+      awaitedHelper: true,
     };
     // Keep the helper's contract explicit at the call boundary as well as in
     // createChildTask/worker-role-registry. Fresh shell/build commands are
@@ -18867,9 +19322,18 @@ export class AgentDaemon extends EventEmitter {
       workerRole,
     });
 
-    const start = Date.now();
-    while (Date.now() - start < timeoutMs) {
-      const child = this.taskRepo.findById(childTask.id);
+    const waitingSince = Date.now();
+    const clock = createChildWaitClock({ timeoutMs, idleTimeoutMs: params.idleTimeoutMs });
+    // A question to the person holds the child up; it is not stuck.
+    const latestProgressAt = () =>
+      this.hasPendingUserDecisionForTask(childTask.id) ||
+      this.pictureConsentCards.isWaiting(childTask.id)
+        ? Date.now()
+        : this.eventRepo.findByTaskIdAndTypes(childTask.id, CHILD_PROGRESS_EVENT_TYPES, 1)[0]
+            ?.timestamp;
+    let child: Task | undefined;
+    while (!clock.expired(child, latestProgressAt)) {
+      child = this.taskRepo.findById(childTask.id);
       if (!child) {
         return {
           childTaskId: childTask.id,
@@ -18877,23 +19341,30 @@ export class AgentDaemon extends EventEmitter {
           summary: "",
         };
       }
-      if (
-        child.status === "completed" ||
-        child.status === "failed" ||
-        child.status === "cancelled"
-      ) {
+      const result = finishedHelperResult(child);
+      if (result) {
         // The helper's report goes back to the parent (verifier verdict, sweep summary): the
         // parent takes on what the helper read.
         this.carryUntrustedSources(childTask.id, params.parentTask.id);
-        return {
-          childTaskId: childTask.id,
-          status: child.status,
-          terminalStatus: child.terminalStatus,
-          summary: String(child.resultSummary || ""),
-        };
+        return result;
       }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
+
+    // It may have finished since the last look, up to a second ago: its result still counts.
+    const last = this.taskRepo.findById(childTask.id);
+    const lateResult = last && finishedHelperResult(last);
+    if (lateResult) {
+      this.carryUntrustedSources(childTask.id, params.parentTask.id);
+      return lateResult;
+    }
+    // A closing app stops its running tasks itself; the next start clears the ones in the queue.
+    if (last && !this.shutdownRequested)
+      await stopHelperTask(childTask.id, () => {
+        // Without progress the wait ends before the full limit, so name the time it really had.
+        const waitedMs = params.idleTimeoutMs === undefined ? timeoutMs : Date.now() - waitingSince;
+        return this.cancelTask(childTask.id, { systemReason: helperTimeoutMessage(waitedMs) });
+      });
 
     return {
       childTaskId: childTask.id,
@@ -18902,12 +19373,44 @@ export class AgentDaemon extends EventEmitter {
     };
   }
 
+  /** Whether the task has, or can still be given, a computer that its sub-agents share. */
+  private selectsTaskComputer(task: Task | undefined): boolean {
+    return Boolean(
+      task?.agentConfig?.executionEnvironmentBinding ||
+      task?.agentConfig?.executionEnvironment ||
+      (task?.assignedAgentRoleId &&
+        this.getAgentRoleById(task.assignedAgentRoleId)?.executionEnvironment),
+    );
+  }
+
+  /**
+   * A turn can end before the sub-agents it started, which still need its computer, or have yet to
+   * start it. False when the task moved on, or the app is closing, before they were done.
+   */
+  private async waitForComputerDelegates(task: Task): Promise<boolean> {
+    const workspace = this.selectsTaskComputer(task)
+      ? this.getEffectiveWorkspaceForTask(task.id)
+      : undefined;
+    if (!workspace) return true;
+    const computer = new ExecutionEnvironmentController(workspace, this, task.id);
+    // A task too large to inspect is refused below, when its computer is released.
+    while (await computer.hasRunningDelegates().catch(() => false)) {
+      await new Promise((resolve) => setTimeout(resolve, DELEGATED_COMPUTER_POLL_MS));
+      if (this.shutdownRequested || !sameRunState(this.taskRepo.findById(task.id), task))
+        return false;
+    }
+    return true;
+  }
+
   /** Exports and releases task computers before either initial or follow-up completion. */
   async prepareTaskComputerCompletion(taskId: string): Promise<boolean> {
     // A computer's unknown work or unexported results cannot be reported as completed.
     const computerTask = this.taskRepo.findById(taskId);
     const expectedComputerRun = computerTask && { ...computerTask };
-    const computerBinding = computerTask?.agentConfig?.executionEnvironmentBinding;
+    if (expectedComputerRun && !(await this.waitForComputerDelegates(expectedComputerRun)))
+      return false;
+    const computerBinding =
+      this.taskRepo.findById(taskId)?.agentConfig?.executionEnvironmentBinding;
     if (computerBinding && computerBinding.state !== "released") {
       let computerBlocker: string | undefined;
       if (computerBinding.pending || ["unknown", "allocating"].includes(computerBinding.state)) {
@@ -18969,11 +19472,17 @@ export class AgentDaemon extends EventEmitter {
                 event.payload?.outputSummary &&
                 (event.legacyType === "task_status" || event.legacyType === "task_completed"),
             );
-          return this.runPostCompletionVerification(task, task.resultSummary, undefined, 120_000, {
-            explicit: true,
-            highRisk: task.riskLevel === "high",
-            outputSummary: evidence?.payload?.outputSummary,
-          });
+          return this.runPostCompletionVerification(
+            task,
+            task.resultSummary,
+            undefined,
+            undefined,
+            {
+              explicit: true,
+              highRisk: task.riskLevel === "high",
+              outputSummary: evidence?.payload?.outputSummary,
+            },
+          );
         },
       },
       command,
@@ -19126,7 +19635,7 @@ export class AgentDaemon extends EventEmitter {
     }
 
     if (
-      this.taskRepo.findById(taskId)?.agentConfig?.executionEnvironmentBinding &&
+      this.selectsTaskComputer(this.taskRepo.findById(taskId)) &&
       !(await this.prepareTaskComputerCompletion(taskId))
     )
       return;
@@ -19798,7 +20307,7 @@ export class AgentDaemon extends EventEmitter {
           expected,
           trimmedSummary,
           metadata?.verificationEvidenceBundle,
-          120_000,
+          undefined,
           {
             explicit: true,
             highRisk: risk.level === "high",
@@ -20859,8 +21368,7 @@ export class AgentDaemon extends EventEmitter {
     const effectiveWorkspace = this.applyTaskWorkspaceOverridesForPath(
       effectiveTask,
       workspace,
-      cached?.executor.getWorkspace?.().path ||
-        (effectiveTask.worktreeStatus === "active" ? effectiveTask.worktreePath : undefined),
+      cached?.executor.getWorkspace?.().path || this.activeWorktreePath(effectiveTask),
     );
     const effectiveAccessProfile = resolveEffectiveAccessProfile({
       task: effectiveTask,
@@ -21031,6 +21539,7 @@ export class AgentDaemon extends EventEmitter {
         deliveryMode,
         ...(waitForTurn ? { waitForTurn: true } : {}),
         ...(durableQueueReceipt ? { deliveryStatus: "queued" } : {}),
+        ...this.windowMessageMark(effectiveTask, message, effectiveOptions?.messageId),
         acceptedAt,
         queuedAt: acceptedAt,
         ...(effectiveOptions?.senderTaskId ? { senderTaskId: effectiveOptions.senderTaskId } : {}),
@@ -21088,6 +21597,14 @@ export class AgentDaemon extends EventEmitter {
         effectiveOptions?.notificationKind,
         waitForTurn,
       );
+      // CoWork's own agent takes it from the queue at its next step. Claude Code has to be told.
+      if (
+        !waitForTurn &&
+        effectiveOptions?.messageId &&
+        isClaudeCodeRuntime(effectiveTask.agentConfig)
+      ) {
+        executor.steerClaudeCodeTurn(effectiveOptions.messageId);
+      }
       // queueFollowUp snapshots the pending item; include that row in the return
       // boundary so the accepted queue item survives an immediate restart.
       await this.timelineRowsCommitted(taskId);
@@ -21138,6 +21655,7 @@ export class AgentDaemon extends EventEmitter {
               deliveryStatus: "started",
               status: "started",
               startedAt,
+              ...this.windowMessageMark(effectiveTask, message, directUserFollowUpId),
             }
           : {}),
         ...(effectiveOptions?.messageSource
@@ -21524,7 +22042,7 @@ export class AgentDaemon extends EventEmitter {
       }
     }
 
-    if (task.agentConfig?.externalRuntime?.kind === "acpx") {
+    if (task.agentConfig?.externalRuntime) {
       throw new Error(
         "Queue-only messages require a native worker. External ACP runtimes do not expose durable prompt acceptance; use a normal follow-up instead.",
       );
@@ -22198,6 +22716,43 @@ export class AgentDaemon extends EventEmitter {
     }
     await this.timelineRowsCommitted(taskId);
     return true;
+  }
+
+  /** Closes the receipt of a message that Claude Code read during a turn. */
+  async markQueuedUserFollowUpRead(taskId: string, messageId: string): Promise<void> {
+    if (!(await this.markQueuedUserFollowUpAccepted(taskId, messageId))) return;
+    await this.markQueuedUserFollowUpProviderDispatchStarted(taskId, messageId);
+    await this.markQueuedUserFollowUpProviderDispatchCompleted(taskId, messageId);
+  }
+
+  /** Adds a waiting message to the running Claude Code turn, on the person's click. */
+  async sendQueuedInputNow({ taskId, id }: SendQueuedNowInput): Promise<void> {
+    const executor = this.getExecutorForTask(taskId);
+    if (!executor) throw new Error("This session is not running.");
+    await executor.sendQueuedMessageNow(id);
+  }
+
+  /**
+   * A person's Resume of a Claude Code session carries the interrupted message itself, so its
+   * receipt is closed first: recovery must not send the same message a second time. Read from
+   * the stored rows, because getTaskEvents leaves the receipts out.
+   */
+  async takeMessagesAtRestart(taskId: string): Promise<MessagesAtRestart> {
+    const found = messagesAtRestart(readDurableTaskEvents(this, taskId, "user_message"));
+    const messageId = found.interrupted?.messageId;
+    if (messageId && this.isQueuedUserFollowUpProviderDispatchRecoverable(taskId, messageId)) {
+      await this.markQueuedUserFollowUpProviderDispatchStarted(taskId, messageId);
+      await this.markQueuedUserFollowUpProviderDispatchCompleted(taskId, messageId);
+    }
+    return found;
+  }
+
+  /** Marks a stored message as the person's own, so that their Resume can still send it. */
+  private windowMessageMark(task: Task, message: string, messageId?: string) {
+    return isPersonalRuntime(task.agentConfig) &&
+      claudeCodeTurnPermits.hasMessage(task.id, message, messageId)
+      ? { [SENT_IN_WINDOW_FIELD]: true }
+      : {};
   }
 
   /** Mark the persisted queue receipt once the worker has incorporated it. */
@@ -23554,12 +24109,47 @@ export class AgentDaemon extends EventEmitter {
   getQueuedTaskInputs(taskId: string): QueuedTaskInput[] {
     const task = this.taskRepo.findById(taskId);
     if (!task) throw new Error("Task not found.");
+    const executor = this.getExecutorForTask(taskId);
     return listQueuedTaskInputs(
       task,
       this.queueManager.isQueued(taskId),
       readDurableTaskEvents(this, taskId, "user_message"),
-      this.getExecutorForTask(taskId)?.runtime,
-    );
+      executor?.runtime,
+    ).map((item) => {
+      if (item.kind !== "follow_up") return item;
+      const state = executor?.queuedMessageState?.(item.id);
+      if (state === "steering") return { ...item, steers: true };
+      if (state === "sending") return { ...item, sending: true };
+      return state === "can_send" ? { ...item, canSendNow: true } : item;
+    });
+  }
+
+  private queuedFollowUpContext(task: Task, id: string) {
+    if (["cancelled", "failed"].includes(task.status))
+      throw new Error("This task is no longer accepting queue changes.");
+    const executor = this.getExecutorForTask(task.id);
+    if (executor?.queuedMessageState?.(id) === "sending")
+      throw new Error("This message was already sent to Claude Code.");
+    const events = readDurableTaskEvents(this, task.id, "user_message");
+    const persist = (event: TaskEvent) => {
+      this.eventRepo.updatePayloadById(event.id, event.payload);
+      try {
+        this.emitTaskEvent(event);
+      } catch {
+        /* The receipt remains authoritative. */
+      }
+    };
+    return { events, runtime: executor?.runtime, persist };
+  }
+
+  async deleteQueuedTaskInput(input: DeleteQueuedTaskInput): Promise<void> {
+    const task = this.taskRepo.findById(input.taskId);
+    if (!task) throw new Error("Task not found.");
+    const { events, runtime, persist } = this.queuedFollowUpContext(task, input.id);
+    const original = deleteQueuedFollowUp(input, events, runtime, persist);
+    claudeCodeTurnPermits.revokeMessage(task.id, input.id);
+    this.releaseQueuedAttachmentRefs(task.id, input.id, original.payload);
+    await this.timelineRowsCommitted(task.id);
   }
 
   async editQueuedTaskInput(input: EditQueuedTaskInput): Promise<QueuedTaskInput> {
@@ -23582,21 +24172,8 @@ export class AgentDaemon extends EventEmitter {
       };
       this.logEvent(task.id, "log", { message: "Queued prompt edited", queuedInputUpdated: true });
     } else {
-      if (["cancelled", "failed"].includes(task.status))
-        throw new Error("This task is no longer accepting queue edits.");
-      result = editQueuedFollowUp(
-        input,
-        readDurableTaskEvents(this, task.id, "user_message"),
-        this.getExecutorForTask(task.id)?.runtime,
-        (event) => {
-          this.eventRepo.updatePayloadById(event.id, event.payload);
-          try {
-            this.emitTaskEvent(event);
-          } catch {
-            /* The receipt remains authoritative. */
-          }
-        },
-      );
+      const { events, runtime, persist } = this.queuedFollowUpContext(task, input.id);
+      result = editQueuedFollowUp(input, events, runtime, persist);
     }
     await this.timelineRowsCommitted(task.id);
     return result;

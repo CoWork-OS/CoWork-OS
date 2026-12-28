@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { InputRequest } from "../../../shared/types";
 import { InlineApprovalDraftReview } from "../ApprovalDraftReview";
+import { QuestionPreview } from "./QuestionPreview";
 import {
   EMPTY_STRUCTURED_INPUT_FLOW,
   answerQuestion,
@@ -69,25 +70,6 @@ export function QuestionOptionContent({
         )}
       </span>
     </>
-  );
-}
-
-/** The exact content a question is about, shown verbatim. */
-export function QuestionPreview({ preview }: { preview: StructuredQuestion["preview"] }) {
-  if (!preview) return null;
-  return (
-    <figure className="input-request-preview">
-      <figcaption className="input-request-preview-label">{preview.label}</figcaption>
-      <pre className="input-request-preview-text" tabIndex={0}>
-        <code>{preview.text}</code>
-      </pre>
-      {preview.omittedChars ? (
-        <p className="input-request-preview-note">
-          {preview.omittedChars.toLocaleString()} more characters are not shown. Deny if you need to
-          see all of it.
-        </p>
-      ) : null}
-    </figure>
   );
 }
 

@@ -12,6 +12,7 @@ export type SettingsTab =
   | "appearance"
   | "llm"
   | "claudecode"
+  | "agents"
   | "search"
   | "telegram"
   | "slack"

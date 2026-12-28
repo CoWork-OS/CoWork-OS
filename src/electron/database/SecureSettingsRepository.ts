@@ -177,6 +177,7 @@ export type SettingsCategory =
   | "improvement-loop"
   // Ed25519 key CoWork signs its own web requests with when declared agent identity is on.
   | "agent-identity"
+  | "team-room-identity"
   | "improvement-owner"
   | "improvement-history"
   | "worktree"
@@ -199,6 +200,8 @@ export type SettingsCategory =
   | "gpu-machines"
   // Whether tasks may run in the person's own Claude Code, and which notice they accepted.
   | "claude-code-runtime"
+  // Agents the person added (Settings > AI & Models > Agents), with their environment variables.
+  | "connected-agents"
   // Apps computer use may control without asking in sessions the user started.
   | "computer-use-apps"
   // Live session: models, quick checks, caps and shortcut; holds the optional TypeSafe key.

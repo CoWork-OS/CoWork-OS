@@ -36,7 +36,6 @@ const OBSERVATIONS = new Set<string>([
   "skill_list",
   "skill_get",
   "skill_search",
-  "scraping_status",
   "ask_user_question",
   "request_user_input",
 ]);

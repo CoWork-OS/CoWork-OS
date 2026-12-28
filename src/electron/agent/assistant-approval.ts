@@ -9,12 +9,17 @@ import type {
 import {
   ASSISTANT_APPROVAL_QUESTION_ID,
   MAX_APPROVAL_PREVIEW_LENGTH,
+  MAX_COMMAND_PREVIEW_LENGTH,
   RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID,
 } from "../../shared/approval-draft-presentation";
 import {
   actionCardButtonLabel,
   approvalActionCardFromDetails,
 } from "../../shared/approval-action-card";
+import { normalizeApprovalAppCard, type ApprovalAppCard } from "../../shared/approval-app-card";
+import { formatApprovalWindow } from "./approval-timeouts";
+import { describeCommandRisks } from "./runtime/command-risks";
+import { withoutOrdinaryDeletes } from "./runtime/ordinary-deletes";
 
 // Shared so the needs-you queue can tell approval decisions from ordinary questions.
 export { ASSISTANT_APPROVAL_QUESTION_ID };
@@ -40,19 +45,50 @@ const MAX_REVIEW_PERMISSION_LENGTH = 720;
 
 /**
  * The exact content an approval covers, kept line for line: a tool supplies it as
- * `approvalPreview: { label, text }` in the approval details.
+ * `approvalPreview: { label, text }` in the approval details. A command can add its `purpose`.
  */
 function buildApprovalPreview(details: Record<string, unknown> | undefined) {
   const raw = details?.approvalPreview;
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const { label, text } = raw as Record<string, unknown>;
+  const { label, text, purpose } = raw as Record<string, unknown>;
   if (typeof text !== "string" || !text.trim()) return undefined;
   const content = text.replace(/\r\n?/g, "\n");
-  const omittedChars = Math.max(0, content.length - MAX_APPROVAL_PREVIEW_LENGTH);
+  const maxLength = label === "Command" ? MAX_COMMAND_PREVIEW_LENGTH : MAX_APPROVAL_PREVIEW_LENGTH;
+  const omittedChars = Math.max(0, content.length - maxLength);
+  const purposeText = label === "Command" ? normalizeText(purpose, 160) : "";
+  const ordinary = details?.allowOrdinaryDeletes === true;
+  const cwd = typeof details?.cwd === "string" ? details.cwd : "";
+  const { asks, risks, more } =
+    label === "Command"
+      ? describeCommandRisks(
+          content,
+          (command) => (ordinary ? withoutOrdinaryDeletes(command, cwd) : command),
+          { allowNamedFiles: ordinary },
+        )
+      : { asks: false, risks: [], more: 0 };
+  const answerWithinMs = details?.answerWithinMs;
+  const profile = details?.accessProfile as { id?: unknown } | undefined;
+  const why =
+    label !== "Command" || risks.length > 0
+      ? ""
+      : asks
+        ? "Runs a command that always needs approval"
+        : profile?.id === "ask_for_approval"
+          ? "Ask for approval is on"
+          : "";
   return {
     label: normalizeText(label, 40) || "Content",
-    text: omittedChars > 0 ? content.slice(0, MAX_APPROVAL_PREVIEW_LENGTH) : content,
+    text: omittedChars > 0 ? content.slice(0, maxLength) : content,
     ...(omittedChars > 0 ? { omittedChars } : {}),
+    ...(risks.length > 0 ? { risks } : {}),
+    ...(more > 0 ? { moreRisks: more } : {}),
+    ...(why ? { why } : {}),
+    ...(purposeText ? { purpose: purposeText } : {}),
+    ...(typeof answerWithinMs === "number"
+      ? {
+          unanswered: `Without an answer in ${formatApprovalWindow(answerWithinMs)}, the work goes on without this.`,
+        }
+      : {}),
   };
 }
 
@@ -173,6 +209,26 @@ function alwaysAllowOption(details: unknown): PermissionPromptActionOption | und
   return prompt.suggestedActions.find((option) => option?.action === "allow_workspace");
 }
 
+/**
+ * The card for an approval to open or control an app. "Always allow" can reach further than the
+ * app on the card: opening is remembered for the tool, so for every app. The card says so.
+ */
+function approvalAppCard(details: unknown): ApprovalAppCard | undefined {
+  if (!details || typeof details !== "object" || Array.isArray(details)) return undefined;
+  const record = details as Record<string, unknown>;
+  const card = normalizeApprovalAppCard(record.appAccess);
+  if (!card) return undefined;
+  const alwaysAllowApp = getAlwaysAllowApp(details);
+  const alwaysCovers = alwaysAllowApp
+    ? `${ALWAYS_ALLOW_LABEL} covers controlling ${alwaysAllowApp.name} in every session you start.`
+    : record.taskConsentScope || !alwaysAllowOption(details)
+      ? ""
+      : card.level === "open"
+        ? `${ALWAYS_ALLOW_LABEL} covers opening any app in this workspace.`
+        : `${ALWAYS_ALLOW_LABEL} covers any app this tool can control in this workspace.`;
+  return { ...card, ...(alwaysCovers ? { alwaysCovers } : {}) };
+}
+
 /** "Continue this <noun> only once": the approval type in words, not its code. */
 const APPROVAL_OPERATION_NOUNS: Record<string, string> = {
   delete_file: "deletion",
@@ -210,7 +266,12 @@ export function buildAssistantApprovalRequest(
       : ASSISTANT_APPROVAL_QUESTION_ID;
   const requiresExactWriteReview = questionId === RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID;
   const safeDescription = normalizeText(description) || "The next operation needs your decision.";
-  const scopePreview = normalizeText(getPermissionPrompt(details)?.scopePreview);
+  // The scope of a command is its whole text. The card shows the command itself, so a long one
+  // is only named here.
+  const scopePreview = normalizeText(
+    getPermissionPrompt(details)?.scopePreview,
+    approvalType === "run_command" ? 120 : undefined,
+  );
   const taskConsent =
     (approvalType === "external_service" ||
       approvalType === "network_access" ||
@@ -227,7 +288,11 @@ export function buildAssistantApprovalRequest(
       ? consentLabel
       : "Allow for this task"
     : "Allow once";
-  const scopeText = scopePreview ? ` Scope: ${scopePreview}.` : "";
+  // Without "Always allow" the answer covers this one request, which the preview shows in full.
+  const scopeText =
+    scopePreview && !(detailsRecord?.approvalPreview && !canOfferAssistantAlwaysAllow(details))
+      ? ` Scope: ${scopePreview}.`
+      : "";
   // Exact content the decision is about (a PACT message is up to 4000 characters), written by
   // the main process; it gets its own bound so the description limit never truncates it.
   const reviewText = normalizeText(detailsRecord?.approvalReviewText, 4600);
@@ -246,6 +311,7 @@ export function buildAssistantApprovalRequest(
   const actionCard = requiresExactWriteReview
     ? undefined
     : approvalActionCardFromDetails(detailsRecord);
+  const appCard = requiresExactWriteReview ? undefined : approvalAppCard(details);
   const operation =
     APPROVAL_OPERATION_NOUNS[approvalType] ??
     (normalizeText(approvalType, 80).replace(/_/g, " ") || "operation");
@@ -306,6 +372,7 @@ export function buildAssistantApprovalRequest(
         }${coverageText} Do you want CoWork to continue?`,
         ...(preview ? { preview } : {}),
         ...(actionCard ? { actionCard } : {}),
+        ...(appCard ? { appCard } : {}),
         options,
       },
     ],
@@ -323,7 +390,8 @@ export function buildAssistantApprovalMessage(
   details?: unknown,
 ): string {
   const request = buildAssistantApprovalRequest(approvalType, description, details);
-  const { actionCard, options } = request.questions[0];
+  const { actionCard, appCard, options } = request.questions[0];
+  if (appCard) return `Asking to ${appCard.level === "open" ? "open" : "use"} ${appCard.name}`;
   // Name the buttons as the card draws them ("Send invite", not "Allow once").
   const labels = options.map(
     (option) =>

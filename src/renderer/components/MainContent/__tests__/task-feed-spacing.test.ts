@@ -3,6 +3,7 @@ import type { TaskEvent } from "../../../../shared/types";
 import {
   getMidTurnReplyEventIds,
   getStepMessageEventIds,
+  getFeedTailSpacing,
   getTaskFeedRowSpacing,
 } from "../task-feed-logic";
 
@@ -31,7 +32,7 @@ describe("getTaskFeedRowSpacing", () => {
       blockRow("block-2"),
     ];
     const spacing = getTaskFeedRowSpacing(rows, new Map([["receipt", {}]]));
-    expect(rows.map((row) => spacing.get(row.key))).toEqual([0, 8, 0, 8, 8, 0]);
+    expect(rows.map((row) => spacing.get(row.key))).toEqual([0, 2, 0, 16, 2, 0]);
   });
 
   it("keeps agent rows with the steps and gives images less room than a card", () => {
@@ -59,6 +60,19 @@ describe("getTaskFeedRowSpacing", () => {
   });
 });
 
+describe("getFeedTailSpacing", () => {
+  it("leaves the space that a row of the same kind would get there", () => {
+    const question = eventRow(event("user", "user_message", { message: "Next." }));
+    const empty = eventRow(event("empty", "assistant_message", { message: "" }));
+    expect(getFeedTailSpacing([], new Map(), "reply")).toBe(0);
+    expect(getFeedTailSpacing([blockRow("block-1")], new Map(), "step")).toBe(0);
+    expect(getFeedTailSpacing([blockRow("block-1"), empty], new Map(), "reply")).toBe(16);
+    expect(getFeedTailSpacing([question], new Map(), "reply")).toBe(16);
+    expect(getFeedTailSpacing([question], new Map(), "line")).toBe(8);
+    expect(getFeedTailSpacing([blockRow("block-1")], new Map(), "line")).toBe(0);
+  });
+});
+
 describe("getMidTurnReplyEventIds", () => {
   it("picks the replies that another reply follows in the same turn", () => {
     const items = [
@@ -69,6 +83,24 @@ describe("getMidTurnReplyEventIds", () => {
       event("a3", "assistant_message", { message: "Any time." }),
     ].map((value) => ({ kind: "event", event: value }));
     expect([...getMidTurnReplyEventIds(items)]).toEqual(["a1"]);
+  });
+
+  it("picks a reply that a stop or more work follows, before the next reply arrives", () => {
+    const item = (value: TaskEvent) => ({ kind: "event", event: value });
+    const reply = item(event("a1", "assistant_message", { message: "Still running." }));
+    const stop = item(event("stop", "task_interrupted"));
+    const resume = item(event("resume", "task_resumed", { stoppedForMs: 33_000 }));
+    const file = item(event("file", "file_created", { path: "a.txt" }));
+    const next = item(event("u1", "user_message", { message: "Go on." }));
+    const block = { kind: "action_block" };
+    const picked = (...items: Array<{ kind: string; event?: TaskEvent }>) => [
+      ...getMidTurnReplyEventIds(items),
+    ];
+    expect(picked(reply, stop)).toEqual(["a1"]);
+    expect(picked(reply, stop, resume, block)).toEqual(["a1"]);
+    expect(picked(reply, file, block)).toEqual(["a1"]);
+    expect(picked(reply, file)).toEqual([]);
+    expect(picked(reply, next, block)).toEqual([]);
   });
 });
 

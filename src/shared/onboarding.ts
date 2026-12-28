@@ -1,5 +1,6 @@
 import type {
   AddUserFactRequest,
+  ExternalRuntimeAgent,
   LLMProviderType,
   PersonaId,
   PersonalityId,
@@ -8,6 +9,48 @@ import type {
 
 import { BUILTIN_ACCESS_PROFILE_IDS, type AccessProfileId } from "./access-profiles";
 import type { InteractionModeSelection } from "./interaction-mode";
+
+export const ONBOARDING_IPC_CHANNELS = {
+  CHECK_CODEX_SIGN_IN: "onboarding:checkCodexSignIn",
+  LIST_INSTALLED_AGENTS: "onboarding:listInstalledAgents",
+  FIND_PROJECTS: "onboarding:findProjects",
+  ADD_PROJECTS: "onboarding:addProjects",
+} as const;
+
+/** The coding agents whose session history says which folders someone works in. */
+export type HistoryAgent = Extract<ExternalRuntimeAgent, "claude" | "codex">;
+
+/** A folder found in session history. Nothing of what was said in a session is kept. */
+export interface FoundProject {
+  path: string;
+  name: string;
+  /** Host and path of the repository's origin, never its user name or password. */
+  remote?: string;
+  lastUsedAt: number;
+  agents: HistoryAgent[];
+}
+
+/** What the same history says about recent use. No sign-in is read and no service is asked. */
+export interface AgentHistoryUsage {
+  agent: HistoryAgent;
+  sessionsLastWeek: number;
+  /** Plan limits as Codex wrote them down after its last answer, so they can be out of date. */
+  limits?: Array<{ windowMinutes: number; percent: number; resetsAt?: number; recordedAt: number }>;
+}
+
+export interface FoundProjects {
+  projects: FoundProject[];
+  /** Folders in the history that are projects in CoWork already. */
+  alreadyAdded: number;
+  /** The history was too long to read all of it. */
+  incomplete: boolean;
+  usage: AgentHistoryUsage[];
+}
+
+export const MAX_FOUND_PROJECTS = 200;
+
+/** How the person's own Codex says it is signed in; "none" also when it isn't installed. */
+export type CodexSignIn = "chatgpt" | "other" | "none";
 
 /** The concrete task a new user can run without typing (docs/getting-started.md). */
 export const ONBOARDING_FIRST_TASK_PROMPT =

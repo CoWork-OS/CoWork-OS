@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { QUEUED_MESSAGE_DELETED } from "../../../shared/queued-task-input";
 import type { TaskEvent } from "../../../shared/types";
 import {
   ALWAYS_VISIBLE_TECHNICAL_EVENT_TYPES,
@@ -32,6 +33,16 @@ function makeEvent(
 }
 
 describe("task event visibility helpers", () => {
+  it("hides deleted follow-ups in both summary and verbose views", () => {
+    const event = makeEvent("user_message", {
+      deliveryMode: "follow_up",
+      deliveryStatus: "failed",
+      failureCode: QUEUED_MESSAGE_DELETED,
+    });
+    expect(shouldShowTaskEventInSummaryMode(event)).toBe(false);
+    expect(filterVerboseTimelineNoise([event])).toEqual([]);
+  });
+
   it("leaves the executor's notes on a step's tools out of the feed and the row names", () => {
     const started = makeEvent("step_started", { step: { id: "s1", description: "Render" } });
     const note = makeEvent("required_tool_inference_decision");

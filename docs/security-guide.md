@@ -457,9 +457,9 @@ The app connects to these services based on your configuration:
 
 ### Internal Addresses Are Blocked for Agent Fetches
 
-Agent-driven network tools (`web_fetch`, `http_request`, scraping, browser
-automation) cannot reach internal targets, checked before any allow rule so an
-allowlist entry cannot open them:
+Agent-driven network tools (`web_fetch`, `http_request`, browser automation)
+cannot reach internal targets, checked before any allow rule so an allowlist
+entry cannot open them:
 
 | Target                                                                  | Reachable |
 | ----------------------------------------------------------------------- | --------- |
@@ -1335,7 +1335,7 @@ See [Codex Security Scans](codex-security-scans.md) for scan modes and artifact 
 ### Running Security Tests
 
 ```bash
-npm run test                # Full suite (26,000+ automated tests, including security)
+npm run test                # Full suite (29,000+ automated tests, including security)
 npx vitest run tests/security   # Security-focused tests only
 npm run test:coverage       # With coverage report
 ```

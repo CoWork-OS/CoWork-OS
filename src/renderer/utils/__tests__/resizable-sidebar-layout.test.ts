@@ -3,9 +3,16 @@ import {
   clampResizableSidebarWidth,
   getResizableSidebarWidthConstraints,
   getWorkbenchSidebarWidth,
+  toPreferredSidebarWidth,
 } from "../resizable-sidebar-layout";
 
 describe("resizable sidebar layout", () => {
+  it("keeps side chat narrow unless the user has resized it", () => {
+    expect(getWorkbenchSidebarWidth(1808, 0, null, "side-chat")).toBe(540);
+    expect(getWorkbenchSidebarWidth(1112, 0, null, "side-chat")).toBe(420);
+    expect(getWorkbenchSidebarWidth(1808, 0, 670, "side-chat")).toBe(670);
+  });
+
   it("balances the chat and file on laptops and leaves room for a third column on wide screens", () => {
     expect(getWorkbenchSidebarWidth(1112, 0, null, "balanced")).toBe(618);
     expect(getWorkbenchSidebarWidth(1112, 0, null, "calm")).toBe(704);
@@ -58,5 +65,22 @@ describe("resizable sidebar layout beside a docked panel", () => {
     expect(getResizableSidebarWidthConstraints(1200, Number.NaN)).toEqual(
       getResizableSidebarWidthConstraints(1200),
     );
+  });
+
+  it("takes the panel's room from the conversation and the sidebar, not from one of them", () => {
+    const width = 1721;
+    const conversation = (sidebar: number, reserved: number) => width - 8 - reserved - sidebar;
+    const before = getWorkbenchSidebarWidth(width, 0, 1017, "browser");
+    const docked = getWorkbenchSidebarWidth(width, 292, 1017, "browser");
+    expect([conversation(before, 0), before]).toEqual([696, 1017]);
+    expect([conversation(docked, 292), docked]).toEqual([577, 844]);
+  });
+
+  it("saves a divider moved beside a docked panel so that it stays where it was put", () => {
+    const preferred = toPreferredSidebarWidth(700, 1721, 292);
+    expect(getWorkbenchSidebarWidth(1721, 292, preferred, "browser")).toBe(700);
+    // Without the panel the same position keeps the same share.
+    expect(getWorkbenchSidebarWidth(1721, 0, preferred, "browser")).toBe(844);
+    expect(toPreferredSidebarWidth(640, 1112, 0)).toBe(640);
   });
 });

@@ -84,6 +84,34 @@ export function normalizeBotDesktopNetwork(value: unknown): BotDesktopNetwork {
 /** Resource limits of a bot's own desktop container; the bot's details panel states them too. */
 export const BOT_DESKTOP_LIMITS = { memoryGb: 4, cpus: 2 } as const;
 
+/** Memory left for the machine itself, and planned per task computer (below its hard limit). */
+const MACHINE_RESERVE_GB = 1.5;
+const TASK_COMPUTER_PLAN_GB = 3;
+/** Used when the machine's memory cannot be read. */
+export const DEFAULT_TASK_COMPUTERS = 2;
+export const MAX_TASK_COMPUTERS = 8;
+
+/** How many task computers can run at once: the person's setting, or what the memory allows. */
+export function taskComputerLimit(
+  configured: string | number | undefined,
+  memoryBytes: number | undefined,
+): number {
+  const clamp = (value: number) => Math.max(1, Math.min(MAX_TASK_COMPUTERS, value));
+  const chosen = Number(configured || Number.NaN);
+  if (Number.isInteger(chosen)) return clamp(chosen);
+  if (!memoryBytes || !Number.isFinite(memoryBytes)) return DEFAULT_TASK_COMPUTERS;
+  return clamp(Math.floor((memoryBytes / 1024 ** 3 - MACHINE_RESERVE_GB) / TASK_COMPUTER_PLAN_GB));
+}
+
+/** Whether task computers can run on this machine, and how many at once. */
+export interface TaskComputerCapacity {
+  available: boolean;
+  /** Why they cannot run, and what to do about it. */
+  reason?: string;
+  limit: number;
+  running: number;
+}
+
 /** An SSH host alias or user@host from your SSH config: no spaces, no leading dash, no options. */
 export const DESKTOP_HOST_PATTERN = /^(?!-)[A-Za-z0-9._@-]{1,100}$/;
 

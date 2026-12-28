@@ -198,6 +198,11 @@ export const STORAGE_UNITS = {
     "reconcileApplications",
     { readonly: false },
   ),
+  toolAttempt_reconcileAgentStarts: storeUnit(
+    (db: Database.Database) => new ToolAttemptStore(db),
+    "reconcileAgentStarts",
+    { readonly: false },
+  ),
   toolAttempt_listForTask: storeUnit(
     (db: Database.Database) => new ToolAttemptStore(db),
     "listForTask",
@@ -1378,6 +1383,11 @@ export const STORAGE_UNITS = {
   task_findStartedTaskIds: storeUnit(
     (db: Database.Database) => new TaskStore(db),
     "findStartedTaskIds",
+    { readonly: true },
+  ),
+  task_findSideSessions: storeUnit(
+    (db: Database.Database) => new TaskStore(db),
+    "findSideSessions",
     { readonly: true },
   ),
   task_delete: storeUnit((db: Database.Database) => new TaskStore(db), "delete", {

@@ -27,6 +27,11 @@ Choose **Across this bot's tasks** for persistent files/sign-ins, or **Fresh com
 for each task** for disposable work. An existing Cua Space is always retained.
 Existing bots and tasks keep their current routes unless this mode is selected.
 
+The browser app offers the same choices in **Build** (in the Calm style) and in **New bot**
+and **Edit bot**, and shows how many can run at once on that server, or what is missing.
+Its Build view starts fresh computers only: worktrees, Build Compare, and a named or
+remotely placed Cua computer for a task stay in the desktop app.
+
 The task API accepts `agentConfig.executionEnvironment`; bot create/update accepts
 `executionEnvironment`. Both use this shape:
 
@@ -50,8 +55,9 @@ The built-in backend needs a running Docker or Podman engine. It reuses the bot
 desktop image, unprivileged user, network enforcement, resource limits and
 loopback-only viewer. Its work folder is `/home/bot/work`. Existing SSH-host and
 shared-desktop settings apply. Placement is pinned when the task allocates its
-computer. At most two dedicated computers start concurrently by default;
-`COWORK_MAX_TASK_COMPUTERS=1..8` changes the local limit.
+computer. How many dedicated computers run at once follows the memory of the machine
+that runs the containers: one for about each 3 GB beyond the first 1.5 GB, from one to
+eight, or two when it cannot be read. `COWORK_MAX_TASK_COMPUTERS=1..8` sets it instead.
 
 The Cua backend needs `cua mcp`, `cua sandbox exec -i` (Cua 0.7+), and a Linux
 Space with Python, Chromium, X11 capture/input tools, and Node for JavaScript.
@@ -84,6 +90,17 @@ pending operation, process handles and transfer receipts in the task's existing
 agent configuration. Renderer configuration cannot supply this binding.
 Descendants inherit the selected environment constraints. Host-only actions remain
 unavailable, even if explicitly named after being hidden from the catalog.
+
+Sub-agents of a task on a built-in Linux computer work on that same computer, each with
+a screen, pointer, keyboard and browser profile of its own, so several can use a browser at
+once. They share the work folder and guest network, but not browser sign-ins. A screen opens
+when a sub-agent first needs one and closes when it finishes; its browser profile goes with
+it. One computer has room for eight besides the task's own. When all are taken, a screen that
+was idle for five minutes is reused, and otherwise browser and desktop tools report that none
+is free. Screens keep the agents out of each other's way; they are not a security boundary,
+because everything on the computer runs as one user. Taking over a sub-agent's screen pauses
+that sub-agent only. On a Cua Space, and for bots on the older **Desktop tools only** setting,
+sub-agents still share one screen.
 
 Workspace/access-profile checks and the existing tool permission pipeline still
 apply before dispatch. Domain-scoped and on-request network policies refuse this
@@ -120,10 +137,18 @@ waits for unresolved operations and selected result exports. Task-owned disposab
 resources are removed only after outputs publish; borrowed/persistent computers
 are retained after their configured results publish. Delegated tasks share the
 ancestor's work folder; the ancestor publishes its configured results when all
-delegated work has finished. Missing output or failed cleanup leaves the task paused with its
+delegated work has finished, and stays running until then if its own turn ends first. Missing output or failed cleanup leaves the task paused with its
 recovery state. Use **Reconcile computer**, inspect the outcome, then resume the
 task. Cancellation is not rollback of external effects. Recovery is driven by the
 task or an explicit reconciliation; it is not an always-running orphan collector.
+
+The browser app has the same panel for these computers and for a bot that uses its own
+desktop. **Open desktop** shows the live screen inside the page, through the browser app's
+signed-in connection: the desktop's own port stays on the host's loopback address and is
+never given to the page. The screen is view-only until **Take over**, and handing back cuts
+the typing connection before agent input resumes. A Cua computer can be previewed there, but
+its interactive viewer opens on the host only. The page shows the screen with
+[noVNC](https://github.com/novnc/noVNC), unmodified, under the MPL 2.0 license.
 
 ## Validation
 
@@ -139,7 +164,8 @@ npm run build:react
 
 The live smoke uses two real Linux containers and synthetic files. It checks
 separate files, imports, command readback, a web server bound to guest
-`127.0.0.1`, browser click/readback, screenshots, takeover, artifact publication
+`127.0.0.1`, browser click/readback, screenshots, takeover, two sub-agents using their own
+screens and browsers of one computer at once, artifact publication
 and confirmed container/storage deletion. It also checks that startup cleanup in
 another profile preserves the live browser and server. It removes only its own resources.
 Set `COWORK_QA_CONTAINER_RUNTIME=podman` for an explicit Podman run; the smoke

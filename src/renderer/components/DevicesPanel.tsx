@@ -59,6 +59,8 @@ import {
 } from "../../shared/access-profiles";
 import { isActiveSessionStatus, isAwaitingSessionStatus } from "./Sidebar";
 import { getPlatformVisualIcon } from "./DeviceIcons";
+import { DeviceRuns } from "./device-runs/DeviceRuns";
+import { TeamRooms } from "./device-runs/TeamRooms";
 import { RemoteFilePicker } from "./RemoteFilePicker";
 import { RemoteDeviceControlVisual } from "./RemoteDeviceControlVisual";
 import { AlwaysOnDeviceBrowser } from "./AlwaysOnDeviceBrowser";
@@ -528,12 +530,17 @@ export function DevicesPanel({
   useEffect(() => {
     void loadDevices();
 
+    // A single agent turn streams many events. Coalesce them so concurrent
+    // device runs don't request every host's entire summary for each token.
+    let scheduled: number | undefined;
     const unsubscribe = window.electronAPI?.onRemoteGatewayEvent?.((event) => {
-      if (
-        event.type === "stateChange" ||
-        event.type === "event" ||
-        event.type === "sshTunnelStateChange"
-      ) {
+      if (event.type === "event") {
+        if (scheduled !== undefined) return;
+        scheduled = window.setTimeout(() => {
+          scheduled = undefined;
+          void loadDevices();
+        }, 1000);
+      } else {
         void loadDevices();
       }
     });
@@ -544,6 +551,7 @@ export function DevicesPanel({
 
     return () => {
       unsubscribe?.();
+      window.clearTimeout(scheduled);
       window.clearInterval(interval);
     };
   }, [loadDevices]);
@@ -1374,6 +1382,9 @@ export function DevicesPanel({
           }}
         />
       )}
+
+      {!isBrowserHost() && <DeviceRuns devices={devices} onOpenTask={onOpenTask} />}
+      {!isBrowserHost() && <TeamRooms devices={devices} onOpenTask={onOpenTask} />}
 
       <div ref={tasksRef} className="dp-section">
         <div className="dp-section-header">

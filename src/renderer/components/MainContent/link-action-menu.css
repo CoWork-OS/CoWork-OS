@@ -1,0 +1,21 @@
+.link-action-menu {
+  max-height: calc(100vh - 16px);
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.link-action-menu small {
+  display: block;
+  margin-top: 3px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.markdown-content.copy-message-text a.x-social-link {
+  display: inline;
+}
+
+.copy-message-text :is(.x-social-link-icon, .clickable-file-path-icon) {
+  display: none !important;
+}

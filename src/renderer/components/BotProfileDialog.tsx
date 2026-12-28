@@ -8,6 +8,7 @@ import { describeDesktopHostError } from "./BotFormDialog";
 import { BotFormDialog, type BotFormValues } from "./BotFormDialog";
 import { AgentRoleEditorDialog } from "./AgentRoleEditorDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { hasHostMethod, isBrowserHost } from "../host/browser-capabilities";
 import { formatCount } from "../utils/plural";
 import { savableBotExamples } from "./BotExamplesField";
 import type { BotExample, BotExampleDraft } from "../../shared/bot-examples";
@@ -262,8 +263,13 @@ export function BotProfileDialog({ botId, onClose, onSaved, onDeleted }: BotProf
         unavailable={loadFailed}
         busy={saving}
         error={error}
-        onDelete={role && !role.isSystem ? () => void requestDelete() : undefined}
-        onMoreSettings={() => setMoreSettings(true)}
+        onDelete={
+          role && !role.isSystem && hasHostMethod("deleteAgentRole")
+            ? () => void requestDelete()
+            : undefined
+        }
+        // The full settings hold fields a browser session cannot change.
+        onMoreSettings={isBrowserHost() ? undefined : () => setMoreSettings(true)}
         examples={examples}
         onExamplesChange={examplesLoaded ? setExamples : undefined}
       />

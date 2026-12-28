@@ -3,6 +3,7 @@ import {
   projectApplicationOperation,
   type ApplicationOperation,
 } from "../../../shared/application-execution";
+import { isSubAgentStillRunning } from "../../../shared/run-outcome";
 import type {
   ToolAttemptEffect,
   ToolCoverage,
@@ -16,10 +17,12 @@ export interface CanonicalToolOutcome {
   success: boolean;
   blocked: boolean;
   retryable: boolean;
-  /** A queue or running process acknowledged a job. Its final effect is still outstanding. */
+  /** A queue, running process or sub-agent has the job. Its final effect is still outstanding. */
   pending?: { state: "queued" | "running"; id: string };
   /** CoWork started this process and still tracks it. The start itself is confirmed. */
   startedProcessId?: string;
+  /** Only the wait for a started sub-agent ended; the agent goes on. */
+  agentRunning?: true;
   result?: unknown;
   error?: unknown;
   reason?: string;
@@ -122,6 +125,24 @@ function runningProcessId(
       (toolName === "process_output" || record.background === true),
   );
   return report ? String(report.process_id).slice(0, 4096) : undefined;
+}
+
+/**
+ * CoWork's own report that it started sub-agents. Words such as "timeout" in it are about the
+ * wait or about the agent's work, so they leave no doubt about the start. The tool name comes from
+ * the host, so no connector can claim this.
+ */
+function reportsStartedAgent(
+  record: Record<string, unknown> | null,
+  toolName: string | undefined,
+): boolean {
+  const handle =
+    toolName === "spawn_agent"
+      ? record?.task_id
+      : toolName === "orchestrate_agents"
+        ? record?.run_id
+        : undefined;
+  return typeof handle === "string" && handle.trim() !== "";
 }
 
 /** An application command can persist a plan without dispatching the planned effect. */
@@ -303,6 +324,16 @@ export function normalizeToolOutcome(
     const command = applicationCommandOutcome(value);
     if (command) return command;
   }
+  if (isSubAgentStillRunning(context.toolName, value)) {
+    const answer = value as Record<string, unknown>;
+    return {
+      ...outcomeUnknown(undefined),
+      result: value,
+      // Tells the model what to do while the sub-agent works.
+      reason: messageFrom(answer.message) ?? "The sub-agent is still running.",
+      pending: { state: "running", id: String(answer.task_id).slice(0, 4096) },
+    };
+  }
   const outer = asRecord(value);
   const envelope = asRecord(outer?.envelope);
   const wrapped = !!outer && Object.prototype.hasOwnProperty.call(outer, "result");
@@ -399,6 +430,7 @@ export function normalizeToolOutcome(
       .trim()
       .toLowerCase();
   const dispatched = !records.some((record) => record.dispatched === false);
+  const agentStarted = reportsStartedAgent(nested, context.toolName);
   const processId = failed ? undefined : runningProcessId(records, context.toolName);
   if (processId) {
     return {
@@ -432,6 +464,7 @@ export function normalizeToolOutcome(
     if (
       records.some((record) => rawStatus(record) === "unknown") ||
       (failed &&
+        !agentStarted &&
         (context.aborted ||
           OUTCOME_UNKNOWN_FAILURE.test(reason ?? "") ||
           records.some((record) => OUTCOME_UNKNOWN_FAILURE.test(String(record.code ?? "")))))
@@ -489,6 +522,7 @@ export function normalizeToolOutcome(
       success: false,
       blocked: false,
       retryable,
+      ...(agentStarted && explicitError === "TIMEOUT" ? { agentRunning: true as const } : {}),
       result,
       error: explicitError || reason,
       reason,

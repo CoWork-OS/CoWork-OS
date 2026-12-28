@@ -16,7 +16,9 @@ const { outputFiles } = await build({
   format: "esm",
   platform: "browser",
   jsx: "automatic",
-  define: { "process.env.NODE_ENV": '"production"' },
+  // Vite resolves import.meta.glob (the provider logos); esbuild doesn't, so they stay empty here.
+  define: { "process.env.NODE_ENV": '"production"', "import.meta.glob": "noGlob" },
+  banner: { js: "const noGlob = () => ({});" },
   outfile: "fixture.js",
 });
 const origin = "http://127.0.0.1:8189";
@@ -52,7 +54,7 @@ try {
   const button = (name) => page.getByRole("button", { name, exact: true });
   const prompt = page.getByRole("textbox", { name: "Your first task" });
   const text = "Write a project brief.\nKeep this formatting.";
-  for (const action of ["Retry task", "Explore CoWork", "Skip onboarding"]) {
+  for (const action of ["Retry task", "Explore CoWork"]) {
     await page.goto(origin + "/lost");
     await prompt.fill(text);
     await button("Start task").dblclick();
@@ -64,31 +66,62 @@ try {
       assert.equal(await prompt.inputValue(), text);
     }
     await button(action).click();
-    const expected =
-      action === "Retry task"
-        ? "success attempts 2"
-        : action === "Explore CoWork"
-          ? "explore attempts 1"
-          : "skip attempts 1";
+    const expected = action === "Retry task" ? "success attempts 2" : "explore attempts 1";
     await page.getByText(expected + ", submissions 1", { exact: true }).waitFor();
   }
   await page.goto(origin + "/slow");
+  await prompt.fill(text);
   await button("Start task").click();
   await button("Cancel task").click();
   await page.keyboard.press("F8");
   await button("Explore CoWork").click();
   await page.getByText("explore attempts 0, submissions 0", { exact: true }).waitFor();
 
+  // Without AI access the request stays on the page, which opens the ways to connect some.
   await page.goto(origin + "/setup");
   await prompt.fill(text);
   await button("Start task").click();
-  await button("Go back to previous onboarding step").click();
+  await page.getByText("Connect AI access to run your task, then start it again.").waitFor();
   assert.equal(await prompt.inputValue(), text);
-  await button("Start task").click();
-  await button("Explore without AI").click();
+  await button("Connect OpenRouter").waitFor();
+  await prompt.fill("");
+  await button("Start without AI").click();
   await page.getByText("explore attempts 0, submissions 0", { exact: true }).waitFor();
+
+  // Nothing is looked through before the click, and a folder that can't be added keeps the page.
+  await page.goto(origin + "/projects");
+  await button("Find my projects").waitFor();
+  assert.equal(await page.evaluate(() => window.projectCalls.length), 0);
+  await button("Find my projects").click();
+  await page.getByText("1 of 2 chosen, added when you start.").waitFor();
+  await page.getByText("weekly limit 40% used").waitFor();
+  await button("Start").click();
+  await page.getByText("That folder is gone.").waitFor();
+  await button("Start").click();
+  await page.getByText("explore attempts 0, submissions 0", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.projectCalls), [
+    { includeUsage: true },
+    { paths: ["/work/app"] },
+    { paths: ["/work/app"] },
+  ]);
+  assert.deepEqual(
+    await page.evaluate(
+      () => JSON.parse(localStorage["cowork.sidebar.workspace-settings.v1"]).visibleWorkspaceIds,
+    ),
+    ["app"],
+  );
+  // The guided setup replaces this page, so the ticked folders are added before it opens.
+  await page.goto(origin + "/projects");
+  await button("Find my projects").click();
+  await page.getByText("1 of 2 chosen, added when you start.").waitFor();
+  await button("Personalize first").click();
+  await page.getByText("That folder is gone.").waitFor();
+  await button("Personalize first").click();
+  await button("Skip onboarding").waitFor();
+  assert.equal(await page.evaluate(() => window.projectCalls.length), 3);
+
   console.log(
-    "PASS onboarding retry, lost reply, double click, skip, explore, cancel and provider Back",
+    "PASS onboarding retry, lost reply, double click, explore, cancel, missing AI access and projects",
   );
 
   await page.goto(origin + "/project");

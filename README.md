@@ -30,7 +30,7 @@ CoWork OS is a free, open-source alternative to Claude Cowork: an AI agent deskt
   <img src="resources/branding/images/readme-demo.gif" alt="A task in CoWork OS: the plan fills in, the agent asks before running a command, and the finished spreadsheet opens beside the chat" width="820">
 </p>
 
-<p align="center"><sub>MIT licensed · runs on your machine · 26,000+ automated tests · <a href="ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">independent security assessment</a> · <a href="docs/security-guide.md#post-quantum-readiness">post-quantum ready</a> · contributions welcome</sub></p>
+<p align="center"><sub>MIT licensed · runs on your machine · 29,000+ automated tests · <a href="ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">independent security assessment</a> · <a href="docs/security-guide.md#post-quantum-readiness">post-quantum ready</a> · contributions welcome</sub></p>
 
 ## What you can do with it
 
@@ -150,6 +150,7 @@ Use `--from openclaw` for OpenClaw, `--from claude-code` or `--from cursor` for 
 | [Migrating from Hermes](docs/migrating-from-hermes.md) · [OpenClaw](docs/migrating-from-openclaw.md) · [Claude Code and Cursor](docs/migrating-from-claude-code-and-cursor.md) | Import persona, memory, skills, MCP servers, bots and schedules |
 | [Access Profiles](docs/access-profiles.md) | Approvals, sandbox, network and filesystem policy |
 | [Claude Code Runtime](docs/claude-code-runtime.md) | Run a session in the Claude Code you installed, and what CoWork reads, asks and refuses |
+| [Other Agents](docs/connected-agents.md) | Run a session in OpenCode, Hermes Agent or Factory Droid with its own sign-in |
 | [Security Guide](docs/security-guide.md) | Threat model, guardrails, sandboxing, credential storage, post-quantum status |
 | [Self-Hosting](docs/self-hosting.md) | Linux server, Docker and remote access |
 | [Development](docs/development.md) | Build from source and run the tests |
@@ -170,15 +171,15 @@ Use `--from openclaw` for OpenClaw, `--from claude-code` or `--from cursor` for 
 
 | Signal | Current | All time |
 |---|---:|---:|
-| GitHub stars | 587 | n/a |
-| GitHub forks | 127 | n/a |
-| Installer/server downloads | 12,350 | 12,350 |
-| Download delta | +78 | n/a |
-| npm downloads | 732 (last week) | 13,596 |
-| GitHub views, last 14-ish days | 1,867 total / 1,011 unique | n/a |
-| GitHub clones, last 14-ish days | 11,974 total / 1,813 unique | n/a |
+| GitHub stars | 591 | n/a |
+| GitHub forks | 132 | n/a |
+| Installer/server downloads | 12,692 | 12,692 |
+| Download delta | +51 | n/a |
+| npm downloads | 942 (last week) | 13,881 |
+| GitHub views, last 14-ish days | 1,925 total / 1,046 unique | n/a |
+| GitHub clones, last 14-ish days | 19,090 total / 2,339 unique | n/a |
 
-Generated 2026-12-25T10:25:36.402Z. These are public GitHub/npm adoption signals, not active-user or in-app telemetry numbers. All-time values are shown only where the source API provides lifetime coverage. [Full report](docs/public-adoption-stats.md).
+Generated 2026-12-28T11:22:20.918Z. These are public GitHub/npm adoption signals, not active-user or in-app telemetry numbers. All-time values are shown only where the source API provides lifetime coverage. [Full report](docs/public-adoption-stats.md).
 <!-- COWORK_PUBLIC_ADOPTION_STATS_END -->
 
 ## License

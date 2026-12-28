@@ -215,6 +215,8 @@ describe("AgentDaemon.forkTaskSession", () => {
             executionMode: "execute",
             allowedTools: ["read_file"],
             connectorsOff: ["notes"],
+            externalRuntime: { kind: "acpx", agent: "claude" },
+            secondOpinion: { eventId: "reply" },
             worktreeMode: "worktree",
             worktreeBaseBranch: "feature/base",
           },
@@ -250,9 +252,13 @@ describe("AgentDaemon.forkTaskSession", () => {
           toolRestrictions: ["*"],
           allowedTools: [],
           connectorsOff: ["notes"],
+          // It only talks, so a connected model answers, also beside an outside runtime.
+          externalRuntime: undefined,
         }),
       }),
     );
+    // Beside a review opened as a thread, it is a side chat and not another review.
+    expect(createTaskRecord.mock.calls[0][0].agentConfig).not.toHaveProperty("secondOpinion");
     // The user typed the side chat's first question.
     expect(sendMessage).toHaveBeenCalledWith(
       "side-task",
@@ -359,6 +365,21 @@ describe("AgentDaemon.forkTaskSession", () => {
       initialMessage: "   ",
     });
     expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("lets a second opinion read the checkout of the session it is about", () => {
+    const source = { id: "s", worktreeStatus: "active", worktreePath: "/checkout" };
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: { findById: (id: string) => (id === "s" ? source : undefined) },
+    } as Any);
+    const side = { id: "side", source: "side_chat", branchFromTaskId: "s" };
+    const review = { ...side, agentConfig: { secondOpinion: { eventId: "reply" } } };
+    expect(daemonLike.activeWorktreePath(source)).toBe("/checkout");
+    expect(daemonLike.activeWorktreePath(review)).toBe("/checkout");
+    expect(daemonLike.activeWorktreePath(side)).toBeUndefined();
+    // Nor does it take in the session's history as a side chat does.
+    expect(daemonLike.isSideChatTask(review)).toBe(false);
+    expect(daemonLike.isSideChatTask(side)).toBe(true);
   });
 
   it("refreshes sidechat parent context with missing parent events before later turns", () => {
@@ -485,5 +506,28 @@ describe("AgentDaemon.forkTaskSession", () => {
     expect(result?.sideChatTurnContext).toContain("Active timeline stage: BUILD");
     expect(result?.sideChatTurnContext).toContain("Running ping test now");
     expect(result?.sideChatTurnContext).toContain("do not use them as the current parent status");
+  });
+
+  it("does not fork a review that Claude Code wrote, because the fork could never answer", async () => {
+    const createTaskRecord = vi.fn();
+    const daemonLike = Object.assign(Object.create(AgentDaemon.prototype), {
+      taskRepo: {
+        findById: () => ({
+          id: "review",
+          source: "side_chat",
+          branchFromTaskId: "task-1",
+          agentConfig: {
+            readOnlyExecution: true,
+            externalRuntime: { kind: "acpx", agent: "claude" },
+            secondOpinion: { reviewer: { runtime: "claude-code" } },
+          },
+        }),
+      },
+      createTaskRecord,
+    });
+    await expect(
+      AgentDaemon.prototype.forkTaskSession.call(daemonLike, { taskId: "review" }),
+    ).rejects.toThrow("can't be forked");
+    expect(createTaskRecord).not.toHaveBeenCalled();
   });
 });

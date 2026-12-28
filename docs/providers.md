@@ -85,6 +85,9 @@ To use a Claude subscription, CoWork can run a session in the Claude Code you in
 sign-in. CoWork never handles the subscription's credentials. For everything else use an API key. See
 [Running a session in your own Claude Code](claude-code-runtime.md).
 
+OpenCode, Hermes Agent and Factory Droid can run a session with their own sign-in and models too. See
+[Running a session in another agent](connected-agents.md).
+
 ### APIs, gateways, and cloud credentials
 
 Direct API routes are billed by the configured provider. Compatible endpoints and gateways
@@ -317,6 +320,10 @@ Retired models and deliberate exceptions live in `src/electron/agent/llm/pricing
 
 Claude Code does not go through acpx. A delegated Claude Code run may only read in the workspace. See
 [Running a session in your own Claude Code](claude-code-runtime.md).
+
+An agent you add in **Settings > AI & Models > Agents** doesn't go through acpx either. Only you can
+start it, and never as a child of another agent. See
+[Running a session in another agent](connected-agents.md).
 
 Selecting an external runtime and agent on a task routes that task's initial prompt and follow-ups to the selected agent. The task keeps the same target and working directory. CoWork stops if the agent is unavailable or the workspace no longer permits execution. Chat mode and bounded access profiles cannot run an external CLI.
 

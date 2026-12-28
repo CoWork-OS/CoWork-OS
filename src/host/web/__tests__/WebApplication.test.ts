@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   HOST_CAPABILITIES,
@@ -64,6 +64,7 @@ async function createHost(
     handleWorkspaceFileMedia?: WebApplicationOptions["handleWorkspaceFileMedia"];
     handleArtifactDownload?: WebApplicationOptions["handleArtifactDownload"];
     onSessionRevoked?: WebApplicationOptions["onSessionRevoked"];
+    takeComputerScreen?: WebApplicationOptions["takeComputerScreen"];
     getSignatureDirectory?: WebApplicationOptions["getSignatureDirectory"];
   } = {},
 ): Promise<TestHost> {
@@ -111,6 +112,7 @@ async function createHost(
     handleWorkspaceFileMedia: options.handleWorkspaceFileMedia,
     handleArtifactDownload: options.handleArtifactDownload,
     onSessionRevoked: options.onSessionRevoked,
+    takeComputerScreen: options.takeComputerScreen,
     getSignatureDirectory: options.getSignatureDirectory,
     pairingTtlMs: options.pairingTtlMs,
     requestBodyTimeoutMs: options.requestBodyTimeoutMs,
@@ -1029,6 +1031,72 @@ describe("WebApplication host core", () => {
     });
     expect(rejectionStatus).toBe(401);
     socket.close();
+  });
+
+  it("carries a computer's screen for the signed-in page and cuts it at sign-out", async () => {
+    const desktop = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    await new Promise((resolve) => desktop.once("listening", resolve));
+    const typed: string[] = [];
+    let desktopClosed: Promise<unknown> = Promise.resolve();
+    desktop.on("connection", (socket) => {
+      desktopClosed = new Promise((resolve) => socket.once("close", resolve));
+      socket.on("message", (data) => typed.push(data.toString()));
+      socket.send(Buffer.from("RFB 003.008\n"));
+    });
+    const { port } = desktop.address() as { port: number };
+    const ended = vi.fn();
+    const takeComputerScreen = vi.fn((_context: unknown, id: string) =>
+      id === "one" ? { url: `ws://127.0.0.1:${port}`, onOpen: () => ended } : null,
+    );
+    const host = await createHost({ takeComputerScreen });
+    const session = await pair(host);
+    const headers = {
+      Origin: host.origin,
+      Cookie: session.cookie,
+      "X-CoWork-CSRF": session.csrfToken,
+    };
+    const open = async (id: string | null, origin = host.origin) => {
+      const issued = await request(host, {
+        path: `${WEB_API_PATH}/session/ws-ticket`,
+        method: "POST",
+        headers,
+      });
+      const { ticket } = JSON.parse(issued.body);
+      const socket = new WebSocket(
+        `ws://127.0.0.1:${host.port}${WEB_API_PATH}/computer-screen`,
+        ["cowork-web-v1", `cowork-ticket.${ticket}`, ...(id ? [`cowork-screen.${id}`] : [])],
+        { headers: { Origin: origin, Cookie: session.cookie } },
+      );
+      const first = new Promise<string | number>((resolve) => {
+        socket.once("message", (data) => resolve(data.toString()));
+        socket.once("unexpected-response", (_request, response) => {
+          response.resume();
+          resolve(response.statusCode ?? 0);
+        });
+        socket.on("error", () => undefined);
+      });
+      return { socket, first: await first };
+    };
+
+    try {
+      expect((await open(null)).first).toBe(403);
+      expect((await open("other")).first).toBe(403);
+      expect((await open("one", "https://elsewhere.example")).first).toBe(403);
+      const calls = takeComputerScreen.mock.calls.length;
+      expect(calls).toBe(1);
+
+      const { socket, first } = await open("one");
+      expect(first).toBe("RFB 003.008\n");
+      socket.send(Buffer.from("key"));
+      await vi.waitFor(() => expect(typed).toEqual(["key"]));
+
+      const closed = new Promise((resolve) => socket.once("close", resolve));
+      await request(host, { path: `${WEB_API_PATH}/session/logout`, method: "POST", headers });
+      await Promise.all([closed, desktopClosed]);
+      expect(ended).toHaveBeenCalledOnce();
+    } finally {
+      desktop.close();
+    }
   });
 
   it("revokes an idle WebSocket session before dispatching another operation", async () => {

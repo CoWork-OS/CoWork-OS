@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import * as journal from "../connector-pause";
 import { recordBinding } from "../affected-records";
 import { pilotCaseKey } from "../pilot-case";
+import { allowSlowReplies } from "./helpers/slow-replies";
 import {
   withExternalAction,
   externalFetch,
@@ -28,7 +29,8 @@ const config = {
   publicKey: signer.publicKey.export({ format: "pem", type: "spki" }),
 };
 let directory: string, store: journal.ConnectorPauseStore;
-const open = () => new journal.ConnectorPauseStore(join(directory, "journal.sqlite"));
+const open = () =>
+  allowSlowReplies(new journal.ConnectorPauseStore(join(directory, "journal.sqlite")));
 function configure(extra = {}) {
   vi.stubEnv("COWORK_RECORD_AUDIT", JSON.stringify([{ ...config, directory, ...extra }]));
 }

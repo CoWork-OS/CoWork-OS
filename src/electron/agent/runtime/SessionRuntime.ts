@@ -1,3 +1,4 @@
+import { isDeletedQueuedFollowUp } from "../../../shared/queued-task-input";
 import type { WebEvidenceEntry } from "../task-web-evidence-policy";
 import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import { LLMProviderFactory } from "../llm/provider-factory";
@@ -90,6 +91,7 @@ const OVERFLOW_RECOVERY_MIN_TARGET_RATIO = 0.05;
 
 // Clock skew tolerated on a workspace checkpoint's timestamp before it stops
 // counting as a freshness signal. Mirrors TranscriptStore's write-side guard.
+const MAX_RESTORED_TEXT = 120_000;
 const CHECKPOINT_MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 
 export interface SessionRuntimeTaskProjection {
@@ -573,6 +575,8 @@ export interface SessionRuntimeDeps {
   getEffectiveTurnBudgetPolicy: () => string;
   getEmergencyFuseMaxTurns: () => number;
   isWindowTurnLimitExceededError: (error: unknown) => boolean;
+  /** Ends a run as a first run would after this error: waiting for the user, or partly done. */
+  finalizeAfterError?: (error: unknown) => boolean;
   assessContinuationWindow: () => Any;
   /** Optional bounded Jev advice after deterministic loop evidence is available. */
   evaluateJevLoopDecision?: (input: {
@@ -1784,23 +1788,40 @@ export class SessionRuntime {
     return `${stepId}\u0000${action}\u0000${message || ""}`;
   }
 
-  drainPendingFollowUp(): TaskFollowUpInput | undefined {
+  /** Whether the running turn can take the next queued message now. */
+  get hasDrainableFollowUp(): boolean {
     // Only a change in user preference requires a new turn. Keep ordinary
-    // same-mode steering available, without letting later messages jump the queue.
-    const pending = this.state.queues.pendingFollowUps[0];
-    // The user asked this message to wait for the run to finish: the turn-boundary drain
-    // starts it as a new turn. Messages sent after it wait too, so none overtakes it.
-    if (pending?.waitForTurn) return undefined;
-    const requested = pending?.interactionMode;
+    // same-mode steering available.
+    const pending = this.nextSteeringFollowUp();
+    return pending !== undefined && !this.changesInteractionMode(pending);
+  }
+
+  /**
+   * The oldest message for the running turn. Those the user asked to wait for the run to finish
+   * are passed over: the turn-boundary drain starts each as a new turn, and until then a message
+   * sent to steer must still reach the running one.
+   */
+  private nextSteeringFollowUp(): TaskFollowUpInput | undefined {
+    return this.state.queues.pendingFollowUps.find((followUp) => !followUp.waitForTurn);
+  }
+
+  /** Whether this message was written for another mode, which only a new turn can start. */
+  changesInteractionMode(pending: TaskFollowUpInput): boolean {
+    const requested = pending.interactionMode;
     const active = getInteractionModeSelection(this.deps.getTask().agentConfig);
-    if (
+    return Boolean(
       requested &&
       (requested.mode !== active?.mode ||
         (requested.mode === "smart" &&
           active.mode === "smart" &&
-          requested.executionOverride !== active.executionOverride))
-    )
-      return undefined;
+          requested.executionOverride !== active.executionOverride)),
+    );
+  }
+
+  drainPendingFollowUp(): TaskFollowUpInput | undefined {
+    if (!this.hasDrainableFollowUp) return undefined;
+    const pending = this.nextSteeringFollowUp();
+    if (!pending) return undefined;
     // Preserve the complete queue-only payload until the executor's acceptance
     // snapshot commits. The acceptance helper removes this exact message ID;
     // pre-acceptance failures can therefore retry images and quoted context.
@@ -1810,12 +1831,16 @@ export class SessionRuntime {
     // without ever shifting: the executor could not consume it, and the drain
     // loop returned the same object on every pass.
     if (
-      pending?.messageId?.trim() &&
+      pending.messageId?.trim() &&
       (pending.deliveryMode === "message" || pending.deliveryMode === "follow_up")
     ) {
       return pending;
     }
-    return this.state.queues.pendingFollowUps.shift();
+    this.state.queues.pendingFollowUps.splice(
+      this.state.queues.pendingFollowUps.indexOf(pending),
+      1,
+    );
+    return pending;
   }
 
   drainAllPendingFollowUps(): TaskFollowUpInput[] {
@@ -3718,6 +3743,13 @@ export class SessionRuntime {
         throw error;
       }
 
+      if (
+        !this.deps.isWindowTurnLimitExceededError(error) &&
+        this.deps.finalizeAfterError?.(error)
+      ) {
+        return;
+      }
+
       this.saveSnapshot();
       const errorPayload: Record<string, unknown> = {
         message: error?.message || String(error),
@@ -4137,6 +4169,27 @@ export class SessionRuntime {
     const latestSnapshot = this.getLatestSnapshotEvent(events);
     const latestSnapshotPayload = latestSnapshot?.event.payload || null;
 
+    // What another runtime said is only in the events: state saved before the session came back
+    // from it would drop those turns.
+    const returnedAt = events.findLastIndex((event) => event.payload?.leftExternalRuntime === true);
+    if (returnedAt >= 0) {
+      const returned = this.getRuntimeEventFreshness(events[returnedAt], returnedAt);
+      const current = [
+        latestSnapshot?.freshness,
+        checkpointPayload && this.getCheckpointRecoveryFreshness(checkpointPayload, events),
+      ].some((saved) => saved && this.compareRuntimeRecoveryFreshness(saved, returned) > 0);
+      if (!current) {
+        if (
+          latestSnapshotPayload?.schema === "session_runtime_v2" &&
+          latestSnapshotPayload?.version === 2
+        ) {
+          this.restorePermissionStateFromPayload(latestSnapshotPayload as SessionRuntimeSnapshotV2);
+        }
+        this.restoreFromEventText(events, true);
+        return;
+      }
+    }
+
     const checkpointFreshness = checkpointPayload
       ? this.getCheckpointRecoveryFreshness(checkpointPayload, events)
       : null;
@@ -4231,13 +4284,21 @@ export class SessionRuntime {
       }
     }
 
+    this.restoreFromEventText(events, false);
+  }
+
+  /**
+   * Rebuilds the conversation from the text of the events, when no saved state holds it. After a
+   * return from another runtime this text is all the new model gets, so answers stay whole.
+   */
+  private restoreFromEventText(events: TaskEvent[], returned: boolean): void {
+    const answerLimit = returned ? 20_000 : 500;
     const conversationParts: string[] = [];
     const task = this.deps.getTask();
     conversationParts.push(`Original task: ${task.title}`);
     conversationParts.push(`Task details: ${task.prompt}`);
     conversationParts.push("");
     conversationParts.push("Previous conversation summary:");
-
     for (const event of events) {
       switch (this.deps.getReplayEventType(event)) {
         case "user_message":
@@ -4257,8 +4318,8 @@ export class SessionRuntime {
         case "assistant_message":
           if (event.payload?.message) {
             const msg =
-              event.payload.message.length > 500
-                ? event.payload.message.slice(0, 500) + "..."
+              event.payload.message.length > answerLimit
+                ? event.payload.message.slice(0, answerLimit) + "..."
                 : event.payload.message;
             conversationParts.push(`Assistant: ${msg}`);
           }
@@ -4299,7 +4360,8 @@ export class SessionRuntime {
           if (msg) lastEventAssistantMessage = msg;
         }
       }
-      if (lastEventAssistantMessage) {
+      // The other runtime's last answer must not be taken for the answer to the next message.
+      if (lastEventAssistantMessage && !returned) {
         this.state.transcript.lastAssistantOutput = lastEventAssistantMessage;
         this.state.transcript.lastNonVerificationOutput = lastEventAssistantMessage;
         this.state.transcript.lastAssistantText = lastEventAssistantMessage;
@@ -4308,7 +4370,7 @@ export class SessionRuntime {
       this.updateConversationHistory([
         {
           role: "user",
-          content: conversationParts.join("\n"),
+          content: this.keepConversationEnd(conversationParts),
         },
         {
           role: "assistant",
@@ -4327,6 +4389,17 @@ export class SessionRuntime {
     this.restoreStepFeedbackStateFromEvents(events);
     this.restoreQueuedAgentFollowUpsFromEvents(events);
     this.reconcileCompactionLifecycleFromEvents(events);
+  }
+
+  /** The task and the end of a very long conversation; the middle is what gets left out. */
+  private keepConversationEnd(parts: string[]): string {
+    const text = parts.join("\n");
+    if (text.length <= MAX_RESTORED_TEXT) return text;
+    const head = parts
+      .slice(0, 4)
+      .join("\n")
+      .slice(0, MAX_RESTORED_TEXT / 4);
+    return `${head}\n[Earlier messages left out]\n${text.slice(head.length - MAX_RESTORED_TEXT)}`;
   }
 
   /**
@@ -4535,6 +4608,10 @@ export class SessionRuntime {
       }
       if (eventType !== "user_message") continue;
       const messageId = typeof payload.messageId === "string" ? payload.messageId.trim() : "";
+      if (messageId && isDeletedQueuedFollowUp(payload)) {
+        blockedMessageIds.add(messageId);
+        continue;
+      }
       const status = payload.deliveryStatus ?? payload.status;
       if (
         !messageId ||

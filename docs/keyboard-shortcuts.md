@@ -111,7 +111,7 @@ See [Live session](live-session.md).
 While the agent is working, a message you send can go three ways ([watch it (28 s)](https://coworkosapp.com/clips/steer-while-it-works.mp4)):
 
 - **Steer now**: the agent reads it at its next step, inside the run it is doing. This is what Enter does by default and what CoWork always did.
-- **Send after this run**: it waits until the agent finishes, then starts a new turn with it. It shows under **Queued messages** marked **After this run**, and you can edit it there until it starts.
+- **Send after this run**: it waits until the agent finishes, then starts a new turn with it. It shows on a line above the message box, marked **After this run**, and you can edit it there until it starts. In a session that runs in your own Claude Code, **Send now** beside it gives it to the running work after all.
 - **Run in the background**: a new session starts from this conversation (everything said so far) and works on the message while this session keeps going. You stay where you are; a notice names the new session and **Open** takes you there. It is listed in the sidebar like any session, titled after this one with **(background)**.
 
 | | macOS | Windows / Linux |
@@ -120,9 +120,11 @@ While the agent is working, a message you send can go three ways ([watch it (28 
 | Send the other way | Cmd+Enter | Ctrl+Enter |
 | Run in the background | Cmd+Shift+Enter | Ctrl+Shift+Enter |
 
-Pick which one Enter does in **Settings > Appearance > Composer**. When the agent is idle both keys simply send.
+Pick which one Enter does in **Settings > Appearance > Composer**. When the agent is idle both keys simply send. While it waits for an approval or an answer, Cmd+Enter still queues.
 
-Messages keep the order you sent them: anything you send after a message that waits for the run also waits behind it.
+While the agent works, the empty message box names the other way: **⌘↵ to queue** (**Ctrl+Enter to queue** on Windows and Linux), or **to steer** when Enter is set to send after the run.
+
+Until the agent reads it, a message that steers shows above the message box as **At the next step**, or **Sent, read after this step** in a Claude Code session. It goes ahead of messages that wait for the run; those start in the order you sent them.
 
 A background session works in the same workspace folder with the same access as this one, so the two can change the same files at once; give them separate work. It takes text only: send attachments in this session, or remove them first. Slash commands always run here.
 

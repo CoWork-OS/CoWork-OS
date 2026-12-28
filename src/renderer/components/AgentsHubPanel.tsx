@@ -4253,6 +4253,7 @@ function renderAgentsStyles() {
       }
       .agents-agent-action-menu button {
         width: 100%;
+        justify-content: flex-start;
         border: 0;
         background: transparent;
         color: var(--agents-text);

@@ -1,0 +1,487 @@
+/* Second opinion: the menu under a reply, the line it leaves there and the side panel.
+   All three use the conversation's own type scale (main-content.css), so they read as one. */
+.second-opinion-menu,
+.second-opinion-lines,
+.second-opinion-panel {
+  font-family: var(--cw-transcript-font);
+  font-variation-settings: normal;
+  letter-spacing: -0.003em;
+  -webkit-font-smoothing: antialiased;
+}
+
+.second-opinion-menu {
+  position: fixed;
+  z-index: var(--layer-popover);
+  box-sizing: border-box;
+  width: 320px;
+  max-width: calc(100vw - 24px);
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--dp-dropdown-bg, var(--color-bg-primary));
+  box-shadow:
+    0 16px 40px rgba(0, 0, 0, 0.2),
+    0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.second-opinion-menu-title {
+  margin-bottom: 10px;
+  color: var(--color-text-primary);
+  font-size: var(--cw-transcript-body-size);
+  font-weight: 600;
+}
+
+.second-opinion-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* The real menu lies over the name, so it opens as the system's own list. */
+.second-opinion-reviewer {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 4px;
+  max-width: 100%;
+  padding: 5px 8px 5px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text-primary);
+  font-size: var(--cw-transcript-activity-size);
+}
+
+.second-opinion-reviewer:hover {
+  background: var(--color-bg-hover);
+}
+
+.second-opinion-reviewer:focus-within {
+  outline: 2px solid color-mix(in srgb, var(--color-accent) 40%, transparent);
+}
+
+.second-opinion-reviewer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.second-opinion-reviewer svg {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+}
+
+.second-opinion-reviewer select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.second-opinion-ask textarea,
+.second-opinion-follow-up textarea {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 160px;
+  resize: none;
+  field-sizing: content;
+  padding: 9px 11px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--cw-transcript-body-size);
+  line-height: 1.4;
+  letter-spacing: inherit;
+}
+
+.second-opinion-ask textarea::placeholder,
+.second-opinion-follow-up textarea::placeholder {
+  color: var(--color-text-muted);
+}
+
+.second-opinion-ask textarea:focus,
+.second-opinion-follow-up textarea:focus {
+  border-color: color-mix(in srgb, var(--color-accent) 58%, var(--color-border));
+  outline: none;
+}
+
+.second-opinion-note,
+.second-opinion-error {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--cw-transcript-meta-size);
+  line-height: 1.45;
+}
+
+.second-opinion-error {
+  color: var(--color-error);
+}
+
+.second-opinion-primary,
+.second-opinion-secondary {
+  flex: none;
+  align-self: flex-start;
+  padding: 7px 14px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--color-text-primary);
+  color: var(--color-bg-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--cw-transcript-activity-size);
+  font-weight: 500;
+  letter-spacing: inherit;
+}
+
+.second-opinion-secondary {
+  padding: 4px 10px;
+  border-color: var(--color-border);
+  background: transparent;
+  color: var(--color-text-primary);
+}
+
+.second-opinion-primary:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.second-opinion-secondary:hover {
+  background: var(--color-bg-hover);
+}
+
+.second-opinion-primary:disabled {
+  background: var(--color-bg-secondary);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+/* The line under a reply. */
+.second-opinion-lines {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin: 2px 0 0 -6px;
+}
+
+.second-opinion-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--cw-transcript-meta-size);
+  line-height: 1.4;
+  letter-spacing: inherit;
+  font-weight: 400;
+}
+
+.second-opinion-line:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.second-opinion-line svg {
+  flex: 0 0 auto;
+  color: var(--color-text-muted);
+}
+
+/* The side panel. */
+.second-opinion-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+}
+
+.second-opinion-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 16px 10px 24px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.second-opinion-header > svg {
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
+}
+
+.second-opinion-heading {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.second-opinion-heading h2 {
+  margin: 0;
+  font-size: var(--cw-transcript-activity-size);
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: inherit;
+}
+
+.second-opinion-heading span {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--cw-transcript-meta-size);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  letter-spacing: inherit;
+}
+
+.second-opinion-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.second-opinion-icon:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.second-opinion-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px;
+  font-size: var(--cw-transcript-body-size);
+  line-height: 1.68;
+  letter-spacing: inherit;
+}
+
+.second-opinion-body > * {
+  flex: 0 0 auto;
+}
+
+.second-opinion-question {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 2px solid var(--color-border);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.second-opinion-running {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--color-text-secondary);
+}
+
+span.second-opinion-running {
+  justify-content: flex-start;
+}
+
+.second-opinion-stale {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--cw-transcript-meta-size);
+}
+
+.second-opinion-stale button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.second-opinion-verdict {
+  align-self: flex-start;
+  margin-bottom: -10px;
+  color: var(--color-text-primary);
+  font-size: var(--cw-transcript-body-size);
+  font-weight: 600;
+}
+
+.second-opinion-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.second-opinion-text > :first-child,
+.second-opinion-chat > :first-child {
+  margin-top: 0;
+}
+
+.second-opinion-text > :last-child,
+.second-opinion-chat > :last-child {
+  margin-bottom: 0;
+}
+
+.second-opinion-panel pre {
+  overflow-x: auto;
+}
+
+.second-opinion-points {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--color-border-subtle);
+  list-style: none;
+}
+
+.second-opinion-point {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 10px;
+}
+
+.second-opinion-point input {
+  width: 15px;
+  height: 15px;
+  margin: 3px 0 0;
+  accent-color: var(--color-text-primary);
+  cursor: pointer;
+}
+
+.second-opinion-point-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--color-text-muted);
+  font-size: var(--cw-transcript-meta-size);
+  line-height: 1.68;
+}
+
+.second-opinion-point-top code {
+  overflow: hidden;
+  padding: 0;
+  background: none;
+  color: var(--color-text-secondary);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.95em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.second-opinion-point-top span {
+  flex: none;
+}
+
+.second-opinion-chat {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.second-opinion-chat[data-from="person"] {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--color-bg-secondary);
+}
+
+.second-opinion-spin {
+  animation: second-opinion-spin 0.8s linear infinite;
+}
+
+@keyframes second-opinion-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .second-opinion-spin {
+    animation: none;
+  }
+}
+
+/* Level with the session's own message box. */
+.second-opinion-follow-up {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 12px 24px 52px;
+}
+
+.second-opinion-follow-up textarea {
+  display: block;
+  min-height: 49px;
+  padding: 13px 56px 13px 16px;
+  border-radius: 14px;
+}
+
+.second-opinion-follow-up button {
+  position: absolute;
+  right: 32px;
+  bottom: 59px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--color-text-primary);
+  color: var(--color-bg-primary);
+  cursor: pointer;
+}
+
+.second-opinion-follow-up button:disabled {
+  background: var(--color-bg-secondary);
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.second-opinion-panel :is(.second-opinion-text, .second-opinion-chat) p {
+  margin: 0 0 14px;
+}
+
+.second-opinion-panel :is(.second-opinion-text, .second-opinion-chat) > p:last-child {
+  margin-bottom: 0;
+}
+
+.second-opinion-panel :is(.second-opinion-text, .second-opinion-chat) :is(ul, ol) {
+  margin: 6px 0 16px;
+  padding-left: 24px;
+}
+
+.second-opinion-panel :is(.second-opinion-text, .second-opinion-chat) :not(pre) > code {
+  padding: 0.12em 0.4em;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--color-text) 6%, transparent);
+  color: var(--color-text);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.86em;
+  overflow-wrap: anywhere;
+}

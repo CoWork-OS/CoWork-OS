@@ -34,7 +34,7 @@
     ],
     "compare-files": ["8ffbf8f5844ba9a5", "97e660c74a66e64c", "d3512467a83ea3ce"],
     "competitive-research": ["e7f33e591e12eafc", "e92ed9a833050edc"],
-    "content-monitor": ["242821487f18e84f", "6420868319fd6bfd"],
+    "content-monitor": ["242821487f18e84f", "2c3d5b9f122592f1", "6420868319fd6bfd"],
     "convert-code": ["4fa215c82d42fb01", "5ecd32fc253e2f6a", "cce61e9552856b15"],
     "cowork-multi-agent-research": ["7001b208333b6b59", "aea80e16e5648c6a"],
     "crypto-trading": ["3bc7d4e77febafa0", "acac17879c8341a3"],
@@ -102,12 +102,17 @@
       "e829d884b32f341b"
     ],
     "kubernetes-ops": ["84527612927f0818", "d53e738e2970c502"],
-    "lead-scraper": ["7d4311aac490bd71", "8b06440a4facda13", "b78ed1cdc3f56aa2"],
+    "lead-scraper": [
+      "62c40b2e0a80f460",
+      "7d4311aac490bd71",
+      "8b06440a4facda13",
+      "b78ed1cdc3f56aa2"
+    ],
     "learn": ["7497e59f24cc33ef", "eff8917a96ffadfd"],
     "legal-contract-negotiation-review": ["15d1823c17bae40d", "512304d2c1fc3aa6"],
     "legal-demand-letter-response-draft": ["6faf5b224f4723ed", "997b2082a2a48216"],
     "legal-verified-research-memo": ["33e0110198ac8fee", "c235ac48565d8970"],
-    "link-research": ["2c1b0b9c6f357c0f", "e4cdc0d76682535d"],
+    "link-research": ["2c1b0b9c6f357c0f", "846efee3d5531e0a", "e4cdc0d76682535d"],
     "llm-wiki": ["61419ae4c74b7efa", "a1f6ca07cced62cd"],
     "local-places": ["3696d2271428c28a", "8335e1edfc3c68e4", "e2d90f344c60c16a"],
     "local-websearch": ["27988ce147830fc5", "c0e334dd349cecb2", "def8a34c1188fc22"],
@@ -165,7 +170,12 @@
     "polymarket": ["2b7cae347890a3e1", "e3ba72236388fc67"],
     "portfolio-optimizer": ["8508f6a388a8e766", "b3cfad2508e97c45"],
     "prd": ["490b13dd5142d93f", "8f21d783566a9ac8", "c7f9b6a09cd1bb12"],
-    "price-tracker": ["3e441bc1cbd88185", "8c1f829a0b6b62a3", "fe3ae69d5e826f1a"],
+    "price-tracker": [
+      "399bcc7defa89430",
+      "3e441bc1cbd88185",
+      "8c1f829a0b6b62a3",
+      "fe3ae69d5e826f1a"
+    ],
     "project-structure": ["3d5f55c5d38994fc", "4ea5f23f52190484", "bf90a4def9ef7ca9"],
     "proofread": ["275f6ce9d6606b83", "92ea5576a645d497", "bfce6887d7b11ead"],
     "react-best-practices": ["1ab757975294cb16"],
@@ -189,7 +199,7 @@
       "e45e540bdd463bbf"
     ],
     "simplify": ["cda8f9d3a4003060"],
-    "site-mapper": ["b186060be65d0383", "c2c884d87ddd8a0b"],
+    "site-mapper": ["635425ee4321acfc", "b186060be65d0383", "c2c884d87ddd8a0b"],
     "skill-creator": [
       "1d96d94bcc56ef30",
       "9296b3e55564a3f9",
@@ -250,7 +260,7 @@
     "voice-call": ["54c652f5dcac9f32", "d4fd61e0280fa026", "d9348ff7a464358c", "dd1722ef9e378a19"],
     "wacli": ["41825e1be9dfedc4", "42e8b3ca498911ee", "a97a911553bc2db8"],
     "weather": ["278965e2ec1b4562", "c7cf08709a098fc7", "d08cb6f0a8f6c0e8"],
-    "web-scraper": ["bfc812cb3e5dbb70", "ecc0592a0a5beb10", "f4742e4423b00f08"],
+    "web-scraper": ["bfc812cb3e5dbb70", "c02bcaa3e3b09beb", "ecc0592a0a5beb10", "f4742e4423b00f08"],
     "webmcp": ["2e241559c2916405", "e8fb896fafcfb1a4"],
     "write-tests": ["3217761b562c1a07", "6039706cca254222", "708dd4baa43b5fca"],
     "youtube": ["4596be8b4af7be91", "9b65d2e098120662"]

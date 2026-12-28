@@ -68,6 +68,12 @@ terminal tabs (`read_terminal`, once per tab for the task; see
 per machine for the task; see [Cloud GPU machines](cloud-gpu.md#use-it-in-a-task)).
 Full access is not a promise that every native operation will be allowed.
 
+A shell command that deletes files asks for consent, with one exception. In Full access, a session
+that runs in Claude Code uses `rm` for everyday work without asking. It still asks when a delete
+reaches far, for example the home folder, a whole project or a Git repository; see
+[Deletes in Full access](claude-code-runtime.md#deletes-in-full-access). Tests:
+`ordinary-deletes.test.ts`.
+
 Connected MCP tools are available to the agent without mentioning MCP, a server
 name, or an exact tool name. Their approval policy is independent of blanket
 external-service consent. In **Settings → Integrations → MCP → Configure**,
@@ -148,7 +154,8 @@ Open **Settings → System & Security → Permissions** to:
 
 - choose the default profile for newly created tasks;
 - create, edit, validate, or remove custom profiles;
-- review profile rules and workspace-local permission rules; and
+- review profile rules and workspace-local permission rules;
+- see and revoke recurring approvals from every workspace; and
 - see the effective profile used by the runtime.
 
 Custom profiles are stored through CoWork's encrypted settings store. The

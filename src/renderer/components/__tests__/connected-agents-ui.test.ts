@@ -1,0 +1,205 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BUILTIN_ACCESS_PROFILES } from "../../../shared/access-profiles";
+import {
+  CONNECTED_AGENT_NOTICE,
+  type ConnectedAgentStatus,
+  type ConnectedAgentView,
+} from "../../../shared/connected-agents";
+import { describeUnsupportedDraft } from "../../claude-code/composer";
+import {
+  describeAgentAccess,
+  describeAgentModel,
+  describeAgentProblem,
+  type AgentChoice,
+} from "../../connected-agents/use-connected-agents";
+import {
+  AgentCard,
+  ConnectedAgentsSettings,
+  describeAgentStatus,
+} from "../ConnectedAgentsSettings";
+import { AgentSource } from "../MainContent/AgentSource";
+import { AgentQuickPanel } from "../MainContent/ModelDropdown";
+
+const status = (more: Partial<ConnectedAgentStatus> = {}): ConnectedAgentStatus => ({
+  state: "ready",
+  signIn: [],
+  ...more,
+});
+const agent = (more: Partial<ConnectedAgentView> = {}): ConnectedAgentView => ({
+  id: "a1",
+  program: "opencode",
+  name: "Work agent",
+  enabled: true,
+  variables: [],
+  status: status(),
+  options: [
+    {
+      id: "model",
+      kind: "model",
+      name: "Model",
+      current: "zen/small",
+      values: [
+        { value: "zen/small", name: "Small" },
+        { value: "zen/big", name: "Big", description: "Costs more" },
+      ],
+    },
+    {
+      id: "effort",
+      kind: "thought_level",
+      name: "Reasoning",
+      current: "low",
+      values: [
+        { value: "low", name: "Low" },
+        { value: "high", name: "High" },
+      ],
+    },
+  ],
+  choices: {},
+  ...more,
+});
+const choice = (more: Partial<AgentChoice> = {}): AgentChoice => ({
+  agents: [agent()],
+  chosen: null,
+  choices: {},
+  onChoose: async () => {},
+  session: false,
+  ...more,
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("the settings of added agents", () => {
+  const card = (more: Partial<ConnectedAgentView>, busy?: string) =>
+    renderToStaticMarkup(
+      createElement(AgentCard, { agent: agent(more), busy, act: async () => true }),
+    );
+
+  it("says what an agent may do before one is added", () => {
+    vi.stubGlobal("window", {
+      electronAPI: { getConnectedAgents: () => {}, addConnectedAgent: () => {} },
+    });
+    const markup = renderToStaticMarkup(createElement(ConnectedAgentsSettings));
+    for (const line of CONNECTED_AGENT_NOTICE) {
+      expect(markup).toContain(line.replaceAll("'", "&#x27;"));
+    }
+    vi.stubGlobal("window", { coworkBrowserHost: true });
+    expect(renderToStaticMarkup(createElement(ConnectedAgentsSettings))).toContain("desktop app");
+  });
+
+  it.each<[ConnectedAgentStatus["state"], string]>([
+    ["ready", "Version 1.2 is ready"],
+    ["sign_in", "not signed in"],
+    ["not_installed", "Install it"],
+    ["failed", "The check failed"],
+    ["unchecked", "Not checked yet"],
+  ])("explains the state %s", (state, text) => {
+    expect(describeAgentStatus(status({ state, version: "1.2" }))).toContain(text);
+  });
+
+  it("offers a button only where CoWork can ask the agent to sign in", () => {
+    const signIn = [
+      { id: "web", name: "Browser" },
+      { id: "cli", name: "Terminal", command: "opencode auth login" },
+    ];
+    const markup = card({ status: status({ state: "sign_in", signIn }) });
+    expect(markup.match(/>Sign in<\/button>/g)).toHaveLength(1);
+    expect(markup).toContain("opencode auth login");
+    expect(card({ status: status({ signIn }) })).not.toContain("Browser");
+  });
+
+  it("lists variables by name only, and shows a running check", () => {
+    const markup = card({ variables: ["API_KEY"] });
+    expect(markup).toContain("Environment variables (1)");
+    expect(markup).toContain("<code>API_KEY</code>");
+    expect(markup).toContain('type="password"');
+    expect(card({}, "check")).toMatch(/disabled="">Checking…/);
+  });
+});
+
+describe("added agents in the model menu", () => {
+  const source = (more: Partial<AgentChoice> = {}, shown = agent()) =>
+    renderToStaticMarkup(
+      createElement(AgentSource, { agent: shown, choice: choice(more), onPicked: () => {} }),
+    );
+
+  it("lists the agent's own choice first, then its models and other options", () => {
+    const markup = source();
+    const order = ["Default", "last seen as Small", "Big", "Costs more", "Reasoning", "High"];
+    const places = order.map((text) => markup.indexOf(text));
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    expect(places[0]).toBeGreaterThan(0);
+    expect(markup).not.toContain('aria-selected="true"');
+    expect(markup).not.toContain("Your next message sends");
+  });
+
+  it("marks what is in use, and warns before a session's messages go to the agent", () => {
+    const inUse = source({ chosen: agent(), choices: { model: "zen/big" }, session: true });
+    expect(inUse).toMatch(/aria-selected="true"[^>]*title="zen\/big"/);
+    expect(inUse).not.toContain("Your next message sends");
+    expect(source({ session: true })).toContain("sends this conversation to Work agent");
+  });
+
+  it("shows options that only appear after the model changes", () => {
+    const [model, effort] = agent().options;
+    const shown = agent({
+      options: [model],
+      modelOptions: [{ model: "zen/big", options: [effort] }],
+    });
+    expect(source({ chosen: shown, choices: { model: "zen/big" } }, shown)).toContain("Reasoning");
+    expect(source({ chosen: shown, choices: { model: "zen/small" } }, shown)).not.toContain(
+      "Reasoning",
+    );
+  });
+
+  it("points to the settings when the agent can't be used", () => {
+    const signedOut = agent({ status: status({ state: "sign_in" }) });
+    const markup = source({ onOpenSettings: () => {} }, signedOut);
+    expect(markup).toContain("isn&#x27;t signed in");
+    expect(markup).toContain("Open agent settings");
+    expect(markup).not.toContain("Costs more");
+    expect(describeAgentProblem(agent({ status: status({ state: "unchecked" }) }))).toBeNull();
+  });
+
+  it("offers the model again for a new session, and another provider in a running one", () => {
+    const panel = (more: Partial<AgentChoice>, shown = agent()) =>
+      renderToStaticMarkup(
+        createElement(AgentQuickPanel, {
+          choice: { ...choice(more), chosen: shown },
+          modelLabel: "GPT Test",
+          onUseModel: () => {},
+          onOpenAdvanced: () => {},
+        }),
+      );
+    expect(panel({})).toContain("Use GPT Test instead");
+    expect(panel({ choices: { model: "zen/big" } })).toContain("Model: Big");
+    const session = panel({ session: true });
+    expect(session).toContain("Use another provider");
+    expect(session).not.toContain("GPT Test");
+    // Removed from the settings: there is nothing left to choose in it.
+    expect(panel({ session: true, agents: [] })).not.toContain("Model:");
+  });
+
+  it("names the chosen model, or the agent's own", () => {
+    expect(describeAgentModel(agent(), {})).toEqual({ name: "Small", chosen: false });
+    expect(describeAgentModel(agent(), { model: "zen/big" })).toEqual({
+      name: "Big",
+      chosen: true,
+    });
+    expect(describeAgentModel(agent({ options: [] }), {})).toBeNull();
+  });
+
+  it("explains which access and which drafts it takes", () => {
+    const access = (id: string) =>
+      describeAgentAccess(
+        "Work agent",
+        BUILTIN_ACCESS_PROFILES.find((item) => item.id === id)!,
+      );
+    expect(access("full_access")).toContain("decides itself what to ask");
+    expect(access("ask_for_approval")).toContain("works only with Full access");
+    expect(access("approve_for_me")).toContain("works only with Full access");
+    expect(describeUnsupportedDraft("Work agent", {})).toBeNull();
+    expect(describeUnsupportedDraft("Work agent", { mentions: true })).toMatch(/^Work agent can't/);
+  });
+});

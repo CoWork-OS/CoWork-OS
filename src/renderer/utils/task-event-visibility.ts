@@ -1,3 +1,4 @@
+import { isDeletedQueuedFollowUp } from "../../shared/queued-task-input";
 import type { EventType, TaskEvent, TaskStatus } from "../../shared/types";
 import {
   BOT_CONVERSATION_INTERNAL_PROMPT_PATTERNS,
@@ -411,6 +412,7 @@ function isImplementationOnlyBrowserActionEvent(event: TaskEvent): boolean {
 
 // In non-verbose mode, hide most tool traffic but keep user-facing schedule confirmations visible.
 export function isImportantTaskEvent(event: TaskEvent): boolean {
+  if (isDeletedQueuedFollowUp(event.payload)) return false;
   if (isImplementationOnlyBrowserActionEvent(event)) return false;
   const effectiveType = getEffectiveTaskEventType(event);
   if (effectiveType === "approval_requested" && isApprovalRequestResolvedAtEmission(event)) {
@@ -907,6 +909,9 @@ function isLowValueVerboseLifecycleEvent(event: TaskEvent): boolean {
       effectiveType === "user_message" ||
       // The chat draws the pictures next to this event, so without it they would not show.
       effectiveType === "gpu_preview_shown" ||
+      // The transcript marks where the task stopped and went on.
+      effectiveType === "task_interrupted" ||
+      effectiveType === "task_resumed" ||
       PACT_TIMELINE_EVENT_TYPES.has(effectiveType)
     ) {
       return false;
@@ -915,6 +920,10 @@ function isLowValueVerboseLifecycleEvent(event: TaskEvent): boolean {
       const payload = asObject(event.payload);
       const message = typeof payload.message === "string" ? payload.message : "";
       return payload.internal === true && !hasAssistantMediaDirective(message);
+    }
+    // CoWork's own tools show in the lanes of their batch. An external runtime has no batches.
+    if (effectiveType === "tool_call" || effectiveType === "tool_result") {
+      return asObject(event.payload).ownRow !== true;
     }
     return true;
   }
@@ -989,6 +998,7 @@ export function filterVerboseTimelineNoise(events: TaskEvent[]): TaskEvent[] {
   const taskIdsAfterBlockingFailure = new Set<string>();
   const completedTaskIds = new Set<string>();
   for (const event of events) {
+    if (isDeletedQueuedFollowUp(event.payload)) continue;
     const effectiveType = getEffectiveTaskEventType(event);
     if (effectiveType === "task_started" || effectiveType === "user_message") {
       completedTaskIds.delete(event.taskId);

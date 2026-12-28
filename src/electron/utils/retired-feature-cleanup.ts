@@ -35,3 +35,17 @@ export function removeLegacyHealthBridgeTempDirs(
   }
   return removed;
 }
+
+/**
+ * Delete the settings file of the removed scraping tools. It was plain text and could
+ * hold a proxy password. Returns false when there was no file.
+ */
+export function removeRetiredScrapingSettings(userDataPath: string): boolean {
+  try {
+    fs.unlinkSync(path.join(userDataPath, "scraping-settings.json"));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}

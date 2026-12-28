@@ -149,6 +149,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `railway` | Railway |  | oauth-consent | first-party-api |
 | `resend` | Resend | read, write | api-key | first-party-api |
 | `rhino` | Rhino | read, write | local-service | first-party-api |
+| `roam-virtual-office` | Roam Virtual Office |  | oauth-consent | first-party-api |
 | `spglobal` | S&P Global | read | api-key | first-party-api |
 | `salesforce` | Salesforce | read, write | oauth-consent | first-party-api |
 | `semgrep` | Semgrep |  | oauth-consent | first-party-api |

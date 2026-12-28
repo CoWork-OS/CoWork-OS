@@ -1872,6 +1872,88 @@ describe("inline approval card routing (legacy approval queue off)", () => {
     },
   );
 
+  it("answers an external runtime by the Full access rules, without a card", async () => {
+    useInlineCardRuntime();
+    const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });
+    const evaluate = (daemon as Any).evaluatePermissionRequest;
+    const request = () =>
+      AgentDaemon.prototype.requestApproval.call(
+        daemon,
+        "task-inline",
+        "run_command",
+        "Run a command?",
+        { tool: "run_command", command: "npm test" },
+        { allowAutoApprove: true, noStandingApproval: true, askInFullAccess: true },
+      );
+    const answer = async (decision: string) => {
+      const evaluation = { decision, reason: { type: "mode", summary: decision } };
+      (daemon as Any).evaluatePermissionRequest = vi.fn(async (...args: Any[]) => ({
+        ...(await evaluate.apply(daemon, args)),
+        evaluation,
+      }));
+      return request();
+    };
+    expect(await answer("allow")).toBe(true);
+    expect(await answer("deny")).toBe(false);
+    expect(daemon.requestAssistantApproval).not.toHaveBeenCalled();
+    await answer("ask");
+    expect(daemon.requestAssistantApproval).toHaveBeenCalledTimes(1);
+  });
+
+  it("lets only its caller say that everyday deletes need no question", async () => {
+    useInlineCardRuntime();
+    const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });
+    const evaluate = vi.fn((daemon as Any).evaluatePermissionRequest);
+    (daemon as Any).evaluatePermissionRequest = evaluate;
+    const seen = async (opts: object, details: object) => {
+      await AgentDaemon.prototype.requestApproval.call(
+        daemon,
+        "task-inline",
+        "run_command",
+        "Run a command?",
+        { tool: "run_command", command: "npm test", ...details },
+        { askInFullAccess: true, ...opts },
+      );
+      return (evaluate.mock.lastCall as Any[])[2].allowOrdinaryDeletes;
+    };
+    expect(await seen({}, { allowOrdinaryDeletes: true })).toBeUndefined();
+    expect(await seen({ allowOrdinaryDeletes: true }, {})).toBe(true);
+    // A tool can't shorten the wait either.
+    await seen({}, { answerWithinMs: 1 });
+    expect((evaluate.mock.lastCall as Any[])[2].answerWithinMs).toBeUndefined();
+  });
+
+  it("offers no Always allow where a kept answer would never be used", async () => {
+    useInlineCardRuntime();
+    const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });
+    const evaluate = (daemon as Any).evaluatePermissionRequest;
+    (daemon as Any).evaluatePermissionRequest = vi.fn(async (...args: Any[]) => {
+      const result = await evaluate.apply(daemon, args);
+      const suggestedActions = ["deny_once", "allow_once", "allow_workspace"].map((action) => ({
+        action,
+      }));
+      return { ...result, promptDetails: { ...result.promptDetails, suggestedActions } };
+    });
+    const actions = async (opts: object) => {
+      vi.mocked(daemon.requestAssistantApproval).mockClear();
+      await AgentDaemon.prototype.requestApproval.call(
+        daemon,
+        "task-inline",
+        "run_command",
+        "Run a command?",
+        { tool: "run_command", command: "npm test" },
+        { allowAutoApprove: false, requireExplicitApproval: true, askInFullAccess: true, ...opts },
+      );
+      const call = vi.mocked(daemon.requestAssistantApproval).mock.calls[0] as Any[];
+      const details = call.find((value) => value?.permissionPrompt);
+      return (details.permissionPrompt.suggestedActions ?? []).map((entry: Any) => entry.action);
+    };
+    const once = await actions({ noStandingApproval: true });
+    expect(once).toContain("allow_once");
+    expect(once.filter((action: string) => !action.endsWith("_once"))).toEqual([]);
+    expect((await actions({})).length).toBeGreaterThan(once.length);
+  });
+
   it("asks again for an external runtime's action even when an earlier yes was stored", async () => {
     useInlineCardRuntime();
     const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });

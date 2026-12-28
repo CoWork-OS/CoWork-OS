@@ -126,6 +126,7 @@ const sha = async (text) =>
   ).join("");
 const history = [];
 const runId = "7d5059ff-d72a-4362-b58f-02f6493b98b7";
+window.projectCalls = [];
 window.electronAPI = {
   getLLMConfigStatus: async () => {
     if (route === "/slow") await access.promise;
@@ -134,6 +135,40 @@ window.electronAPI = {
       currentProvider: "openai",
       currentModel: "fixture-model",
     };
+  },
+  // No AI subscription is signed in on this pretend computer.
+  getClaudeCodeState: async () => null,
+  checkClaudeCode: async () => null,
+  checkCodexSignIn: async () => (route === "/projects" ? "chatgpt" : "none"),
+  listInstalledAgents: async () => (route === "/projects" ? ["claude", "codex"] : []),
+  findProjects: async (request) => {
+    window.projectCalls.push(request);
+    return {
+      projects: [
+        {
+          path: "/work/app",
+          name: "app",
+          remote: "example.invalid/acme/app",
+          lastUsedAt: Date.now(),
+          agents: ["claude"],
+        },
+        { path: "/work/old", name: "old", lastUsedAt: 1, agents: ["codex"] },
+      ],
+      alreadyAdded: 0,
+      incomplete: false,
+      usage: [
+        {
+          agent: "codex",
+          sessionsLastWeek: 3,
+          limits: [{ windowMinutes: 10080, percent: 40, recordedAt: Date.now() }],
+        },
+      ],
+    };
+  },
+  addFoundProjects: async (request) => {
+    window.projectCalls.push(request);
+    if (window.projectCalls.length === 2) throw new Error("That folder is gone.");
+    return ["app"];
   },
   getOllamaModels: async () => [],
   getOpenAICompatibleModels: async () => [],

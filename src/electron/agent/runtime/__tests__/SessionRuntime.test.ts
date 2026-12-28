@@ -4,6 +4,7 @@ import * as path from "path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { deleteQueuedFollowUp } from "../../queued-task-input";
 import type { LLMMessage } from "../../llm";
 import { ContextManager, estimateTotalTokens } from "../../context-manager";
 import { parallelReadExchange } from "../../llm/__tests__/fixtures/parallel-read-exchange";
@@ -613,12 +614,13 @@ describe("SessionRuntime", () => {
     queue("After this run", true);
     queue("Then this");
     expect(harness.runtime.drainPendingFollowUp()?.message).toBe("Steer now");
+    // Sent to steer, so the waiting message before it does not hold it back.
+    expect(harness.runtime.drainPendingFollowUp()?.message).toBe("Then this");
     expect(harness.runtime.drainPendingFollowUp()).toBeUndefined();
     expect(harness.runtime.takeNextFollowUpAtTurnBoundary()).toMatchObject({
       message: "After this run",
       waitForTurn: true,
     });
-    expect(harness.runtime.drainPendingFollowUp()?.message).toBe("Then this");
   });
   it("preserves scoped Claude context and signed thinking through real snapshot save and restoration", () => {
     const source = createHarness();
@@ -803,6 +805,45 @@ describe("SessionRuntime", () => {
 
     expect(restored.runtime.state.tooling.successfulToolUsageCounts.get("write_file")).toBe(2);
     expect(restored.runtime.state.tooling.turnSuccessfulToolUsageCounts.get("write_file")).toBe(1);
+  });
+
+  it("keeps whole answers of a conversation that another runtime held", () => {
+    const answer = `${"word ".repeat(400)}THE-END`;
+    const restoredText = (left: boolean) => {
+      const harness = createHarness();
+      harness.runtime.restoreFromEvents([
+        { type: "user_message", payload: { message: "Explain it" } } as Any,
+        { type: "assistant_message", payload: { message: answer } } as Any,
+        { type: "log", payload: { message: "Model set.", leftExternalRuntime: left } } as Any,
+      ]);
+      return JSON.stringify(harness.runtime.state.transcript.conversationHistory);
+    };
+    expect(restoredText(true)).toContain("THE-END");
+    expect(restoredText(false)).not.toContain("THE-END");
+  });
+
+  it("does not go back to state saved before another runtime took over", () => {
+    const source = createHarness();
+    source.runtime.appendConversationHistory({ role: "user", content: "BEFORE" });
+    source.runtime.saveSnapshot();
+    const snapshot = JSON.parse(
+      JSON.stringify(
+        source.emittedEvents.filter((event) => event.type === "conversation_snapshot").at(-1)!
+          .payload,
+      ),
+    );
+    const saved = { type: "conversation_snapshot", payload: snapshot };
+    const left = { type: "log", payload: { leftExternalRuntime: true } };
+    const restoredText = (events: Any[]) => {
+      const harness = createHarness();
+      harness.runtime.restoreFromEvents(
+        events.map((event, index) => ({ ...event, timestamp: index + 1 })) as Any,
+      );
+      return JSON.stringify(harness.runtime.state.transcript.conversationHistory);
+    };
+    const said = { type: "assistant_message", payload: { message: "SAID-ELSEWHERE" } };
+    expect(restoredText([saved, said, left])).toContain("SAID-ELSEWHERE");
+    expect(restoredText([said, left, saved])).toContain("BEFORE");
   });
 
   it("restores an unconsumed receipt that was not yet added to a runtime snapshot", () => {
@@ -1102,6 +1143,49 @@ describe("SessionRuntime", () => {
       expect(restored.runtime.state.queues.pendingFollowUps[0].message).toBe(fullMessage);
     },
   );
+
+  it("keeps a deleted follow-up out of an older queue snapshot after runtime eviction", () => {
+    const { runtime } = createHarness();
+    const removed = { messageId: "remove", message: "old", deliveryMode: "follow_up" as const };
+    const kept = { ...removed, messageId: "keep" };
+    const snapshot = createV2Snapshot({
+      queues: { pendingFollowUps: [removed, kept], stepFeedbackSignal: null },
+    });
+    const taskId = "task-1";
+    deleteQueuedFollowUp(
+      {
+        taskId,
+        kind: "follow_up",
+        id: removed.messageId,
+        expectedRevision: 0,
+        expectedMessage: "old",
+      },
+      [
+        {
+          id: "receipt",
+          taskId,
+          schemaVersion: 2,
+          timestamp: 1,
+          type: "user_message",
+          payload: { ...removed, deliveryStatus: "queued" },
+        },
+      ],
+      undefined,
+      (deleted) =>
+        runtime.restoreFromEvents([
+          deleted,
+          {
+            id: "snapshot",
+            taskId,
+            schemaVersion: 2,
+            timestamp: 2,
+            type: "conversation_snapshot",
+            payload: snapshot,
+          },
+        ]),
+    );
+    expect(runtime.state.queues.pendingFollowUps).toEqual([kept]);
+  });
 
   it("restores edited queued text from its receipt when the older snapshot won the crash race", () => {
     const first = createHarness();

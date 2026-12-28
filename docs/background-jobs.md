@@ -30,6 +30,15 @@ does not poll: `wait_for_agent` returns at once with `running` while the child w
 waits only when given an explicit `timeout_seconds`, capped at 15 seconds. Because the parent
 never blocks on the child, a user follow-up queued meanwhile is injected at the parent's next
 iteration instead of waiting for the child to finish.
+
+A plan step does wait, between its turns. When the model ends its turn while the step still needs a
+sub-agent, the step is not judged and no later step starts until that result arrives as an event;
+the model then does the rest of the step. A step needs a sub-agent when it called `wait_for_agent`,
+when the plan lists that tool, or when it still owes required work. A step that only started a
+sub-agent ends at once. A queued message, Stop, Wrap up and step feedback end the wait. It counts
+against no step time limit and ends after 60 minutes, not counting time in which a person has to
+answer or has paused the task (`src/electron/agent/step-sub-agent-wait.ts`).
+
 `spawn_agent` with `wait: true` still returns the result from the tool call and pushes no
 event; children of `orchestrate_agents` are returned by that tool.
 

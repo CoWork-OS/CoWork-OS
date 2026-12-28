@@ -34,6 +34,9 @@ const {
   return { ...battery, ...graders, ...fixtureWorker };
 })();
 
+// Only stops a hung child. Starting the script alone took over 5 seconds on a busy Mac.
+const CLI_TIMEOUT_MS = 60_000;
+
 function temporaryDirectory(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-battery-graders-test-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -815,7 +818,7 @@ test("live mode fails closed before profile creation without explicit QA provide
       cwd: path.resolve(__dirname, ".."),
       env,
       encoding: "utf8",
-      timeout: 5000,
+      timeout: CLI_TIMEOUT_MS,
     },
   );
   assert.equal(result.status, 1);
@@ -855,7 +858,7 @@ test("full live mode without a qualifying cgroup cap fails before creating its p
         cwd: path.resolve(__dirname, ".."),
         env,
         encoding: "utf8",
-        timeout: 5000,
+        timeout: CLI_TIMEOUT_MS,
       },
     );
     assert.equal(result.status, 1);

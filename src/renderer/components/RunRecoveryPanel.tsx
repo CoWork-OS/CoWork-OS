@@ -7,8 +7,17 @@ import {
 } from "../../shared/run-recovery";
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import type { Task } from "../../shared/types";
+import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { NoticeActions, NoticeMessage, TaskNotice } from "./TaskNotice/TaskNotice";
 import "./run-recovery-panel.css";
+
+/** The last answer, unless the run has moved on since. A decision's own answer is ahead of `task`. */
+export function currentRecovery(
+  answer: RecoveryResult | undefined,
+  task: Pick<Task, "runRevision">,
+): RecoveryResult | undefined {
+  return answer && answer.runRevision >= (task.runRevision ?? 0) ? answer : undefined;
+}
 
 export function RunRecoveryPanel({
   task,
@@ -19,13 +28,18 @@ export function RunRecoveryPanel({
 }) {
   const working = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<RecoveryResult>();
+  const [answer, setAnswer] = useState<RecoveryResult>();
+  const result = currentRecovery(answer, task);
   const [error, setError] = useState("");
   const [selection, setSelection] = useState<AttemptResolution>();
   const retry = canRetryVerification(task);
   if (!retry && classifyRunOutcome(task).nextAction !== "reconcile") return null;
   if (typeof window !== "undefined" && !window.electronAPI?.recoverTaskRun) return null;
-  const ref = { taskId: task.id, runId: task.runId ?? task.id, runRevision: task.runRevision ?? 0 };
+  const ref = {
+    taskId: task.id,
+    runId: task.runId ?? task.id,
+    runRevision: result?.runRevision ?? task.runRevision ?? 0,
+  };
   const run = async (command: RecoveryCommand) => {
     if (working.current) return;
     working.current = true;
@@ -33,11 +47,11 @@ export function RunRecoveryPanel({
     setError("");
     try {
       const updated = await window.electronAPI.recoverTaskRun(command);
-      setResult(updated);
+      setAnswer(updated);
       setSelection(undefined);
       if (command.action !== "inspect") await onChanged?.();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "The run could not be refreshed.");
+      setError(ipcErrorMessage(reason));
     } finally {
       working.current = false;
       setBusy(false);
@@ -130,7 +144,7 @@ export function RunRecoveryPanel({
           </ul>
         )}
         <NoticeActions>
-          {!retry && result && !result.pending.length && result.runRevision === ref.runRevision && (
+          {!retry && result && !result.pending.length && (
             <button
               type="button"
               className="notice-btn primary"

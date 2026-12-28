@@ -32,7 +32,10 @@ import {
   TaskSessionLineageFooter,
 } from "../MainContent";
 import { AgentReasoningPanel } from "../MainContent/MainContent";
-import { hasAgentReasoningPanelContent } from "../MainContent/task-feed-logic";
+import {
+  hasAgentReasoningPanelContent,
+  type AgentReasoningPanelState,
+} from "../MainContent/task-feed-logic";
 import { shouldShowCancelledTaskBanner } from "../../utils/bot-conversations";
 import { isTaskActivelyWorking } from "../../utils/task-working-state";
 import {
@@ -832,7 +835,7 @@ describe("isTaskActivelyWorking", () => {
     expect(readFileForViewer).toHaveBeenCalledWith(
       ".cowork/uploads/123/report.pdf",
       "/workspace",
-      expect.objectContaining({ imageOcrMaxChars: 6000 }),
+      expect.objectContaining({ imageOcrMaxChars: 6000, textOnly: true }),
     );
     expect(result.extractionWarnings).toEqual([]);
     expect(result.message).toContain("- report.pdf (.cowork/uploads/123/report.pdf)");
@@ -1160,19 +1163,63 @@ describe("isTaskActivelyWorking", () => {
     expect(hasAgentReasoningPanelContent(state)).toBe(true);
   });
 
-  it("renders Markdown in the active reasoning stream", () => {
-    const markup = renderToStaticMarkup(
+  const drawLive = (state: AgentReasoningPanelState, open = false) =>
+    renderToStaticMarkup(
       React.createElement(AgentReasoningPanel, {
-        currentStep: null,
-        state: {
-          activeStreamText: "Use `rg` to inspect the source.",
-          isStreaming: true,
-        },
+        state,
+        open,
+        onToggle: () => {},
+        renderAnswer: (text: string) => React.createElement("article", null, text),
       }),
     );
 
-    expect(markup).toContain("<code>rg</code>");
-    expect(markup).not.toContain("`rg`");
+  it("keeps reasoning behind a Thinking line until it is opened", () => {
+    const state = deriveAgentReasoningPanelState({
+      events: [
+        makeEvent("stream-1", 100, "timeline_step_updated", {
+          legacyType: "llm_streaming",
+          text: "Use `rg` to inspect the source.",
+          streaming: true,
+          reasoning: true,
+        }),
+      ],
+      taskId: "task-1",
+      isTaskWorking: true,
+    });
+
+    const folded = drawLive(state);
+    expect(folded).toContain("Thinking");
+    expect(folded).toContain('aria-expanded="false"');
+    expect(folded).not.toContain("inspect the source");
+    expect(drawLive(state, true)).toContain("<code>rg</code>");
+  });
+
+  it("draws an answer being written as an answer, not as reasoning", () => {
+    const markup = drawLive({
+      activeStreamText: "Do you want me to fix these?",
+      isStreaming: true,
+    });
+    expect(markup).toBe("<article>Do you want me to fix these?</article>");
+  });
+
+  it("shows a line about what is going on with nothing to open", () => {
+    const state = deriveAgentReasoningPanelState({
+      events: [
+        makeEvent("stream-1", 100, "timeline_step_updated", {
+          legacyType: "llm_streaming",
+          text: "Thinking for 20 s",
+          streaming: true,
+          reasoning: true,
+          activity: true,
+        }),
+      ],
+      taskId: "task-1",
+      isTaskWorking: true,
+    });
+    const markup = drawLive(state);
+
+    expect(markup).toContain("Thinking for 20 s");
+    expect(markup).not.toContain("<button");
   });
 
   // Progress lines, step names and replies already show in the status strip, the live
@@ -1437,6 +1484,26 @@ describe("isTaskActivelyWorking", () => {
     expect(result.visibleFeedRows).toHaveLength(rows.length - 1);
     expect(result.hiddenLiveFeedRowCount).toBe(0);
     expect(result.visibleFeedRows[0]?.key).toBe("budget-1");
+  });
+
+  it("keeps a row it has shown when more rows arrive", () => {
+    const row = (key: string, type: EventType, payload: Record<string, unknown> = {}) => ({
+      kind: "timeline",
+      key,
+      estimatedHeight: 40,
+      timelineIndex: 0,
+      visiblePerfEventId: key,
+      revision: key,
+      item: { kind: "event", event: makeEvent(key, 100, type, payload) },
+    });
+    const failure = row("failure", "step_failed", { message: "Step failed" });
+    const later = Array.from({ length: 20 }, (_, index) =>
+      row(`file-${index}`, "file_created", { path: `n${index}.md` }),
+    );
+    for (const count of [0, 7, 8, 20]) {
+      const rows = [failure, ...later.slice(0, count)] as Any[];
+      expect(selectVisibleTaskFeedRows(rows, "live").visibleFeedRows).toHaveLength(count + 1);
+    }
   });
 
   it("does not render a history control in the bounded live transcript", () => {

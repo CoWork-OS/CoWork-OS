@@ -250,6 +250,10 @@ describe("browser host bridge", () => {
       "getQueuedTaskInputs",
       "getSearchConfigStatus",
       "getSessionProgress",
+      "listBotMessages",
+      "getBotCapabilities",
+      "getBotMetricsSummary",
+      "getBotMemory",
       "getTaskPullRequests",
       "getTasteProfile",
       "listTurnChanges",
@@ -1220,6 +1224,13 @@ describe("browser host bridge", () => {
       onboardingCompleted: true,
       themeMode: "dark",
       timelineVerbosity: "verbose",
+      typography: {
+        interfaceFont: "system",
+        interfaceSize: 17,
+        monospaceFont: "courier",
+        monospaceSize: 15,
+        wordWrap: false,
+      },
     });
 
     await expect(api.listWorkspaces()).resolves.toEqual([workspace]);
@@ -1246,6 +1257,13 @@ describe("browser host bridge", () => {
       onboardingCompleted: true,
       themeMode: "dark",
       timelineVerbosity: "verbose",
+      typography: {
+        interfaceFont: "system",
+        interfaceSize: 17,
+        monospaceFont: "courier",
+        monospaceSize: 15,
+        wordWrap: false,
+      },
     });
     secondDispose();
   });

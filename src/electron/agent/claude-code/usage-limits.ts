@@ -127,6 +127,7 @@ export type UsageReadResult =
   | {
       state: "available";
       windows: ClaudeCodeLimitWindow[];
+      unreadable?: number;
       extraUsage?: ClaudeCodeLimits["extraUsage"];
     }
   | { state: "not_applicable" }
@@ -162,15 +163,18 @@ export function parseUsageOutput(stdout: string): UsageReadResult {
   if (!parsed.success) return { state: "unavailable" };
   const limits = parsed.data.rate_limits;
   if (!limits) return { state: "not_applicable" };
-  const windows = (limits.limits ?? [])
+  const rows = limits.limits ?? [];
+  const windows = rows
     .slice(0, 12)
     .map(toWindow)
     .filter((window): window is ClaudeCodeLimitWindow => window !== null);
   const extra = limits.extra_usage;
   if (windows.length === 0) return { state: "unavailable" };
+  const unreadable = rows.length - windows.length;
   return {
     state: "available",
     windows,
+    ...(unreadable > 0 ? { unreadable } : {}),
     ...(extra
       ? {
           extraUsage: {
@@ -255,7 +259,11 @@ export class ClaudeCodeUsageLimits {
     this.running = null;
     this.failures = 0;
     this.lastAttemptAt = Number.NEGATIVE_INFINITY;
-    this.set(CLAUDE_CODE_LIMITS_UNCHECKED);
+    this.set(
+      this.stopped
+        ? { state: "unavailable", windows: [], stopped: true }
+        : CLAUDE_CODE_LIMITS_UNCHECKED,
+    );
   }
 
   observe(raw: unknown): ClaudeCodeLimitNotice | null {
@@ -271,25 +279,34 @@ export class ClaudeCodeUsageLimits {
   async refresh(trigger: "automatic" | "person"): Promise<ClaudeCodeLimits> {
     if (this.running) return this.running;
     const now = this.now();
-    const interval =
-      trigger === "person" ? MANUAL_REFRESH_INTERVAL_MS : AUTOMATIC_REFRESH_INTERVAL_MS;
-    if (
-      this.stopped ||
-      now - this.lastAttemptAt < interval ||
-      (this.limits.retryAt !== undefined && now < this.limits.retryAt)
-    ) {
-      return this.limits;
+    if (this.stopped) return this.limits;
+    if (trigger === "person") {
+      // Also after a failure: a click that did nothing would look like fresh figures.
+      if (now - this.lastAttemptAt < MANUAL_REFRESH_INTERVAL_MS) return this.limits;
+    } else {
+      if (this.limits.retryAt !== undefined && now < this.limits.retryAt) return this.limits;
+      // A limit that has reset since the last read makes its figure wrong at once.
+      const resetSince = this.limits.windows.some(
+        ({ resetsAt }) =>
+          resetsAt !== undefined && resetsAt <= now && this.lastAttemptAt < resetsAt,
+      );
+      if (!resetSince && now - this.lastAttemptAt < AUTOMATIC_REFRESH_INTERVAL_MS) {
+        return this.limits;
+      }
     }
     this.lastAttemptAt = now;
     const generation = this.generation;
-    const attempt = this.read(generation).finally(() => {
+    const attempt = this.read(generation, trigger).finally(() => {
       if (this.running === attempt) this.running = null;
     });
     this.running = attempt;
     return attempt;
   }
 
-  private async read(generation: number): Promise<ClaudeCodeLimits> {
+  private async read(
+    generation: number,
+    trigger: "automatic" | "person",
+  ): Promise<ClaudeCodeLimits> {
     let result: UsageReadResult;
     try {
       result = await (this.deps.read ?? readUsage)();
@@ -302,24 +319,24 @@ export class ClaudeCodeUsageLimits {
     const kept = notice ? { notice } : {};
     if (result.state === "available") {
       this.failures = 0;
-      const { state, windows, extraUsage } = result;
-      this.set({ state, windows, ...(extraUsage ? { extraUsage } : {}), checkedAt: now, ...kept });
+      this.set({ ...result, checkedAt: now, ...kept });
     } else if (result.state === "not_applicable") {
       this.failures = 0;
       this.set({ state: "not_applicable", windows: [], checkedAt: now, ...kept });
+    } else if (result.state === "model_call") {
+      this.stopped = true;
+      log.warn("Claude Code no longer answers /usage without a model call; limits are off.");
+      // Nothing will replace the old figures any more, so they go.
+      this.set({ state: "unavailable", windows: [], stopped: true, failedAt: now, ...kept });
     } else {
-      if (result.state === "model_call") {
-        this.stopped = true;
-        log.warn("Claude Code no longer answers /usage without a model call; limits are off.");
-      }
-      this.failures += 1;
+      // Someone's own clicks don't push the next automatic read further away.
+      if (trigger === "automatic" || this.failures === 0) this.failures += 1;
       const wait = Math.min(FIRST_BACKOFF_MS * 2 ** (this.failures - 1), MAX_BACKOFF_MS);
-      const { retryAt: _old, ...last } = this.limits;
       this.set({
-        ...last,
-        state: last.state === "available" ? "available" : "unavailable",
-        refreshFailed: true,
-        ...(this.stopped ? {} : { retryAt: now + wait }),
+        ...this.limits,
+        state: this.limits.state === "available" ? "available" : "unavailable",
+        failedAt: now,
+        retryAt: now + wait,
       });
     }
     return this.limits;

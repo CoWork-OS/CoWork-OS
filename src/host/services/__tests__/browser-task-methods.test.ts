@@ -169,6 +169,51 @@ describe("browser task methods", () => {
     ).toThrow();
   });
 
+  it("builds in the folder or on a fresh computer, and on no other computer", async () => {
+    const taskCommands = commands();
+    const methods = createBrowserTaskMethods({
+      commands: taskCommands,
+      getWorkspace: async () => workspace,
+    });
+    const computer = {
+      backend: "bot-desktop",
+      lifetime: "task",
+      inputPaths: ["data/input.csv"],
+      outputPaths: ["result.csv"],
+    };
+    const build = (config: Record<string, unknown>) =>
+      methods["task.create"].validateParams!({
+        title: "Build",
+        prompt: "Build a page",
+        workspaceId: workspace.id,
+        agentConfig: { taskOrigin: "build", ...config },
+      });
+    await methods["task.create"].handler(
+      context,
+      build({ worktreeMode: "local", executionEnvironment: computer }),
+    );
+    expect(taskCommands.createTaskIdempotent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentConfig: {
+          taskOrigin: "build",
+          worktreeMode: "local",
+          executionEnvironment: computer,
+          accessProfileId: BUILTIN_ACCESS_PROFILE_IDS.askForApproval,
+        },
+      }),
+    );
+    for (const refused of [
+      { taskOrigin: "automation" },
+      { worktreeMode: "worktree" },
+      { executionEnvironment: { ...computer, lifetime: "persistent" } },
+      { executionEnvironment: { ...computer, backend: "cua", on: "host:other" } },
+      { executionEnvironment: { ...computer, inputPaths: ["../secret"] } },
+      { executionEnvironmentBinding: { id: "x" } },
+    ]) {
+      expect(() => build(refused)).toThrow();
+    }
+  });
+
   it("always defaults task access to Ask for approval", async () => {
     const taskCommands = commands();
     const methods = createBrowserTaskMethods({

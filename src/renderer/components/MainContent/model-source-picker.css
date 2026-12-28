@@ -261,6 +261,10 @@ html.visual-calm .model-dropdown-panel.msp {
   text-align: center;
 }
 
+.msp-empty p {
+  margin: 0 0 12px;
+}
+
 /* --- Footer: reasoning depth for the current model ------------------------ */
 
 .msp-footer {
@@ -310,4 +314,16 @@ html.visual-calm .model-dropdown-panel.msp {
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
   color: var(--msp-text);
   font-weight: 600;
+}
+
+.msp-note {
+  margin: 0;
+  padding: 0 14px 8px;
+  color: var(--msp-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.msp-note-error {
+  color: var(--color-error);
 }

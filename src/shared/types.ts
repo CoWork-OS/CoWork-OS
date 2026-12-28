@@ -55,6 +55,7 @@ export type RightPanelMode = (typeof RIGHT_PANEL_MODES)[number];
 export type RunningSendMode = "steer" | "queue";
 
 export interface AppearanceSettings {
+  typography?: import("./typography").Typography;
   themeMode: ThemeMode;
   visualTheme: VisualTheme;
   accentColor: AccentColor;
@@ -1278,6 +1279,8 @@ export interface RecurringApprovalRuleSummary {
   policyVersion: string;
   effect: Extract<PermissionEffect, "allow" | "deny">;
   scopePreview: string;
+  /** The exact request as readable JSON with secrets redacted; only in lists of rules. */
+  requestPreview?: string;
   createdAt: number;
   expiresAt: number;
   revokedAt?: number;
@@ -1794,12 +1797,6 @@ export type ToolType =
   | "dropbox_action"
   // SharePoint
   | "sharepoint_action"
-  // Scraping tools (Scrapling integration)
-  | "scrape_page"
-  | "scrape_multiple"
-  | "scrape_extract"
-  | "scrape_session"
-  | "scraping_status"
   // Memory tools
   | "memory_recall"
   | "memory_remember"
@@ -2088,12 +2085,6 @@ export const TOOL_GROUPS = {
     // Vision (image understanding via external provider)
     "analyze_image",
     "read_pdf_visual",
-    // Scraping (Scrapling integration)
-    "scrape_page",
-    "scrape_multiple",
-    "scrape_extract",
-    "scrape_session",
-    "scraping_status",
     // QA (Playwright visual QA)
     "qa_run",
     "qa_navigate",
@@ -2323,12 +2314,6 @@ export const TOOL_RISK_LEVELS: Record<ToolType, ToolRiskLevel> = {
   apple_calendar_action: "network",
   dropbox_action: "network",
   sharepoint_action: "network",
-  // Scraping (Scrapling)
-  scrape_page: "network",
-  scrape_multiple: "network",
-  scrape_extract: "network",
-  scrape_session: "network",
-  scraping_status: "read",
   // QA (Playwright visual QA)
   qa_run: "network",
   qa_navigate: "network",
@@ -2503,6 +2488,11 @@ export function normalizeExternalRuntimeAgent(value: unknown): ExternalRuntimeAg
     : undefined;
 }
 
+/** The families a person can choose; CLAUDE_CODE_MODEL_IDS says which version each one is. */
+export const CLAUDE_CODE_MODELS = ["fable", "opus", "sonnet", "haiku"] as const;
+export type ClaudeCodeModel = (typeof CLAUDE_CODE_MODELS)[number];
+export const CLAUDE_CODE_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type ClaudeCodeEffort = (typeof CLAUDE_CODE_EFFORTS)[number];
 export interface ExternalRuntimeConfig {
   /** Kept for every agent, so saved tasks stay readable. The agent decides how it is run. */
   kind: "acpx";
@@ -2511,6 +2501,19 @@ export interface ExternalRuntimeConfig {
   outputMode: "json";
   permissionMode: ExternalRuntimePermissionMode;
   ttlSeconds?: number;
+  /** Claude Code only: the person's choice. Unset means its own default. */
+  model?: ClaudeCodeModel;
+  effort?: ClaudeCodeEffort;
+}
+/** An agent the person added in Settings > AI & Models > Agents (src/shared/connected-agents.ts). */
+export interface ConnectedAgentRuntimeConfig {
+  kind: "agent";
+  /** The saved agent. How it is started is looked up in the main process, never taken from here. */
+  agentId: string;
+  /** Its name when the session started, for labels. Written by the main process. */
+  name?: string;
+  /** The person's choices, such as the model, by the agent's own option ids. */
+  options?: Record<string, string>;
 }
 export type TurnBudgetPolicy = "hard_window" | "adaptive_unbounded";
 export type VerificationArtifactPathPolicy =
@@ -2659,6 +2662,9 @@ export interface TaskOriginRefs {
 }
 
 export interface AgentConfig {
+  /** Opt-in device run participation, validated against the host admission receipt. */
+  roomJob?: { room: string; id: string };
+  deviceRun?: import("./device-run").DeviceRunContext;
   /** Composer that created the task; preserved in sidebar summaries. */
   taskOrigin?: "build";
   /** Internal routine lineage used by the writer to enforce responsibility admission. */
@@ -2721,6 +2727,8 @@ export interface AgentConfig {
   allowedTools?: string[];
   /** Internal one-turn side-chat context injected by the daemon; never persisted as user-visible transcript. */
   sideChatTurnContext?: string;
+  /** Set only by the daemon, on the hidden session of a second opinion: what it is about. */
+  secondOpinion?: import("./second-opinion").SecondOpinionConfig;
   /** Internal scheduled-job identifier used to prevent duplicate cron task creation after restarts. */
   scheduledJobId?: string;
   /** Exact persisted cron run lease timestamp; scopes restart recovery to one occurrence. */
@@ -2821,6 +2829,11 @@ export interface AgentConfig {
   shellAccess?: boolean;
   /** Internal daemon-only contract for child helpers that must remain read-only. */
   readOnlyExecution?: boolean;
+  /**
+   * Set only by the daemon on a read-only helper (final check, entropy sweep) whose report it
+   * waits for in memory. A restart ends that wait, so the helper is cancelled, not run again.
+   */
+  awaitedHelper?: boolean;
   /**
    * Set only by the daemon on a verifier it starts: the session that started it could itself
    * reach the network, so the verifier's picture tools may reach the model provider. It gives
@@ -3046,7 +3059,7 @@ export interface AgentConfig {
    */
   capabilityHint?: ModelCapability;
   /** Optional external runtime for delegated coding-agent tasks. */
-  externalRuntime?: ExternalRuntimeConfig;
+  externalRuntime?: ExternalRuntimeConfig | ConnectedAgentRuntimeConfig;
   /**
    * When true, the task is a video generation task (taskDomain should also be "media").
    * Video tools are strongly preferred; unrelated workflows are suppressed.
@@ -5583,6 +5596,12 @@ export interface RequestUserInputQuestion {
    */
   actionCard?: ApprovalActionCard;
   /**
+   * The app an approval would let CoWork open or control, drawn with its icon and what the
+   * access covers. Set only by the main process for approvals; presentation only, and the answer
+   * is still one of `options`.
+   */
+  appCard?: import("./approval-app-card").ApprovalAppCard;
+  /**
    * The integration a "connect" card asks the person to sign in to. Set only by the main
    * process (src/shared/connector-connect.ts); the server connecting answers the card.
    */
@@ -5594,6 +5613,22 @@ export interface RequestUserInputPreview {
   text: string;
   /** Characters left out when the content was longer than the card shows. */
   omittedChars?: number;
+  /** For a command: what in it needs the person's yes. */
+  risks?: CommandRisk[];
+  /** Places beyond the listed ones. Each reason is listed at least once. */
+  moreRisks?: number;
+  /** For a command without such a risk: why the person is asked anyway. */
+  why?: string;
+  /** What the command is for, in the words of the agent that asks. Not checked by CoWork. */
+  purpose?: string;
+  /** What happens when nobody answers, where that is not simply waiting. */
+  unanswered?: string;
+}
+
+/** One reason a command needs consent, and the part of the command it is about. */
+export interface CommandRisk {
+  reason: string;
+  text: string;
 }
 
 export interface RequestUserInputArgs {
@@ -8405,6 +8440,7 @@ export const IPC_CHANNELS = {
   COMPOSER_DRAFT_ATTACHMENT_RELEASE: "composerDraftAttachment:release",
   TASK_TIMELINE_PAGE: "task:timelinePage",
   TASK_EVENT_DETAIL: "task:eventDetail",
+  TASK_EARLIER_TOOL_USAGE: "task:earlierToolUsage",
   SESSION_PROGRESS_GET: "session:progressGet",
   WORK_SESSION_ROLLOUT_GET: "workSession:rolloutGet",
   WORK_SESSION_ROLLOUT_UPDATE: "workSession:rolloutUpdate",
@@ -8801,6 +8837,7 @@ export const IPC_CHANNELS = {
   TASK_SEND_MESSAGE: "task:sendMessage",
   TASK_QUEUED_INPUTS: "task:queuedInputs",
   TASK_EDIT_QUEUED_INPUT: "task:editQueuedInput",
+  TASK_DELETE_QUEUED_INPUT: "task:deleteQueuedInput",
   TASK_STEP_FEEDBACK: "task:stepFeedback", // Send feedback on an in-progress step
   TASK_SEND_STDIN: "task:sendStdin", // Send stdin input to running command
   TASK_KILL_COMMAND: "task:killCommand", // Kill running command (Ctrl+C)
@@ -9162,6 +9199,7 @@ export const IPC_CHANNELS = {
   // Apps computer use may control without asking (added only by an approved "Always allow")
   COMPUTER_USE_ALLOWED_APPS_LIST: "computerUse:allowedApps:list",
   COMPUTER_USE_ALLOWED_APPS_REMOVE: "computerUse:allowedApps:remove",
+  COMPUTER_USE_APP_ICON: "computerUse:appIcon",
 
   // Chronicle (desktop passive screen context)
   CHRONICLE_GET_SETTINGS: "chronicle:getSettings",

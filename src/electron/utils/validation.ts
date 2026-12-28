@@ -29,6 +29,8 @@ import { BOT_FILE_ACCESS_VALUES } from "../../shared/bot-containment";
 import { z } from "zod";
 import { isSpaceRelativePath, isSpaceTemplate } from "../../shared/space-sandbox";
 import {
+  CLAUDE_CODE_EFFORTS,
+  CLAUDE_CODE_MODELS,
   EXTERNAL_RUNTIME_AGENTS,
   CoreEvalCaseStatus,
   CoreExperimentStatus,
@@ -284,6 +286,37 @@ export const InteractionModeSchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("chat") }).strict(),
 ]);
 
+const AcpxRuntimeSchema = z
+  .object({
+    kind: z.literal("acpx"),
+    agent: z.enum(EXTERNAL_RUNTIME_AGENTS),
+    sessionMode: z.literal("persistent"),
+    outputMode: z.literal("json"),
+    permissionMode: z.enum(["approve-reads", "approve-all", "deny-all"]),
+    ttlSeconds: z.number().int().min(0).max(86_400).optional(),
+    model: z.enum(CLAUDE_CODE_MODELS).optional(),
+    effort: z.enum(CLAUDE_CODE_EFFORTS).optional(),
+  })
+  .strict()
+  .refine((runtime) => runtime.agent === "claude" || (!runtime.model && !runtime.effort), {
+    message: "Only Claude Code takes a model or an effort here",
+  });
+
+/** The person's choices for an added agent, by the agent's own option ids. */
+export const ConnectedAgentChoicesSchema = z
+  .record(z.string().min(1).max(200), z.string().min(1).max(200))
+  .refine((choices) => Object.keys(choices).length <= 10, { message: "Too many choices" });
+
+const ConnectedAgentRuntimeSchema = z
+  .object({
+    kind: z.literal("agent"),
+    agentId: z.string().uuid(),
+    /** Replaced by the saved agent's own name before the task is stored. */
+    name: z.string().max(100).optional(),
+    options: ConnectedAgentChoicesSchema.optional(),
+  })
+  .strict();
+
 export const AgentConfigSchema = z
   .object({
     taskOrigin: z.literal("build").optional(),
@@ -456,17 +489,7 @@ export const AgentConfigSchema = z
     globalNoProgressCircuitBreaker: z.number().int().min(1).max(1000).optional(),
     sideChannelDuringExecution: z.enum(["paused", "limited", "enabled"]).optional(),
     sideChannelMaxCallsPerWindow: z.number().int().min(0).max(100).optional(),
-    externalRuntime: z
-      .object({
-        kind: z.literal("acpx"),
-        agent: z.enum(EXTERNAL_RUNTIME_AGENTS),
-        sessionMode: z.literal("persistent"),
-        outputMode: z.literal("json"),
-        permissionMode: z.enum(["approve-reads", "approve-all", "deny-all"]),
-        ttlSeconds: z.number().int().min(0).max(86_400).optional(),
-      })
-      .strict()
-      .optional(),
+    externalRuntime: z.union([AcpxRuntimeSchema, ConnectedAgentRuntimeSchema]).optional(),
     videoGenerationMode: z.boolean().optional(),
   })
   .strict();
@@ -601,6 +624,12 @@ export const TaskCreateSchema = z
 export const TaskRenameSchema = z.object({
   id: z.string().uuid(),
   title: z.string().min(1).max(MAX_TITLE_LENGTH),
+});
+
+export const TaskKillCommandSchema = z.object({
+  taskId: z.string().uuid(),
+  force: z.boolean().optional(),
+  commandId: z.string().min(1).max(200).optional(),
 });
 
 export const TaskWorkspaceUpdateSchema = z.object({

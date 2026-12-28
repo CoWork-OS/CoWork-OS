@@ -44,6 +44,22 @@ describe("isRendererNoiseEvent", () => {
   });
 });
 
+describe("the live line of a working task", () => {
+  const live = (id: string, timestamp: number) =>
+    makeEvent({ id, taskId: "t1", type: "llm_streaming", timestamp });
+  const call = makeEvent({ id: "call", taskId: "t1", type: "tool_call", timestamp: 2 });
+
+  it("moves below the actions since its last update", () => {
+    const events = appendRendererTaskEvents([live("old", 1), call], [live("new", 3)]);
+    expect(events.map((event) => event.id)).toEqual(["call", "new"]);
+  });
+
+  it("keeps its place when it arrives together with a later action", () => {
+    const events = appendRendererTaskEvents([], [live("a", 1), live("b", 1), call]);
+    expect(events.map((event) => event.id)).toEqual(["b", "call"]);
+  });
+});
+
 describe("getTransientEventReplacementKey", () => {
   it("returns null for non-replaceable types", () => {
     expect(

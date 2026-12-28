@@ -2,7 +2,7 @@
  * Address-class classification for outbound request policy.
  *
  * Extracted from ipc/handlers.ts, where these were module-private. That is why
- * the agent's fetch path (`web_fetch`, `http_request`, scraping, browser tools)
+ * the agent's fetch path (`web_fetch`, `http_request`, browser tools)
  * grew its own hostname-string-only policy with no address check at all, and
  * could reach cloud metadata and internal ranges. Single implementation now —
  * do not add a third.

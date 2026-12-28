@@ -44,5 +44,5 @@ Monitor web pages for changes and extract updated content with scheduling suppor
 
 ## Runtime Prompt
 
-- Current runtime prompt length: 997 characters.
+- Current runtime prompt length: 1275 characters.
 - Runtime prompt is defined directly in `../content-monitor.json`.

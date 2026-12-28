@@ -18,6 +18,7 @@ describe("activity icons", () => {
     ["Looked at the venue notes", "view"],
     ["Waiting for approval", "wait"],
     ["Ran the tests", "command"],
+    ["Stopped npm test", "command"],
     ["Running the tests", "command"],
     ["Ranked the venues", "work"],
     ["Writing the report", "write"],

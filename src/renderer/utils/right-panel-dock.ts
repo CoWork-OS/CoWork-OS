@@ -9,18 +9,44 @@ import {
 export const RIGHT_PANEL_WIDTH = 280;
 /** How close the dragged card's right edge must come to the workspace edge to dock. */
 export const RIGHT_PANEL_DOCK_THRESHOLD = 48;
+/** How far right the card must travel inside that zone before the column opens. */
+export const RIGHT_PANEL_DOCK_INTENT = 16;
 /** How far left a docked panel's grip must travel before the panel lifts out. */
 export const RIGHT_PANEL_UNDOCK_THRESHOLD = 32;
 /** Space the docked card keeps on its right (matches its CSS margin). */
 export const RIGHT_PANEL_DOCK_GAP = 12;
 
 /** True once the card's right edge is near or past the workspace's right edge. */
-export function getDockPreviewActive(
-  cardRect: Pick<DOMRect, "right">,
-  containerRect: Pick<DOMRect, "right">,
+export function isInDockZone(
+  cardRight: number,
+  containerRight: number,
   threshold = RIGHT_PANEL_DOCK_THRESHOLD,
 ): boolean {
-  return cardRect.right >= containerRect.right - threshold;
+  return cardRight >= containerRight - threshold;
+}
+
+/**
+ * Whether the dock column is open during a drag. A floating panel opens under its title-bar
+ * button, already inside the dock zone, so being there is not enough: the card must also head
+ * for the edge. Once open, the column stays open until the card leaves the zone.
+ */
+export function getDockPreviewActive(input: {
+  cardRight: number;
+  /** The furthest left the card's right edge has been in this drag. */
+  leftmostRight: number;
+  containerRight: number;
+  open: boolean;
+}): boolean {
+  if (!isInDockZone(input.cardRight, input.containerRight)) return false;
+  return input.open || input.cardRight - input.leftmostRight >= RIGHT_PANEL_DOCK_INTENT;
+}
+
+/**
+ * The furthest right a floating card may start without reaching over the in-app browser: over the
+ * conversation, right beside the browser.
+ */
+export function getRestLimitBesideBrowser(cardWidth: number, browserLeft: number): number {
+  return Math.max(RIGHT_PANEL_DOCK_GAP, browserLeft - RIGHT_PANEL_DOCK_GAP - cardWidth);
 }
 
 /** True once a docked panel has been dragged far enough to the left to float. */

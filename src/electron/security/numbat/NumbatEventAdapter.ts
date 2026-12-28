@@ -41,8 +41,6 @@ const NETWORK_TOOLS = new Set([
   "browser_navigate",
   "browser_fetch",
   "browser_open",
-  "scrape_page",
-  "scrape_session",
 ]);
 const COMMAND_KEYS = ["command", "cmd", "script", "shell_command"] as const;
 const FILE_KEYS = [

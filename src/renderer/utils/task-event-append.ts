@@ -314,9 +314,18 @@ export function appendRendererTaskEvents(
   const replacements = new Map<string, TaskEvent>();
   const idReplacements = new Map<string, TaskEvent>();
   const appends: TaskEvent[] = [];
+  const newestLive = new Map<string, TaskEvent>();
+  for (const event of incomingEvents) {
+    const key = event.type === "llm_streaming" ? getTransientEventReplacementKey(event) : null;
+    if (key) newestLive.set(key, event);
+  }
   for (const event of incomingEvents) {
     const key = getTransientEventReplacementKey(event);
-    if (key) {
+    if (key && newestLive.has(key)) {
+      // What the model is doing now follows everything before it. Kept in its first position,
+      // it would sit above the actions since then and count as over.
+      if (newestLive.get(key) === event) appends.push(event);
+    } else if (key) {
       replacements.set(key, event);
     } else {
       appends.push(event);
@@ -324,9 +333,15 @@ export function appendRendererTaskEvents(
   }
 
   let nextEvents = previousEvents;
+  if (newestLive.size > 0) {
+    nextEvents = previousEvents.filter((event) => {
+      const key = getTransientEventReplacementKey(event);
+      return !key || !newestLive.has(key);
+    });
+  }
   if (replacements.size > 0) {
     const usedKeys = new Set<string>();
-    nextEvents = previousEvents.map((event) => {
+    nextEvents = nextEvents.map((event) => {
       const key = getTransientEventReplacementKey(event);
       if (key && replacements.has(key)) {
         usedKeys.add(key);

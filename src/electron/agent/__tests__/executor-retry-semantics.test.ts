@@ -34,6 +34,7 @@ function createRetryExecutor(overrides?: {
     updateTaskStatus: vi.fn(),
     updateTask: vi.fn(),
     logEvent: vi.fn(),
+    getTaskEvents: vi.fn().mockReturnValue([]),
     getTransientRetryCount: vi.fn().mockReturnValue(0),
   };
   executor.emitEvent = vi.fn();

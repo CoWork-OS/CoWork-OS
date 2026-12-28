@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Task, Workspace } from "../../../shared/types";
 import { BUILTIN_ACCESS_PROFILE_IDS } from "../../../shared/access-profiles";
 import { WebApplicationError } from "../../web/WebApplication";
-import { createBrowserDesktopReadMethods } from "../browser-desktop-read-methods";
+import { createBrowserDesktopReadMethods, toBrowserTask } from "../browser-desktop-read-methods";
 
 const allowedWorkspace: Workspace = {
   id: "work-1",
@@ -73,5 +73,42 @@ describe("shared renderer browser reads", () => {
       task: { agentConfig: { accessProfileId: BUILTIN_ACCESS_PROFILE_IDS.fullAccess } },
     });
     expect(JSON.stringify(result)).not.toContain("internal-model-selection");
+  });
+
+  it("says which computer a task has and that it is a bot's conversation, no more", () => {
+    const selection = {
+      backend: "bot-desktop" as const,
+      lifetime: "task" as const,
+      inputPaths: ["private/input.csv"],
+      outputPaths: [],
+    };
+    const { agentConfig } = toBrowserTask({
+      ...task,
+      agentConfig: {
+        botConversation: true,
+        executionEnvironment: selection,
+        executionEnvironmentBinding: {
+          version: 1,
+          id: "computer-1",
+          generation: 1,
+          taskId: task.id,
+          workspaceId: task.workspaceId,
+          selection,
+          resourceId: "environment:host-placement",
+          owned: true,
+          os: "linux",
+          cwd: "/home/bot/work",
+          state: "ready",
+          exported: [],
+          createdAt: 1,
+        },
+      },
+    });
+    expect(agentConfig).toMatchObject({
+      botConversation: true,
+      executionEnvironment: { backend: "bot-desktop", lifetime: "task" },
+      executionEnvironmentBinding: { id: "computer-1", state: "ready" },
+    });
+    expect(JSON.stringify(agentConfig)).not.toMatch(/host-placement|input\.csv/);
   });
 });

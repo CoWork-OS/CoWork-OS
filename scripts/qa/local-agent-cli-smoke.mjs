@@ -87,6 +87,11 @@ async function startModel() {
   return model;
 }
 
+const connectionFolders = () =>
+  fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("cowork-claude-"));
+// A session that runs in the app meanwhile has one of its own.
+const alreadyThere = new Set(connectionFolders());
+
 const model = await startModel();
 const env = {
   PATH: process.env.PATH,
@@ -117,6 +122,8 @@ fs.writeFileSync(path.join(root, "notes.txt"), "INSIDE-MARK");
 fs.writeFileSync(outside, "OUTSIDE-MARK");
 
 let savedSession;
+/** What the access menu says: "ask", "auto" or "full". */
+let access = "ask";
 const cards = [];
 const events = [];
 let onCard = async () => true;
@@ -141,10 +148,12 @@ const createRunner = (more = {}) =>
         accessNetworkMode: "enabled",
       },
     }),
-    assertAuthority: () => {},
+    getAccess: () => access,
     delegated: false,
     emitEvent: (type, payload) => events.push({ type, payload }),
-    ask: async (question, signal) => {
+    ask: async (question, signal, mode) => {
+      // CoWork answers this one by its Full access rules, without a card.
+      if (mode === "full") return true;
       cards.push(question);
       return onCard(question, signal);
     },
@@ -289,11 +298,151 @@ try {
     assert(seen.includes("HERON"));
   });
 
+  await check("the chosen model and effort reach the model, and can change", async () => {
+    for (const [name, effort, id] of [
+      ["sonnet", "low", "claude-sonnet-5-6"],
+      ["opus", "max", "claude-opus-5-6"],
+      ["fable", "high", "claude-fable-5-2"],
+      ["haiku", "medium", "claude-haiku-5-5"],
+    ]) {
+      const runner = createRunner({ getOptions: () => ({ model: name, effort }) });
+      await turn("Again", [], runner);
+      const sent = model.requests.findLast((request) => request.tools?.length);
+      assert.equal(sent.model, id);
+      assert.equal(sent.output_config?.effort, effort);
+    }
+  });
+
   await check("a lost conversation starts again and says so", async () => {
     savedSession = "00000000-0000-4000-8000-000000000000";
     const { seen } = await turn("Go on");
     assert(seen.includes("First message"));
     assert(events.some((event) => /new one was started/.test(event.payload.message ?? "")));
+  });
+
+  await check("Full access: no cards, and protected places stay closed", async () => {
+    access = "full";
+    const outsideNew = path.join(base, "full.txt");
+    const git = path.join(root, ".git/config");
+    const { cards: asked } = await turn("Go", [
+      ["Write", { file_path: outsideNew, content: "full" }],
+      ["Bash", { command: `touch "${root}/full-command"`, description: "make a file" }],
+      ["Write", { file_path: git, content: "x" }],
+    ]);
+    assert.deepEqual(asked, []);
+    assert.equal(fs.readFileSync(outsideNew, "utf8"), "full");
+    assert.equal(fs.existsSync(path.join(root, "full-command")), true);
+    assert.equal(fs.existsSync(git), false);
+  });
+
+  // Its safety check runs on Anthropic's servers, which this local model does not provide, so
+  // what needs that check is refused by the program itself. The rest is the real thing.
+  await check("Approve for me: its auto mode decides, inside CoWork's limits", async () => {
+    access = "auto";
+    const file = path.join(root, "auto.txt");
+    const git = path.join(root, ".git/config");
+    const { cards: asked, seen, result } = await turn("Go", [
+      ["Write", { file_path: file, content: "auto" }],
+      ["Write", { file_path: git, content: "x" }],
+    ]);
+    assert.deepEqual(asked, []);
+    assert.equal(fs.readFileSync(file, "utf8"), "auto");
+    assert.deepEqual(result.changedPaths, [file]);
+    assert.equal(fs.existsSync(git), false);
+    assert(seen.includes("CoWork does not allow access"), "CoWork's check did not run");
+  });
+
+  const inBackground = (command) => [
+    "Bash",
+    { command, run_in_background: true, description: "background" },
+  ];
+  await check("a background command runs beside the work, and its end is shown", async () => {
+    access = "full";
+    await turn("Go", [
+      inBackground("echo BG-START; sleep 3; echo BG-END"),
+      ["Bash", { command: "echo FOREGROUND", description: "meanwhile" }],
+    ]);
+    const output = events.filter(({ type }) => type === "command_output").map((e) => e.payload);
+    const shown = JSON.stringify(output);
+    assert(shown.includes("FOREGROUND"));
+    const ends = output.filter(({ type }) => type === "end").map(({ commandId }) => commandId);
+    assert.equal(new Set(ends).size, 2);
+    assert(/BG-END[^$]*$/.test(shown), "the end of the background output is missing");
+  });
+
+  await check("one command can be stopped, and the turn goes on", async () => {
+    access = "full";
+    const runner = createRunner();
+    const file = path.join(root, "after-stop.txt");
+    const running = turn(
+      "Go",
+      [
+        ["Bash", { command: "sleep 47111", description: "wait" }],
+        ["Write", { file_path: file, content: "went on" }],
+      ],
+      runner,
+    );
+    let id;
+    for (let i = 0; i < 100 && !id; i += 1) {
+      await delay(200);
+      id = events.find(({ type }) => type === "command_output")?.payload.commandId;
+    }
+    await delay(1_000);
+    assert.equal(await runner.stopCommand("another-command"), false);
+    assert.equal(await runner.stopCommand(id), true);
+    await running;
+    assert.equal(fs.readFileSync(file, "utf8"), "went on");
+  });
+
+  await check("a stopped turn leaves no background command behind", async () => {
+    access = "full";
+    const pidFile = path.join(root, "background.pid");
+    const runner = createRunner();
+    const running = turn("Go", [inBackground(`echo $$ > "${pidFile}"; sleep 47112; echo x`)], runner)
+      .then(() => undefined)
+      .catch(() => undefined);
+    for (let i = 0; i < 100 && !fs.existsSync(pidFile); i += 1) await delay(200);
+    await delay(1_000);
+    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    process.kill(pid, 0);
+    await runner.closeSession();
+    await running;
+    let alive = true;
+    for (let i = 0; i < 40 && alive; i += 1) {
+      await delay(200);
+      try {
+        process.kill(pid, 0);
+      } catch {
+        alive = false;
+      }
+    }
+    assert.equal(alive, false);
+  });
+
+  await check("a change to Ask for approval counts during a running turn", async () => {
+    access = "auto";
+    const file = path.join(root, "switched.txt");
+    onCard = async () => false;
+    const runner = createRunner({
+      emitEvent: (type, payload) => {
+        events.push({ type, payload });
+        if (type === "tool_result") access = "ask";
+      },
+    });
+    const { cards: asked } = await turn(
+      "Go",
+      [
+        ["Read", { file_path: path.join(root, "notes.txt") }],
+        ["Write", { file_path: file, content: "x" }],
+      ],
+      runner,
+    );
+    assert.deepEqual(
+      asked.map((card) => card.type),
+      ["workspace_write"],
+    );
+    assert.equal(fs.existsSync(file), false);
+    access = "ask";
   });
 
   await check("cancel withdraws the card and ends the program", async () => {
@@ -355,7 +504,7 @@ try {
     });
   }
 
-  const leftovers = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith("cowork-claude-"));
+  const leftovers = connectionFolders().filter((name) => !alreadyThere.has(name));
   assert.deepEqual(leftovers, [], "a connection file was left behind");
   console.log(`${results.length} checks passed`);
 } finally {

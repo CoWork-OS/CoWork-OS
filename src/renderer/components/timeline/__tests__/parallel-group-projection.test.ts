@@ -352,4 +352,27 @@ describe("parallel-group-projection", () => {
     const group = projection.groupsByAnchorEventId.get("evt-1");
     expect(group?.lanes[0]?.title).toBe("Fetched CCUnpacked");
   });
+
+  it("shows a wait for a running sub-agent as still running, not as failed", () => {
+    const groupId = "tools:step:build:1";
+    const lane = { groupId, toolUseId: "use-1", toolCallIndex: 1, tool: "wait_for_agent" };
+    const step = { id: "tool_lane:step:use-1", description: "wait_for_agent" };
+    const events: TaskEvent[] = [
+      makeEvent("timeline_group_started", "evt-1", { groupId, groupLabel: "Tool batch (1)" }),
+      makeEvent("tool_call", "evt-2", { ...lane, input: { task_id: "child-1" } }),
+      makeEvent("tool_result", "evt-3", {
+        ...lane,
+        result: { success: false, status: "running", pending: true, task_id: "child-1" },
+      }),
+      makeEvent(
+        "timeline_step_finished",
+        "evt-4",
+        { groupId, legacyType: "step_completed", message: "Sub-agent still running", step },
+        { status: "completed" },
+      ),
+    ];
+
+    const group = buildParallelGroupProjection(events).groupsByAnchorEventId.get("evt-1");
+    expect(group?.lanes).toMatchObject([{ title: "Sub-agent still running", status: "completed" }]);
+  });
 });

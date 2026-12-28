@@ -100,3 +100,17 @@ export function getTimelineErrorText(event: Pick<TaskEvent, "type" | "payload">)
     coerceNonEmptyText(payload.failureReason)
   );
 }
+
+const STEP_LIFECYCLE_TYPES = new Set(["step_started", "step_completed", "step_failed"]);
+
+/**
+ * The type a live event is stored under for the feed. Live events carry their effective type,
+ * but a step or group envelope keeps its own: under "step_failed" a stage marker reads as a
+ * step, and the feed then drew rows that left again when the saved events were loaded.
+ */
+export function getStoredTaskEventType(event: TaskEvent): TaskEvent["type"] {
+  const effectiveType = getEffectiveTaskEventType(event);
+  return STEP_LIFECYCLE_TYPES.has(effectiveType)
+    ? event.type
+    : (effectiveType as TaskEvent["type"]);
+}

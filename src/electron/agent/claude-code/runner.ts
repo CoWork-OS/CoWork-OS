@@ -5,28 +5,64 @@
  * requests over a loopback connection. docs/claude-code-runtime.md explains every flag.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import type { RequestUserInputArgs, Workspace } from "../../../shared/types";
+import {
+  CLAUDE_CODE_MODEL_IDS,
+  type ClaudeCodeAccess,
+  type ClaudeCodeOptions,
+} from "../../../shared/claude-code-runtime";
+import {
+  CLAUDE_CODE_EFFORTS,
+  CLAUDE_CODE_MODELS,
+  type RequestUserInputArgs,
+  type Workspace,
+} from "../../../shared/types";
 import { createLogger } from "../../utils/logger";
+import {
+  recreateMissingTempWorkspaceDirectorySync,
+  TEMP_FOLDER_LOST_MESSAGE,
+  TEMP_FOLDER_LOST_NOTE,
+} from "../../utils/temp-workspace";
 import type { LLMImageContent } from "../llm/types";
 import type { AcpxPromptResult } from "../AcpxRuntimeRunner";
-import { APPROVAL_SERVER_NAME, APPROVAL_TOOL_NAME, startApprovalServer } from "./approval-server";
+import {
+  APPROVAL_SERVER_NAME,
+  APPROVAL_TOOL_NAME,
+  startApprovalServer,
+  type DecideRequest,
+  type HookAnswer,
+  type HookEvent,
+} from "./approval-server";
 import { buildClaudeEnvironment } from "./environment";
+import { CommandOutputs } from "./command-outputs";
 import { ClaudeCodeError, claudeCodeErrors } from "./errors";
 import { knownWorkspaceRoots, locateClaude } from "./locate";
 import {
+  checkHardLimits,
+  CLAUDE_CODE_REVIEW_TOOLS,
   CLAUDE_CODE_TOOLS,
   credentialStoreDenyRules,
   decidePermission,
   neutralizeMentions,
   type PermissionQuestion,
 } from "./permission";
-import { redactForHistory, redactForLog, spawnClaude, stopClaude } from "./process";
+import {
+  BackgroundGroups,
+  redactForHistory,
+  redactForLog,
+  spawnClaude,
+  stopClaude,
+  stopCommand,
+} from "./process";
+import { ClaudeCodeProgress } from "./progress";
 import { ClaudeCodeSettingsManager } from "./settings";
 import { isSupportedVersion, readClaudeVersion } from "./status";
+import { TurnFiles } from "./turn-files";
 import { claudeCodeUsageLimits, type ClaudeCodeUsageLimits } from "./usage-limits";
 
 const log = createLogger("ClaudeCodeRunner");
@@ -34,6 +70,12 @@ const log = createLogger("ClaudeCodeRunner");
 const STARTUP_TIMEOUT_MS = 90_000;
 /** No output for this long, with no question open, means it hangs. */
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+/** A background command may be a long, silent job, or a server that nobody will stop. */
+const BACKGROUND_IDLE_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+/** After a background command ended, the model normally goes on at once. */
+const GO_ON_WAIT_MS = 5_000;
+/** How long a message sent during a turn may stay unread after the turn's answer. */
+const UNREAD_WAIT_MS = 60_000;
 const MAX_LINE_CHARS = 32 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 const MAX_STDERR_CHARS = 64 * 1024;
@@ -50,9 +92,12 @@ export const isClaudeSessionId = (value: unknown): value is string =>
  * rule or a hook there cannot skip CoWork's question.
  */
 export function buildClaudeSettings(): Record<string, unknown> {
+  // Also used in Full access: there CoWork answers the question itself, after its hard limits.
   return {
     disableAllHooks: true,
     sandbox: { autoAllowBashIfSandboxed: false },
+    // Otherwise recent models send no reasoning at all, only its end.
+    showThinkingSummaries: true,
     permissions: {
       ask: CLAUDE_CODE_TOOLS.filter((tool) => tool !== "AskUserQuestion"),
       deny: credentialStoreDenyRules(),
@@ -61,7 +106,63 @@ export function buildClaudeSettings(): Record<string, unknown> {
   };
 }
 
-export function buildClaudeArgs(input: { mcpConfigPath: string; resume?: string }): string[] {
+/**
+ * Settings for Claude Code's auto mode, where it decides itself. An "ask" rule would send every
+ * action back to the person, so CoWork's hard limits come first through a hook instead. A hook
+ * that can't be reached blocks the action. This also lets the person's own hooks run, as they do
+ * in a terminal; none of them can lift a refusal.
+ */
+export function buildAutoModeSettings(hook: {
+  url: string;
+  token: string;
+}): Record<string, unknown> {
+  const hooks = [
+    {
+      type: "http",
+      url: hook.url,
+      headers: { Authorization: `Bearer ${hook.token}` },
+      timeout: 60,
+      onFailure: "block",
+    },
+  ];
+  return {
+    disableAllHooks: false,
+    sandbox: { autoAllowBashIfSandboxed: false },
+    // Otherwise recent models send no reasoning at all, only its end.
+    showThinkingSummaries: true,
+    permissions: { deny: credentialStoreDenyRules(), disableBypassPermissionsMode: "disable" },
+    hooks: { PreToolUse: [{ matcher: "*", hooks }], UserPromptSubmit: [{ hooks }] },
+  };
+}
+
+const usesCloudProvider = (env: NodeJS.ProcessEnv): boolean =>
+  Object.entries(env).some(
+    ([name, value]) =>
+      name.startsWith("CLAUDE_CODE_USE_") && !/^(?:|0|false|no|off)$/i.test(value ?? ""),
+  );
+
+/** The program assumes a terminal, where a finished file needs a command to copy and open it. */
+const WINDOW_NOTE = [
+  "The person reads this conversation in the CoWork OS desktop app, not in a terminal.",
+  "Files you make in the working folder are listed under your answer and open from there with a click; a video that your answer names by its file name, or a picture you just made, is shown right there.",
+  "So name the result and don't give commands to copy, open or play it, unless they ask for one.",
+  "If the working folder is a temporary one, say so in one short sentence and offer to copy the result to a folder they choose.",
+].join(" ");
+
+export function buildClaudeArgs(input: {
+  mcpConfigPath: string;
+  /** Starts auto mode with this settings file, which holds the turn's token. */
+  autoSettingsPath?: string;
+  resume?: string;
+  options?: ClaudeCodeOptions;
+  /** Only reads: a second opinion. */
+  review?: boolean;
+  /** Bedrock and the like name models their own way; Claude Code translates only the family. */
+  cloud?: boolean;
+}): string[] {
+  // Saved tasks are read back unchecked, so only known names ever reach the command line.
+  const model = CLAUDE_CODE_MODELS.find((name) => name === input.options?.model);
+  const effort = CLAUDE_CODE_EFFORTS.find((name) => name === input.options?.effort);
   return [
     "-p",
     "--input-format",
@@ -69,8 +170,11 @@ export function buildClaudeArgs(input: { mcpConfigPath: string; resume?: string 
     "--output-format",
     "stream-json",
     "--verbose",
+    "--include-partial-messages",
+    // Reports each message once it is read, so one sent during a turn is known to have arrived.
+    "--replay-user-messages",
     "--permission-mode",
-    "manual",
+    input.autoSettingsPath ? "auto" : "manual",
     "--setting-sources",
     "user",
     "--strict-mcp-config",
@@ -78,12 +182,16 @@ export function buildClaudeArgs(input: { mcpConfigPath: string; resume?: string 
     input.mcpConfigPath,
     "--permission-prompt-tool",
     `mcp__${APPROVAL_SERVER_NAME}__${APPROVAL_TOOL_NAME}`,
+    // It is about files the person opens, and a second opinion makes none.
+    ...(input.review ? [] : ["--append-system-prompt", WINDOW_NOTE]),
     "--disable-slash-commands",
     "--no-chrome",
     "--tools",
-    CLAUDE_CODE_TOOLS.join(","),
+    (input.review ? CLAUDE_CODE_REVIEW_TOOLS : CLAUDE_CODE_TOOLS).join(","),
     "--settings",
-    JSON.stringify(buildClaudeSettings()),
+    input.autoSettingsPath ?? JSON.stringify(buildClaudeSettings()),
+    ...(model ? ["--model", input.cloud ? model : CLAUDE_CODE_MODEL_IDS[model]] : []),
+    ...(effort ? ["--effort", effort] : []),
     ...(input.resume ? ["--resume", input.resume] : []),
   ];
 }
@@ -93,17 +201,23 @@ const isRecord = (value: unknown): value is Message =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
+/**
+ * It reports the "manual" mode it was started with as "default". Auto mode falls back to that
+ * one when it isn't available; the hook then asks the person for every action.
+ */
+const isExpectedMode = (mode: unknown, auto: boolean): boolean =>
+  mode === "default" || mode === "manual" || (auto && mode === "auto");
+
 /** Why this start is unsafe, or null when every check CoWork relies on is in place. */
-export function findUnsafeStart(init: Message): string | null {
+export function findUnsafeStart(init: Message, auto = false, review = false): string | null {
   const servers = Array.isArray(init.mcp_servers) ? init.mcp_servers.filter(isRecord) : [];
   const ours = servers.find((server) => server.name === APPROVAL_SERVER_NAME);
   if (ours?.status !== "connected") return "the approval connection is missing";
   if (servers.length !== 1) return "another tool server is loaded";
-  // It reports the "manual" mode it was started with as "default".
-  if (init.permissionMode !== "default" && init.permissionMode !== "manual") {
+  if (!isExpectedMode(init.permissionMode, auto)) {
     return "the permission mode is different";
   }
-  const allowed = new Set<string>(CLAUDE_CODE_TOOLS);
+  const allowed = new Set<string>(review ? CLAUDE_CODE_REVIEW_TOOLS : CLAUDE_CODE_TOOLS);
   if (!Array.isArray(init.tools) || init.tools.some((tool) => !allowed.has(String(tool)))) {
     return "unexpected tools are available";
   }
@@ -153,6 +267,14 @@ function describeToolUse(
   }
 }
 
+/** What a step's row names: the file it read, the page it fetched or the words it looked for. */
+function whatItWasFor(call: { tool: string; input: Message }): Message {
+  if (!["read_file", "web_fetch", "web_search", "grep", "glob"].includes(call.tool)) return {};
+  return Object.fromEntries(
+    Object.entries(call.input).map(([key, value]) => [key, redactForHistory(text(value), 2_000)]),
+  );
+}
+
 function toolResultText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -162,15 +284,52 @@ function toolResultText(content: unknown): string {
     .join("\n");
 }
 
+/** When a command last wrote to its output file. Nothing in it yet says nothing. */
+function lastWrittenAt(file?: string): number | undefined {
+  if (!file) return undefined;
+  try {
+    const stats = fsSync.statSync(file);
+    return stats.size > 0 ? stats.mtimeMs : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The end of a command's output, which can be very long. Read at once, because the program can
+ * exit right after it says that the command ended.
+ */
+function readTail(file: string): string {
+  let handle: number | undefined;
+  try {
+    handle = fsSync.openSync(file, "r");
+    const { size } = fsSync.fstatSync(handle);
+    const buffer = Buffer.alloc(Math.min(size, MAX_EVENT_TEXT));
+    const read = fsSync.readSync(handle, buffer, 0, buffer.length, size - buffer.length);
+    return buffer.toString("utf8", 0, read);
+  } catch {
+    return "";
+  } finally {
+    if (handle !== undefined) fsSync.closeSync(handle);
+  }
+}
+
 export interface ClaudeCodeRunnerInput {
   taskId: string;
   /** Read again for every request, so a change of access counts at once. */
   getWorkspace: () => Workspace;
-  /** Throws when the task no longer has the access this runtime needs. */
-  assertAuthority: () => void;
+  /** What the task's access allows now. Throws when it no longer allows this runtime at all. */
+  getAccess: () => ClaudeCodeAccess;
   delegated: boolean;
+  /** A second opinion: started with reading tools only, and held to them like a delegated run. */
+  review?: boolean;
   emitEvent: (type: string, payload: Record<string, unknown>) => void;
-  ask: (question: PermissionQuestion, signal: AbortSignal) => Promise<boolean>;
+  /** In Full access the answer may come from CoWork's own rules, without a card. */
+  ask: (
+    question: PermissionQuestion,
+    signal: AbortSignal,
+    access: ClaudeCodeAccess,
+  ) => Promise<boolean>;
   askQuestions: (
     args: RequestUserInputArgs,
     signal: AbortSignal,
@@ -179,12 +338,37 @@ export interface ClaudeCodeRunnerInput {
   saveSessionId: (sessionId: string) => void;
   /** The task's first message, repeated when an old conversation can't be continued. */
   originalPrompt: () => string;
+  /** The running turn takes messages from now on. */
+  onReady?: () => void;
+  /** The model and effort the person chose, read again for every turn. */
+  getOptions?: () => ClaudeCodeOptions | undefined;
   /** The messages a forked task was created with, which Claude Code has not seen; else "". */
-  forkedHistory?: () => string;
+  earlierHistory?: () => string;
   limits?: Pick<ClaudeCodeUsageLimits, "observe" | "refresh">;
   isEnabled?: () => boolean;
   env?: NodeJS.ProcessEnv;
-  timeouts?: { startupMs?: number; idleMs?: number };
+  timeouts?: { startupMs?: number; idleMs?: number; backgroundIdleMs?: number };
+}
+
+/** Told once whether Claude Code read a message that was sent during a turn. */
+export type OnMessageRead = (read: boolean) => void;
+
+/** One line of input: what the person wrote and the pictures they attached. */
+function userMessage(
+  prompt: string,
+  images: readonly LLMImageContent[],
+  workspace: Workspace,
+  uuid: string,
+  review?: boolean,
+): string {
+  const content = [
+    { type: "text", text: neutralizeMentions(prompt, workspace, review) },
+    ...images.map((image) => ({
+      type: "image",
+      source: { type: "base64", media_type: image.mimeType, data: image.data },
+    })),
+  ];
+  return `${JSON.stringify({ type: "user", uuid, message: { role: "user", content } })}\n`;
 }
 
 interface TurnOutcome {
@@ -197,7 +381,14 @@ export class ClaudeCodeRunner {
   /** "stopped": the person stopped the turn after it was let through and before it began. */
   private admitted: "no" | "yes" | "stopped" = "no";
   private sessionId?: string;
-  private active: { child?: ChildProcessWithoutNullStreams; abort: AbortController } | null = null;
+  private active: {
+    child?: ChildProcessWithoutNullStreams;
+    abort: AbortController;
+    /** Ends the command with this id, if it runs. */
+    stopCommand?: (id: string, force?: boolean) => Promise<boolean>;
+    /** Adds a message to the turn, while it still takes one. */
+    addMessage?: (line: string, uuid: string, onRead: OnMessageRead) => boolean;
+  } | null = null;
 
   constructor(private readonly input: ClaudeCodeRunnerInput) {}
 
@@ -224,9 +415,30 @@ export class ClaudeCodeRunner {
     if (active.child) await stopClaude(active.child);
   }
 
+  /** Ends one command of the running turn. Claude Code sees that it was stopped and goes on. */
+  async stopCommand(id: string, force = false): Promise<boolean> {
+    return (await this.active?.stopCommand?.(id, force)) ?? false;
+  }
+
+  /**
+   * Adds a message to the running turn. Claude Code reads it when the current step ends, or at
+   * once while it only waits for background commands. False when the turn takes no message now;
+   * otherwise `onRead` tells whether it was read before the turn ended.
+   */
+  addMessage(prompt: string, images: readonly LLMImageContent[], onRead: OnMessageRead): boolean {
+    const uuid = randomUUID();
+    const line = userMessage(prompt, images, this.input.getWorkspace(), uuid, this.input.review);
+    return this.active?.addMessage?.(line, uuid, onRead) ?? false;
+  }
+
   /** Ends a running turn. The conversation stays in Claude Code's own history for follow-ups. */
   async closeSession(): Promise<void> {
     await this.cancel();
+  }
+
+  /** Whether there is a conversation of its own to go on with. */
+  hasConversation(): boolean {
+    return isClaudeSessionId(this.sessionId ?? this.input.loadSessionId());
   }
 
   async prompt(prompt: string, images: readonly LLMImageContent[] = []): Promise<AcpxPromptResult> {
@@ -241,14 +453,23 @@ export class ClaudeCodeRunner {
     try {
       const saved = this.sessionId ?? this.input.loadSessionId();
       const resume = isClaudeSessionId(saved) ? saved : undefined;
-      const history = resume ? "" : (this.input.forkedHistory?.() ?? "");
+      const history = resume ? "" : (this.input.earlierHistory?.() ?? "");
       if (history) {
         this.input.emitEvent("progress_update", {
           phase: "claude_code_runtime",
           message:
-            "This session is a fork, so Claude Code starts a new conversation. It gets the text of the earlier messages, but not what its tools returned.",
+            "Claude Code starts a new conversation for this session. It gets the text of the earlier messages, but not what its tools returned.",
           state: "active",
         });
+      }
+      const { isTemp, path: folder } = this.input.getWorkspace();
+      if (isTemp && recreateMissingTempWorkspaceDirectorySync(folder)) {
+        this.input.emitEvent("progress_update", {
+          phase: "claude_code_runtime",
+          message: TEMP_FOLDER_LOST_MESSAGE,
+          state: "active",
+        });
+        prompt = `${TEMP_FOLDER_LOST_NOTE}\n\n${prompt}`;
       }
       const first = history
         ? `This conversation continues from an earlier one. Its messages were:\n\n${history}\n\nThe user's new message is:\n\n${prompt}`
@@ -314,28 +535,61 @@ export class ClaudeCodeRunner {
       return next;
     };
     const allowedCalls = new Set<string>();
-    const server = await startApprovalServer(async ({ tool, input, toolUseId }) => {
+    const commandOutputs = new Set<string>();
+    let onAllowed = (_id: string) => {};
+    const allow = (id: string) => {
+      allowedCalls.add(id);
+      onAllowed(id);
+    };
+    const review = this.input.review === true;
+    const readsOnly = this.input.delegated || review;
+    // A brief from another agent keeps its own, narrower rules in every profile.
+    const currentAccess = (): ClaudeCodeAccess => {
+      const access = this.input.getAccess();
+      return readsOnly ? "ask" : access;
+    };
+    const auto = currentAccess() === "auto";
+    let hookSeen = false;
+    const onHook = async (event: HookEvent): Promise<HookAnswer> => {
+      hookSeen = true;
+      if (event.event !== "PreToolUse") return { decision: null };
+      const checked = await checkHardLimits(event.tool, event.input, {
+        workspace: this.input.getWorkspace(),
+        signal,
+      });
+      if (checked.refusal !== null) return { decision: "deny", reason: checked.refusal };
+      // The person changed the access during the turn, or auto mode is not running after all.
+      if (currentAccess() !== "auto" || event.permissionMode !== "auto") {
+        return { decision: "ask", reason: "The user decides this in CoWork." };
+      }
+      if (event.toolUseId) allow(event.toolUseId);
+      return { decision: null, updatedInput: checked.input };
+    };
+    const decide: DecideRequest = async ({ tool, input, toolUseId }) => {
       openRequests += 1;
       try {
-        this.input.assertAuthority();
+        const access = currentAccess();
         const decision = await decidePermission(tool, input, {
           workspace: this.input.getWorkspace(),
-          delegated: this.input.delegated,
+          delegated: readsOnly,
+          unattended: access === "full",
+          commandOutputs,
           signal,
           ask: (question) =>
-            oneAtATime(async () => !signal.aborted && this.input.ask(question, signal)),
+            oneAtATime(async () => !signal.aborted && this.input.ask(question, signal, access)),
           askQuestions: (args) =>
             oneAtATime(async () => (signal.aborted ? null : this.input.askQuestions(args, signal))),
         });
         // The person may have narrowed the access while the card was open.
-        this.input.assertAuthority();
-        if (decision.behavior === "allow" && toolUseId) allowedCalls.add(toolUseId);
+        this.input.getAccess();
+        if (decision.behavior === "allow" && toolUseId) allow(toolUseId);
         return decision;
       } finally {
         openRequests -= 1;
         touch();
       }
-    });
+    };
+    const server = await startApprovalServer(decide, auto ? { onHook } : {});
 
     let directory: string | undefined;
     try {
@@ -352,33 +606,67 @@ export class ClaudeCodeRunner {
         },
       };
       await fs.writeFile(mcpConfigPath, JSON.stringify(config), { mode: 0o600, flag: "wx" });
+      const autoSettingsPath = auto ? path.join(directory, "settings.json") : undefined;
+      if (autoSettingsPath) {
+        const settings = buildAutoModeSettings({ url: server.hookUrl, token: server.token });
+        await fs.writeFile(autoSettingsPath, JSON.stringify(settings), { mode: 0o600, flag: "wx" });
+      }
       if (signal.aborted) return { result: { assistantText: "", stopReason: "cancelled" } };
 
-      const child = spawnClaude(launcher, buildClaudeArgs({ mcpConfigPath, resume }), {
-        cwd: workspace.path,
-        env,
-      });
+      const child = spawnClaude(
+        launcher,
+        buildClaudeArgs({
+          mcpConfigPath,
+          autoSettingsPath,
+          review,
+          resume,
+          options: this.input.getOptions?.(),
+          cloud: usesCloudProvider(env),
+        }),
+        {
+          cwd: workspace.path,
+          env,
+        },
+      );
       active.child = child;
-      const outcome = this.readStream(child, {
+      const files = new TurnFiles(workspace.path, this.input.emitEvent);
+      const promptId = randomUUID();
+      const reading = this.readStream(child, {
+        active,
+        files,
+        commandOutputs,
         resume,
         cancelled: active.abort.signal,
         onExit: stopTurn,
         allowedCalls,
+        onAllowed: (callback) => {
+          onAllowed = callback;
+        },
+        auto,
+        review,
+        checksMissing: () => auto && !hookSeen,
+        promptId,
         hasOpenRequest: () => openRequests > 0,
         onTouch: (callback) => {
           touch = callback;
         },
       });
-      const content = [
-        { type: "text", text: neutralizeMentions(prompt, workspace) },
-        ...images.map((image) => ({
-          type: "image",
-          source: { type: "base64", media_type: image.mimeType, data: image.data },
-        })),
-      ];
-      child.stdin.end(`${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`);
-      return await outcome;
+      // Stays open for messages the person adds; readStream closes it when the turn is done.
+      child.stdin.write(userMessage(prompt, images, workspace, promptId, review));
+      const outcome = await reading;
+      const { result } = outcome;
+      // Files that appear meanwhile are the reviewed session's work.
+      if (!review && !outcome.missingSession && !active.abort.signal.aborted) {
+        const made = await files.finish(result.assistantText).catch((error: unknown) => {
+          log.warn("Could not look for the files this turn made:", error);
+          return [];
+        });
+        if (made.length > 0) result.changedPaths = [...(result.changedPaths ?? []), ...made];
+      }
+      return outcome;
     } finally {
+      active.stopCommand = undefined;
+      active.addMessage = undefined;
       stopTurn();
       active.abort.signal.removeEventListener("abort", stopTurn);
       await server.close();
@@ -389,10 +677,21 @@ export class ClaudeCodeRunner {
   private readStream(
     child: ChildProcessWithoutNullStreams,
     options: {
+      active: NonNullable<ClaudeCodeRunner["active"]>;
+      files: TurnFiles;
+      /** Filled with the files that hold the output of background commands. */
+      commandOutputs: Set<string>;
       resume?: string;
       cancelled: AbortSignal;
       onExit: () => void;
       allowedCalls: ReadonlySet<string>;
+      onAllowed: (callback: (id: string) => void) => void;
+      auto: boolean;
+      review: boolean;
+      /** The hook reports before the first model call, so it is in place or the turn ends. */
+      checksMissing: () => boolean;
+      /** The id of the message that started the turn. */
+      promptId: string;
       hasOpenRequest: () => boolean;
       onTouch: (callback: () => void) => void;
     },
@@ -409,8 +708,68 @@ export class ClaudeCodeRunner {
     let failure: Error | undefined;
     let limitResetsAt: number | undefined;
     let limitRejected = false;
-    const calls = new Map<string, { tool: string; path?: string; input: Message }>();
+    const progress = new ClaudeCodeProgress((payload) => {
+      if (!failure && !options.cancelled.aborted) emitEvent("llm_streaming", payload);
+    });
+    let received = 0;
+    const calls = new Map<
+      string,
+      {
+        tool: string;
+        name?: string;
+        description?: string;
+        path?: string;
+        isNew?: boolean;
+        input: Message;
+      }
+    >();
     const changedPaths = new Set<string>();
+    const commands = new CommandOutputs((payload) => {
+      options.files.command(payload);
+      emitEvent("command_output", payload);
+    });
+    const stopOne = async (id: string, force = false) => {
+      const command = commands.commandOf(id);
+      if (!child.pid || command === undefined) return false;
+      return stopCommand(child.pid, command, force, undefined, commands.othersThan(id));
+    };
+    options.active.stopCommand = stopOne;
+    // The program ends once its input is closed and its work is done.
+    // After a restart it may first end a short turn about a command that was cut off. The turn is
+    // not done before it has read the message that started it.
+    const unread = new Map<string, OnMessageRead>([[options.promptId, () => {}]]);
+    let answered = false;
+    let inputOpen = true;
+    let inputTimer: NodeJS.Timeout | undefined;
+    const closeInput = () => {
+      clearTimeout(inputTimer);
+      if (!inputOpen) return;
+      inputOpen = false;
+      child.stdin.end();
+    };
+    const closeInputWhenDone = (goesOn = false) => {
+      clearTimeout(inputTimer);
+      if (!answered || background.size > 0) return;
+      if (unread.size > 0) inputTimer = setTimeout(closeInput, UNREAD_WAIT_MS);
+      else if (goesOn) inputTimer = setTimeout(closeInput, GO_ON_WAIT_MS);
+      else closeInput();
+    };
+    options.active.addMessage = (line, uuid, onRead) => {
+      if (!started || !inputOpen || failure || options.cancelled.aborted) return false;
+      unread.set(uuid, onRead);
+      child.stdin.write(line);
+      return true;
+    };
+    // Commands that go on while Claude Code does something else, by the id of their call.
+    const background = new Map<string, { name: string; outputFile?: string }>();
+    const groups = new BackgroundGroups();
+    // The permission and the call itself arrive over two channels, in either order.
+    const startCommand = (id: string) => {
+      const call = calls.get(id);
+      if (call?.tool !== "run_command" || !options.allowedCalls.has(id)) return;
+      commands.start(id, text(call.input.command), cwd, call.description);
+    };
+    options.onAllowed(startCommand);
 
     const fail = (error: Error) => {
       if (failure) return;
@@ -419,12 +778,13 @@ export class ClaudeCodeRunner {
     };
 
     const onInit = (message: Message) => {
-      const problem = findUnsafeStart(message);
+      const problem = findUnsafeStart(message, options.auto, options.review);
       if (problem) return fail(claudeCodeErrors.unsafeStart(problem));
       if (started) return;
       started = true;
       this.sessionId = message.session_id as string;
       this.input.saveSessionId(this.sessionId);
+      this.input.onReady?.();
     };
 
     const onAssistant = (message: Message) => {
@@ -456,8 +816,22 @@ export class ClaudeCodeRunner {
             : name === "NotebookEdit"
               ? text(input.notebook_path)
               : "";
-          calls.set(text(block.id), { ...shown, ...(file ? { path: file } : {}) });
-          emitEvent("tool_call", { ...shown, toolCallId: text(block.id) });
+          calls.set(text(block.id), {
+            ...shown,
+            name: text(input.description).trim() || text(input.command),
+            description: redactForHistory(
+              text(input.description).split(/\s+/).join(" ").trim(),
+              200,
+            ),
+            ...(file ? { path: file, isNew: name === "Write" && !options.files.exists(file) } : {}),
+          });
+          emitEvent("tool_call", {
+            ...shown,
+            toolUseId: text(block.id),
+            // A command and a changed file have rows of their own.
+            ...(shown.tool === "run_command" || file ? {} : { ownRow: true }),
+          });
+          startCommand(text(block.id));
         } else if (block.type === "thinking") {
           emitEvent("progress_update", {
             phase: "claude_code_runtime",
@@ -478,25 +852,69 @@ export class ClaudeCodeRunner {
         calls.delete(text(block.tool_use_id));
         const output = redactForHistory(toolResultText(block.content), MAX_EVENT_TEXT);
         const success = block.is_error !== true;
-        if (call.tool === "run_command") {
-          emitEvent("command_output", {
-            command: call.input.command,
-            cwd,
-            type: success ? "stdout" : "stderr",
-            output,
-          });
+        const id = text(block.tool_use_id);
+        const waitedFor = background.get(id);
+        if (waitedFor) {
+          // The program's own words, not the command's: this result has no command output in it.
+          const file = /Output is being written to: (\S.*?\.output)\b/.exec(output)?.[1];
+          if (file) {
+            options.commandOutputs.add(file);
+            waitedFor.outputFile = file;
+          }
+          commands.start(id, text(call.input.command), cwd, call.description);
+        } else if (call.tool === "run_command") {
+          // It ran, so it is shown, even if its permission was never seen here.
+          if (success) commands.start(id, text(call.input.command), cwd, call.description);
+          commands.finish(id, output, success);
         }
+        const image = Array.isArray(block.content)
+          ? block.content.find((part) => isRecord(part) && part.type === "image")
+          : undefined;
+        const imageSource = isRecord(image?.source) ? image.source : {};
+        const picture =
+          image && call.tool === "read_file"
+            ? options.files.lookedAt(text(call.input.path), {
+                mediaType: text(imageSource.media_type),
+                data: text(imageSource.data),
+              })
+            : undefined;
         emitEvent("tool_result", {
           tool: call.tool,
-          toolCallId: text(block.tool_use_id),
+          toolUseId: id,
+          ...(call.tool === "run_command" || (call.path && success) ? {} : { ownRow: true }),
           success,
-          ...(success ? { result: { output } } : { error: output }),
+          ...picture,
+          ...(success ? { result: { output, ...whatItWasFor(call) } } : { error: output }),
         });
         // Only a change the person allowed, and that worked, counts.
-        if (call.path && success && options.allowedCalls.has(text(block.tool_use_id))) {
+        if (call.path && success && options.allowedCalls.has(id)) {
           changedPaths.add(path.resolve(cwd, call.path));
+          options.files.changed(call.path, call.isNew === true);
         }
       }
+    };
+
+    const onBackgroundTask = async (message: Message) => {
+      const id = text(message.tool_use_id);
+      if (message.subtype === "task_started") {
+        const call = calls.get(id);
+        if (message.is_backgrounded !== true || call?.tool !== "run_command") return;
+        background.set(id, { name: call.name ?? "" });
+        if (child.pid) await groups.remember(child.pid);
+        return;
+      }
+      if (message.subtype !== "task_notification" || !background.delete(id)) return;
+      closeInputWhenDone(true);
+      const file = text(message.output_file);
+      const output = options.commandOutputs.has(file) ? readTail(file) : "";
+      const success = message.status === "completed";
+      const summary = text(message.summary);
+      const code = /exit code \d+/i.exec(summary)?.[0];
+      commands.finish(
+        id,
+        redactForHistory(success || !code ? output : `${output}\n${code}`, MAX_EVENT_TEXT),
+        success,
+      );
     };
 
     const onLine = (line: string) => {
@@ -510,15 +928,43 @@ export class ClaudeCodeRunner {
         return;
       }
       if (message.type === "system") {
-        if (message.subtype === "init") return onInit(message);
+        if (message.subtype === "init") {
+          // Again when a background command ended or a message came in: the model goes on.
+          answered = false;
+          if (unread.has(options.promptId)) result = undefined;
+          clearTimeout(inputTimer);
+          if (started) progress.waiting();
+          return onInit(message);
+        }
+        void onBackgroundTask(message).catch((error: unknown) =>
+          log.warn("Could not follow a background command:", error),
+        );
         const mode = message.permissionMode;
-        if (mode !== undefined && mode !== "default" && mode !== "manual") {
+        if (mode !== undefined && !isExpectedMode(mode, options.auto)) {
           return fail(claudeCodeErrors.unsafeStart("the permission mode changed"));
         }
         return;
       }
       if (message.type === "result") {
         result = message;
+        answered = true;
+        closeInputWhenDone();
+        if (background.size > 0) {
+          progress.waitingForCommands(
+            [...background.values()].map((command) => ({
+              name: command.name,
+              lastOutputAt: () => lastWrittenAt(command.outputFile),
+            })),
+          );
+        } else progress.clear();
+        return;
+      }
+      if (message.type === "stream_event") {
+        // Pieces of a message that follows in full: shown, never acted on, and not counted twice.
+        received -= line.length;
+        if (started && !options.checksMissing() && !message.parent_tool_use_id) {
+          progress.observe(message.event, calls.size > 0);
+        }
         return;
       }
       if (message.type === "rate_limit_event") {
@@ -530,10 +976,22 @@ export class ClaudeCodeRunner {
         return;
       }
       if (message.type !== "assistant" && message.type !== "user") return;
+      if (message.type === "user" && message.isReplay === true) {
+        const onRead = unread.get(text(message.uuid));
+        unread.delete(text(message.uuid));
+        onRead?.(true);
+        return;
+      }
       // Nothing may happen in the conversation before the checks have been seen in place.
       if (!started) return fail(claudeCodeErrors.unsafeStart("it began without reporting them"));
+      if (options.checksMissing()) {
+        return fail(claudeCodeErrors.unsafeStart("CoWork's own checks are not running"));
+      }
+      progress.clear();
       if (message.type === "assistant") onAssistant(message);
       else onUser(message);
+      // While a tool runs, its own row shows it. Otherwise the model has the turn.
+      if (calls.size === 0) progress.waiting();
     };
 
     return new Promise<TurnOutcome>((resolve, reject) => {
@@ -542,26 +1000,42 @@ export class ClaudeCodeRunner {
       }, this.input.timeouts?.startupMs ?? STARTUP_TIMEOUT_MS);
       let idleTimer: NodeJS.Timeout | undefined;
       const idleMs = this.input.timeouts?.idleMs ?? IDLE_TIMEOUT_MS;
-      const touch = () => {
+      const backgroundIdleMs = this.input.timeouts?.backgroundIdleMs ?? BACKGROUND_IDLE_TIMEOUT_MS;
+      let lastActive = Date.now();
+      const watch = (wait: number) => {
         clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => {
-          if (options.hasOpenRequest()) touch();
-          else fail(claudeCodeErrors.timeout());
-        }, idleMs);
+        idleTimer = setTimeout(checkIdle, wait);
+      };
+      const touch = () => {
+        lastActive = Date.now();
+        watch(idleMs);
+      };
+      const checkIdle = () => {
+        if (options.hasOpenRequest()) return touch();
+        if (background.size === 0 || !child.pid) return fail(claudeCodeErrors.timeout());
+        const left = lastActive + backgroundIdleMs - Date.now();
+        if (left > 0) return watch(left);
+        // The answer may already be there, so only what it waits for is ended.
+        for (const id of background.keys()) {
+          void stopOne(id).then((stopped) => {
+            if (!stopped) fail(claudeCodeErrors.timeout());
+          });
+        }
+        touch();
       };
       options.onTouch(touch);
       touch();
 
       const decoder = new StringDecoder("utf8");
       let buffer = "";
-      let total = 0;
       child.stdout.on("data", (chunk: Buffer) => {
-        touch();
-        total += chunk.length;
+        // A sign of life every half minute says nothing about progress.
+        if (!/^\{"type":"keep_alive"[^\n]*\}\n$/.test(chunk.toString("utf8", 0, 200))) touch();
+        received += chunk.length;
         const pieces = decoder.write(chunk).split("\n");
         for (const [index, piece] of pieces.entries()) {
           buffer += piece;
-          if (buffer.length > MAX_LINE_CHARS || total > MAX_TOTAL_BYTES) {
+          if (buffer.length > MAX_LINE_CHARS || received > MAX_TOTAL_BYTES) {
             buffer = "";
             return fail(
               new ClaudeCodeError(
@@ -585,6 +1059,14 @@ export class ClaudeCodeRunner {
         if (settled) return;
         settled = true;
         options.onExit();
+        progress.clear();
+        options.onAllowed(() => {});
+        commands.stop();
+        void groups.end();
+        inputOpen = false;
+        clearTimeout(inputTimer);
+        for (const onRead of unread.values()) onRead(false);
+        unread.clear();
         clearTimeout(startupTimer);
         clearTimeout(idleTimer);
         options.onTouch(() => {});

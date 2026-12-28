@@ -24,7 +24,6 @@ import {
   globalShortcut,
 } from "electron";
 import * as path from "path";
-import * as os from "os";
 import * as fs from "fs";
 import { randomUUID } from "node:crypto";
 import { ChannelGateway } from "../gateway";
@@ -63,7 +62,6 @@ import type { LiveShortcutStatus } from "../../shared/live-session-ipc";
 import { getUpdatePrompt } from "../updater";
 import {
   TEMP_WORKSPACE_NAME,
-  TEMP_WORKSPACE_ROOT_DIR_NAME,
   IPC_CHANNELS,
   Workspace,
   isTempWorkspaceId,
@@ -79,7 +77,9 @@ import { getUserDataDir } from "../utils/user-data-dir";
 import { createLogger } from "../utils/logger";
 import {
   createUniqueScopedTempWorkspaceDirectorySync,
-  ensureTempWorkspaceDirectoryPathSync,
+  ensureSavedTempWorkspaceDirectorySync,
+  getLegacyTempWorkspaceRoot,
+  getTempWorkspaceRoot,
   pruneTempWorkspaces,
 } from "../utils/temp-workspace";
 import { isTempWorkspaceInScope } from "../utils/temp-workspace-scope";
@@ -556,11 +556,7 @@ export class TrayManager {
       workspacePath: string,
       existing?: Workspace,
     ): Promise<Workspace> => {
-      const tempWorkspaceRoot = path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME);
-      const safeWorkspacePath = ensureTempWorkspaceDirectoryPathSync(
-        tempWorkspaceRoot,
-        workspacePath,
-      );
+      const safeWorkspacePath = ensureSavedTempWorkspaceDirectorySync(workspacePath);
 
       const createdAt = existing?.createdAt ?? Date.now();
       const lastUsedAt = Date.now();
@@ -601,17 +597,15 @@ export class TrayManager {
     if (existing) {
       workspace = await ensureTempWorkspace(existing.id, existing.path, existing);
     } else {
-      const created = createUniqueScopedTempWorkspaceDirectorySync(
-        path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME),
-        "tray",
-      );
+      const created = createUniqueScopedTempWorkspaceDirectorySync(getTempWorkspaceRoot(), "tray");
       workspace = await ensureTempWorkspace(created.workspaceId, created.path);
     }
 
     try {
       await pruneTempWorkspaces({
         db,
-        tempWorkspaceRoot: path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME),
+        tempWorkspaceRoot: getTempWorkspaceRoot(),
+        legacyTempWorkspaceRoot: getLegacyTempWorkspaceRoot(),
         currentWorkspaceId: workspace.id,
         protectedWorkspaceIds: getActiveTempWorkspaceLeases(),
       });

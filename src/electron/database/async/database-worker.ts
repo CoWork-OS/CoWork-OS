@@ -1,3 +1,4 @@
+import "../../utils/startup-pack-bootstrap";
 import Database from "better-sqlite3";
 import { performance } from "perf_hooks";
 import { type MessagePort, parentPort, workerData } from "worker_threads";

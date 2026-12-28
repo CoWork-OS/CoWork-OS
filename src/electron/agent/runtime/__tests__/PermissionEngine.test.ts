@@ -91,6 +91,30 @@ describe("PermissionEngine", () => {
     });
   });
 
+  it("keeps a delete a question in Full access only for an external runtime", () => {
+    const request = {
+      workspace: {
+        ...workspace,
+        permissions: {
+          ...workspace.permissions,
+          accessProfileId: "full_access",
+          accessSandboxMode: "danger-full-access" as const,
+          accessApprovalPolicy: "never" as const,
+        },
+      },
+      toolName: "run_command",
+      approvalType: "run_command" as const,
+      command: "npm run build; rm -f out/s/f_*.png",
+      mode: "bypass_permissions" as const,
+    };
+
+    expect(evaluate(request).decision).toBe("deny");
+    expect(evaluate({ ...request, askInFullAccess: true }).decision).toBe("ask");
+    expect(evaluate({ ...request, askInFullAccess: true, command: "npm test" }).decision).toBe(
+      "allow",
+    );
+  });
+
   describe("configured MCP authority", () => {
     const fullWorkspace = {
       ...workspace,
@@ -818,7 +842,7 @@ describe("PermissionEngine", () => {
     for (const toolName of [
       "generate_image",
       "generate_video",
-      "scrape_page",
+      "browser_navigate",
       "youtube_ingest_video",
     ]) {
       const result = evaluate({
@@ -1453,6 +1477,23 @@ describe("PermissionEngine", () => {
       });
       expect(result.decision).toBe("allow");
     });
+
+    it.each(["tool -p /usage --output-format json", "npm run format"])(
+      "does not mistake the word in an option or a package script for disk format: %s",
+      (command) => {
+        const result = evaluate({
+          workspace: namedWorkspace({
+            accessSandboxMode: "danger-full-access",
+            accessApprovalPolicy: "never",
+            accessNetworkMode: "enabled",
+          }),
+          toolName: "run_command",
+          approvalType: "run_command",
+          command,
+        });
+        expect(result.decision).toBe("allow");
+      },
+    );
 
     it.each([
       "echo ready && format E:",

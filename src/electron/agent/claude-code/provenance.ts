@@ -1,6 +1,6 @@
 /**
  * Who started a Claude Code turn. Only the desktop app's own window can issue a permit, one per
- * task or message the person sends, and each turn uses one up. Every other way into the daemon
+ * task or message the person sends or resumes, and each turn uses one up. Every other way into the daemon
  * (schedules, channels, bots, heartbeat, remote and web clients, the headless daemon, automatic
  * retries, resuming after a restart) has no permit, so its turn is refused.
  *
@@ -20,6 +20,7 @@ interface Permit {
 const digest = (text: string) => createHash("sha256").update(text.trim()).digest("hex");
 
 const startKey = (taskId: string) => JSON.stringify(["start", taskId]);
+const resumeKey = (taskId: string) => JSON.stringify(["resume", taskId]);
 const messageKey = (taskId: string, text: string) =>
   JSON.stringify(["message", taskId, digest(text)]);
 const messageIdKey = (taskId: string, messageId: string) =>
@@ -62,6 +63,35 @@ export class ClaudeCodeTurnPermits {
     );
   }
 
+  /** Whether this message may still start a turn because the person sent it from the window. */
+  hasMessage(taskId: string, message: string, messageId?: string): boolean {
+    const now = this.now();
+    const wanted = [
+      messageKey(taskId, message),
+      ...(messageId ? [messageIdKey(taskId, messageId)] : []),
+    ];
+    return this.permits.some(
+      (permit) => permit.expiresAt > now && permit.keys.some((key) => wanted.includes(key)),
+    );
+  }
+
+  /** The person pressed Resume on this task in the desktop window. */
+  permitResume(taskId: string): void {
+    this.personStarted.add(taskId);
+    this.issue(resumeKey(taskId));
+  }
+
+  /** Whether the person's Resume is still waiting to be carried out. */
+  hasResume(taskId: string): boolean {
+    const now = this.now();
+    const key = resumeKey(taskId);
+    return this.permits.some((permit) => permit.expiresAt > now && permit.keys.includes(key));
+  }
+
+  takeResume(taskId: string): boolean {
+    return this.take(resumeKey(taskId));
+  }
+
   /** The person started this task, or wrote in it, in the desktop window since it opened. */
   isPersonStarted(taskId: string): boolean {
     return this.personStarted.has(taskId);
@@ -80,6 +110,11 @@ export class ClaudeCodeTurnPermits {
       : this.take(startKey(task.id));
   }
 
+  /** Deleting a queued message must leave other permits for identical text intact. */
+  revokeMessage(taskId: string, messageId: string): void {
+    this.take(messageIdKey(taskId, messageId));
+  }
+
   takeMessage(taskId: string, message: string, messageId?: string): boolean {
     return this.take(
       messageKey(taskId, message),
@@ -89,3 +124,23 @@ export class ClaudeCodeTurnPermits {
 }
 
 export const claudeCodeTurnPermits = new ClaudeCodeTurnPermits();
+
+/** Only a message the person sent from the window may join a running turn. */
+export function canAddToClaudeCodeTurn(
+  taskId: string,
+  followUp: {
+    message: string;
+    messageId?: string;
+    messageSource?: string;
+    surfaceOrigin?: unknown;
+    agentConfigOverride?: unknown;
+  },
+  permits: Pick<ClaudeCodeTurnPermits, "hasMessage"> = claudeCodeTurnPermits,
+): boolean {
+  return (
+    followUp.messageSource !== "agent" &&
+    !followUp.surfaceOrigin &&
+    !followUp.agentConfigOverride &&
+    permits.hasMessage(taskId, followUp.message, followUp.messageId)
+  );
+}

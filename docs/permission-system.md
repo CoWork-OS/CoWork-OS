@@ -417,6 +417,8 @@ Different rule sources persist in different places:
 - session rules and temporary grants live in `SessionRuntime` snapshots
 - workspace-local rules are stored in SQLite and mirrored to `.cowork/policy/permissions.json`
 - profile rules are stored in encrypted secure settings
+- recurring approvals (an approval prompt answered with **Remember for** set to **Recurring**) are stored
+  in SQLite. Each answers one exact request in its workspace and expires after seven days
 
 Workspace-local rule removal updates both the database row and the manifest mirror. If the
 manifest write fails, the database removal still succeeds and the UI reports the partial state.
@@ -449,10 +451,11 @@ Users can manage permission state from two places:
 - the optional legacy approval queue (`COWORK_APPROVAL_PROMPTS=on`), which can create one-shot or persisted rules
 - inline assistant decision cards for interactive exceptions in the normal runtime
 - the main composer access selector, which chooses an access profile for the next task or follow-up
-- Settings > System & Security, which manages default profiles, custom profiles, profile rules, and workspace-local rules
+- Settings > System & Security, which manages default profiles, custom profiles, profile rules, workspace-local rules, and recurring approvals
 
 The workspace-rule panel lets users browse and remove workspace-local rules directly without having
-to wait for another approval prompt.
+to wait for another approval prompt. The recurring-approvals list shows the active ones of every
+workspace; revoking one makes the next matching request ask again.
 
 ## Provenance-Aware Approval Context
 

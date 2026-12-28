@@ -163,6 +163,18 @@ function seed() {
         });
         event("file_created", { path: name });
       }
+      if (scenario === "edges" && title === reportTitle) {
+        for (const id of ["one", "two"]) {
+          event("command_output", {
+            type: "start",
+            commandId: id,
+            command: "echo " + id,
+            description: "Review " + id,
+            output: "$ echo " + id + "\n",
+          });
+          event("command_output", { type: "end", commandId: id, exitCode: 0 });
+        }
+      }
       event("assistant_message", { message: content });
       if (!paused) event("task_completed", { result: content });
       tasks.transition(
@@ -208,7 +220,10 @@ function seed() {
       reportTitle,
       "Compare March and April sales. Save a spreadsheet and a short brief for the team.",
       12,
-      "Sales rose **11% in April**, from €29,020 to €32,210. Linen accounted for all of the growth and covered a decline in glass.\n\n| Collection | March | April | Change |\n|:--|--:|--:|--:|\n| Linen | €12,860 | €16,620 | +€3,760 |\n| Ceramics | €9,340 | €9,510 | +€170 |\n| Glass | €6,820 | €6,080 | −€740 |\n\nI’d increase the May linen order and keep the glass order flat. The figures are in `April sales.csv`.",
+      "Sales rose **11% in April**, from €29,020 to €32,210. Linen accounted for all of the growth and covered a decline in glass.\n\n| Collection | March | April | Change |\n|:--|--:|--:|--:|\n| Linen | €12,860 | €16,620 | +€3,760 |\n| Ceramics | €9,340 | €9,510 | +€170 |\n| Glass | €6,820 | €6,080 | −€740 |\n\nI’d increase the May linen order and keep the glass order flat. The figures are in `April sales.csv`." +
+        (scenario === "edges"
+          ? "\n\nSources: [April post](https://x.com/example/status/123), [Sales report](https://example.org/report)"
+          : ""),
       files,
     );
     let another;
@@ -383,9 +398,15 @@ async function verifyProjectDraft() {
   await page.locator(".input-field.input-textarea").fill(taskDraft);
   await page.getByRole("button", { name: "Organize projects" }).click();
   await page.locator('[data-menu-option="add-all"]').click();
-  const project = page.getByRole("button", { name: "New session in Maré Studio" });
-  await project.waitFor();
-  await press(project);
+  const startInProject = async (name) => {
+    if (visualTheme === "calm") {
+      await press(page.getByRole("button", { name: "Project actions for " + name }));
+      await press(page.getByRole("menuitem", { name: "New session", exact: true }));
+    } else {
+      await press(page.getByRole("button", { name: "New session in " + name }));
+    }
+  };
+  await startInProject("Maré Studio");
   await page.locator(".welcome-view").waitFor();
   await page.locator(".welcome-view").getByText("Maré Studio", { exact: true }).first().waitFor();
   await page.waitForFunction(() => document.activeElement?.matches(".welcome-input"));
@@ -409,16 +430,16 @@ async function verifyProjectDraft() {
     await matching.click();
     await page.locator(".main-header-title").filter({ hasText: longTitle }).waitFor();
     await filter.fill("");
-    await page.getByRole("button", { name: "New session in Field notes" }).click();
+    await startInProject("Field notes");
     await page.locator(".welcome-view").getByText("Field notes", { exact: true }).first().waitFor();
     const otherDraft = "Draft a short note for the field team.";
     await page.locator(".welcome-input").fill(otherDraft);
-    await press(project);
+    await startInProject("Maré Studio");
     await page.locator(".welcome-view").getByText("Maré Studio", { exact: true }).first().waitFor();
     await page.waitForFunction(
       () => !document.querySelector(".welcome-input")?.textContent?.trim(),
     );
-    await page.getByRole("button", { name: "New session in Field notes" }).click();
+    await startInProject("Field notes");
     await page.locator(".welcome-input").filter({ hasText: otherDraft }).waitFor();
   }
   // The inactive project is collapsed. Reopen its session directly from Home.
@@ -443,7 +464,7 @@ async function verifyProjectDraft() {
       observer.observe(document.body, { childList: true, subtree: true });
     }, pauseTitle);
   }
-  await press(project);
+  await startInProject("Maré Studio");
   await page.locator(".welcome-view").getByText("Maré Studio", { exact: true }).first().waitFor();
   if (visualTheme === "warm") {
     const waiting = page.locator(".work-home-row").filter({ hasText: pauseTitle });
@@ -452,6 +473,35 @@ async function verifyProjectDraft() {
       return document.activeElement === row;
     });
     assert(retainedFocus, "Home should keep focus on the session chosen by the user");
+  }
+}
+
+async function verifyTextPreviews() {
+  // The same bytes must survive both extension-based and sniffed previews.
+  const samples = [
+    ["LICENSE", "İstanbul", "utf16le"],
+    ["notes.txt", "İstanbul", "utf16le"],
+    ["notes.md", "# Café", "latin1"],
+    ["items.csv", "Name,Count\nCafé,2\n", "latin1"],
+    ["summary.uncommon", "中文", "utf8"],
+    ["raw.unknown", null, null],
+  ];
+  const folder = fs.mkdtempSync(path.join(ids.folder, "preview-"));
+  try {
+    for (const [name, text, encoding] of samples) {
+      const bytes = text === null
+        ? Buffer.from([0, 1, 2, 3])
+        : Buffer.from(encoding === "utf16le" ? "\ufeff" + text : text, encoding);
+      fs.writeFileSync(path.join(folder, name), bytes);
+      const result = await page.evaluate(
+        ({ file, workspace }) => window.electronAPI.readFileForViewer(file, workspace),
+        { file: path.join(folder, name), workspace: ids.folder },
+      );
+      if (text === null) assert.equal(result.fileType, "unsupported");
+      else assert.equal(result.data?.content, text, name);
+    }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
   }
 }
 
@@ -516,6 +566,50 @@ try {
   if (!ids.report && revisedHome) await page.locator(".work-home-starter").first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => {}));
   await capture(page, "home");
+  if (scenario === "edges") await verifyTextPreviews();
+  if (scenario === "edges" && visualTheme === "calm") {
+    const folderMenu = page.locator(".workspace-dropdown");
+    const trigger = page.locator(".calm-folder-button");
+    await trigger.click();
+    await folderMenu.waitFor();
+    await page.keyboard.press("ArrowDown");
+    await folderMenu.locator(".workspace-dropdown-item:focus").waitFor();
+    await page.keyboard.press("Escape");
+    await folderMenu.waitFor({ state: "hidden" });
+    assert(await trigger.evaluate((el) => document.activeElement === el));
+
+    const input = page.locator(".prompt-composer-input").first();
+    await input.click();
+    await page.keyboard.insertText("Before ");
+    await input.evaluate((el) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "https://x.com/example/status/123");
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    });
+    await page.keyboard.insertText("after");
+    await input.locator(".composer-link-label").waitFor();
+    const favicon = input.locator(".composer-link-favicon");
+    await favicon.dispatchEvent("error");
+    assert(await favicon.isHidden());
+    const offset = await input.evaluate((el) => {
+      const top = (node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect().top;
+      };
+      return Math.abs(top(el.firstChild) - top(el.querySelector(".composer-link-label")));
+    });
+    assert(offset < 1, `Pasted link differs by ${offset}px`);
+    await capture(page, "composer");
+    const copied = await input.evaluate((el) => {
+      window.getSelection().selectAllChildren(el);
+      const clipboardData = new DataTransfer();
+      el.dispatchEvent(new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }));
+      return clipboardData.getData("text/plain");
+    });
+    assert.equal(copied, "Before [x.com/example/status](https://x.com/example/status/123) after");
+    await page.keyboard.press("Backspace");
+  }
   if (examples) {
     const { verifyFinishedWork } = await import("./finished-work-smoke.mjs");
     await verifyFinishedWork({ app, page, base, capture, resize, press, revisedHome });
@@ -585,6 +679,126 @@ try {
       "April/Notes.md",
     ]);
     assert.equal(await page.locator("button.cli-file-name").count(), 5);
+    if (scenario === "edges") {
+      const label = page.locator(".markdown-content .x-social-link-label").filter({ hasText: "April post" }).first();
+      await label.waitFor();
+      const offset = await label.evaluate((element) => {
+        const report = element.closest("p").querySelector('a[href*="example.org/report"]');
+        const textTop = (link) => {
+          const range = document.createRange();
+          range.selectNodeContents(link);
+          return range.getBoundingClientRect().top;
+        };
+        return Math.abs(textTop(element) - textTop(report));
+      });
+      assert(offset < 1, `Inline source labels differ by ${offset}px`);
+
+      if (density === "focused") {
+        const turn = page.locator(".turn-header-toggle").first();
+        await turn.click();
+        const steps = page.locator(".step-run-line");
+        assert.match(await steps.innerText(), /ran 2 commands/i);
+        await steps.click();
+        assert.equal(await steps.getAttribute("aria-expanded"), "true");
+        await page.getByText("Review one", { exact: true }).first().waitFor();
+        await page.getByText("Review two", { exact: true }).first().waitFor();
+        await steps.click();
+        assert.equal(await steps.getAttribute("aria-expanded"), "false");
+        await turn.click();
+      }
+
+      const menu = page.getByRole("menu", { name: "Link actions" });
+      const quote = page.locator(".selection-reply-popover");
+      const report = page.getByRole("link", { name: "Sales report", exact: true }).first();
+      await report.click({ button: "right" });
+      await menu.getByText("Open in external browser").waitFor();
+      await menu.getByText("Copy link").waitFor();
+      await capture(page, "link-menu");
+      assert.equal(await quote.count(), 0);
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "hidden" });
+      // Exercise the nested X label without touching the user's clipboard.
+      await label.click({ button: "right" });
+      await menu.waitFor();
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: { writeText: async (url) => { window.copiedLink = url; } },
+        });
+      });
+      const choose = async (name) => {
+        await report.click({ button: "right" });
+        await menu.getByText(name, { exact: true }).click();
+        await menu.waitFor({ state: "hidden" });
+      };
+      try {
+        await menu.getByText("Copy link").click();
+        assert.equal(await page.evaluate(() => window.copiedLink), "https://x.com/example/status/123");
+        await choose("Copy message");
+        const plain = await page.evaluate(() => window.copiedLink);
+        assert(plain.includes("The figures are in April sales.csv."), plain);
+        assert(plain.includes("Sources: April post, Sales report"), plain);
+        assert.match(plain, /Sales rose 11% in April/);
+        assert.match(plain, /Sales report/);
+        assert(!plain.includes("**"));
+        await choose("Copy message as Markdown");
+        const markdown = await page.evaluate(() => window.copiedLink);
+        assert(markdown.includes("**11% in April**"));
+        assert(markdown.includes("[Sales report](https://example.org/report)"));
+      } finally {
+        await page.evaluate(() => {
+          delete navigator.clipboard;
+          delete window.copiedLink;
+        });
+      }
+      await menu.waitFor({ state: "hidden" });
+      assert.equal(await quote.count(), 0);
+      await choose("Pin as a chapter");
+      await choose("Unpin chapter");
+      await choose("Attach message as context");
+      await page.locator(".composer-quoted-assistant").filter({ hasText: "Sales rose" }).waitFor();
+      await page.getByRole("button", { name: "Remove quoted message" }).click();
+      const selectPassage = async () => {
+        await report.evaluate((passage) => {
+          window.getSelection().selectAllChildren(passage);
+          passage.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+        });
+        await quote.waitFor();
+      };
+      await selectPassage();
+      assert.deepEqual(await quote.locator("button").allTextContents(), ["Ask in side chat", "Quote"]);
+      assert.equal(await quote.locator("textarea").count(), 0);
+      await capture(page, "selection-actions");
+      await page.keyboard.press("Escape");
+      await quote.waitFor({ state: "hidden" });
+      await selectPassage();
+      await quote.getByText("Quote", { exact: true }).click();
+      const reply = quote.locator("textarea");
+      await reply.waitFor();
+      assert.equal(await quote.locator("blockquote").innerText(), "Sales report");
+      assert(await reply.evaluate((input) => input === document.activeElement));
+      assert.equal(await quote.locator("button").count(), 1);
+      const send = quote.getByRole("button", { name: "Send reply" });
+      assert(await send.isDisabled());
+      await reply.fill("Could you explain this?");
+      assert(await send.isEnabled());
+      await capture(page, "selection-reply");
+      await reply.dispatchEvent("contextmenu", { button: 2 });
+      assert.equal(await reply.inputValue(), "Could you explain this?");
+      await page.keyboard.press("Escape");
+      await quote.waitFor({ state: "hidden" });
+      await selectPassage();
+      await quote.getByText("Ask in side chat").click();
+      const sideInput = page.getByRole("textbox", { name: "Ask a side question" });
+      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Ask a side question");
+      assert.equal(await sideInput.inputValue(), "> Sales report\n\n");
+      await sideInput.fill("Keep my question");
+      await selectPassage();
+      await quote.getByText("Ask in side chat").click();
+      await page.waitForFunction(() => document.activeElement?.value?.includes("Keep my question") && document.activeElement.value.startsWith("> "));
+      assert.equal(await sideInput.inputValue(), "> Sales report\n\nKeep my question");
+      await page.getByRole("button", { name: "Close side conversation" }).click();
+    }
     await capture(page, "result");
     await press(disclosure);
     assert.equal(await outputs.count(), 5);
@@ -637,9 +851,25 @@ try {
       await atWidth(width - 32).waitFor();
       await page.locator(".spreadsheet-viewer-close").click();
       await verifyProjectDraft();
+      // Project draft checks finish on Home. The fork action belongs to the report.
+      if (scenario === "edges") {
+        if (revisedHome) await press(page.locator(".work-home-row").filter({ hasText: reportTitle }));
+        else await select(ids.report);
+      }
+    }
+    if (scenario === "edges") {
+      const link = page.getByRole("link", { name: "Sales report", exact: true }).first();
+      const eventId = await link.evaluate((node) => node.closest("[data-reply-event-id]").dataset.replyEventId);
+      assert(eventId);
+      await link.click({ button: "right" });
+      await page.getByRole("menuitem", { name: /Fork from here/ }).click();
+      await page.locator(".main-header-title").filter({ hasText: reportTitle + " (fork)" }).waitFor();
+      const tasks = await page.evaluate(() => window.electronAPI.listTasks());
+      assert(tasks.some((task) => task.id === ids.report));
+      assert(tasks.some((task) => task.branchFromTaskId === ids.report && task.branchFromEventId === eventId));
     }
     if (revisedHome && visualTheme === "warm") {
-      if (!extended)
+      if (!extended || scenario === "edges")
         await page.getByRole("button", { name: "New session", exact: true }).first().click();
       await press(page.locator(".work-home-row").filter({ hasText: pauseTitle }));
     } else await select(ids.paused);

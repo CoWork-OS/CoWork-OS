@@ -78,6 +78,9 @@ import { createBrowserMailboxDefinitions } from "./browser-mailbox-methods";
 import { createBrowserNavigationDefinitions } from "./browser-navigation-methods";
 import { createBrowserPlanningDefinitions } from "./browser-planning-methods";
 import { createBrowserQueueDefinitions } from "./browser-queue-methods";
+import { createBrowserBotDefinitions } from "./browser-bot-methods";
+import { BrowserComputers } from "./browser-computer-methods";
+import { HostComputers } from "../../electron/computer-use/host-computers";
 import { createBrowserDeviceDefinitions } from "./browser-device-methods";
 import { getFirstRunReadiness } from "../../shared/first-run-readiness";
 import { createBrowserNotificationDefinitions } from "./browser-notification-methods";
@@ -214,6 +217,13 @@ export function createBrowserHostApplication(
       })
     : null;
   const providerSignIn = createBrowserProviderSignIn();
+  const computers = options.agentDaemon
+    ? new BrowserComputers({
+        computers: new HostComputers(options.agentDaemon),
+        getTask: async (taskId) => (await taskRepository.findById(taskId)) ?? null,
+        getWorkspace: resolveBrowserWorkspace,
+      })
+    : null;
   const desktop = new BrowserDesktopRpcService({
     ...providerSignIn.definitions,
     ...createBrowserCoreDefinitions({
@@ -268,6 +278,8 @@ export function createBrowserHostApplication(
       store: AnswerSurfaceStateStore,
     }),
     ...createBrowserQueueDefinitions(options.agentDaemon),
+    ...computers?.definitions(),
+    ...createBrowserBotDefinitions(agentRoles),
     ...notifications,
     ...(options.getAttentionService
       ? createBrowserAttentionDefinitions({
@@ -521,7 +533,9 @@ export function createBrowserHostApplication(
       workspaceFiles.handleMediaRequest(context, req, res),
     handleArtifactDownload: (context, req, res) =>
       browserArtifacts.handleDownloadRequest(context, req, res),
+    takeComputerScreen: (context, screenId) => computers?.takeScreen(context, screenId) ?? null,
     onSessionRevoked: (sessionId) => {
+      computers?.revokeSession(sessionId);
       workspaceFiles.revokeSession(sessionId);
       browserArtifacts.revokeSession(sessionId);
       terminal.revokeSession(sessionId);
@@ -531,6 +545,7 @@ export function createBrowserHostApplication(
     // Sign-ins outlive a host restart: only a hash of each cookie is kept, encrypted.
     sessionStore: createHostBrowserSessionStore(),
     onClose: () => {
+      computers?.dispose();
       workspaceFiles.dispose();
       browserArtifacts.dispose();
       terminal.dispose();

@@ -717,7 +717,9 @@ export function RoutineSettingsPanel({
         | RoutineRun
         | null
         | undefined;
-      if (run?.backingTaskId && onOpenTask) {
+      if (!run)
+        throw new Error("The routine did not start. Check that it is enabled, then try again.");
+      if (run.backingTaskId && onOpenTask) {
         setSaving(false);
         onOpenTask(run.backingTaskId);
         return;
@@ -1489,7 +1491,8 @@ export function RoutineSettingsPanel({
                     <button
                       className="settings-button"
                       onClick={() => runRoutineNow(routine.id)}
-                      disabled={saving}
+                      disabled={saving || !routine.enabled}
+                      title={routine.enabled ? undefined : "Enable this routine to run it."}
                     >
                       <Play size={16} />
                       Run Now

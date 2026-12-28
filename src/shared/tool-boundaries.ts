@@ -109,10 +109,6 @@ const FAMILY_CLASSES: ReadonlyArray<readonly [ToolBoundaryClass, readonly string
   [
     "web",
     [
-      "scrape_extract",
-      "scrape_multiple",
-      "scrape_page",
-      "scrape_session",
       "youtube_ask_or_ingest_video",
       "youtube_ask_video",
       "youtube_ingest_video",
@@ -169,6 +165,7 @@ const EXACT_CLASSES: Readonly<Record<string, ToolBoundaryClass>> = {
   scratchpad_read: "app",
   scratchpad_write: "app",
   send_agent_message: "app",
+  team_room: "app",
   spawn_agent: "app",
   speculative_runs: "app",
   switch_workspace: "app",
@@ -231,7 +228,6 @@ const EXACT_CLASSES: Readonly<Record<string, ToolBoundaryClass>> = {
   generate_narration_audio: "web",
   get_video_generation_job: "web",
   http_request: "web",
-  scraping_status: "web",
   web_fetch: "web",
   web_search: "web",
   x_search: "web",

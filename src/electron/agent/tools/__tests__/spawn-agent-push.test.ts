@@ -218,6 +218,12 @@ function scenario(
       message: "Timeout waiting for delegated work child-1 (15s)",
       error: "TIMEOUT",
     })),
+    lookAtDelegatedNode: vi.fn(async () => ({
+      success: false,
+      status: "timeout",
+      message: "",
+      error: "TIMEOUT",
+    })),
     canReceiveCompletionAfterTurn: () => options.afterTurn ?? true,
   };
 
@@ -396,6 +402,17 @@ describe("spawn_agent results arrive as events", () => {
     );
   });
 
+  it("says that an agent without a result event still runs when the wait for it ends", async () => {
+    const s = scenario({ run: { metadata: { createdBy: "orchestrate_agents" } } });
+    const result = await s.registry.executeTool("wait_for_agent", {
+      task_id: "child-1",
+      timeout_seconds: 1,
+    });
+    expect(result).toMatchObject({ success: true, status: "running", task_id: "child-1" });
+    expect(result.error).toBeUndefined();
+    expect(result.message).toContain("call wait_for_agent again");
+  });
+
   it("returns a finished child's result at once", async () => {
     const s = scenario();
     s.node.status = "failed";
@@ -434,6 +451,65 @@ describe("spawn_agent results arrive as events", () => {
       undefined,
     );
     expect(result).toMatchObject({ success: true, status: "completed", result_summary: "done" });
+  });
+
+  it("tells a plan step how to wait for the result, and that ending the turn is waiting", async () => {
+    const s = scenario({ afterTurn: false });
+    s.registry.setStepWaitsForAgents(true);
+    const spawned = await s.registry.executeTool("spawn_agent", { prompt: "Check the parser" });
+    expect(spawned.message).toContain("call wait_for_agent and end your turn");
+    const result = await s.registry.executeTool("wait_for_agent", { task_id: "child-1" });
+    expect(result).toMatchObject({ success: true, status: "running" });
+    expect(result.message).toContain("Then end your turn: the step does not finish yet");
+    expect(result.message).not.toContain("brief status");
+    expect(result.message).not.toContain("This task ends when your turn ends");
+  });
+
+  it("holds a plan step until the result event is in the queue", async () => {
+    const s = scenario();
+    s.toolDaemon.lookAtDelegatedNode.mockImplementationOnce(async () => {
+      await s.finishChild("completed", "Parser handles all 12 fixtures.");
+      return { success: false, status: "timeout", message: "", error: "TIMEOUT" };
+    });
+    const deliver = vi.fn();
+    const end = await s.registry.waitForStepAgents(["child-1"], {
+      signal: new AbortController().signal,
+      hasNews: () => s.pendingFollowUps.length > 0,
+      deliver,
+      limitMs: 60_000,
+    });
+    expect(end.reason).toBe("news");
+    expect(deliver).not.toHaveBeenCalled();
+    expect(s.pendingFollowUps).toHaveLength(1);
+  });
+
+  it("does not wait again for an agent that ran past the limit, nor say so", async () => {
+    const s = scenario();
+    s.registry.setStepWaitsForAgents(true);
+    let waitedMeanwhile = -1;
+    const end = await s.registry.waitForStepAgents(["child-1"], {
+      signal: new AbortController().signal,
+      hasNews: () => {
+        waitedMeanwhile = Math.max(waitedMeanwhile, s.registry.stepAgentWaitMs());
+        return false;
+      },
+      deliver: vi.fn(),
+      limitMs: 500,
+    });
+    expect(end.reason).toBe("limit");
+    // The step's timers leave out the wait, also while it still goes on.
+    expect(waitedMeanwhile).toBeGreaterThan(500);
+    expect(s.registry.stepAgentWaitMs()).toBeGreaterThanOrEqual(waitedMeanwhile);
+    expect(await s.registry.findPushedAgents(["child-1"])).toEqual([]);
+    const result = await s.registry.executeTool("wait_for_agent", { task_id: "child-1" });
+    expect(result.message).not.toContain("the step does not finish yet");
+  });
+
+  it("waits in a plan step only for agents whose result is pushed", async () => {
+    const pushed = scenario();
+    expect(await pushed.registry.findPushedAgents(["child-1", "child-9"])).toEqual(["child-1"]);
+    const inline = scenario({ run: { metadata: { createdBy: "orchestrate_agents" } } });
+    expect(await inline.registry.findPushedAgents(["child-1"])).toEqual([]);
   });
 
   it.each(["verifier", "researcher"])(

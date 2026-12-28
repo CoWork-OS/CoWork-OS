@@ -84,6 +84,23 @@ describe("applyTurnDisclosures", () => {
     expect(turns.map((turn) => turn.expanded)).toEqual([true, false]);
   });
 
+  it("takes a stop out of the time only as far as the turn counts it", () => {
+    const stop = { stopEventId: "s", stoppedAt: 150, recordedAt: 150, resumedAt: 190 };
+    const time = (runStops: Array<typeof stop>) => {
+      const [turn] = applyTurnDisclosures(firstTurn, {
+        isTaskWorking: false,
+        taskStartedAt: 100,
+        isTurnExpanded: () => false,
+        runStops,
+      }).turns;
+      return (turn.endedAt ?? 0) - turn.startedAt;
+    };
+    expect(time([])).toBe(100);
+    expect(time([stop])).toBe(60);
+    // The turn ended with its answer, before this stop.
+    expect(time([{ ...stop, stoppedAt: 250, recordedAt: 250, resumedAt: 900 }])).toBe(100);
+  });
+
   // Live 2026-11-09: "Show a sales dashboard in the canvas" finished with only "The dashboard is
   // in the canvas." The canvas card was folded behind "Worked for ..." with the tool rows.
   it("keeps a folded turn's latest canvas in view", () => {
@@ -124,13 +141,13 @@ describe("applyTurnDisclosures", () => {
 
   // Live 2026-12-25: a film downloaded from a GPU machine, and the frames shown while it was
   // rendered, disappeared behind "Worked for ..." as soon as the agent answered.
-  it("keeps a folded turn's latest pictures in view", () => {
-    const pictures = (key: string) =>
+  it("keeps a folded turn's pictures in view, in one row", () => {
+    const pictures = (key: string, image: object = {}) =>
       ({
         kind: "image-stack",
         key,
         estimatedHeight: 300,
-        images: [{ path: `${key}.png`, eventIndex: 1 }],
+        images: [{ path: `${key}.png`, eventIndex: 1, ...image }],
         revision: key,
         visiblePerfEventId: null,
       }) as TaskFeedRow;
@@ -145,9 +162,38 @@ describe("applyTurnDisclosures", () => {
     );
     expect(keysOf(rows)).toEqual([
       `turn-header:${INITIAL_TURN_ID}`,
-      "frame-2",
+      `turn-pictures:${INITIAL_TURN_ID}`,
       "event:answer-render",
     ]);
+    const shown = (feed: TaskFeedRow[]) =>
+      applyTurnDisclosures(feed, {
+        isTaskWorking: false,
+        taskStartedAt: 100,
+        isTurnExpanded: () => false,
+      }).rows.flatMap((row) => (row.kind === "image-stack" ? row.images : []).map((i) => i.path));
+    expect(
+      shown([
+        pictures("a"),
+        pictures("b"),
+        eventRow("x", 130, "assistant_message", { message: "Done." }),
+      ]),
+    ).toEqual(["a.png", "b.png"]);
+    // The answer shows the last version of the still; the earlier one is a different picture.
+    const still = { seen: true, sourcePath: "still.png" };
+    const versions = [pictures("v1", still), pictures("v2", still)];
+    expect(
+      shown([
+        ...versions,
+        eventRow("x", 130, "assistant_message", { message: "Done.\n\n![Still](still.png)" }),
+      ]),
+    ).toEqual(["v1.png"]);
+    expect(
+      shown([
+        ...versions,
+        eventRow("x", 130, "assistant_message", { message: "Done." }),
+        pictures("result", { path: "still.png" }),
+      ]),
+    ).toEqual(["v1.png", "still.png"]);
   });
 
   it("keeps a folded turn's new video in view, unless the answer plays it", () => {
@@ -156,15 +202,27 @@ describe("applyTurnDisclosures", () => {
       internal: true,
       generatedBy: "media_preview",
     });
-    const shown = (answer: string) =>
+    const shown = (answer: string, expanded: boolean) =>
       keysOf(
         applyTurnDisclosures(
-          [videoRow, eventRow("answer-video", 130, "assistant_message", { message: answer })],
-          { isTaskWorking: false, taskStartedAt: 100, isTurnExpanded: () => false },
+          [
+            eventRow("step-video", 110, "tool_call", { tool: "run_command" }),
+            videoRow,
+            eventRow("answer-video", 130, "assistant_message", { message: answer }),
+            eventRow("after-video", 131, "file_created", { path: "video/dew-drop.mp4" }),
+          ],
+          { isTaskWorking: false, taskStartedAt: 100, isTurnExpanded: () => expanded },
         ).rows,
-      ).includes("event:video-row");
-    expect(shown("The film is ready: video/dew-drop.mp4.")).toBe(true);
-    expect(shown('Here it is.\n\n::video{path="video/dew-drop.mp4"}')).toBe(false);
+      ).filter((key) => key.startsWith("event:"));
+    // Right below the answer, wherever its message is stored.
+    const below = ["event:answer-video", "event:video-row", "event:after-video"];
+    expect(shown("The film is ready: video/dew-drop.mp4.", false)).toEqual(below);
+    expect(shown("The film is ready: video/dew-drop.mp4.", true)).toEqual([
+      "event:step-video",
+      ...below,
+    ]);
+    const embedded = 'Here it is.\n\n::video{path="video/dew-drop.mp4"}';
+    expect(shown(embedded, false)).not.toContain("event:video-row");
   });
 
   it("keeps the person's answers to questions in view when the turn folds", () => {

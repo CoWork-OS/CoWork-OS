@@ -17,7 +17,10 @@ import Database from "better-sqlite3";
 import path from "path";
 import fs from "fs";
 import { getUserDataDir } from "../utils/user-data-dir";
-import { removeLegacyHealthBridgeTempDirs } from "../utils/retired-feature-cleanup";
+import {
+  removeLegacyHealthBridgeTempDirs,
+  removeRetiredScrapingSettings,
+} from "../utils/retired-feature-cleanup";
 import { createLogger } from "../utils/logger";
 import { runMemoryPayloadMigration } from "../memory/memory-payload-migration-sql";
 import { ensureMemoryItemsSchema } from "../memory/memory-items-sql";
@@ -189,7 +192,7 @@ export class DatabaseManager {
 
   /**
    * Filesystem half of opening a profile (DB6): restrict the profile directory, migrate a
-   * legacy profile directory, remove retired temp folders, and resolve the absolute
+   * legacy profile directory, remove files of retired features, and resolve the absolute
    * database path. Runs in the host; workers receive the resulting path and never
    * rediscover Electron paths.
    */
@@ -207,6 +210,13 @@ export class DatabaseManager {
       }
     } catch (error) {
       schemaLogger.warn("Could not remove legacy HealthKit bridge temp folders", error);
+    }
+    try {
+      if (removeRetiredScrapingSettings(userDataPath)) {
+        schemaLogger.info("Removed the settings file of the retired scraping tools");
+      }
+    } catch (error) {
+      schemaLogger.warn("Could not remove the settings file of the retired scraping tools", error);
     }
     return { userDataPath, dbPath: resolveDatabasePath(userDataPath) };
   }

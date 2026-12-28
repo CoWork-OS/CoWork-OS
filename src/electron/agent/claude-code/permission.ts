@@ -1,7 +1,8 @@
 /**
  * Decides each permission request Claude Code sends. Reading in the workspace is the only thing
- * allowed without asking; hard limits are refused without asking; everything else is one card for
- * one action. Unknown tools are refused.
+ * allowed without asking; hard limits are refused without asking; everything else goes to `ask`,
+ * which is one card for one action unless the person chose Full access. Unknown tools are
+ * refused. In Claude Code's auto mode only the hard limits are applied here (checkHardLimits).
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -27,6 +28,9 @@ export const CLAUDE_CODE_TOOLS = [
   "Write",
 ] as const;
 
+/** All that a second opinion is started with. */
+export const CLAUDE_CODE_REVIEW_TOOLS = ["Glob", "Grep", "Read"] as const;
+
 export type PermissionDecision =
   | { behavior: "allow"; updatedInput: Record<string, unknown> }
   | { behavior: "deny"; message: string };
@@ -41,7 +45,11 @@ export interface PermissionDeps {
   workspace: Workspace;
   /** A child another agent started: its brief was approved, further requests are refused. */
   delegated: boolean;
+  /** Nobody reads this request, so it need not fit on a card. */
+  unattended?: boolean;
   signal: AbortSignal;
+  /** Where the program keeps the output of this turn's background commands. */
+  commandOutputs?: ReadonlySet<string>;
   /** One card for one action. Anything but a clear yes is false. */
   ask: (question: PermissionQuestion) => Promise<boolean>;
   /** Null when the person dismissed the question. */
@@ -50,12 +58,20 @@ export interface PermissionDeps {
   ) => Promise<Record<string, { optionLabel?: string; otherText?: string }> | null>;
 }
 
-const DENIED_BY_PERSON =
-  "The user declined this. Don't try another way to do the same thing; continue without it or explain what you need.";
+const NOT_APPROVED =
+  "This was not approved. Don't try another way to do the same thing; continue without it or explain what you need.";
+const NOBODY_ANSWERED =
+  "The user is away and did not answer, so this was not done. Don't try another way to do the same thing. Go on with everything that doesn't need it, without deleting files, and say at the end what you left out.";
 const DELEGATED =
   "This run may only read files in the workspace. Report what you would change in your reply instead.";
 const ASK_IN_REPLY =
   "Ask this in your reply as plain text and end your turn; the user will answer.";
+
+/** Thrown by `ask` when the time to answer ran out, so Claude Code can be told to go on. */
+export class NobodyAnswered extends Error {}
+
+/** Outside the workspace is a question for `ask`, not a refusal. Hard limits still refuse. */
+const ASKED_FOR = { externalApprovalGranted: true } as const;
 
 const deny = (message: string): PermissionDecision => ({ behavior: "deny", message });
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -67,7 +83,7 @@ function pathRefusal(target: string, reason: string): PermissionDecision {
 }
 
 /** The first credential store a search starting at `root` would walk into. */
-function credentialStoreUnder(root: string): string | undefined {
+export function credentialStoreUnder(root: string): string | undefined {
   const home = os.homedir();
   return HOME_CREDENTIAL_STORE_PATHS.map((relative) => path.join(home, relative)).find(
     (store) => isPathInside(root, store) && fs.existsSync(store),
@@ -79,7 +95,7 @@ function credentialStoreUnder(root: string): string | undefined {
  * spaces included). The same absolute path goes back in the answer, so what was judged is what
  * is used. Null when it can't be told where the path leads.
  */
-function absoluteTarget(raw: string, base: string): string | null {
+export function absoluteTarget(raw: string, base: string): string | null {
   const value = raw.trim();
   if (!value) return null;
   if (/^~(?:[\\/]|$)/.test(value)) return path.join(os.homedir(), value.slice(1));
@@ -122,7 +138,7 @@ async function decideRead(
   const read = readTarget(tool, input, deps.workspace.path);
   if (!read) return deny("CoWork can't tell which files this would read. Use an absolute path.");
   const { target } = read;
-  const access = evaluateWorkspaceFilesystemAccess(deps.workspace, target, "read");
+  const access = evaluateWorkspaceFilesystemAccess(deps.workspace, target, "read", ASKED_FOR);
   if (access.decision !== "allow") return pathRefusal(target, access.reason);
   if (tool !== "Read") {
     const store = credentialStoreUnder(access.path);
@@ -131,6 +147,14 @@ async function decideRead(
     }
   }
   if (access.reason === "workspace_path") return { behavior: "allow", updatedInput: read.input };
+  // The output of a command the person already allowed. A link in its place leads elsewhere.
+  if (
+    tool === "Read" &&
+    deps.commandOutputs?.has(target) &&
+    path.basename(access.path) === path.basename(target)
+  ) {
+    return { behavior: "allow", updatedInput: read.input };
+  }
   if (deps.delegated) return deny(DELEGATED);
   const approved = await deps.ask({
     type: "external_file_access",
@@ -143,7 +167,7 @@ async function decideRead(
       approvalPreview: { label: "Path", text: access.path },
     },
   });
-  return approved ? { behavior: "allow", updatedInput: read.input } : deny(DENIED_BY_PERSON);
+  return approved ? { behavior: "allow", updatedInput: read.input } : deny(NOT_APPROVED);
 }
 
 function editPreview(tool: string, input: Record<string, unknown>): string {
@@ -168,13 +192,14 @@ async function decideWrite(
   const field = tool === "NotebookEdit" ? "notebook_path" : "file_path";
   const target = absoluteTarget(text(input[field]), deps.workspace.path);
   if (!target) return deny("The request did not say which file to change.");
-  const evaluate = () => evaluateWorkspaceFilesystemAccess(deps.workspace, target, "write");
+  const evaluate = () =>
+    evaluateWorkspaceFilesystemAccess(deps.workspace, target, "write", ASKED_FOR);
   const access = evaluate();
   if (access.decision !== "allow") return pathRefusal(target, access.reason);
   if (deps.delegated) return deny(DELEGATED);
   const inside = access.reason === "workspace_path";
   const preview = `${access.path}\n\n${editPreview(tool, input)}`;
-  if (preview.length > MAX_APPROVAL_PREVIEW_LENGTH) {
+  if (!deps.unattended && preview.length > MAX_APPROVAL_PREVIEW_LENGTH) {
     return deny(
       "The change is too long for the user to review in one card. Make it in several smaller edits.",
     );
@@ -196,7 +221,7 @@ async function decideWrite(
       },
     },
   });
-  if (!approved) return deny(DENIED_BY_PERSON);
+  if (!approved) return deny(NOT_APPROVED);
   // A link swapped in while the card was open would move the write somewhere else.
   const after = evaluate();
   if (after.decision !== "allow" || after.path !== access.path || after.reason !== access.reason) {
@@ -216,24 +241,26 @@ async function decideCommand(
     return deny("This command is on CoWork's blocked list and can't be approved.");
   }
   if (deps.delegated) return deny(DELEGATED);
-  if (input.run_in_background === true) {
-    return deny("Background commands are not available here. Run it in the foreground.");
-  }
-  if (command.length > MAX_APPROVAL_PREVIEW_LENGTH) {
+  if (!deps.unattended && command.length > MAX_APPROVAL_PREVIEW_LENGTH) {
     return deny("The command is too long for the user to review. Write a script file instead.");
   }
   const approved = await deps.ask({
     type: "run_command",
-    description: "Claude Code wants to run a command outside CoWork's sandbox.",
+    // It can run on while Claude Code works, but the runner ends it with the task.
+    description:
+      input.run_in_background === true
+        ? "Claude Code wants to run a command in the background, outside CoWork's sandbox."
+        : "Claude Code wants to run a command outside CoWork's sandbox.",
     details: {
       tool: "run_command",
       command,
       cwd: deps.workspace.path,
       params: { command, cwd: deps.workspace.path },
-      approvalPreview: { label: "Command", text: command },
+      approvalPreview: { label: "Command", text: command, purpose: text(input.description) },
     },
   });
-  return approved ? { behavior: "allow", updatedInput: input } : deny(DENIED_BY_PERSON);
+  if (!approved) return deny(NOT_APPROVED);
+  return { behavior: "allow", updatedInput: input };
 }
 
 async function decideWeb(
@@ -260,7 +287,7 @@ async function decideWeb(
       approvalPreview: { label: tool === "WebFetch" ? "Address" : "Search", text: subject },
     },
   });
-  return approved ? { behavior: "allow", updatedInput: input } : deny(DENIED_BY_PERSON);
+  return approved ? { behavior: "allow", updatedInput: input } : deny(NOT_APPROVED);
 }
 
 /** One to three single-choice questions with two or three options; anything else is refused. */
@@ -342,9 +369,33 @@ export async function decidePermission(
       }
     })();
     return deps.signal.aborted ? deny("The task was stopped.") : decision;
-  } catch {
+  } catch (error) {
+    if (error instanceof NobodyAnswered && !deps.signal.aborted) return deny(NOBODY_ANSWERED);
     return deny("CoWork could not get a decision for this, so it was not allowed.");
   }
+}
+
+/**
+ * The limits that hold whoever decides: null when there is nothing against the request, else
+ * why it is refused. `input` names the exact places that were checked.
+ */
+export async function checkHardLimits(
+  tool: string,
+  input: Record<string, unknown>,
+  deps: Pick<PermissionDeps, "workspace" | "signal">,
+): Promise<{ refusal: string } | { refusal: null; input: Record<string, unknown> }> {
+  // Claude Code always sends a question to the person itself.
+  if (tool === "AskUserQuestion") return { refusal: null, input };
+  const decision = await decidePermission(tool, input, {
+    ...deps,
+    delegated: false,
+    unattended: true,
+    ask: async () => true,
+    askQuestions: async () => null,
+  });
+  return decision.behavior === "deny"
+    ? { refusal: decision.message }
+    : { refusal: null, input: decision.updatedInput };
 }
 
 /** `@path` in a prompt attaches a file before any permission check (see neutralizeMentions). */
@@ -355,8 +406,10 @@ const MENTION = /(^|[^A-Za-z0-9._%+\-`'"(])@("[^"\n]*"|[^\s"]+)/g;
  * mention is left alone only when it can't reach anything the person would be asked about: it
  * names nothing on disk, or something in the workspace that may be read. Any other one gets a
  * space after the @, which turns it into plain text; the agent can still ask to read the file.
+ * In a second opinion no file may be named this way: the text quotes a reply and files, so the
+ * person didn't choose what it mentions.
  */
-export function neutralizeMentions(prompt: string, workspace: Workspace): string {
+export function neutralizeMentions(prompt: string, workspace: Workspace, review = false): string {
   return prompt.replace(MENTION, (whole, before: string, raw: string) => {
     const bare = raw.replace(/^"|"$/g, "");
     const plain = `${before}@ ${raw}`;
@@ -365,6 +418,7 @@ export function neutralizeMentions(prompt: string, workspace: Workspace): string
     for (const candidate of candidates) {
       const file = path.resolve(workspace.path, candidate);
       if (!fs.existsSync(file)) continue;
+      if (review) return plain;
       const access = evaluateWorkspaceFilesystemAccess(workspace, file, "read");
       if (access.decision !== "allow" || access.reason !== "workspace_path") return plain;
     }

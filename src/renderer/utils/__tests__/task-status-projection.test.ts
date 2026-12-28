@@ -6,6 +6,7 @@ import {
   deriveModelRetryLabel,
   deriveRevisionAwarePlanSteps,
   deriveTaskStatusStrip,
+  namedActivityLabel,
   plainStepDescription,
 } from "../task-status-projection";
 
@@ -25,6 +26,30 @@ function event(
     seq,
   };
 }
+
+describe("deriveTaskStatusStrip for a finished task", () => {
+  const visible = (events: TaskEvent[]) =>
+    deriveTaskStatusStrip({
+      task: { id: "task-1", status: "completed", terminalStatus: "ok", updatedAt: 1_000 } as Any,
+      events,
+      planSteps: [],
+      activityGroups: [],
+      outcomeMetrics: [],
+      outputSummary: null,
+    }).visible;
+
+  it("stays while a follow-up is recorded but its run has not started", () => {
+    const finished = [
+      event("prompt", 1, "user_message"),
+      event("answer", 2, "assistant_message"),
+      event("completed", 3, "task_completed"),
+    ];
+    const asked = [...finished, event("follow-up", 4, "user_message")];
+    expect(visible(finished)).toBe(true);
+    expect(visible(asked)).toBe(true);
+    expect(visible([...asked, event("reply", 5, "assistant_message")])).toBe(false);
+  });
+});
 
 describe("deriveRevisionAwarePlanSteps", () => {
   it("uses original history positions for unnamed deltas even when other events are skipped", () => {
@@ -341,6 +366,21 @@ describe("activity and status projections", () => {
     expect(groups[0].latestActivityLabel).not.toBe("Activity complete");
   });
 
+  it("names a finished group after the newest thing in it that has a name", () => {
+    const groupOf = (events: TaskEvent[]) =>
+      deriveActivityGroups({
+        timelineItems: [{ kind: "action_block", blockId: "group-1", timestamp: 1_001, events }],
+        planSteps: [],
+        task: { id: "task-1", status: "completed" } as Any,
+      })[0];
+    const call = event("call", 1, "tool_call", { tool: "read_file", input: { path: "a.md" } });
+    const nameless = event("note", 2, "progress_update", {});
+    const label = groupOf([call]).latestActivityLabel;
+    expect(namedActivityLabel(label)).toBe(label);
+    expect(groupOf([call, nameless]).latestActivityLabel).toBe(label);
+    expect(namedActivityLabel("Activity complete")).toBeUndefined();
+  });
+
   it("strips markdown emphasis from plan-step derived group summaries", () => {
     const groups = deriveActivityGroups({
       timelineItems: [
@@ -485,6 +525,34 @@ describe("model provider retries", () => {
     expect(model.phaseLabel).toBe("Model provider isn't responding. Retrying (2 of 5)");
   });
 
+  it("says what the live line in the conversation says, without its running time", () => {
+    const live = (text: string, activity = true) =>
+      strip({ status: "executing" }, [
+        event("live", 1, "llm_streaming", { text, activity, streaming: true }),
+        event("output", 2, "command_output", { type: "output", output: "." }),
+      ]).phaseLabel;
+    expect(
+      live("Waiting for a command to finish: Run tests (all) (1 min 7 s, last output 2 s ago)"),
+    ).toBe("Waiting for a command to finish: Run tests (all)");
+    expect(live("Waiting for a command to finish (1 min 7 s)")).toBe(
+      "Waiting for a command to finish",
+    );
+    expect(live("Writing notes.md, 12 lines so far (8 s)")).toBe(
+      "Writing notes.md, 12 lines so far",
+    );
+    expect(live("Thinking for 1 min 20 s")).toBe("Thinking");
+    expect(live("Here is what I found", false)).not.toBe("Here is what I found");
+    // The tool call of the same moment ended the line.
+    const ended = strip({ status: "executing" }, [
+      event("call", 1, "tool_call", { tool: "run_command" }),
+      event("live", 1, "llm_streaming", {
+        text: "Preparing the next action (2 s)",
+        activity: true,
+      }),
+    ]);
+    expect(ended.phaseLabel).not.toBe("Preparing the next action");
+  });
+
   it("names a rate limit or overload instead of saying the provider isn't responding", () => {
     expect(
       deriveModelRetryLabel([
@@ -595,6 +663,47 @@ describe("status strip detail for stopped tasks", () => {
       outputSummary: null,
     });
     expect(model.phaseLabel).toBe("Run du -sh . with run_command for my_notes.md and quickly");
+  });
+});
+
+describe("a wait for a sub-agent that still works", () => {
+  const group = (
+    id: string,
+    seq: number,
+    type: TaskEvent["type"],
+    payload: object,
+    status: string,
+  ) => ({ ...event(id, seq, type, { groupId: "tools:step:1", ...payload }), status }) as TaskEvent;
+  const step = { id: "tool_lane:step:use-1", description: "wait_for_agent" };
+  const result = { success: false, status: "running", pending: true, task_id: "child-1" };
+
+  it("is no failed activity", () => {
+    const events = [
+      event("result", 1, "tool_result", { tool: "wait_for_agent", result }),
+      group(
+        "lane",
+        2,
+        "timeline_step_finished",
+        { legacyType: "step_completed", message: "Sub-agent still running", step },
+        "completed",
+      ),
+    ];
+    const labels = events.map((_event, index) => {
+      const [activity] = deriveActivityGroups({
+        timelineItems: [
+          {
+            kind: "action_block",
+            blockId: "wait",
+            timestamp: 1_001,
+            events: events.slice(0, index + 1),
+          },
+        ],
+        planSteps: [],
+      });
+      expect(activity.status).not.toBe("failed");
+      return activity.latestActivityLabel;
+    });
+    expect(labels).toEqual(["Sub-agent still running", "Sub-agent still running"]);
   });
 });
 

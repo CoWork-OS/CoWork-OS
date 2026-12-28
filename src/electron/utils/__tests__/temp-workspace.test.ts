@@ -1,12 +1,17 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { TEMP_WORKSPACE_ID_PREFIX, TEMP_WORKSPACE_NAME } from "../../../shared/types";
 import {
   createUniqueScopedTempWorkspaceDirectorySync,
+  ensureSavedTempWorkspaceDirectorySync,
   ensureTempWorkspaceDirectoryPathSync,
+  getLegacyTempWorkspaceRoot,
+  getTempWorkspaceRoot,
+  isTempWorkspacePath,
   pruneTempWorkspaces,
+  recreateMissingTempWorkspaceDirectorySync,
 } from "../temp-workspace";
 
 type WorkspaceRow = {
@@ -327,6 +332,28 @@ describe("pruneTempWorkspaces", () => {
     expect(fs.existsSync(freshOrphanDir)).toBe(true);
   });
 
+  it("prunes folders of an earlier version by the same limits", async () => {
+    const db = new MockDb();
+    const root = createTempRoot();
+    const legacy = createTempRoot();
+    const nowMs = Date.now();
+    const day = 24 * 60 * 60 * 1000;
+    const kept = insertTempWorkspace(db, legacy, "ui-kept", nowMs - day);
+    const old = insertTempWorkspace(db, legacy, "ui-old", nowMs - 30 * day);
+
+    const result = await pruneTempWorkspaces({
+      db: db as Any,
+      tempWorkspaceRoot: root,
+      legacyTempWorkspaceRoot: legacy,
+      nowMs,
+      keepRecent: 0,
+    });
+
+    expect(result).toMatchObject({ removedDirs: 1, removedRows: 1 });
+    expect(fs.existsSync(kept.dir)).toBe(true);
+    expect(fs.existsSync(old.dir)).toBe(false);
+  });
+
   it("creates unique scoped temp workspace directories as private direct children", () => {
     const root = createTempRoot();
 
@@ -532,5 +559,60 @@ describe("pruneTempWorkspaces", () => {
     expect(result.removedRows).toBe(1);
     expect(result.removedDirs).toBe(0);
     expect(db.workspaces.length).toBe(0);
+  });
+});
+
+describe("where sessions without a folder work", () => {
+  let base: string;
+
+  beforeEach(() => {
+    base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cowork-temp-root-test-")));
+    fs.mkdirSync(path.join(base, "tmp"));
+    vi.stubEnv("COWORK_USER_DATA_DIR", path.join(base, "data"));
+    vi.stubEnv("TMPDIR", path.join(base, "tmp"));
+    vi.stubEnv("TEMP", path.join(base, "tmp"));
+    vi.stubEnv("TMP", path.join(base, "tmp"));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+
+  it("is outside the folder that the system empties", () => {
+    expect(getTempWorkspaceRoot().startsWith(path.join(base, "data"))).toBe(true);
+    expect(getTempWorkspaceRoot().startsWith(os.tmpdir())).toBe(false);
+    expect(isTempWorkspacePath(path.join(getTempWorkspaceRoot(), "ui-a", "x"))).toBe(true);
+    expect(isTempWorkspacePath(path.join(getLegacyTempWorkspaceRoot(), "ui-a"))).toBe(true);
+    expect(isTempWorkspacePath(path.join(base, "data", "elsewhere"))).toBe(false);
+  });
+
+  it("keeps an older folder while it exists, and replaces it in the data folder when gone", () => {
+    const legacy = path.join(getLegacyTempWorkspaceRoot(), "gateway-a");
+    fs.mkdirSync(legacy, { recursive: true });
+    expect(ensureSavedTempWorkspaceDirectorySync(legacy)).toBe(legacy);
+
+    fs.rmSync(legacy, { recursive: true });
+    const moved = path.join(getTempWorkspaceRoot(), "gateway-a");
+    expect(ensureSavedTempWorkspaceDirectorySync(legacy)).toBe(moved);
+    expect(fs.existsSync(moved)).toBe(true);
+    expect(fs.existsSync(legacy)).toBe(false);
+
+    const imported = path.join(base, "other-profile", "cowork-os-temp", "gateway-b");
+    fs.mkdirSync(imported, { recursive: true });
+    expect(ensureSavedTempWorkspaceDirectorySync(imported)).toBe(
+      path.join(getTempWorkspaceRoot(), "gateway-b"),
+    );
+  });
+
+  it("makes a session's missing folder again in the same place, and only there", () => {
+    const legacy = path.join(getLegacyTempWorkspaceRoot(), "ui-session-a");
+    expect(recreateMissingTempWorkspaceDirectorySync(legacy)).toBe(true);
+    expect(fs.existsSync(legacy)).toBe(true);
+    expect(recreateMissingTempWorkspaceDirectorySync(legacy)).toBe(false);
+
+    const outside = path.join(base, "projects", "gone");
+    expect(recreateMissingTempWorkspaceDirectorySync(outside)).toBe(false);
+    expect(fs.existsSync(outside)).toBe(false);
   });
 });

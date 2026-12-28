@@ -153,6 +153,19 @@ describe("timeline-tool-labels", () => {
     expect(friendlyToolLaneCompletedLabel("skill", false)).toBe("Read skill");
   });
 
+  it("does not call a wait for a running sub-agent done or failed", () => {
+    const running = { success: false, status: "running", pending: true, task_id: "child-1" };
+    expect(friendlyToolResultTitle("wait_for_agent", running, false)).toBe(
+      "Sub-agent still running",
+    );
+    expect(friendlyToolResultTitle("mcp_crew_wait_for_agent", running, false)).not.toBe(
+      "Sub-agent still running",
+    );
+    expect(
+      friendlyToolResultTitle("wait_for_agent", { ...running, error: "It crashed" }, false),
+    ).toContain("It crashed");
+  });
+
   it("says what happens on a GPU machine in plain words", () => {
     expect(friendlyToolLaneCompletedLabel("gpu_job_start", false)).toBe("Started a GPU job");
     expect(friendlyToolLaneCompletedLabel("gpu_download", false)).toBe(

@@ -48,6 +48,24 @@ export function isVerificationRecheckStepDescription(description: unknown): bool
   return String(description || "").trim() === VERIFICATION_RECHECK_STEP_DESCRIPTION;
 }
 
+/**
+ * The last repair step, if it completed and its re-check passed with nothing failed or left open
+ * since. -1 otherwise: a repair that nothing confirmed proves nothing about earlier steps.
+ */
+export function findConfirmedRepairIndex(
+  steps: Array<{ description?: unknown; status?: string }>,
+): number {
+  const index = steps.findLastIndex((step) =>
+    isVerificationRepairStepDescription(step.description),
+  );
+  if (index < 0) return -1;
+  const since = steps.slice(index);
+  const confirmed =
+    since.every((step) => step.status === "completed") &&
+    since.some((step) => isVerificationRecheckStepDescription(step.description));
+  return confirmed ? index : -1;
+}
+
 const OFFICE_ARTIFACT_PATTERN = /\.(?:xlsx|xlsm|docx|pptx|pdf)\b|\b(?:xlsx|docx|pptx|pdf)\b/i;
 
 /** True when any text names an Office workbook, document, deck, or a PDF. */

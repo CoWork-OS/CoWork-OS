@@ -1,3 +1,4 @@
+import type { TypographyProps } from "./TypographySettings";
 import { ConnectorWritePause } from "./ConnectorWritePause";
 import type {
   BrowserProviderAuthApi,
@@ -29,6 +30,7 @@ import type { AddToolsRoute, AddToolsSelection } from "./AddToolsPanel";
 import type { AutomationOwner } from "./automation-library";
 import type { MemorySettingsLinkTab } from "./memory/MemorySettingsTab";
 import {
+  Bot,
   Sparkles,
   Sun,
   User,
@@ -229,6 +231,10 @@ const GpuMachineSettings = lazySettingsPanel(
   () => import("./GpuMachineSettings"),
   "GpuMachineSettings",
 );
+const ConnectedAgentsSettings = lazySettingsPanel(
+  () => import("./ConnectedAgentsSettings"),
+  "ConnectedAgentsSettings",
+);
 const ClaudeCodeSettings = lazySettingsPanel(
   () => import("./ClaudeCodeSettings"),
   "ClaudeCodeSettings",
@@ -320,6 +326,7 @@ export type SettingsTab =
   | "voice"
   | "aimodels"
   | "claudecode"
+  | "agents"
   | "jev"
   | "llm"
   | "image"
@@ -418,7 +425,7 @@ type SecondaryChannel =
   | "whatsapp_cloud"
   | "twilio_sms";
 
-interface SettingsProps {
+interface SettingsProps extends TypographyProps {
   onBack: () => void;
   onSettingsChanged?: () => void;
   themeMode: ThemeMode;
@@ -816,7 +823,7 @@ type SidebarItem = {
 type SidebarSearchTarget = {
   tab?: SettingsTab;
   secondaryChannel?: SecondaryChannel;
-  aiModelsSubTab?: "llm" | "claude" | "image" | "video" | "search";
+  aiModelsSubTab?: "llm" | "claude" | "agents" | "image" | "video" | "search";
   automationsSubTab?: "routines" | "queue" | "subconscious" | "scheduled" | "hooks" | "triggers";
   skillsSubTab?: "custom" | "store";
   integrationsSubTab?: "git" | "connectors" | "gpu" | "identity";
@@ -1083,6 +1090,11 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "accent color",
         "transparency effects",
         "ui density",
+        "typography",
+        "word wrap",
+        "interface font",
+        "font size",
+        "monospace",
         "developer logging",
         "onboarding",
         "composer",
@@ -1098,6 +1110,7 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
         "profiles",
         "security",
         "permissions",
+        "recurring approvals",
         "guardrails",
         "admin policies",
         "tray",
@@ -1163,6 +1176,10 @@ export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntr
     {
       terms: ["claude code", "claude subscription", "plan limits", "local claude"],
       target: { tab: "aimodels", aiModelsSubTab: "claude" },
+    },
+    {
+      terms: ["agents", "agent client protocol", "acp", "opencode agent", "hermes", "droid"],
+      target: { tab: "aimodels", aiModelsSubTab: "agents" },
     },
     {
       terms: [
@@ -1622,6 +1639,8 @@ export function Settings({
   onTransparencyEffectsEnabledChange,
   uiDensity,
   onUiDensityChange,
+  typography,
+  onTypographyChange,
   commandOutputStyle,
   onCommandOutputStyleChange,
   devRunLoggingEnabled,
@@ -1657,6 +1676,7 @@ export function Settings({
         ? "skills"
         : initialTab === "llm" ||
             initialTab === "claudecode" ||
+            initialTab === "agents" ||
             initialTab === "image" ||
             initialTab === "search"
           ? "aimodels"
@@ -1698,7 +1718,7 @@ export function Settings({
       : "custom",
   );
   const [activeAIModelsSubTab, setActiveAIModelsSubTab] = useState<
-    "llm" | "claude" | "image" | "video" | "search"
+    "llm" | "claude" | "agents" | "image" | "video" | "search"
   >(
     initialTab === "search"
       ? "search"
@@ -1706,7 +1726,9 @@ export function Settings({
         ? "image"
         : initialTab === "claudecode"
           ? "claude"
-          : "llm",
+          : initialTab === "agents"
+            ? "agents"
+            : "llm",
   );
   const requestedAutomationSubTab = [
     "routines",
@@ -9570,6 +9592,8 @@ export function Settings({
                   onTransparencyEffectsEnabledChange={onTransparencyEffectsEnabledChange}
                   uiDensity={uiDensity}
                   onUiDensityChange={onUiDensityChange}
+                  typography={typography}
+                  onTypographyChange={onTypographyChange}
                   commandOutputStyle={commandOutputStyle}
                   onCommandOutputStyleChange={onCommandOutputStyleChange}
                   devRunLoggingEnabled={devRunLoggingEnabled}
@@ -9778,6 +9802,13 @@ export function Settings({
                       <span>Claude Code</span>
                     </button>
                     <button
+                      className={`more-channels-tab ${activeAIModelsSubTab === "agents" ? "active" : ""}`}
+                      onClick={() => setActiveAIModelsSubTab("agents")}
+                    >
+                      <Bot {...S} />
+                      <span>Agents</span>
+                    </button>
+                    <button
                       className={`more-channels-tab ${activeAIModelsSubTab === "image" ? "active" : ""}`}
                       onClick={() => setActiveAIModelsSubTab("image")}
                     >
@@ -9802,6 +9833,7 @@ export function Settings({
                   <div className="more-channels-content">
                     {activeAIModelsSubTab === "llm" && renderLLMPanel()}
                     {activeAIModelsSubTab === "claude" && <ClaudeCodeSettings />}
+                    {activeAIModelsSubTab === "agents" && <ConnectedAgentsSettings />}
                     {activeAIModelsSubTab === "image" &&
                       (window.coworkBrowserHost &&
                       !hasHostMethods("getImageSettings", "saveImageSettings") ? (

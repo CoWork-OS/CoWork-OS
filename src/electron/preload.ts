@@ -1,3 +1,4 @@
+import type { EarlierToolUsage, EarlierToolUsageRequest } from "../shared/task-tool-usage";
 import type { RecoveryCommand, RecoveryResult } from "../shared/run-recovery";
 import type {
   ApproveCompletedTaskSkill,
@@ -69,6 +70,9 @@ import type {
 } from "../shared/storage-usage";
 import { GPU_MACHINE_IPC_CHANNELS } from "../shared/gpu-machines";
 import { CLAUDE_CODE_IPC_CHANNELS } from "../shared/claude-code-runtime";
+import { CONNECTED_AGENT_IPC_CHANNELS } from "../shared/connected-agents";
+import { ONBOARDING_IPC_CHANNELS } from "../shared/onboarding";
+import { SECOND_OPINION_IPC_CHANNELS } from "../shared/second-opinion";
 import type { AndroidPhoneSettings, AndroidPhoneStatus } from "../shared/android-phone";
 import type {
   CuaSpaceConnectionResult,
@@ -1561,6 +1565,7 @@ interface ReadFileForViewerOptions {
   enableImageOcr?: boolean;
   imageOcrMaxChars?: number;
   includeImageContent?: boolean;
+  textOnly?: boolean;
   includePdfBase64?: boolean;
   presentationRenderMode?: "fast" | "full";
 }
@@ -2924,8 +2929,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.TASK_PROPOSAL_DISMISS, { proposalId }),
   sendStdin: (taskId: string, input: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_SEND_STDIN, { taskId, input }),
-  killCommand: (taskId: string, force?: boolean) =>
-    ipcRenderer.invoke(IPC_CHANNELS.TASK_KILL_COMMAND, { taskId, force }),
+  killCommand: (taskId: string, force?: boolean, commandId?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_KILL_COMMAND, { taskId, force, commandId }),
   renameTask: (id: string, title: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_RENAME, { id, title }),
   updateTaskWorkspace: (taskId: string, workspaceId: string) =>
@@ -2966,6 +2971,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ),
   getTaskEventDetail: (request: TaskEventDetailRequest) =>
     invokeTaskIpcWithRendererTiming<TaskEventDetailResult>(IPC_CHANNELS.TASK_EVENT_DETAIL, request),
+  getEarlierToolUsage: (request: EarlierToolUsageRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.TASK_EARLIER_TOOL_USAGE, request) as Promise<EarlierToolUsage>,
   getTaskLearningProgress: (taskId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_LEARNING_PROGRESS, taskId) as Promise<
       TaskLearningProgress[]
@@ -3032,6 +3039,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, input) as Promise<
       import("../shared/queued-task-input").QueuedTaskInput
     >,
+
+  deleteQueuedTaskInput: (
+    input: import("../shared/queued-task-input").DeleteQueuedTaskInput,
+  ): Promise<void> => ipcRenderer.invoke(IPC_CHANNELS.TASK_DELETE_QUEUED_INPUT, input),
+
+  sendQueuedInputNow: (
+    input: import("../shared/queued-task-input").SendQueuedNowInput,
+  ): Promise<void> => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SEND_QUEUED_NOW, input),
 
   // Send follow-up message to a task (optionally with image attachments)
   sendMessage: (
@@ -4131,6 +4146,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.COMPUTER_USE_ALLOWED_APPS_LIST) as Promise<
       AlwaysAllowedComputerUseApp[]
     >,
+  getAppIcon: (app: { bundleId?: string; name?: string }) =>
+    ipcRenderer.invoke(IPC_CHANNELS.COMPUTER_USE_APP_ICON, app) as Promise<string | null>,
   removeAlwaysAllowedApp: (bundleId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.COMPUTER_USE_ALLOWED_APPS_REMOVE, bundleId) as Promise<
       AlwaysAllowedComputerUseApp[]
@@ -4586,14 +4603,43 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.JOB_STATUS, data),
   stopGpuJob: (data: { taskId: string; jobId: string }) =>
     ipcRenderer.invoke(GPU_MACHINE_IPC_CHANNELS.JOB_STOP, data),
+  checkCodexSignIn: () => ipcRenderer.invoke(ONBOARDING_IPC_CHANNELS.CHECK_CODEX_SIGN_IN),
+  listInstalledAgents: () => ipcRenderer.invoke(ONBOARDING_IPC_CHANNELS.LIST_INSTALLED_AGENTS),
+  findProjects: (data: { includeUsage: boolean }) =>
+    ipcRenderer.invoke(ONBOARDING_IPC_CHANNELS.FIND_PROJECTS, data),
+  addFoundProjects: (data: { paths: string[] }) =>
+    ipcRenderer.invoke(ONBOARDING_IPC_CHANNELS.ADD_PROJECTS, data),
   // The person's own Claude Code as a runtime (Settings > AI & Models > Claude Code)
   getClaudeCodeState: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.GET_STATE),
   checkClaudeCode: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.CHECK_STATUS),
+  getConnectedAgents: () => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.GET_STATE),
+  addConnectedAgent: (data: {
+    program: import("../shared/connected-agents").ConnectedAgentProgram;
+  }) => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.ADD, data),
+  updateConnectedAgent: (data: import("../shared/connected-agents").ConnectedAgentUpdate) =>
+    ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.UPDATE, data),
+  removeConnectedAgent: (data: { id: string }) =>
+    ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.REMOVE, data),
+  checkConnectedAgent: (data: { id: string; model?: string }) =>
+    ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.CHECK, data),
+  signInConnectedAgent: (data: { id: string; methodId: string }) =>
+    ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.SIGN_IN, data),
+  setConnectedAgentNewSession: (
+    data: import("../shared/connected-agents").ConnectedAgentNewSession,
+  ) => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.SET_NEW_SESSION, data),
+  setTaskConnectedAgent: (data: import("../shared/connected-agents").ConnectedAgentForTask) =>
+    ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.SET_TASK_AGENT, data),
   setClaudeCodeEnabled: (
     data: { enabled: true; acceptedDisclosureVersion: number } | { enabled: false },
   ) => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SET_ENABLED, data),
   getClaudeCodeLimits: (data: { refresh: boolean }) =>
     ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.GET_LIMITS, data),
+  setClaudeCodeNewSession: (
+    data: import("../shared/claude-code-runtime").ClaudeCodeNewSession,
+  ): Promise<void> => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SET_NEW_SESSION, data),
+  setClaudeCodeTaskOptions: (
+    data: { taskId: string } & import("../shared/claude-code-runtime").ClaudeCodeOptions,
+  ) => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SET_TASK_OPTIONS, data),
   onClaudeCodeLimits: (
     callback: (limits: import("../shared/claude-code-runtime").ClaudeCodeLimits) => void,
   ) => {
@@ -4602,6 +4648,25 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on(CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, handler);
     return () => ipcRenderer.removeListener(CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, handler);
   },
+  // Another model's opinion of a reply (docs/second-opinion.md)
+  previewSecondOpinion: (data: {
+    taskId: string;
+    eventId: string;
+  }): Promise<import("../shared/second-opinion").SecondOpinionPreview> =>
+    ipcRenderer.invoke(SECOND_OPINION_IPC_CHANNELS.PREVIEW, data),
+  startSecondOpinion: (
+    data: import("../shared/second-opinion").SecondOpinionStartInput,
+  ): Promise<import("../shared/second-opinion").SecondOpinionView> =>
+    ipcRenderer.invoke(SECOND_OPINION_IPC_CHANNELS.START, data),
+  listSecondOpinions: (data: {
+    taskId: string;
+  }): Promise<import("../shared/second-opinion").SecondOpinionView[]> =>
+    ipcRenderer.invoke(SECOND_OPINION_IPC_CHANNELS.LIST, data),
+  stopSecondOpinion: (data: { id: string }): Promise<void> =>
+    ipcRenderer.invoke(SECOND_OPINION_IPC_CHANNELS.STOP, data),
+  sendSecondOpinion: (
+    data: import("../shared/second-opinion").SecondOpinionSendInput,
+  ): Promise<void> => ipcRenderer.invoke(SECOND_OPINION_IPC_CHANNELS.SEND, data),
   // 3D model cards (::model{}) and the Meshy connector's cards and gallery
   readModel3d: (data: { filePath: string; workspacePath?: string }) =>
     ipcRenderer.invoke(IPC_CHANNELS.MODEL3D_READ, data),
@@ -6734,7 +6799,7 @@ export interface ElectronAPI {
   doTaskProposalHere: (proposalId: string) => Promise<void>;
   dismissTaskProposal: (proposalId: string) => Promise<void>;
   sendStdin: (taskId: string, input: string) => Promise<boolean>;
-  killCommand: (taskId: string, force?: boolean) => Promise<boolean>;
+  killCommand: (taskId: string, force?: boolean, commandId?: string) => Promise<boolean>;
   renameTask: (id: string, title: string) => Promise<void>;
   updateTaskWorkspace: (taskId: string, workspaceId: string) => Promise<Any>;
   setTaskModel: (selection: {
@@ -6761,6 +6826,8 @@ export interface ElectronAPI {
   getTaskEvents: (taskId: string) => Promise<Any[]>;
   getTaskTimelinePage: (request: TaskTimelinePageRequest) => Promise<TaskTimelinePageResult>;
   getTaskEventDetail: (request: TaskEventDetailRequest) => Promise<TaskEventDetailResult>;
+  /** The tool calls and files read before the loaded part of a session. */
+  getEarlierToolUsage: (request: EarlierToolUsageRequest) => Promise<EarlierToolUsage>;
   getTaskLearningProgress: (taskId: string) => Promise<TaskLearningProgress[]>;
   /** Settings > Storage: automatic archiving and deleting old archived sessions. */
   getSessionCleanupSettings: () => Promise<
@@ -6810,6 +6877,13 @@ export interface ElectronAPI {
   editQueuedTaskInput: (
     input: import("../shared/queued-task-input").EditQueuedTaskInput,
   ) => Promise<import("../shared/queued-task-input").QueuedTaskInput>;
+  deleteQueuedTaskInput: (
+    input: import("../shared/queued-task-input").DeleteQueuedTaskInput,
+  ) => Promise<void>;
+  /** Desktop only: adds a waiting message to the running Claude Code turn. */
+  sendQueuedInputNow?: (
+    input: import("../shared/queued-task-input").SendQueuedNowInput,
+  ) => Promise<void>;
   sendMessage: (
     taskId: string,
     message: string,
@@ -7771,6 +7845,7 @@ export interface ElectronAPI {
       | "coral";
     uiDensity?: "focused" | "full" | "power";
     timelineVerbosity?: "summary" | "verbose";
+    typography?: import("../shared/typography").Typography;
     commandOutputStyle?: "terminal" | "minimal";
     language?: string;
     devRunLoggingEnabled?: boolean;
@@ -7808,6 +7883,7 @@ export interface ElectronAPI {
       | "coral";
     uiDensity?: "focused" | "full" | "power";
     timelineVerbosity?: "summary" | "verbose";
+    typography?: import("../shared/typography").Typography;
     commandOutputStyle?: "terminal" | "minimal";
     language?: string;
     devRunLoggingEnabled?: boolean;
@@ -8253,6 +8329,8 @@ export interface ElectronAPI {
   /** Apps computer use controls without asking in sessions the user started. */
   listAlwaysAllowedApps: () => Promise<AlwaysAllowedComputerUseApp[]>;
   removeAlwaysAllowedApp: (bundleId: string) => Promise<AlwaysAllowedComputerUseApp[]>;
+  /** The installed app's icon as a data URL, or null when there is none to show. */
+  getAppIcon: (app: { bundleId?: string; name?: string }) => Promise<string | null>;
   getBuiltinToolsCategories: () => Promise<Record<string, string[]>>;
   getChronicleSettings: () => Promise<ChronicleSettings>;
   saveChronicleSettings: (
@@ -8311,6 +8389,8 @@ export interface ElectronAPI {
   handBackComputer: (taskId: string) => Promise<ComputerViewState>;
   /** Opens the bot's own desktop in a window (full view; you can use it after taking over). */
   openBotDesktop: (taskId: string) => Promise<{ opened: boolean }>;
+  /** Browser app only: the server's room for computers of their own. */
+  getTaskComputerCapacity?: () => Promise<import("../shared/bot-computer").TaskComputerCapacity>;
   stopBotDesktop: (taskId: string) => Promise<{ stopped: boolean }>;
   /** The newest files in the bot's work folder on its own desktop. */
   listBotDesktopFiles: (
@@ -8737,6 +8817,56 @@ export interface ElectronAPI {
     taskId: string;
     jobId: string;
   }) => Promise<import("../shared/gpu-machines").GpuJobReport>;
+  /** Another connected model's read-only review of one reply (docs/second-opinion.md). */
+  previewSecondOpinion: (data: {
+    taskId: string;
+    eventId: string;
+  }) => Promise<import("../shared/second-opinion").SecondOpinionPreview>;
+  startSecondOpinion: (
+    data: import("../shared/second-opinion").SecondOpinionStartInput,
+  ) => Promise<import("../shared/second-opinion").SecondOpinionView>;
+  listSecondOpinions: (data: {
+    taskId: string;
+  }) => Promise<import("../shared/second-opinion").SecondOpinionView[]>;
+  stopSecondOpinion: (data: { id: string }) => Promise<void>;
+  sendSecondOpinion: (
+    data: import("../shared/second-opinion").SecondOpinionSendInput,
+  ) => Promise<void>;
+  /** Desktop only: whether the person's own Codex is signed in. No account details. */
+  checkCodexSignIn?: () => Promise<import("../shared/onboarding").CodexSignIn>;
+  /** Desktop only: which coding agents are installed on this computer. */
+  listInstalledAgents?: () => Promise<import("../shared/types").ExternalRuntimeAgent[]>;
+  /** Desktop only: folders from the session history of Claude Code and Codex. */
+  findProjects?: (data: {
+    includeUsage: boolean;
+  }) => Promise<import("../shared/onboarding").FoundProjects>;
+  /** Desktop only: adds folders from the last search as projects and returns their ids. */
+  addFoundProjects?: (data: { paths: string[] }) => Promise<string[]>;
+  /** Desktop only: agents the person added. The values of their variables never come back. */
+  getConnectedAgents?: () => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
+  addConnectedAgent?: (data: {
+    program: import("../shared/connected-agents").ConnectedAgentProgram;
+  }) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
+  updateConnectedAgent?: (
+    data: import("../shared/connected-agents").ConnectedAgentUpdate,
+  ) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
+  removeConnectedAgent?: (data: {
+    id: string;
+  }) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
+  checkConnectedAgent?: (data: {
+    id: string;
+    model?: string;
+  }) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
+  signInConnectedAgent?: (data: {
+    id: string;
+    methodId: string;
+  }) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
+  setConnectedAgentNewSession?: (
+    data: import("../shared/connected-agents").ConnectedAgentNewSession,
+  ) => Promise<void>;
+  setTaskConnectedAgent?: (
+    data: import("../shared/connected-agents").ConnectedAgentForTask,
+  ) => Promise<import("../shared/types").Task>;
   /** Desktop only: the person's own Claude Code as a runtime. Status fields only, no account. */
   getClaudeCodeState?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
   checkClaudeCode?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
@@ -8746,6 +8876,13 @@ export interface ElectronAPI {
   getClaudeCodeLimits?: (data: {
     refresh: boolean;
   }) => Promise<import("../shared/claude-code-runtime").ClaudeCodeLimits>;
+  /** The model and effort of one Claude Code session, from its next message on. */
+  setClaudeCodeNewSession?: (
+    data: import("../shared/claude-code-runtime").ClaudeCodeNewSession,
+  ) => Promise<void>;
+  setClaudeCodeTaskOptions?: (
+    data: { taskId: string } & import("../shared/claude-code-runtime").ClaudeCodeOptions,
+  ) => Promise<Task>;
   onClaudeCodeLimits?: (
     callback: (limits: import("../shared/claude-code-runtime").ClaudeCodeLimits) => void,
   ) => () => void;

@@ -1,0 +1,169 @@
+/* The settings sidebar's search results, the page header and the look shared by every page:
+   one title, one tab row, then groups of rows. */
+
+.settings-nav-entry {
+  display: contents;
+}
+
+.settings-search-count {
+  padding: 4px 12px 6px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.settings-search-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 12px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-search-result:hover,
+.settings-search-result:focus-visible {
+  background: var(--color-bg-tertiary);
+}
+
+.settings-search-result:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.settings-search-result-title {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.settings-search-result-path {
+  color: var(--color-text-muted);
+  font-size: 11.5px;
+  line-height: 1.35;
+}
+
+/* Page header */
+.settings-page-header {
+  margin-bottom: 20px;
+}
+
+.settings-page-layout .settings-content .settings-page-header h2 {
+  margin: 0 0 4px;
+  color: var(--color-text);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.settings-page-header > .settings-description {
+  margin: 0;
+}
+
+.settings-page-header .settings-page-tabs {
+  gap: 4px;
+  margin: 14px 0 0 -10px;
+}
+
+.settings-page-header .settings-page-tabs .more-channels-tab {
+  padding: 6px 10px;
+}
+
+.settings-page-header .settings-page-tabs .more-channels-tab:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.settings-page-header .settings-page-tabs .more-channels-tab:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.settings-page-header .settings-page-tabs + .settings-description {
+  margin-top: 10px;
+}
+
+/* The page title is above, so a panel's own title is a heading inside the page. The two-pane
+   panels keep theirs: it names the pack or the run on show. */
+.settings-page-layout .settings-page-panel h2:not(:is(.cp-container, .task-trace-debugger) h2) {
+  font-size: 15px;
+}
+
+/* A group of rows under a small heading. */
+.settings-group + .settings-group,
+.appearance-settings > * + * {
+  margin-top: 28px;
+}
+
+.settings-group > h3 {
+  margin: 0 0 4px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.settings-group .memory-settings-row-text {
+  max-width: 560px;
+}
+
+.settings-page-layout .settings-content .settings-group input[type="time"] {
+  width: auto;
+}
+
+/* Rows of panels that don't use SettingsRow: name, muted description, control on the right. */
+.settings-page-layout .settings-field-header > label {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.settings-page-layout .settings-field-description {
+  max-width: 560px;
+  margin: 2px 0 8px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.settings-page-layout .settings-field:has(> .settings-field-header + .toggle-switch) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.settings-page-layout .settings-content .settings-description + .settings-field {
+  margin-top: 14px;
+}
+
+.settings-page-layout .settings-row > label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The setting a search result opened. */
+.settings-search-hit {
+  border-radius: var(--radius-sm);
+  animation: settings-search-hit 2s var(--ease-out);
+}
+
+@keyframes settings-search-hit {
+  0%,
+  60% {
+    background: var(--color-accent-subtle);
+    box-shadow: 0 0 0 6px var(--color-accent-subtle);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-search-hit {
+    animation: none;
+    background: var(--color-accent-subtle);
+  }
+}

@@ -27,7 +27,7 @@ When the server is running, it also serves a minimal web dashboard at `/` (same 
 This is useful for headless/VPS setups: open the URL in a browser (via tunnel/Tailscale), paste the token, and manage tasks, approvals, and pending structured input requests.
 It also includes basic workspace, channel, and account management so you can bring up a fresh VPS without a desktop UI.
 
-To use the whole desktop app from a browser instead, turn on **Settings > Web Access > Full app in the browser** and use **Open in browser** or `cowork web`. For another device, put Tailscale Serve (or another HTTPS proxy on the host) in front of the Web Access port and save its address under **Public HTTPS address**. See [Browser application preview](browser-preview.md).
+To use the whole desktop app from a browser instead, turn on **Settings > Remote Access > Web Access > Full app in the browser** and use **Open in browser** or `cowork web`. For another device, put Tailscale Serve (or another HTTPS proxy on the host) in front of the Web Access port and save its address under **Public HTTPS address**. See [Browser application preview](browser-preview.md).
 
 In headless/managed deployments, CoWork fails closed on raw public binds. Binding the Control Plane to `0.0.0.0` or `::` is blocked unless Tailscale is enabled, the process is running inside a privately published container (`COWORK_CONTROL_PLANE_BIND_CONTEXT=container`), or you set the break-glass `COWORK_CONTROL_PLANE_ALLOW_INSECURE_PUBLIC_BIND=1`.
 
@@ -64,7 +64,7 @@ Before connecting from your main CoWork machine, determine the address that is a
 
 If the remote machine is a Mac mini, laptop, or VM on the same LAN:
 
-1. Enable **Allow LAN Connections** in CoWork Settings > Access > Control Plane.
+1. Enable **Allow LAN Connections** in CoWork Settings > Remote Access > Control Plane.
 2. On the remote machine, find its local IP:
 
 ```bash
@@ -108,7 +108,7 @@ SSH tunnels provide secure remote access using standard SSH port forwarding. Thi
 
 ### Setup
 
-1. **Enable Control Plane** in CoWork Settings > Access > Control Plane
+1. **Enable Control Plane** in CoWork Settings > Remote Access > Control Plane
    - Packaged Linux server release: run `node bin/coworkd-node.js --print-control-plane-token` from the extracted package directory.
    - Source/headless: start with `node bin/coworkd-node.js` (Node daemon) or `node bin/coworkd.js` (headless Electron).
 2. **Note your token** (copy it for client configuration)
@@ -138,7 +138,7 @@ ssh -fN -L 18789:127.0.0.1:18789 user@remote-host
 
 ### Host Keys in the Built-in Tunnel
 
-The SSH tunnel in **Settings > Access > Remote Access** runs ssh with `StrictHostKeyChecking=yes`, so it never trusts a server key it has not seen before. A host is accepted when either:
+The SSH tunnel in **Settings > Remote Access > Control Plane** runs ssh with `StrictHostKeyChecking=yes`, so it never trusts a server key it has not seen before. A host is accepted when either:
 
 - it is already in your own OpenSSH `known_hosts` file (for example because you connected with `ssh` before), or
 - you trusted its key in the app. When **Test SSH** or **Create Tunnel** reports an unknown host, the app shows the key type and SHA256 fingerprint the server presented. Compare it with the key on the server (for example `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run there) before choosing **Trust this host**.
@@ -164,7 +164,7 @@ Nothing changes on the server, in your `known_hosts` file, or in your CoWork dat
 | The key was never saved to `known_hosts` (for example your ssh config points `UserKnownHostsFile` at a temporary file), so a tunnel that worked before now reports "not trusted yet" | Trust the host in the app. A key trusted in the app does not depend on `known_hosts` |
 | A machine nobody sits at needs a tunnel to a new host | Add the host to that machine's `known_hosts` first by connecting once with `ssh` in a terminal and checking the fingerprint there |
 | The host is an alias from `~/.ssh/config`. The fingerprint check does not read that file, so it can fail or show another server's key | Enter the real host name and port in the app, or connect once with `ssh <alias>` in a terminal so the key is in `known_hosts` |
-| The Devices panel has no trust step | Open **Settings > Access > Remote Access** on the host, run **Test SSH**, and trust the key there |
+| The Devices panel has no trust step | Open **Settings > Remote Access > Control Plane** on the host, run **Test SSH**, and trust the key there |
 | Windows | The trust step has been tested on macOS only. It needs the OpenSSH client tools (`ssh` and `ssh-keyscan`) on the `PATH` |
 
 ### Custom Port
@@ -202,7 +202,7 @@ Exposes your Control Plane to devices on your Tailnet only.
 
 1. **Install Tailscale** from [tailscale.com](https://tailscale.com)
 2. **Connect to your Tailnet**: `tailscale up`
-3. **Enable in CoWork**: Settings > Access > Control Plane > Tailscale Mode > "Serve"
+3. **Enable in CoWork**: Settings > Remote Access > Control Plane > Tailscale Mode > "Serve"
 4. **Access via**: `wss://<hostname>.<tailnet>.ts.net`
 
 ### Tailscale Funnel (Public Internet)
@@ -210,7 +210,7 @@ Exposes your Control Plane to devices on your Tailnet only.
 Exposes your Control Plane to the public internet (requires Tailscale subscription).
 
 1. **Enable Funnel** on your Tailscale account
-2. **Enable in CoWork**: Settings > Access > Control Plane > Tailscale Mode > "Funnel"
+2. **Enable in CoWork**: Settings > Remote Access > Control Plane > Tailscale Mode > "Funnel"
 3. **Access via**: `wss://<hostname>.<tailnet>.ts.net` from anywhere
 
 ## Security Considerations
@@ -309,7 +309,7 @@ CoWork can also operate as a client connecting to a remote Control Plane. This i
 
 ### Configuration
 
-In Settings > Access > Control Plane > Remote Connection:
+In Settings > Remote Access > Control Plane > Remote Connection:
 
 | Setting         | Description                                                            |
 | --------------- | ---------------------------------------------------------------------- |
@@ -533,7 +533,7 @@ curl http://127.0.0.1:18789/health
 
 **"Host key changed" or "not trusted yet" in the built-in tunnel:**
 
-- Not trusted yet: run **Test SSH** in Settings > Access > Remote Access, check the fingerprint against the server, trust it, then choose **Create Tunnel** so the key is saved. Devices that use the same tunnel settings pick up the trusted key. See [Upgrading from 0.5.63 or Earlier](#upgrading-from-0563-or-earlier) if this started after an update.
+- Not trusted yet: run **Test SSH** in Settings > Remote Access > Control Plane, check the fingerprint against the server, trust it, then choose **Create Tunnel** so the key is saved. Devices that use the same tunnel settings pick up the trusted key. See [Upgrading from 0.5.63 or Earlier](#upgrading-from-0563-or-earlier) if this started after an update.
 - Changed: confirm the new key with whoever runs the server. Then remove the trusted key in the app, or remove the old entry with `ssh-keygen -R <host>` (`ssh-keygen -R "[<host>]:<port>"` for a non-22 port), and trust the new key.
 
 **Tunnel disconnects:**

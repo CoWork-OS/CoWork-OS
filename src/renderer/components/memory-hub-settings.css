@@ -255,6 +255,7 @@
 }
 
 .memory-settings .settings-form-hint,
+.memory-settings-row .settings-form-hint,
 .memory-sources-lists .settings-form-hint {
   margin: 2px 0 0;
   font-size: 12px;

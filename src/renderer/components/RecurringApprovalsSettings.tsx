@@ -173,7 +173,7 @@ export function RecurringApprovalsList({
   );
 }
 
-/** Settings > System & Security > Permissions: the standing answers to exact requests. */
+/** Settings > Security > Permissions: the standing answers to exact requests. */
 export function RecurringApprovalsSettings() {
   const [listing, setListing] = useState<RecurringApprovalsListing>({ state: "loading" });
   const [loadAttempt, setLoadAttempt] = useState(0);

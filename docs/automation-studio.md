@@ -21,7 +21,7 @@ Structured flows are stored as Routines for compatibility, but each activation p
 ## Before you start
 
 - Create or select a workspace. Every flow belongs to one workspace.
-- Connect Google Workspace under **Settings → Integrations** before activating a flow that requires Google scopes.
+- Connect Google Workspace under **Settings → Tools & Integrations → Connectors** before activating a flow that requires Google scopes.
 - Install and connect an MCP connector before using one of its tools.
 - For a signed outbound webhook, create a signing secret in the webhook step. The flow stores only the secret identifier.
 - Treat templates and prompt-generated plans as drafts. Review every field, variable, account, scope, approval, and destination before turning one on.
@@ -345,7 +345,7 @@ Confirm the connector is connected, the tool name still exists, its JSON argumen
 ### A run says the access profile is unavailable
 
 The named profile is missing, invalid, or cannot be represented by the active sandbox backend. Fix
-or replace the profile in **Settings > System & Security > Permissions** or on the managed
+or replace the profile in **Settings > Security > Permissions** or on the managed
 environment, then retry. The runtime intentionally pauses with read-only access; approving the
 run cannot turn an unavailable profile into a broader one.
 

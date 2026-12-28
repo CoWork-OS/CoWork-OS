@@ -233,7 +233,7 @@ features:
   - title: Browser Workbench
     details: Interactive browser-use tasks open a visible right-sidebar browser by default, with shared agent/user page state, functional navigation controls, responsive viewport presets, screenshots, annotation, fullscreen follow-up context, and visible cursor movement during agent clicks, fills, reads, scrolls, and navigation.
   - title: Chronicle
-    details: Opt-in desktop recent-screen context for vague on-screen references, configured in Settings > Tools, with local passive capture, `screen_context` recall, pause/resume, and Mission Control evidence.
+    details: Opt-in desktop recent-screen context for vague on-screen references, configured in Settings > Tools & Integrations > Built-in Tools, with local passive capture, `screen_context` recall, pause/resume, and Mission Control evidence.
   - title: Runtime Orchestration
     details: SessionRuntime owns task-session state, session checklists, visible-tool render caching, prompt-cache state, resume snapshots, and task projection while the turn kernel handles each active turn; sectioned prompts, stable-prefix prompt caching, graph-backed delegation, typed worker roles, semantic batch summaries, and terminal-state-safe resume logic keep execution, verification, and follow-up work coherent.
   - title: Managed Agents

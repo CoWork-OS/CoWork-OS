@@ -46,7 +46,7 @@ function CopyRow({
   );
 }
 
-/** Settings > Storage: what CoWork keeps in its profile folder, by kind. */
+/** Settings > Storage & Data > Storage: what CoWork keeps in its profile folder, by kind. */
 export function StorageSettingsPanel() {
   const [breakdown, setBreakdown] = useState<StorageBreakdown | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -214,7 +214,7 @@ export function StorageSettingsPanel() {
                 <div className="storage-category-foot">
                   <span className="storage-hint">
                     {category.id === "chronicle"
-                      ? `${hint}. Clear them in Settings > Built-in Tools > Chronicle.`
+                      ? `${hint}. Clear them in Settings > Tools & Integrations > Built-in Tools > Chronicle.`
                       : hint}
                   </span>
                   {category.id === "cache" && (

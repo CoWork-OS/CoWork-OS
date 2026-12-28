@@ -176,7 +176,7 @@ This affects OpenAI inside MoA the same way it affects normal OpenAI provider ca
 | Advisor calls try to use tools                          | Bug or stale build                                                                      | Restart after pulling/building and verify logs show `toolsOffered: 0`              |
 | MoA falls back to an unexpected provider                | Provider-level failover is configured for a slot or MoA provider fallback is configured | Review both the slot provider's failover chain and the MoA provider failover panel |
 
-For current failures, turn on **Settings > Appearance > Developer logging** or start with:
+For current failures, turn on **Settings > General > Developer logging** or start with:
 
 ```bash
 npm run dev:log

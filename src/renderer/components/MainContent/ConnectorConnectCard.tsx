@@ -31,7 +31,7 @@ export function ConnectorConnectCard({
   const native = target?.kind === "native" && isNativeConnectIntegrationId(target.serverId);
   const canSignInHere =
     !native && target?.signIn === "oauth" && hasHostMethod("authorizeMCPServer");
-  // A built-in integration signs in on its own page in Settings > Integrations.
+  // A built-in integration signs in on its own page in Settings > Tools & Integrations > Connectors.
   const openIntegrationSettings = useCallback(() => {
     if (!native || !target) return;
     window.dispatchEvent(
@@ -78,8 +78,8 @@ export function ConnectorConnectCard({
               : canSignInHere
                 ? `Sign in on ${target.serverName}'s own page. CoWork never sees your password.`
                 : native
-                  ? `Reconnect ${target.serverName} in Settings > Integrations. The task continues as soon as it is connected.`
-                  : `Reconnect ${target.serverName} in Settings > MCP Servers. The task continues as soon as it is connected.`}
+                  ? `Reconnect ${target.serverName} in Settings > Tools & Integrations > Connectors. The task continues as soon as it is connected.`
+                  : `Reconnect ${target.serverName} in Settings > Tools & Integrations > MCP Servers. The task continues as soon as it is connected.`}
         </div>
         {error && (
           <div className="input-request-hint connector-connect-error" role="alert">

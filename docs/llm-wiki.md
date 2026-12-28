@@ -55,7 +55,7 @@ It is integrated into the same first-class surfaces as `/simplify` and `/batch`:
 
 - GUI prompts such as `Build a persistent Obsidian-friendly research vault for GRPO papers`
 - welcome screen and onboarding starter cards
-- optional welcome-screen vault browser, enabled from **Settings > Appearance > Home widgets > Show research vault**
+- optional welcome-screen vault browser, enabled from **Settings > General > Home > Show research vault**
 - desktop slash command handling
 - gateway/channel slash command handling
 - inline chaining such as `research this topic then run /llm-wiki`
@@ -178,7 +178,7 @@ This gives the vault a maintenance loop, not just an ingestion loop.
 
 The desktop app can treat the default vault path as a visible part of the product when the optional home widget is enabled.
 
-When **Settings > Appearance > Home widgets > Show research vault** is enabled and `research/wiki` exists in the active workspace, the welcome screen shows a vault panel with:
+When **Settings > General > Home > Show research vault** is enabled and `research/wiki` exists in the active workspace, the welcome screen shows a vault panel with:
 
 - core files such as `index.md`, `inbox.md`, `log.md`, and `SCHEMA.md`
 - recent durable notes

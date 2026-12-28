@@ -19,13 +19,13 @@ reuse that checkout, preserving edits. Missing or occupied checkouts are reporte
 recovery rather than deleted during task admission. Build preview and Changes use the
 task's worktree path. Existing agent Git tools provide commit and merge operations,
 and the worktree APIs provide cleanup;
-**Settings → Integrations → Git → Worktrees** controls branch naming, automatic commits
+**Settings → Git & Machines → Git → Worktrees** controls branch naming, automatic commits
 on completion, and cleanup after merging.
 
 ## Setup for new worktrees
 
 A fresh worktree has only tracked files, so it misses things like `.env` and installed
-dependencies. **Settings → Integrations → Git → Worktrees → Setup for new worktrees** sets up
+dependencies. **Settings → Git & Machines → Git → Worktrees → Setup for new worktrees** sets up
 each workspace's new task worktrees:
 
 - **Files to copy**: one path per line, relative to the repository (for example `.env` or

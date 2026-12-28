@@ -8,6 +8,7 @@ import type { ClaudeCodeState } from "../../../shared/claude-code-runtime";
 import type { ConnectedAgentsState } from "../../../shared/connected-agents";
 import { comparisonProgramConfig, comparisonProgramProblem } from "./comparison-programs";
 import { getLlmModelReasoningEfforts } from "../../../shared/llm-model-selection";
+import { matchesShortcut, type ShortcutPress } from "../CommandMenu/shortcut-overrides";
 import type {
   AgentConfig,
   LLMModelInfo,
@@ -25,30 +26,16 @@ export interface RepositoryPreview {
   error?: string;
 }
 
-/** Only the new repository prompt handles these chords. Don't override editor
- * navigation, input methods, or the system's Control+Shift+L live-session key. */
+/** Only the new repository prompt handles these chords, Cmd/Ctrl+Shift+M and O unless changed.
+ * Don't override editor navigation, input methods, or the system's Control+Shift+L live-session
+ * key. */
 export function repositoryShortcut(
-  event: Pick<
-    KeyboardEvent,
-    "key" | "shiftKey" | "metaKey" | "ctrlKey" | "altKey" | "isComposing" | "repeat"
-  >,
+  event: ShortcutPress & Pick<KeyboardEvent, "isComposing" | "repeat">,
   mac: boolean,
 ) {
-  if (
-    event.isComposing ||
-    event.repeat ||
-    event.altKey ||
-    !event.shiftKey ||
-    event.metaKey !== mac ||
-    event.ctrlKey === mac
-  )
-    return;
-  switch (event.key.toLowerCase()) {
-    case "m":
-      return "models";
-    case "o":
-      return "checkout";
-  }
+  if (event.isComposing || event.repeat) return;
+  if (matchesShortcut("repository-model", event, mac)) return "models";
+  if (matchesShortcut("repository-checkout", event, mac)) return "checkout";
 }
 
 export function checkoutAccessDescription(profile: AccessProfileDefinition): string {

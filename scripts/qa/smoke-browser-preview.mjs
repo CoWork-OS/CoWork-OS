@@ -946,30 +946,23 @@ async function runBrowserUiSmoke({ base, port, token, profile, awarenessWorkspac
       .waitFor({ state: "visible" });
 
     const settingsTabs = [
+      "general",
       "appearance",
-      "personality",
-      "system",
+      "notifications",
+      "shortcuts",
       "voice",
       "aimodels",
-      "jev",
-      "whatsapp",
-      "telegram",
-      "slack",
-      "morechannels",
+      "personality",
       "memory",
-      "automations",
-      "integrations",
-      "customize",
-      "skills",
-      "mcp",
       "tools",
-      "briefing",
+      "browser",
+      "channels",
+      "automations",
+      "security",
       "access",
-      "extensions",
-      "insights",
-      "pulse",
-      "suggestions",
-      "traces",
+      "machines",
+      "data",
+      "usage",
       "updates",
     ];
     for (const tab of settingsTabs) {
@@ -988,7 +981,7 @@ async function runBrowserUiSmoke({ base, port, token, profile, awarenessWorkspac
         content.length > 0,
         `Settings tab ${tab} should show content or an availability reason`,
       );
-      if (tab === "insights") {
+      if (tab === "usage") {
         await page.getByRole("heading", { name: "Usage Insights", exact: true }).waitFor({
           state: "visible",
         });
@@ -1005,7 +998,7 @@ async function runBrowserUiSmoke({ base, port, token, profile, awarenessWorkspac
       await page.waitForTimeout(100);
     }
 
-    for (const tab of ["aimodels", "automations", "skills", "access"]) {
+    for (const tab of ["aimodels", "automations", "tools", "channels", "security", "access", "data"]) {
       await page.locator(`.settings-sidebar [data-tab="${tab}"]`).click();
       const subtabs = page.locator(".settings-content .more-channels-tabs .more-channels-tab");
       const subtabCount = await subtabs.count();

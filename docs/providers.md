@@ -121,7 +121,7 @@ settings; settings keep only the reference.
 For `bw://`, `<item>` is the item's id or its exact name, and `<field>` is `password`,
 `username`, `notes`, `totp` or the name of a custom field. `bw://<item>` alone reads the password.
 
-Set the vaults up in **Settings > System & Security > Password Managers**:
+Set the vaults up in **Settings > Security > Secrets > Password Managers**:
 
 - **1Password**: install the 1Password CLI. With the 1Password app's CLI integration on, the app
   asks you to approve access. For runs nobody watches (`cowork run`, scheduled tasks), save a
@@ -313,7 +313,7 @@ Cost estimates, cost budgets and context-window sizes come from a price list gen
 - **Optional daily refresh (off by default).** Enable **Refresh model prices and context limits daily** in **Settings > AI & Models > Model Access** to download the models.dev catalogue once a day between releases. It is one anonymous `GET https://models.dev/api.json` with no prompts, usage data or identifiers; set `COWORK_DISABLE_MODEL_METADATA_REFRESH=1` to block it entirely.
 - **Unknown models are not free.** A model without a price shows cost as **Unknown** (or `$x+` when some usage was priced). Usage Insights counts these calls separately, and cost budgets cannot account for them. A task with its own cost budget refuses such a model. A bot responsibility runs on it, limited only by its token budget; if the provider reports no token use, CoWork counts an estimate.
 - **Local models** (Ollama, MLX, oMLX, Rapid-MLX, Atomic Chat) and OpenRouter `:free` routes are counted as $0.
-- **Per-task cost:** the task panel's **Cost** section shows spend so far, the cap that applies (the task's own budget or **Settings > System & Security > Safety Limits**), and token counts; on a finished task it is the receipt. Before any usage it shows the typical cost of a task on the selected model, from your own last 30 tasks (computed locally).
+- **Per-task cost:** the task panel's **Cost** section shows spend so far, the cap that applies (the task's own budget or **Settings > Security > Safety Limits**), and token counts; on a finished task it is the receipt. Before any usage it shows the typical cost of a task on the selected model, from your own last 30 tasks (computed locally).
 - **Newer Claude tokenizer:** Opus 4.7 and later (including Opus 5.x and Fable) produce up to ~1.35x as many tokens for the same text. Costs use the provider's reported token counts, so they are unaffected; CoWork's own context estimate is scaled so compaction runs early enough.
 
 Retired models and deliberate exceptions live in `src/electron/agent/llm/pricing-overrides.ts`. `pricing-coverage.test.ts` fails when a model CoWork offers has no price.
@@ -834,11 +834,11 @@ Multi-provider web search for research tasks with automatic retry and fallback. 
 
 Searches go to DuckDuckGo automatically only when you select it as primary or when no other provider is configured. When another provider is primary, a failed search goes only to the fallback you selected in Settings; with no fallback selected, the search fails instead of moving to DuckDuckGo. DuckDuckGo can't be chosen as a fallback, and as primary it has no fallback of its own. If the agent names a provider for one search, only that provider is tried. SearXNG searches never go to another provider. A provider that hits a quota or rate limit is skipped for a while when another selected provider is available.
 
-Configure paid providers in **Settings** > **Web Search**.
+Configure paid providers in **Settings** > **AI & Models** > **Web Search**.
 
 Google Custom Search was removed after Google shut the API down on 1 January 2027 ([Google's notice](https://developers.google.com/custom-search/v1/overview), #914). Settings saved with Google move on the next load: a Google primary moves to your fallback, or to the next configured provider, or to DuckDuckGo; a Google fallback is cleared; the saved Google key is deleted. A one-time sidebar notice says search moved. `GOOGLE_API_KEY` and `GOOGLE_SEARCH_ENGINE_ID` are no longer imported from `.env`.
 
-Keenable is off until you turn it on in **Settings** > **Web Search** > **Keenable**. It then works as a primary or fallback provider without an account: keyless calls go to `POST https://api.keenable.ai/v1/search/public` with an `X-Keenable-Title: CoWork OS` header and are limited to 1,000 requests an hour per IP. An optional API key switches to `/v1/search` and removes that cap. Keenable logs and stores queries for keyless use and on its default data policy ([data privacy](https://docs.keenable.ai/data-privacy)).
+Keenable is off until you turn it on in **Settings** > **AI & Models** > **Web Search** > **Keenable**. It then works as a primary or fallback provider without an account: keyless calls go to `POST https://api.keenable.ai/v1/search/public` with an `X-Keenable-Title: CoWork OS` header and are limited to 1,000 requests an hour per IP. An optional API key switches to `/v1/search` and removes that cap. Keenable logs and stores queries for keyless use and on its default data policy ([data privacy](https://docs.keenable.ai/data-privacy)).
 
 ## Setup in Settings
 

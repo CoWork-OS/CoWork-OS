@@ -73,11 +73,11 @@ describe("composer prediction discovery", () => {
     expect(markup).toContain("See how people use CoWork OS");
   });
 
-  it("opens Appearance settings so users can turn predictions on or off", () => {
+  it("opens General settings so users can turn predictions on or off", () => {
     const opened = vi.fn();
     events.addEventListener("open-settings", (event) => opened((event as CustomEvent).detail));
     predictionNotice.onActivate({ openUseCasesFallback: vi.fn() });
-    expect(opened).toHaveBeenCalledExactlyOnceWith({ tab: "appearance" });
+    expect(opened).toHaveBeenCalledExactlyOnceWith({ tab: "general" });
   });
 
   it("opens the connectors settings from the Meshy notice", () => {
@@ -186,7 +186,7 @@ describe("file deletion disabled notice (#609)", () => {
     expect(notice.isVisible?.({ ...visibility, fileDeletionDisabled: true })).toBe(true);
   });
 
-  it("explains the setting concisely and opens System & Security settings", () => {
+  it("explains the setting concisely and opens Security settings", () => {
     expect(notice.description).toBe(
       "The agent can't delete files in this workspace, so commands like rm are refused. You can allow it in settings.",
     );

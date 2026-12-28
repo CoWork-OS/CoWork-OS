@@ -16045,19 +16045,6 @@ a,
   }
 }
 
-.onboarding-section {
-  margin-bottom: 28px;
-}
-
-.onboarding-section h3 {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  margin-bottom: 16px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-
 .onboarding-provider-name {
   font-size: 14px;
   font-weight: 500;

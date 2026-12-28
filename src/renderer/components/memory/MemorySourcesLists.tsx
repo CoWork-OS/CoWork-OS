@@ -114,7 +114,7 @@ export function ImportedMemoriesView(props: ImportedMemoriesViewProps) {
       <p className="settings-form-hint">
         {count > 0
           ? `From other assistants and ChatGPT exports: ${count.toLocaleString()} conversations, ${(props.stats?.totalTokens ?? 0).toLocaleString()} tokens.`
-          : "Nothing imported yet. Import from Settings → Import."}
+          : "Nothing imported yet. Import from Settings → Storage & Data → Import."}
       </p>
       {props.expanded && (
         <>
@@ -381,7 +381,7 @@ export function ChronicleObservationsView(props: ChronicleObservationsViewProps)
       </div>
       <p className="settings-form-hint">
         Screen context from Chronicle that tasks actually used. Chronicle itself is set up in
-        Settings → Tools.
+        Settings → Tools & Integrations → Built-in Tools.
       </p>
       <ul className="memory-sources-list">
         {props.items.map((item) => (

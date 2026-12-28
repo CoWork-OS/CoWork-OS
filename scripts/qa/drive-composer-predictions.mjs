@@ -124,8 +124,8 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
   };
   const settings = async () => {
     await page.locator('.sidebar-rail button[aria-label^="Settings"]').first().click();
-    await page.locator('.settings-sidebar [data-tab="appearance"]').first().click();
-    const check = page.getByRole("checkbox", { name: "Enable composer predictions" });
+    await page.locator('.settings-sidebar [data-tab="general"]').first().click();
+    const check = page.getByRole("switch", { name: "Composer predictions" });
     await check.scrollIntoViewIfNeeded();
     assert.match(
       await page.locator("#composer-predictions-description").innerText(),
@@ -145,7 +145,7 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
   let check = await settings();
   assert.equal(await check.isChecked(), false);
   await shot("01-unset");
-  await check.check();
+  await check.press("Space");
   assert.equal(await preference(), "true");
   await shot("02-enabled");
   // Returning from Settings directly into a session can trigger the opt-in timer.
@@ -199,7 +199,7 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
   assert.equal(await preference(), "true");
   check = await settings();
   assert.equal(await check.isChecked(), true);
-  await check.uncheck();
+  await check.press("Space");
   assert.equal(await preference(), "false");
   await shot("05-disabled");
   ({ page } = await relaunch());

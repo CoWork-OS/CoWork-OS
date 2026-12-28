@@ -524,7 +524,7 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
       <div className="add-tools-permissions">
         <span>
           {window.coworkBrowserHost === true
-            ? "Tool permissions and approvals are managed separately. System & Security settings are available in the desktop app."
+            ? "Tool permissions and approvals are managed separately. Security settings are available in the desktop app."
             : "Tool permissions and approvals are managed separately from installation."}
         </span>
         <button
@@ -533,11 +533,11 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
           disabled={window.coworkBrowserHost === true}
           title={
             window.coworkBrowserHost === true
-              ? "System & Security settings are available in the desktop app"
+              ? "Security settings are available in the desktop app"
               : undefined
           }
         >
-          Review System &amp; Security <ArrowRight size={14} />
+          Review Security settings <ArrowRight size={14} />
         </button>
       </div>
     </div>

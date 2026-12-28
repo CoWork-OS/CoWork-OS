@@ -532,7 +532,7 @@ Chronicle is implemented as a dedicated desktop screen-context subsystem under `
 - `ChronicleMemoryService` can create linked `screen_context` memory rows through the normal memory pipeline
 - `screen_context_resolve` is registered from the agent tool registry, exposed through the dedicated built-in `chronicle` tool category, and hidden when Chronicle is disabled, paused, or unavailable
 - Mission Control and runtime visibility consume promoted observations as `screen_context`, not as a separate memory database
-- renderer surfaces for Chronicle live in **Settings > Tools > Chronicle** (the only place it is configured), the **Chronicle observations** list under **Settings > Memory > Sources**, task-creation toggles, and tray/menu-bar controls
+- renderer surfaces for Chronicle live in **Settings > Tools & Integrations > Built-in Tools > Chronicle** (the only place it is configured), the **Chronicle observations** list under **Settings > Memory > Sources**, task-creation toggles, and tray/menu-bar controls
 
 Chronicle shares the Screen Recording prerequisite with computer use, but it is a different lane: local screen understanding rather than direct GUI control. Product-level behavior, testing, and privacy boundaries are documented in [Chronicle](chronicle.md).
 
@@ -624,7 +624,7 @@ excludes the slept time from the queue timeout, and resumes interrupted tasks.
 
 ## Keep-awake, quit confirmation and completion alerts
 
-Three desktop behaviours follow the tray settings (Settings > System & Security > Menu Bar);
+Three desktop behaviours follow the tray settings (Settings > General);
 all are on by default and none runs in headless mode.
 
 - **Keep-awake**: `KeepAwakeController` (`src/electron/power/keep-awake.ts`) holds an Electron

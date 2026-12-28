@@ -4,9 +4,8 @@ import { ArrowUp } from "lucide-react";
 import type { QuotedAssistantMessage } from "../../../shared/types";
 import { createSelectionQuote, getSelectionReplySource } from "./selection-reply";
 
-const POPOVER_WIDTH = 360;
-const POPOVER_GAP = 8;
 const HIGHLIGHT_NAME = "cowork-reply-quote";
+const POPOVER_GAP = 8;
 
 interface SelectionReplyState {
   range: Range;
@@ -16,20 +15,18 @@ interface SelectionReplyState {
 interface PopoverPosition {
   top: number;
   left: number;
-  placement: "below" | "above";
 }
 
-function computePosition(rect: DOMRect): PopoverPosition {
-  const viewportWidth = window.innerWidth;
-  const viewportHeight = window.innerHeight;
-  const left = Math.min(
-    Math.max(12, rect.left + rect.width / 2 - POPOVER_WIDTH / 2),
-    viewportWidth - POPOVER_WIDTH - 12,
+function computePosition(rect: DOMRect, menu: HTMLElement): PopoverPosition {
+  const { offsetWidth: width, offsetHeight: height } = menu;
+  const left = Math.max(
+    12,
+    Math.min(rect.left + (rect.width - width) / 2, window.innerWidth - width - 12),
   );
-  const spaceBelow = viewportHeight - rect.bottom;
-  return spaceBelow > 180
-    ? { top: rect.bottom + POPOVER_GAP, left, placement: "below" }
-    : { top: rect.top - POPOVER_GAP, left, placement: "above" };
+  const above = rect.top - height - POPOVER_GAP;
+  const top =
+    above >= 8 ? above : Math.min(rect.bottom + POPOVER_GAP, window.innerHeight - height - 8);
+  return { left, top: Math.max(8, top) };
 }
 
 interface SelectionReplyPopoverProps {
@@ -38,26 +35,25 @@ interface SelectionReplyPopoverProps {
   agentName: string;
   /** Sends the reply with its quote. Resolves false when the message was not accepted. */
   onReply: (reply: string, quote: QuotedAssistantMessage) => Promise<boolean>;
+  onAskInSideChat?: (quote: QuotedAssistantMessage) => void;
 }
 
-/**
- * Select text in an assistant message to reply to it: a small popover shows the quoted text
- * with a reply field, and sending posts a follow-up that carries the quote.
- */
 export function SelectionReplyPopover({
   containerRef,
   agentName,
   onReply,
+  onAskInSideChat,
 }: SelectionReplyPopoverProps) {
   const [state, setState] = useState<SelectionReplyState | null>(null);
   const [position, setPosition] = useState<PopoverPosition | null>(null);
+  const [composing, setComposing] = useState(false);
   const [reply, setReply] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const close = useCallback(() => {
+    setComposing(false);
     setState(null);
     setPosition(null);
     setReply("");
@@ -84,10 +80,11 @@ export function SelectionReplyPopover({
       window.clearTimeout(pending);
       pending = window.setTimeout(() => {
         const found = getSelectionReplySource(window.getSelection(), container);
-        if (!found) return;
-        setState({ range: found.range, quote: createSelectionQuote(found.text, found.source) });
+        if (!found) return close();
+        setComposing(false);
         setReply("");
         setError(null);
+        setState({ range: found.range, quote: createSelectionQuote(found.text, found.source) });
       }, 0);
     };
     document.addEventListener("contextmenu", cancelSelection, true);
@@ -101,7 +98,7 @@ export function SelectionReplyPopover({
     };
   }, [containerRef, close]);
 
-  // Close on a click elsewhere, or when the selection is cleared outside the popover.
+  // Keep native selection and copy behavior until an action is chosen.
   useEffect(() => {
     if (!state) return;
     const handlePointerDown = (event: PointerEvent) => {
@@ -122,7 +119,7 @@ export function SelectionReplyPopover({
   // Keep the quoted text highlighted after focus moves into the reply field, which clears the
   // document selection.
   useEffect(() => {
-    if (!state || typeof CSS === "undefined" || !("highlights" in CSS)) return;
+    if (!composing || !state || typeof CSS === "undefined" || !("highlights" in CSS)) return;
     const highlights = (CSS as unknown as { highlights: Map<string, unknown> }).highlights;
     const HighlightCtor = (window as unknown as { Highlight?: new (range: Range) => unknown })
       .Highlight;
@@ -131,29 +128,34 @@ export function SelectionReplyPopover({
     return () => {
       highlights.delete(HIGHLIGHT_NAME);
     };
-  }, [state]);
+  }, [state, composing]);
 
   // Follow the selection while the conversation scrolls or the window resizes.
   useLayoutEffect(() => {
     if (!state) return;
     const update = () => {
+      const menu = popoverRef.current;
+      if (!menu) return;
       const rect = state.range.getBoundingClientRect();
       const container = containerRef.current?.getBoundingClientRect();
       // Hide while the quoted text is scrolled out of view (or its row was virtualized away).
       const detached = rect.width === 0 && rect.height === 0;
       const scrolledOut =
         container !== undefined && (rect.bottom < container.top || rect.top > container.bottom);
-      setPosition(detached || scrolledOut ? null : computePosition(rect));
+      setPosition(detached || scrolledOut ? null : computePosition(rect, menu));
     };
     update();
+    const observer = new ResizeObserver(update);
+    if (popoverRef.current) observer.observe(popoverRef.current);
     const container = containerRef.current;
     container?.addEventListener("scroll", update, { passive: true });
     window.addEventListener("resize", update);
     return () => {
+      observer.disconnect();
       container?.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
     };
-  }, [containerRef, state]);
+  }, [containerRef, state, composing, onAskInSideChat]);
 
   const submit = useCallback(async () => {
     if (!state || isSending) return;
@@ -176,47 +178,72 @@ export function SelectionReplyPopover({
     }
   }, [close, isSending, onReply, reply, state]);
 
-  if (!state || !position) return null;
+  if (!state) return null;
   return createPortal(
     <div
       ref={popoverRef}
-      className={`selection-reply-popover placement-${position.placement}`}
-      style={{ top: position.top, left: position.left, width: POPOVER_WIDTH }}
-      role="dialog"
-      aria-label={`Reply to ${agentName} about the selected text`}
+      className={`selection-reply-popover ${composing ? "is-composing" : "is-choosing"}`}
+      style={position ? { top: position.top, left: position.left } : { visibility: "hidden" }}
+      role={composing ? "dialog" : "group"}
+      aria-label={
+        composing ? `Reply to ${agentName} about the selected text` : "Selected text actions"
+      }
+      onMouseDown={composing ? undefined : (event) => event.preventDefault()}
     >
-      <blockquote className="selection-reply-quote" title={state.quote.message}>
-        {state.quote.message}
-      </blockquote>
-      <div className="selection-reply-field">
-        <textarea
-          ref={inputRef}
-          className="selection-reply-input"
-          rows={1}
-          value={reply}
-          placeholder={`Reply to ${agentName}`}
-          aria-label={`Reply to ${agentName}`}
-          disabled={isSending}
-          onChange={(event) => setReply(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              void submit();
-            }
-          }}
-        />
-        <button
-          type="button"
-          className="selection-reply-send"
-          onClick={() => void submit()}
-          disabled={isSending || reply.trim().length === 0}
-          aria-label="Send reply"
-          title="Send reply"
-        >
-          <ArrowUp size={14} strokeWidth={2.2} aria-hidden="true" />
-        </button>
-      </div>
-      {error ? <div className="selection-reply-error">{error}</div> : null}
+      {!composing ? (
+        <>
+          {onAskInSideChat && (
+            <button
+              type="button"
+              onClick={() => {
+                window.getSelection()?.removeAllRanges();
+                close();
+                onAskInSideChat(state.quote);
+              }}
+            >
+              Ask in side chat
+            </button>
+          )}
+          <button type="button" onClick={() => setComposing(true)}>
+            Quote
+          </button>
+        </>
+      ) : (
+        <>
+          <blockquote className="selection-reply-quote" title={state.quote.message}>
+            {state.quote.message}
+          </blockquote>
+          <div className="selection-reply-field">
+            <textarea
+              autoFocus
+              className="selection-reply-input"
+              rows={1}
+              value={reply}
+              placeholder={`Reply to ${agentName}`}
+              aria-label={`Reply to ${agentName}`}
+              disabled={isSending}
+              onChange={(event) => setReply(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void submit();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="selection-reply-send"
+              onClick={() => void submit()}
+              disabled={isSending || reply.trim().length === 0}
+              aria-label="Send reply"
+              title="Send reply"
+            >
+              <ArrowUp size={18} strokeWidth={2.2} aria-hidden="true" />
+            </button>
+          </div>
+          {error ? <div className="selection-reply-error">{error}</div> : null}
+        </>
+      )}
     </div>,
     document.body,
   );

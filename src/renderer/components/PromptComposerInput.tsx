@@ -634,6 +634,9 @@ function renderComposerDom(root: HTMLElement, parts: RenderPart[]): void {
       } else {
         const favicon = document.createElement("img");
         favicon.className = "composer-link-favicon";
+        favicon.onerror = () => {
+          favicon.hidden = true;
+        };
         favicon.src = getFaviconUrl(part.span.domain);
         favicon.alt = "";
         favicon.draggable = false;
@@ -1237,6 +1240,12 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
                   <img
                     className="composer-link-favicon"
                     src={getFaviconUrl(part.span.domain)}
+                    onError={(event) => {
+                      event.currentTarget.hidden = true;
+                    }}
+                    onLoad={(event) => {
+                      event.currentTarget.hidden = false;
+                    }}
                     alt=""
                     draggable={false}
                   />

@@ -163,6 +163,18 @@ function seed() {
         });
         event("file_created", { path: name });
       }
+      if (scenario === "edges" && title === reportTitle) {
+        for (const id of ["one", "two"]) {
+          event("command_output", {
+            type: "start",
+            commandId: id,
+            command: "echo " + id,
+            description: "Review " + id,
+            output: "$ echo " + id + "\n",
+          });
+          event("command_output", { type: "end", commandId: id, exitCode: 0 });
+        }
+      }
       event("assistant_message", { message: content });
       if (!paused) event("task_completed", { result: content });
       tasks.transition(
@@ -386,9 +398,15 @@ async function verifyProjectDraft() {
   await page.locator(".input-field.input-textarea").fill(taskDraft);
   await page.getByRole("button", { name: "Organize projects" }).click();
   await page.locator('[data-menu-option="add-all"]').click();
-  const project = page.getByRole("button", { name: "New session in Maré Studio" });
-  await project.waitFor();
-  await press(project);
+  const startInProject = async (name) => {
+    if (visualTheme === "calm") {
+      await press(page.getByRole("button", { name: "Project actions for " + name }));
+      await press(page.getByRole("menuitem", { name: "New session", exact: true }));
+    } else {
+      await press(page.getByRole("button", { name: "New session in " + name }));
+    }
+  };
+  await startInProject("Maré Studio");
   await page.locator(".welcome-view").waitFor();
   await page.locator(".welcome-view").getByText("Maré Studio", { exact: true }).first().waitFor();
   await page.waitForFunction(() => document.activeElement?.matches(".welcome-input"));
@@ -412,16 +430,16 @@ async function verifyProjectDraft() {
     await matching.click();
     await page.locator(".main-header-title").filter({ hasText: longTitle }).waitFor();
     await filter.fill("");
-    await page.getByRole("button", { name: "New session in Field notes" }).click();
+    await startInProject("Field notes");
     await page.locator(".welcome-view").getByText("Field notes", { exact: true }).first().waitFor();
     const otherDraft = "Draft a short note for the field team.";
     await page.locator(".welcome-input").fill(otherDraft);
-    await press(project);
+    await startInProject("Maré Studio");
     await page.locator(".welcome-view").getByText("Maré Studio", { exact: true }).first().waitFor();
     await page.waitForFunction(
       () => !document.querySelector(".welcome-input")?.textContent?.trim(),
     );
-    await page.getByRole("button", { name: "New session in Field notes" }).click();
+    await startInProject("Field notes");
     await page.locator(".welcome-input").filter({ hasText: otherDraft }).waitFor();
   }
   // The inactive project is collapsed. Reopen its session directly from Home.
@@ -446,7 +464,7 @@ async function verifyProjectDraft() {
       observer.observe(document.body, { childList: true, subtree: true });
     }, pauseTitle);
   }
-  await press(project);
+  await startInProject("Maré Studio");
   await page.locator(".welcome-view").getByText("Maré Studio", { exact: true }).first().waitFor();
   if (visualTheme === "warm") {
     const waiting = page.locator(".work-home-row").filter({ hasText: pauseTitle });
@@ -455,6 +473,35 @@ async function verifyProjectDraft() {
       return document.activeElement === row;
     });
     assert(retainedFocus, "Home should keep focus on the session chosen by the user");
+  }
+}
+
+async function verifyTextPreviews() {
+  // The same bytes must survive both extension-based and sniffed previews.
+  const samples = [
+    ["LICENSE", "İstanbul", "utf16le"],
+    ["notes.txt", "İstanbul", "utf16le"],
+    ["notes.md", "# Café", "latin1"],
+    ["items.csv", "Name,Count\nCafé,2\n", "latin1"],
+    ["summary.uncommon", "中文", "utf8"],
+    ["raw.unknown", null, null],
+  ];
+  const folder = fs.mkdtempSync(path.join(ids.folder, "preview-"));
+  try {
+    for (const [name, text, encoding] of samples) {
+      const bytes = text === null
+        ? Buffer.from([0, 1, 2, 3])
+        : Buffer.from(encoding === "utf16le" ? "\ufeff" + text : text, encoding);
+      fs.writeFileSync(path.join(folder, name), bytes);
+      const result = await page.evaluate(
+        ({ file, workspace }) => window.electronAPI.readFileForViewer(file, workspace),
+        { file: path.join(folder, name), workspace: ids.folder },
+      );
+      if (text === null) assert.equal(result.fileType, "unsupported");
+      else assert.equal(result.data?.content, text, name);
+    }
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
   }
 }
 
@@ -519,6 +566,50 @@ try {
   if (!ids.report && revisedHome) await page.locator(".work-home-starter").first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => {}));
   await capture(page, "home");
+  if (scenario === "edges") await verifyTextPreviews();
+  if (scenario === "edges" && visualTheme === "calm") {
+    const folderMenu = page.locator(".workspace-dropdown");
+    const trigger = page.locator(".calm-folder-button");
+    await trigger.click();
+    await folderMenu.waitFor();
+    await page.keyboard.press("ArrowDown");
+    await folderMenu.locator(".workspace-dropdown-item:focus").waitFor();
+    await page.keyboard.press("Escape");
+    await folderMenu.waitFor({ state: "hidden" });
+    assert(await trigger.evaluate((el) => document.activeElement === el));
+
+    const input = page.locator(".prompt-composer-input").first();
+    await input.click();
+    await page.keyboard.insertText("Before ");
+    await input.evaluate((el) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", "https://x.com/example/status/123");
+      el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+    });
+    await page.keyboard.insertText("after");
+    await input.locator(".composer-link-label").waitFor();
+    const favicon = input.locator(".composer-link-favicon");
+    await favicon.dispatchEvent("error");
+    assert(await favicon.isHidden());
+    const offset = await input.evaluate((el) => {
+      const top = (node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect().top;
+      };
+      return Math.abs(top(el.firstChild) - top(el.querySelector(".composer-link-label")));
+    });
+    assert(offset < 1, `Pasted link differs by ${offset}px`);
+    await capture(page, "composer");
+    const copied = await input.evaluate((el) => {
+      window.getSelection().selectAllChildren(el);
+      const clipboardData = new DataTransfer();
+      el.dispatchEvent(new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true }));
+      return clipboardData.getData("text/plain");
+    });
+    assert.equal(copied, "Before [x.com/example/status](https://x.com/example/status/123) after");
+    await page.keyboard.press("Backspace");
+  }
   if (examples) {
     const { verifyFinishedWork } = await import("./finished-work-smoke.mjs");
     await verifyFinishedWork({ app, page, base, capture, resize, press, revisedHome });
@@ -602,6 +693,20 @@ try {
       });
       assert(offset < 1, `Inline source labels differ by ${offset}px`);
 
+      if (density === "focused") {
+        const turn = page.locator(".turn-header-toggle").first();
+        await turn.click();
+        const steps = page.locator(".step-run-line");
+        assert.match(await steps.innerText(), /ran 2 commands/i);
+        await steps.click();
+        assert.equal(await steps.getAttribute("aria-expanded"), "true");
+        await page.getByText("Review one", { exact: true }).first().waitFor();
+        await page.getByText("Review two", { exact: true }).first().waitFor();
+        await steps.click();
+        assert.equal(await steps.getAttribute("aria-expanded"), "false");
+        await turn.click();
+      }
+
       const menu = page.getByRole("menu", { name: "Link actions" });
       const quote = page.locator(".selection-reply-popover");
       const report = page.getByRole("link", { name: "Sales report", exact: true }).first();
@@ -631,6 +736,8 @@ try {
         assert.equal(await page.evaluate(() => window.copiedLink), "https://x.com/example/status/123");
         await choose("Copy message");
         const plain = await page.evaluate(() => window.copiedLink);
+        assert(plain.includes("The figures are in April sales.csv."), plain);
+        assert(plain.includes("Sources: April post, Sales report"), plain);
         assert.match(plain, /Sales rose 11% in April/);
         assert.match(plain, /Sales report/);
         assert(!plain.includes("**"));
@@ -676,6 +783,8 @@ try {
       await reply.fill("Could you explain this?");
       assert(await send.isEnabled());
       await capture(page, "selection-reply");
+      await reply.dispatchEvent("contextmenu", { button: 2 });
+      assert.equal(await reply.inputValue(), "Could you explain this?");
       await page.keyboard.press("Escape");
       await quote.waitFor({ state: "hidden" });
       await selectPassage();
@@ -742,6 +851,11 @@ try {
       await atWidth(width - 32).waitFor();
       await page.locator(".spreadsheet-viewer-close").click();
       await verifyProjectDraft();
+      // Project draft checks finish on Home. The fork action belongs to the report.
+      if (scenario === "edges") {
+        if (revisedHome) await press(page.locator(".work-home-row").filter({ hasText: reportTitle }));
+        else await select(ids.report);
+      }
     }
     if (scenario === "edges") {
       const link = page.getByRole("link", { name: "Sales report", exact: true }).first();
@@ -755,7 +869,7 @@ try {
       assert(tasks.some((task) => task.branchFromTaskId === ids.report && task.branchFromEventId === eventId));
     }
     if (revisedHome && visualTheme === "warm") {
-      if (!extended)
+      if (!extended || scenario === "edges")
         await page.getByRole("button", { name: "New session", exact: true }).first().click();
       await press(page.locator(".work-home-row").filter({ hasText: pauseTitle }));
     } else await select(ids.paused);

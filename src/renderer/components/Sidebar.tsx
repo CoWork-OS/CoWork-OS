@@ -64,6 +64,10 @@ import {
   Workflow,
   ListFilter,
   EllipsisVertical,
+  Ellipsis,
+  SlidersHorizontal,
+  MessageSquare,
+  SquarePen,
   Plus,
   Repeat2,
   Users,
@@ -2529,6 +2533,16 @@ function SidebarComponent({
 
     switch (status) {
       case "completed":
+        if (isCalm && !showCompletionAttention) {
+          return (
+            <MessageSquare
+              className="calm-session-icon"
+              size={14}
+              strokeWidth={1.65}
+              aria-hidden="true"
+            />
+          );
+        }
         if (!showCompletionAttention) {
           return (
             <>
@@ -3077,6 +3091,24 @@ function SidebarComponent({
         onClick={(event) => event.stopPropagation()}
         onMouseDown={(event) => event.stopPropagation()}
       >
+        {isCalm && onNewProjectSession && (
+          <>
+            <button
+              type="button"
+              className="sidebar-workspace-menu-option"
+              role="menuitem"
+              data-menu-option="new-session"
+              onClick={() => {
+                setWorkspaceMenuOpenId(null);
+                onNewProjectSession(candidate);
+              }}
+            >
+              <SquarePen size={16} aria-hidden="true" />
+              <span>New session</span>
+            </button>
+            <div className="sidebar-workspace-menu-separator" role="separator" />
+          </>
+        )}
         <button
           type="button"
           className="sidebar-workspace-menu-option"
@@ -3267,7 +3299,11 @@ function SidebarComponent({
                 aria-haspopup="menu"
                 aria-expanded={workspaceSectionMenuOpen}
               >
-                <EllipsisVertical size={16} strokeWidth={2.2} aria-hidden="true" />
+                {isCalm ? (
+                  <SlidersHorizontal size={14} aria-hidden="true" />
+                ) : (
+                  <EllipsisVertical size={16} strokeWidth={2.2} aria-hidden="true" />
+                )}
               </button>
               {workspaceSectionMenuOpen && (
                 <div
@@ -3385,7 +3421,7 @@ function SidebarComponent({
               className="sidebar-workspace-actions"
               ref={workspaceMenuOpen ? workspaceMenuRef : undefined}
             >
-              {project && onNewProjectSession && (
+              {!isCalm && project && onNewProjectSession && (
                 <button
                   type="button"
                   className="sidebar-project-new"
@@ -3413,7 +3449,11 @@ function SidebarComponent({
                   );
                 }}
               >
-                <EllipsisVertical size={16} strokeWidth={2.2} />
+                {isCalm ? (
+                  <Ellipsis size={16} aria-hidden="true" />
+                ) : (
+                  <EllipsisVertical size={16} strokeWidth={2.2} />
+                )}
               </button>
               {renderWorkspaceMenu(row.workspaceId)}
             </div>
@@ -3434,9 +3474,7 @@ function SidebarComponent({
           <Layers size={15} aria-hidden="true" />
           <span className="sidebar-work-link-copy">
             <span className="sidebar-work-link-label">All work</span>
-            <span className="sidebar-work-link-summary">
-              {row.hidden > 0 ? more : "Every session, by project"}
-            </span>
+            {row.hidden > 0 && <span className="sidebar-work-link-summary">{more}</span>}
           </span>
           {row.needsYou && (
             <span
@@ -3629,7 +3667,11 @@ function SidebarComponent({
           aria-label={primaryAction.kind === "session" ? "New session" : primaryAction.label}
         >
           <span className="sidebar-panel-new-badge" aria-hidden="true">
-            <Plus className="sidebar-panel-new-icon" size={14} strokeWidth={2.4} />
+            {isCalm && primaryAction.kind === "session" ? (
+              <SquarePen size={16} strokeWidth={1.85} />
+            ) : (
+              <Plus className="sidebar-panel-new-icon" size={14} strokeWidth={2.4} />
+            )}
           </span>
           <span className="sidebar-panel-new-label">{primaryAction.label}</span>
         </button>
@@ -3848,7 +3890,13 @@ function SidebarComponent({
                       ref={sessionSearchInputRef}
                       type="search"
                       aria-label="Search sessions"
-                      placeholder={showArchivedSessions ? "Search archived" : "Filter sessions"}
+                      placeholder={
+                        showArchivedSessions
+                          ? "Search archived"
+                          : isCalm
+                            ? "Search sessions"
+                            : "Filter sessions"
+                      }
                       title={
                         hasMoreTasks
                           ? "Search loaded sessions by title, prompt, or ID. Load older sessions to search more history."

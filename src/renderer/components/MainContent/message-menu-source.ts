@@ -21,12 +21,28 @@ export function messageMenuRef(source: MessageMenuSource) {
   };
 }
 
+// Keep innerText's paragraph and table separators without Chromium inserting
+// line breaks between flex items in decorated links.
+function messageText(body: HTMLElement) {
+  body.classList.add("copy-message-text");
+  try {
+    return body.innerText.trim();
+  } finally {
+    body.classList.remove("copy-message-text");
+  }
+}
+
 export function messageForLink(anchor: HTMLAnchorElement) {
   for (let node: HTMLElement | null = anchor; node; node = node.parentElement) {
     const source = sources.get(node);
     if (!source) continue;
     const body = source.assistant ? node : node.querySelector<HTMLElement>(".user-bubble");
-    return { ...source, text: body?.innerText.trim() || source.markdown };
+    return {
+      ...source,
+      get text() {
+        return (body && messageText(body)) || source.markdown;
+      },
+    };
   }
   return undefined;
 }

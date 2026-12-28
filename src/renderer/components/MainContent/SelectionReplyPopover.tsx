@@ -66,12 +66,23 @@ export function SelectionReplyPopover({
 
   // Open on a finished selection inside an assistant message.
   useEffect(() => {
-    const handleSelectionEnd = (event: Event) => {
+    let pending: number | undefined;
+    const cancelSelection = () => {
+      window.clearTimeout(pending);
+      close();
+    };
+    const handleSelectionEnd = (event: MouseEvent | KeyboardEvent) => {
+      // Secondary clicks can select the link text on macOS. Only a primary
+      // selection or a keyboard selection should offer to quote it.
+      if (event instanceof MouseEvent && (event.button !== 0 || event.ctrlKey)) return;
+      if (event instanceof KeyboardEvent && !event.shiftKey) return;
+      if (event.target instanceof Element && event.target.closest('[role="menu"]')) return;
       if (popoverRef.current?.contains(event.target as Node)) return;
       const container = containerRef.current;
       if (!container) return;
       // Let the browser settle the selection before reading it.
-      window.setTimeout(() => {
+      window.clearTimeout(pending);
+      pending = window.setTimeout(() => {
         const found = getSelectionReplySource(window.getSelection(), container);
         if (!found) return;
         setState({ range: found.range, quote: createSelectionQuote(found.text, found.source) });
@@ -79,13 +90,16 @@ export function SelectionReplyPopover({
         setError(null);
       }, 0);
     };
+    document.addEventListener("contextmenu", cancelSelection, true);
     document.addEventListener("mouseup", handleSelectionEnd);
     document.addEventListener("keyup", handleSelectionEnd);
     return () => {
+      window.clearTimeout(pending);
+      document.removeEventListener("contextmenu", cancelSelection, true);
       document.removeEventListener("mouseup", handleSelectionEnd);
       document.removeEventListener("keyup", handleSelectionEnd);
     };
-  }, [containerRef]);
+  }, [containerRef, close]);
 
   // Close on a click elsewhere, or when the selection is cleared outside the popover.
   useEffect(() => {

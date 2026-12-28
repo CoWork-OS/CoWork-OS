@@ -601,6 +601,46 @@ try {
         return Math.abs(textTop(element) - textTop(report));
       });
       assert(offset < 1, `Inline source labels differ by ${offset}px`);
+
+      const menu = page.getByRole("menu", { name: "Link actions" });
+      const quote = page.locator(".selection-reply-popover");
+      const report = page.getByRole("link", { name: "Sales report", exact: true }).first();
+      await report.click({ button: "right" });
+      await menu.getByText("Open in external browser").waitFor();
+      await menu.getByText("Copy link").waitFor();
+      await capture(page, "link-menu");
+      assert.equal(await quote.count(), 0);
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "hidden" });
+      // Exercise the nested X label without touching the user's clipboard.
+      await label.click({ button: "right" });
+      await menu.waitFor();
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "clipboard", {
+          configurable: true,
+          value: { writeText: async (url) => { window.copiedLink = url; } },
+        });
+      });
+      try {
+        await menu.getByText("Copy link").click();
+        assert.equal(await page.evaluate(() => window.copiedLink), "https://x.com/example/status/123");
+      } finally {
+        await page.evaluate(() => {
+          delete navigator.clipboard;
+          delete window.copiedLink;
+        });
+      }
+      await menu.waitFor({ state: "hidden" });
+      assert.equal(await quote.count(), 0);
+      await label.evaluate((element) => {
+        const paragraph = element.closest("p");
+        window.getSelection().selectAllChildren(paragraph);
+        paragraph.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+      });
+      await quote.waitFor();
+      await page.keyboard.press("Escape");
+      await quote.waitFor({ state: "hidden" });
+      await page.evaluate(() => window.getSelection().removeAllRanges());
     }
     await capture(page, "result");
     await press(disclosure);

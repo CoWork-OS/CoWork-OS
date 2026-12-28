@@ -425,6 +425,7 @@ import {
   type ClaudeCodeOptions,
 } from "../../../shared/claude-code-runtime";
 
+import { LinkActionMenu } from "./LinkActionMenu";
 import { SelectionReplyPopover } from "./SelectionReplyPopover";
 
 import { WorkspaceDropdownMenu } from "./WorkspaceDropdownMenu";
@@ -10527,6 +10528,11 @@ function MainContentComponent({
           </div>
         )}
         <div className="main-body" ref={mainBodyRef} onScroll={handleScroll}>
+          <LinkActionMenu
+            key={task?.id}
+            containerRef={mainBodyRef}
+            onOpenInPane={onOpenWebLinkInSidebar}
+          />
           {/* Find in session (Cmd/Ctrl+F) renders its bar here, pinned to the top. */}
           <div className="session-find-host" data-session-find-host="" />
           {!isBotConversation && !followUpHold && (

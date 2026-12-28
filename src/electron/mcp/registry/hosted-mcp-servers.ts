@@ -254,6 +254,23 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
     verified: true,
   },
   {
+    id: "depot",
+    name: "Depot",
+    description:
+      "Depot: diagnose failed CI runs and container builds, read logs, rerun workflows. Sign in with OAuth.",
+    version: "1.0.0",
+    author: "Depot",
+    homepage: "https://depot.dev/docs/mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://mcp.depot.dev/mcp",
+    remoteAuth: "oauth",
+    tools: [],
+    tags: ["depot", "ci", "oauth", "streamable-http"],
+    category: "devtools",
+    verified: true,
+  },
+  {
     id: "dropbox",
     name: "Dropbox",
     description: "Search, read, and manage files in Dropbox. Sign in with OAuth.",

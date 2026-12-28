@@ -1,8 +1,9 @@
-import { useId, useMemo, useState } from "react";
+import { useContext, useId, useMemo, useState } from "react";
 import { artifactTabLabels } from "../../utils/artifact-tabs";
 import { normalizeWorkspacePathKey } from "../../utils/artifact-revisions";
+import { TaskFilePrefixContext, taskFilePath } from "../../utils/task-file-path";
 import { TurnChangesReview } from "../TurnChangesReview/TurnChangesReview";
-import { ChevronDown, RefreshCw, RotateCcw } from "lucide-react";
+import { ChevronDown, Ellipsis, RefreshCw, RotateCcw } from "lucide-react";
 import {
   artifactChecks,
   artifactReviewLabel,
@@ -229,6 +230,8 @@ export function TurnOutputsRow({
   const [reviewTurnKey, setReviewTurnKey] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [showChecks, setShowChecks] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+  const filePrefix = useContext(TaskFilePrefixContext);
   const checksId = useId();
   const reviews = changeSet?.undoneAt
     ? []
@@ -237,14 +240,13 @@ export function TurnOutputsRow({
   if (files.length === 0) return null;
   // A command can produce a file that has no before-image in the tool journal.
   // Don't describe the journal's partial line count or Undo as the entire diff.
+  // In a worktree session the journal names the checkout and the event may not.
+  const fileKey = (name: string) =>
+    normalizeWorkspacePathKey(workspacePath, taskFilePath(filePrefix, workspacePath, name) ?? name);
   const recorded = new Set(
-    changeSet?.files.flatMap((f) =>
-      [f.path, f.displayPath].map((name) => normalizeWorkspacePathKey(workspacePath, name)),
-    ),
+    changeSet?.files.flatMap((f) => [f.path, f.displayPath].map((name) => fileKey(name))),
   );
-  const partial =
-    !!changeSet &&
-    files.some((file) => !recorded.has(normalizeWorkspacePathKey(workspacePath, file.path)));
+  const partial = !!changeSet && files.some((file) => !recorded.has(fileKey(file.path)));
   const coverage = changeSet?.files.length === 1 ? "1 file" : changeSet?.files.length + " files";
   const lineChanges = changeSet && !partial ? summarizeLineChanges(changeSet.files) : null;
   const undoBlock = changeSet ? describeUndoBlock(changeSet) : null;
@@ -262,6 +264,24 @@ export function TurnOutputsRow({
   };
   const visibleFiles = expanded ? files : files.slice(0, MAX_VISIBLE_FILES);
   const hiddenCount = files.length - MAX_VISIBLE_FILES;
+  // Only a clean check waits under "…". Findings, corrections and partial checks stay in view.
+  const notable = reviews.some(
+    (review) => review.findings.length > 0 || Boolean(review.limit) || Boolean(review.resolved),
+  );
+  const checksToggle = reviews.length > 0 && (
+    <button
+      type="button"
+      className="turn-check-toggle"
+      data-attention={reviews.some(hasArtifactDefect)}
+      aria-expanded={showChecks}
+      aria-controls={showChecks ? checksId : undefined}
+      title="See which checks ran on the files at delivery"
+      onClick={() => setShowChecks(!showChecks)}
+    >
+      {artifactReviewLabel(reviews)}
+      <ChevronDown size={13} aria-hidden="true" />
+    </button>
+  );
 
   return (
     <div className="turn-outputs" role="group" aria-label="Files from this turn">
@@ -318,30 +338,7 @@ export function TurnOutputsRow({
           <span className="turn-outputs-lines-removed">−{lineChanges.removed}</span>
         </span>
       )}
-      {reviews.length > 0 && (
-        <button
-          type="button"
-          className="turn-check-toggle"
-          data-attention={reviews.some(hasArtifactDefect)}
-          aria-expanded={showChecks}
-          aria-controls={showChecks ? checksId : undefined}
-          title="See which checks ran on the files at delivery"
-          onClick={() => setShowChecks(!showChecks)}
-        >
-          {artifactReviewLabel(reviews)}
-          <ChevronDown size={13} aria-hidden="true" />
-        </button>
-      )}
-      {onViewAll && (
-        <button
-          type="button"
-          className="turn-outputs-view-all"
-          title="Open the session file list. Press Esc to return here."
-          onClick={() => onViewAll(files[0].path)}
-        >
-          Session files
-        </button>
-      )}
+      {notable && checksToggle}
       {changeSet && !changeSet.undoneAt && onLoadFileDiff && onRevertFile && (
         <button
           type="button"
@@ -385,6 +382,32 @@ export function TurnOutputsRow({
           {partial ? "Undo " + coverage : "Undo"}
         </button>
       ) : null}
+      {(onViewAll || (checksToggle && !notable)) && (
+        <button
+          type="button"
+          className="turn-outputs-options"
+          aria-label="More file actions"
+          title="More file actions"
+          aria-expanded={showMore}
+          onClick={() => {
+            setShowMore(!showMore);
+            if (showMore && !notable) setShowChecks(false);
+          }}
+        >
+          <Ellipsis size={15} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      )}
+      {showMore && !notable && checksToggle}
+      {showMore && onViewAll && (
+        <button
+          type="button"
+          className="turn-outputs-view-all"
+          title="Open the session file list. Press Esc to return here."
+          onClick={() => onViewAll(files[0].path)}
+        >
+          Session files
+        </button>
+      )}
       {showChecks && reviews.length > 0 && (
         <FileChecks reviews={reviews} id={checksId} fileCount={files.length} />
       )}

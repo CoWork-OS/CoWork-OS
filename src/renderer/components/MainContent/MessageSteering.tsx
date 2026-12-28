@@ -7,6 +7,35 @@ import { movePassageCaret } from "./selection-reply";
 
 type QuoteAction = (quote: QuotedAssistantMessage) => void;
 
+/** Quotes the whole answer in the message box. The first stop when ↑ leaves an empty box. */
+export function MessageReplyButton({
+  text,
+  eventId,
+  taskId,
+  onReply,
+}: {
+  text: string;
+  eventId: string;
+  taskId: string;
+  onReply: QuoteAction;
+}) {
+  return (
+    <button
+      type="button"
+      className="message-action-btn message-steering-action"
+      title="Reply to this answer. From an empty message box press ↑ to reach these actions, Esc to return."
+      aria-label="Reply"
+      aria-keyshortcuts="ArrowUp"
+      onClick={() => {
+        const quote = createQuotedAssistantMessage(text, eventId, taskId);
+        if (quote) onReply(quote);
+      }}
+    >
+      <Reply size={15} strokeWidth={1.75} aria-hidden="true" />
+    </button>
+  );
+}
+
 /** Reuse the normal drafts. Choosing a passage never sends a message or starts a turn. */
 export function MessageSteering({
   text,
@@ -42,37 +71,27 @@ export function MessageSteering({
 
   return (
     <>
-      <button
-        type="button"
-        className="message-action-btn message-steering-action"
-        title="Quote this answer. From an empty message box press ↑ to reach these actions, Esc to return."
-        aria-keyshortcuts="ArrowUp"
-        onClick={() => apply(onReply, text)}
-      >
-        <Reply size={14} aria-hidden="true" />
-        Reply
-      </button>
       {onAskAside && (
         <button
           type="button"
-          className="message-action-btn message-steering-action"
+          className="message-action-btn"
           title="Draft a question in a side chat without interrupting this session"
           onClick={(event) => {
             if (event.detail <= 1) apply(onAskAside, text);
           }}
         >
-          <MessageSquare size={14} aria-hidden="true" />
+          <MessageSquare size={15} strokeWidth={1.75} aria-hidden="true" />
           Ask aside
         </button>
       )}
       <button
         type="button"
-        className="message-action-btn message-steering-action"
+        className="message-action-btn"
         aria-haspopup="dialog"
         title="Choose part of this answer to quote"
         onClick={() => setPassageText(toPlainAnswerText(text))}
       >
-        <TextSelect size={14} aria-hidden="true" />
+        <TextSelect size={15} strokeWidth={1.75} aria-hidden="true" />
         Select text
       </button>
       {passageText && (

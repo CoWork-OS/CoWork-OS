@@ -165,6 +165,7 @@ export default async function ({ relaunch, seeded, profile, shot, model, checkNa
             tasks.transition(task, {
               status: failed ? "failed" : "completed",
               terminalStatus: failed ? "failed" : "ok",
+              ...(failed ? { error: "The reduce step ran out of memory." } : {}),
               completedAt: t + 4,
               resultSummary: summary,
             }),
@@ -296,13 +297,15 @@ export default async function ({ relaunch, seeded, profile, shot, model, checkNa
   assert.match(await detail.innerText(), /experiment\/map/);
   assert.match(await detail.innerText(), /experiment\/reduce/);
   await shot("04-variants");
-  const status = page.getByRole("group", { name: "Status" });
-  await status.getByRole("button", { name: /^Failed/ }).click();
+  const result = page.getByRole("combobox", { name: "Result", exact: true });
+  await result.selectOption("failed");
   assert.equal(await rows.count(), 1);
   assert.match(await rows.innerText(), /experiment\/reduce/);
-  await status.getByRole("button", { name: /^Done/ }).click();
+  await selectRow(rows);
+  assert.match(await detail.innerText(), /What went wrong\s+The reduce step ran out of memory\./i);
+  await result.selectOption("done");
   assert.match(await rows.filter({ hasText: "2 variants" }).innerText(), /experiment\/map/);
-  await status.getByRole("button", { name: /^All/ }).click();
+  await result.selectOption("all");
   await search.blur();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+U" : "Control+Shift+U");
   await page

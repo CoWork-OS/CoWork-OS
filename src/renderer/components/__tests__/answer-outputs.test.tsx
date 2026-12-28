@@ -61,7 +61,8 @@ describe("one file list per finished answer", () => {
     );
     expect(row).toContain("June/orders.csv");
     expect(row).toContain("May/orders.csv");
-    expect(row).toContain("Session files");
+    expect(row).toContain('aria-label="More file actions" title="More file actions"');
+    expect(row).not.toContain("Session files");
     expect(row.match(/aria-keyshortcuts="Shift\+F10"/g)).toHaveLength(2);
   });
   it("preserves explicit navigation to Files and never folds working or incomplete results", () => {
@@ -83,7 +84,7 @@ describe("one file list per finished answer", () => {
   });
   it("keeps the existing native actions in a labelled keyboard disclosure", () => {
     const tools = renderToStaticMarkup(
-      <AnswerTools retry>
+      <AnswerTools>
         <button type="button">Retry</button>
       </AnswerTools>,
     );

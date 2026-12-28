@@ -176,22 +176,28 @@ function statusOf(task: Task, decision: AttentionItem | undefined): Omit<WorkRun
   return { status: "review", statusLabel: "Idle" };
 }
 
+/** What waits on the person, then what runs. Everything that ended is listed by time alone. */
 const STATUS_ORDER: Record<WorkStatus, number> = {
   needs: 0,
-  later: 4,
   running: 1,
   failed: 2,
-  review: 3,
-  done: 3,
-  partial: 3,
-  cancelled: 3,
+  review: 2,
+  done: 2,
+  partial: 2,
+  cancelled: 2,
+  later: 3,
 };
 
 function groupKey(task: Task): string {
   const comparison = task.agentConfig?.compareGroupId;
+  const branch = task.worktreeBranch || task.worktreePath || "";
+  // Every run of one schedule is the same work. A run with its own branch has its own review.
+  const schedule = branch ? undefined : task.agentConfig?.scheduledJobId;
   const identity = comparison?.trim()
     ? ["compare", comparison]
-    : ["session", sessionIdForTask(task), task.worktreeBranch || task.worktreePath || ""];
+    : schedule
+      ? ["schedule", schedule]
+      : ["session", sessionIdForTask(task), branch];
   return JSON.stringify([task.workspaceId, ...identity]);
 }
 
@@ -234,6 +240,22 @@ export function workReviewBatch(tasks: readonly Task[], selectedId: string | nul
   return workReviewCandidates(tasks, selectedId, query)
     .slice(0, WORK_REVIEW_LIMIT)
     .sort((a, b) => a.id.localeCompare(b.id));
+}
+
+const MAX_REASON = 240;
+
+/** Why a run failed, in one line: the error's own message without the raw response around it. */
+export function workFailureReason(error: string | null | undefined): string {
+  const text = (error ?? "").trim();
+  const body = text.search(/[{[]\s*"/);
+  const message = body < 0 ? undefined : /"message"\s*:\s*"((?:[^"\\]|\\.)+)"/.exec(text)?.[1];
+  const lead = body < 0 ? text : text.slice(0, body).trim();
+  const reason = (message ? `${lead} ${message.replace(/\\(.)/g, "$1")}` : lead)
+    .replace(/\s+/g, " ")
+    .replace(/[:\s]+$/, "")
+    .trim();
+  if (reason.length <= MAX_REASON) return reason;
+  return `${reason.slice(0, MAX_REASON).replace(/\s+\S*$/, "")}…`;
 }
 
 function nextAction(run: WorkRun, decision?: AttentionItem): string {

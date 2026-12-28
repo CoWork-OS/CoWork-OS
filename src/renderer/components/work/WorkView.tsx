@@ -1,5 +1,8 @@
 import { classifyRunOutcome } from "../../../shared/run-outcome";
-import { describeOutcomeFollowUp } from "../../../shared/run-outcome-presentation";
+import {
+  NO_OUTCOME_DETAIL,
+  describeOutcomeFollowUp,
+} from "../../../shared/run-outcome-presentation";
 import {
   useCallback,
   useEffect,
@@ -31,6 +34,7 @@ import {
   DEFAULT_WORK_FILTERS,
   buildWorkModel,
   originFactLabel,
+  workFailureReason,
   workGroupSummary,
   workReviewDetail,
   type WorkFilters,
@@ -57,6 +61,10 @@ const STATUS_TABS: Array<{ id: WorkStatusFilter; label: string }> = [
   { id: "needs", label: "Needs you" },
   { id: "running", label: "Running" },
   { id: "later", label: "Snoozed" },
+];
+
+/** How finished work ended. A menu, so the tabs stay the few that say what to do now. */
+const RESULT_OPTIONS: Array<{ id: WorkStatusFilter; label: string }> = [
   { id: "done", label: "Done" },
   { id: "partial", label: "Partly done" },
   { id: "review", label: "Review" },
@@ -461,10 +469,7 @@ function WorkPane({
         <div className="work-view-toolbar">
           <div className="work-view-tabs" role="group" aria-label="Status">
             {STATUS_TABS.filter(
-              (tab) =>
-                ["all", "needs", "running"].includes(tab.id) ||
-                filters.status === tab.id ||
-                model.counts[tab.id] > 0,
+              (tab) => tab.id !== "later" || filters.status === "later" || model.counts.later > 0,
             ).map((tab) => (
               <button
                 key={tab.id}
@@ -501,6 +506,24 @@ function WorkPane({
                 value={filters.query}
                 onChange={(event) => setFilter("query", event.target.value)}
               />
+            </label>
+            <label className="work-view-select">
+              <span>Result</span>
+              <select
+                value={
+                  RESULT_OPTIONS.some((option) => option.id === filters.status)
+                    ? filters.status
+                    : "all"
+                }
+                onChange={(event) => setFilter("status", event.target.value as WorkStatusFilter)}
+              >
+                <option value="all">Any</option>
+                {RESULT_OPTIONS.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label} ({model.counts[option.id]})
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="work-view-select">
               <span>Started by</span>
@@ -853,11 +876,14 @@ function WorkDetail({
   }
   const result = row.status === "running" ? "" : (task.resultSummary || "").trim();
   const outcome = classifyRunOutcome(task);
+  const followUp = describeOutcomeFollowUp(task, outcome);
   const guidance =
     row.review?.summary ??
     (row.decision?.kind === "session"
       ? row.decision.detail
-      : row.decision?.title || describeOutcomeFollowUp(task, outcome));
+      : row.decision?.title || (followUp === NO_OUTCOME_DETAIL ? "" : followUp));
+  const reason =
+    row.status === "failed" && !row.review && !row.decision ? workFailureReason(task.error) : "";
   const questionId = questions.questions.get(task.id);
   const canDefer =
     questionId && row.decision?.id === questionId && task.terminalStatus !== "awaiting_approval";
@@ -871,6 +897,12 @@ function WorkDetail({
         <span className="work-view-detail-project">{projectLabel}</span>
       </div>
 
+      {reason && (
+        <div className="work-view-decision">
+          <span className="work-view-decision-label">What went wrong</span>
+          <p>{reason}</p>
+        </div>
+      )}
       {guidance && guidance !== row.title && (
         <div className="work-view-decision" data-review={row.review?.kind}>
           <span className="work-view-decision-label">

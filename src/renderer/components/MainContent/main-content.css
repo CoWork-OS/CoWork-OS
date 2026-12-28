@@ -2814,7 +2814,7 @@
   margin: 4px 0;
 }
 
-/* Reply and routing choices carry text on the latest answer. Utility actions use icons. */
+/* Icons only; the labelled actions of the latest answer are in the group "…" opens. */
 .message-actions {
   display: flex;
   align-items: center;
@@ -5736,6 +5736,20 @@ button.collab-timeline-thought-agent:hover {
   font: inherit;
 }
 
+.turn-outputs-options {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.turn-outputs-options:hover,
+.turn-outputs-options:focus-visible,
+.turn-outputs-options[aria-expanded="true"],
 .turn-outputs-undo:hover,
 .turn-outputs-undo:focus-visible,
 .turn-outputs-review:hover,
@@ -12502,7 +12516,7 @@ button.collab-timeline-thought-agent:hover {
 
 .chat-message.assistant-message:hover .message-actions,
 .chat-message.assistant-message:focus-within .message-actions,
-.chat-message.assistant-message .message-actions:has(.message-steering-action) {
+.chat-message.assistant-message .message-actions:has(.message-steering-action, .memory-used-panel) {
   opacity: 1;
 }
 
@@ -12511,10 +12525,15 @@ button.collab-timeline-thought-agent:hover {
   row-gap: 4px;
 }
 
-.message-actions .message-tools-toggle,
-.message-actions .message-opinion-action,
-.message-answer-tools .message-action-btn,
-.message-actions .message-steering-action {
+/* An open "…" group needs the column's width, also in a row that floats after a stopped run. */
+.chat-message.assistant-message
+  .message-actions.floating:has(.message-tools-toggle[aria-expanded="true"]) {
+  left: 0;
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.message-answer-tools .message-action-btn {
   display: inline-flex;
   gap: 5px;
   width: auto;
@@ -12525,12 +12544,14 @@ button.collab-timeline-thought-agent:hover {
   font: 500 13px/1.35 var(--font-ui);
 }
 
-.message-tools-toggle[aria-expanded="true"] svg {
-  transform: rotate(180deg);
+.message-tools-toggle[aria-expanded="true"] {
+  color: var(--color-text);
+  background: var(--color-bg-hover);
 }
 
 .message-answer-tools:not([hidden]) {
   display: flex;
+  order: 1;
   flex: 1 0 100%;
   flex-wrap: wrap;
   gap: 2px;
@@ -12551,9 +12572,6 @@ button.collab-timeline-thought-agent:hover {
 }
 
 @container (max-width: 420px) {
-  .message-actions :is(.message-steering-action, .message-opinion-action, .message-tools-toggle) {
-    padding-inline: 5px;
-  }
   .message-answer-tools .message-feedback-menu {
     right: auto;
     left: 0;

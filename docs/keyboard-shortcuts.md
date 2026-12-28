@@ -36,7 +36,7 @@ Keep several sessions and pages open and switch between them with one click. Ope
 | Close tab | Option+Cmd+W | Ctrl+Shift+W |
 | Back or forward within this tab in Sessions, Work or Library | Cmd+[ / Cmd+] | Alt+Left / Alt+Right |
 
-In Work, press Down from search to reach results, Up or Down to browse, Right to inspect and Left to return. In Library, Down moves from search to the first result. In an empty session composer, Up edits the most recent queued message or reaches Reply, Ask aside and Fork. Escape returns to the composer from the action row. Ask aside opens a separate draft and leaves the current run alone.
+In Work, press Down from search to reach results, Up or Down to browse, Right to inspect and Left to return. In Library, Down moves from search to the first result. In an empty session composer, Up edits the most recent queued message or reaches Reply, Copy, Fork and **…**, which holds Ask aside, Select text and the other answer actions. Escape returns to the composer from the action row. Ask aside opens a separate draft and leaves the current run alone.
 
 - The tabs appear in the title bar once two or more are open; with one, the window looks as it always has.
 - Opening something that is already open in a tab switches to that tab instead of opening it twice.

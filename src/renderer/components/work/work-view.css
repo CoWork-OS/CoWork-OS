@@ -812,6 +812,16 @@ html:root .work-view :is(button, input, select):focus-visible {
   outline-offset: 2px;
 }
 
+/* The search pill shows the focus; a square ring inside it read as a second box. */
+html:root .work-view .work-view-search input:focus-visible {
+  outline: none;
+}
+
+html:root .work-view .work-view-search:focus-within {
+  border-color: var(--calm-accent);
+  box-shadow: 0 0 0 1px var(--calm-accent);
+}
+
 @media (max-width: 760px) {
   html:root .work-view-detail {
     position: static;

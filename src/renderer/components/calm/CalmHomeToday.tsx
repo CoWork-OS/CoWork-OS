@@ -4,6 +4,7 @@ import {
   CalendarPlus,
   CalendarX2,
   Check,
+  ChevronDown,
   CornerUpRight,
   Lightbulb,
   Mail,
@@ -151,6 +152,7 @@ export function CalmHomeToday({
   onStartInBackground,
 }: CalmHomeTodayProps) {
   const [expanded, setExpanded] = useState(false);
+  const [openIdeas, setOpenIdeas] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(() => new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -508,25 +510,63 @@ export function CalmHomeToday({
     const titleId = `calm-today-${card.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
     const isBusy = busy === card.id;
     const isEditing = editing?.cardId === card.id;
-    return (
-      <article
-        key={card.id}
-        id={cardDomId(card.id)}
-        className={`calm-today-card calm-today-card-${variant}${leaving.has(card.id) ? " is-leaving" : ""}`}
-        aria-labelledby={titleId}
-        aria-busy={isBusy || undefined}
-      >
-        <header className="calm-today-card-head">
+    // Nothing waits on an offer, so it is one row until opened. Work already under way on it, an
+    // edit or an error keeps it open.
+    const foldable = variant === "idea" && !card.prep;
+    const folded = foldable && !openIdeas.has(card.id) && !isBusy && !isEditing && !errors[card.id];
+    const ideaHead = foldable && (
+      <h3 className="calm-today-idea-head">
+        <button
+          type="button"
+          id={titleId}
+          className="calm-today-idea-toggle"
+          aria-expanded={!folded}
+          title={card.title}
+          onClick={() =>
+            setOpenIdeas((current) => {
+              const next = new Set(current);
+              if (!next.delete(card.id)) next.add(card.id);
+              return next;
+            })
+          }
+        >
           <span className={`calm-today-card-icon kind-${card.kind}`} aria-hidden="true">
             <Icon size={14} strokeWidth={2} />
           </span>
-          <span className="calm-today-card-source">
-            {card.source}
-            <span aria-hidden="true"> · </span>
-            <span className="calm-today-card-state">{card.state}</span>
-          </span>
-          <span className="calm-today-card-time">{cardTime(card, now)}</span>
-        </header>
+          <span className="calm-today-idea-title">{card.title}</span>
+          <span className="calm-today-idea-source">{card.source}</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+      </h3>
+    );
+    const cardProps = {
+      id: cardDomId(card.id),
+      className: `calm-today-card calm-today-card-${variant}${folded ? " is-folded" : ""}${leaving.has(card.id) ? " is-leaving" : ""}`,
+      "aria-labelledby": titleId,
+      "aria-busy": isBusy || undefined,
+    };
+    if (folded) {
+      return (
+        <article key={card.id} {...cardProps}>
+          {ideaHead}
+        </article>
+      );
+    }
+    return (
+      <article key={card.id} {...cardProps}>
+        {ideaHead || (
+          <header className="calm-today-card-head">
+            <span className={`calm-today-card-icon kind-${card.kind}`} aria-hidden="true">
+              <Icon size={14} strokeWidth={2} />
+            </span>
+            <span className="calm-today-card-source">
+              {card.source}
+              <span aria-hidden="true"> · </span>
+              <span className="calm-today-card-state">{card.state}</span>
+            </span>
+            <span className="calm-today-card-time">{cardTime(card, now)}</span>
+          </header>
+        )}
         {card.chips.length > 0 && (
           <ul className="calm-today-card-chips" aria-label="Details">
             {card.chips.map((chip) => (
@@ -539,9 +579,11 @@ export function CalmHomeToday({
             ))}
           </ul>
         )}
-        <h3 className="calm-today-card-title" id={titleId}>
-          {card.title}
-        </h3>
+        {!foldable && (
+          <h3 className="calm-today-card-title" id={titleId}>
+            {card.title}
+          </h3>
+        )}
         {feedEnabled && card.from && (
           <blockquote className="calm-today-card-from">
             <span className="calm-today-card-from-who">{card.from.who}</span>
@@ -717,6 +759,7 @@ export function CalmHomeToday({
   /** Brings a card into view from the waiting list, opening the rest first if it's hidden. */
   const showCard = (cardId: string) => {
     setExpanded(true);
+    setOpenIdeas((current) => new Set(current).add(cardId));
     window.requestAnimationFrame(() => {
       document
         .getElementById(cardDomId(cardId))

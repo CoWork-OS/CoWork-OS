@@ -4,7 +4,7 @@ Ask another connected model what it thinks of one reply in a session, without ch
 
 ## Ask
 
-1. Point at a reply and press the glasses icon under it. Or type `/second-opinion` in the message box, with a question after it if you like; that is about the latest reply.
+1. Under the latest reply, press **…**, then **Second opinion**. Under an earlier one, point at it and press the glasses icon. Or type `/second-opinion` in the message box, with a question after it if you like; that is about the latest reply.
 2. Pick the reviewer. CoWork suggests the one you used last. The first time, it suggests a strong model from another provider than the session's own, because that one has other blind spots.
 3. Say what it should look at, or leave it empty.
 4. Press **Ask**. The line above the button says what is sent and to which provider.

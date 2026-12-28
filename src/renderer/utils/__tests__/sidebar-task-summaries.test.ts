@@ -61,6 +61,22 @@ describe("sidebar task summaries", () => {
     });
   });
 
+  it("keeps a loaded session's error, which the list shortens or leaves out", () => {
+    const existing = createTask({
+      rawPrompt: "Raw",
+      error: "Waiting for a teammate",
+      runRevision: 1,
+    });
+    const merge = (overrides: Partial<Task>) =>
+      mergeSidebarTaskSummariesWithExisting(
+        [existing],
+        [createTask({ prompt: "", runRevision: 1, ...overrides })],
+      )[0].error;
+    expect(merge({})).toBe("Waiting for a teammate");
+    expect(merge({ error: "Waiting" })).toBe("Waiting for a teammate");
+    expect(merge({ runRevision: 2 })).toBeUndefined();
+  });
+
   it("keeps the selected task when a refreshed first sidebar page omits it", () => {
     const selected = createTask({ id: "selected", title: "Selected", rawPrompt: "Keep me" });
     const firstPage = [

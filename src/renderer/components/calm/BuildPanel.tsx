@@ -5,7 +5,6 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
-  Code2,
   LayoutDashboard,
   AppWindow,
   Gauge,
@@ -461,6 +460,20 @@ export function BuildPanel({
     (!worktreeWorkspace?.branches.includes(startingBranch) || startingBranch.length > 250),
   );
   const comparing = checkoutMode === "compare";
+  // Building in the folder itself is what people expect; only the other places need a sentence.
+  const placeHelp =
+    checkoutMode === "compare" && worktreeAvailable
+      ? "Builds the same request in separate checkouts from one commit. Compare them below and merge one."
+      : checkoutMode === "worktree" && worktreeAvailable
+        ? "Starts from committed code in a separate checkout. Local uncommitted changes stay in your folder."
+        : capacity?.available
+          ? `Builds on a Linux computer that is deleted when the task ends. ${describeTaskComputerCapacity(capacity)}`
+          : !worktreeAvailable && (project || checkoutMode !== "local")
+            ? worktreeReason
+            : "";
+  const locationHelp = [worktreeWorkspace?.isSubfolder && SUBFOLDER_SCOPE, placeHelp]
+    .filter(Boolean)
+    .join(" ");
   const waitingForCommit = comparing && !isBrowserHost() && !preview?.commit;
   const firstModel =
     draft.draft?.model ??
@@ -627,24 +640,11 @@ export function BuildPanel({
         }}
       />
       <div className="calm-view-inner calm-build-inner">
-        <div className="calm-build-kicker">
-          <Code2 size={16} aria-hidden="true" />
-          <span>Build</span>
-          {onOpenPersonalApps && (
-            <button
-              className="calm-topbar-button"
-              type="button"
-              onClick={() => onOpenPersonalApps(value.trim())}
-            >
-              Build a personal app
-            </button>
-          )}
-        </div>
         <h1 className="calm-greeting calm-build-title">What should we build?</h1>
         <p className="calm-view-subtitle">
           {programComparison
             ? "Build the same app in two branches. Review each result before merging."
-            : "Describe a dashboard, tool or small app. CoWork writes the code and shows you a live preview."}
+            : "Describe a dashboard, tool or small app."}
         </p>
 
         <form
@@ -733,7 +733,9 @@ export function BuildPanel({
                   ? "Build the same request in several checkouts and compare them"
                   : checkoutMode === "worktree"
                     ? "Build in a separate Git checkout"
-                    : "Build directly in the selected folder"
+                    : worktreeAvailable
+                      ? "Build directly in the selected folder. Choose Worktree to keep changes apart."
+                      : `Build directly in the selected folder. ${worktreeReason}`
               }
               value={checkoutMode}
               disabled={submitting}
@@ -747,7 +749,7 @@ export function BuildPanel({
             >
               <option value="local">Local</option>
               <option value="worktree" disabled={!worktreeAvailable}>
-                Worktree
+                {project ? "Worktree" : "Worktree (needs a Git project folder)"}
               </option>
               <option value="compare" disabled={!worktreeAvailable || computer !== "host"}>
                 Compare
@@ -959,37 +961,21 @@ export function BuildPanel({
             }
           />
         )}
-        <div className="calm-build-footnote">
-          <p className="calm-build-location-help" aria-live="polite">
-            {worktreeAvailable && (
-              <span>
-                {worktreeWorkspace?.currentBranch || "HEAD"} ·{" "}
-                {worktreeWorkspace && (
-                  <ExistingEdits
-                    workspaceId={worktreeWorkspace.workspaceId}
-                    branch={worktreeWorkspace.currentBranch}
-                    count={worktreeWorkspace.dirtyFiles}
-                    isolated={checkoutMode !== "local"}
-                  />
-                )}{" "}
-                ·{" "}
-              </span>
-            )}
-            {worktreeWorkspace?.isSubfolder && SUBFOLDER_SCOPE + " "}
-            {checkoutMode === "compare" && worktreeAvailable
-              ? "Builds the same request in separate checkouts from one commit. Compare them below and merge one."
-              : checkoutMode === "worktree" && worktreeAvailable
-                ? "Starts from committed code in a separate checkout. Local uncommitted changes stay in your folder."
-                : capacity?.available
-                  ? `Builds on a Linux computer that is deleted when the task ends. ${describeTaskComputerCapacity(capacity)}`
-                  : !worktreeAvailable
-                    ? worktreeReason
-                    : "Local builds edit this folder. Choose Worktree to keep changes isolated."}
-          </p>
-          <span className="calm-build-hints" aria-hidden="true">
-            <kbd>↵</kbd> to build · <kbd>⇧↵</kbd> new line
-          </span>
-        </div>
+        <p className="calm-build-location-help" aria-live="polite">
+          {worktreeAvailable && worktreeWorkspace && (
+            <span>
+              {worktreeWorkspace.currentBranch || "HEAD"} ·{" "}
+              <ExistingEdits
+                workspaceId={worktreeWorkspace.workspaceId}
+                branch={worktreeWorkspace.currentBranch}
+                count={worktreeWorkspace.dirtyFiles}
+                isolated={checkoutMode !== "local"}
+              />
+              {locationHelp && " · "}
+            </span>
+          )}
+          {locationHelp}
+        </p>
 
         <div className="calm-build-starters">
           {BUILD_STARTERS.map((starter) => {
@@ -1047,13 +1033,24 @@ export function BuildPanel({
           </section>
         )}
 
-        <button
-          type="button"
-          className="use-cases-link use-cases-welcome-link"
-          onClick={() => setUseCasesOpen(true)}
-        >
-          See what people build with CoWork OS
-        </button>
+        <div className="calm-build-links">
+          <button
+            type="button"
+            className="use-cases-link use-cases-welcome-link"
+            onClick={() => setUseCasesOpen(true)}
+          >
+            See what people build with CoWork OS
+          </button>
+          {onOpenPersonalApps && (
+            <button
+              type="button"
+              className="use-cases-link use-cases-welcome-link"
+              onClick={() => onOpenPersonalApps(value.trim())}
+            >
+              Build a personal app
+            </button>
+          )}
+        </div>
       </div>
     </main>
   );

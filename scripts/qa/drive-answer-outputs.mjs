@@ -174,8 +174,9 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
     assert.equal(await row.count(), 1);
     assert.equal(await row.locator(".turn-outputs-file").count(), index ? 3 : 2);
     assert.equal(await more.getAttribute("aria-expanded"), "false");
-    for (const name of ["Reply", "Ask aside", "Select text"])
-      assert.equal(await button(actions, name).count(), 1);
+    assert.equal(await button(actions, "Reply").count(), 1);
+    for (const name of ["Ask aside", "Select text"])
+      assert.equal(await button(actions, name).count(), 0, name + " waits behind the menu");
     await shot(index ? "05-long" : "01-compact");
     await zoom(1.2);
     await input.press("ArrowUp");
@@ -183,15 +184,17 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
     await checkFit(actions);
     await checkFit(row);
     await shot(index ? "06-long-120" : "02-compact-120");
+    await press(more);
+    await page.keyboard.press("Tab");
+    await focus(button(actions, "Ask aside"));
+    await page.keyboard.press("Tab");
+    await focus(button(actions, "Select text"));
     const opinion = actions.getByRole("button", { name: "Ask another model for a second opinion" });
     await opinion.locator("span").waitFor();
     await press(opinion);
     await page.getByRole("dialog", { name: "Second opinion" }).waitFor();
     await page.keyboard.press("Escape");
     await focus(opinion);
-    await page.keyboard.press("Tab");
-    await focus(more);
-    await page.keyboard.press("Enter");
     await page.keyboard.press("Tab");
     const retry = button(actions, "Retry");
     await focus(retry);
@@ -240,6 +243,7 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
     await focus(menu.getByRole("menuitem").first());
     await page.keyboard.press("Escape");
     await focus(chip);
+    await press(button(row, "More file actions"));
     const all = button(row, "Session files");
     await press(all);
     const target = panel.locator(".cli-file-name").filter({ hasText: /^export.mjs$/ });

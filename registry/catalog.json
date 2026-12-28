@@ -197,7 +197,7 @@
       "tags": ["box", "mcp", "box-ai", "hubs", "files"],
       "icon": "📦",
       "category": "Tools",
-      "updatedAt": "2026-08-29",
+      "updatedAt": "2026-12-28",
       "homepage": "https://github.com/CoWork-OS/CoWork-OS/blob/main/resources/skills/box.json"
     },
     {
@@ -268,7 +268,7 @@
       "tags": ["meshy", "3d", "text-to-3d", "image-to-3d", "rigging", "animation", "3d-printing", "game-assets"],
       "icon": "🧊",
       "category": "Creative",
-      "updatedAt": "2026-10-22",
+      "updatedAt": "2026-12-28",
       "homepage": "https://github.com/CoWork-OS/CoWork-OS/blob/main/resources/skills/meshy-3d.json"
     },
     {
@@ -1276,7 +1276,7 @@
       "tags": ["Development"],
       "icon": "🎭",
       "category": "Development",
-      "updatedAt": "2026-05-11",
+      "updatedAt": "2026-12-28",
       "homepage": "https://github.com/CoWork-OS/CoWork-OS/blob/main/resources/skills/playwright-qa.json"
     },
     {

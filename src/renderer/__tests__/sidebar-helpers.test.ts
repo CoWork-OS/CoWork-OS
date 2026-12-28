@@ -311,6 +311,14 @@ describe("capitalizeSidebarSessionTitle", () => {
 });
 
 describe("getSidebarSessionTitle", () => {
+  it.each([
+    ["Review [the report](https://example.org/report) today", "Review the report today"],
+    ["[X.com/author/status](https://x.com/author/status/123…", "X.com/author/status"],
+    ["Check [draft] (internal)", "Check [draft] (internal)"],
+  ])("presents the readable session label for %s", (title, expected) => {
+    expect(getSidebarSessionTitle({ task: createTask({ title }) })).toBe(expected);
+  });
+
   it("uses a meaningful task title when present", () => {
     const title = getSidebarSessionTitle({
       task: createTask({ title: "Draft launch plan", prompt: "Fallback prompt" }),

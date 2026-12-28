@@ -1051,19 +1051,57 @@ html.visual-calm .calm-sidebar .cli-task-activity.needs-you {
   color: var(--calm-text-secondary);
 }
 
-/* Titles use the full row. The session menu overlays the row's end on hover
-   (the title fades out before it) instead of reserving a blank 22px
-   slot on every row. Parent rows end with their sub-agent count, on the same
-   edge as the other rows' trailing buttons, and the menu opens just left of it. */
-html.visual-calm .calm-sidebar .cli-task-title-row {
-  position: relative;
+/* Keep the title readable while working. More specific activity labels
+   (Planning, Verifying, etc.) still appear beside it. */
+html.visual-calm .calm-sidebar .cli-task-item.task-item-running .cli-task-title {
+  animation: none;
+  background: none;
+  -webkit-text-fill-color: currentColor;
 }
 
-html.visual-calm .calm-sidebar .cli-task-title-row .cli-task-actions {
-  position: absolute;
-  top: 50%;
-  right: 0;
-  transform: translateY(-50%);
+html.visual-calm .calm-sidebar .calm-running-ring {
+  box-sizing: border-box;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--sidebar-live-text);
+  border-right-color: transparent;
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html.visual-calm .calm-sidebar .calm-running-ring {
+    animation: spin 1.2s linear infinite;
+  }
+}
+
+/* Let flex layout account for the menu, badges and agent count before
+   truncating. The complete title stays available to assistive technology. */
+html.visual-calm .calm-sidebar .cli-task-title-row .cli-task-title {
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) {
+  html.visual-calm
+    .calm-sidebar
+    .cli-task-item:not(:hover, :focus-within)
+    .cli-task-actions:not(:has([aria-expanded="true"])) {
+    width: 0;
+    min-width: 0;
+  }
+
+  html.visual-calm
+    .calm-sidebar
+    .cli-task-item:is(:hover, :focus-within)
+    .cli-task-activity.beside-title {
+    display: none;
+  }
+}
+
+html.visual-calm .calm-sidebar .sidebar-workspace-label,
+html.visual-calm .calm-sidebar .task-item-selected .cli-task-title,
+html.visual-calm .sidebar.calm-sidebar.cli-sidebar .sidebar-date-group,
+html.visual-calm .sidebar.calm-sidebar.cli-sidebar .sidebar-navigation-section-header {
+  font-weight: 600;
 }
 
 html.visual-calm .calm-sidebar .cli-task-title-row:has(.cli-task-subagent-count) {
@@ -1078,22 +1116,6 @@ html.visual-calm .calm-sidebar .cli-task-subagent-count {
 /* The 11px chevron centres on the axis: the row ends 11px right of it. */
 html.visual-calm .calm-sidebar .cli-subagent-toggle {
   padding-right: 5.5px;
-}
-
-html.visual-calm
-  .calm-sidebar
-  .cli-task-title-row:has(.cli-task-subagent-count)
-  .cli-task-time-wrap {
-  position: relative;
-}
-
-html.visual-calm .calm-sidebar .cli-task-item:is(:hover, :focus-within) .cli-task-title {
-  -webkit-mask-image: linear-gradient(
-    to right,
-    #000 calc(100% - 44px),
-    transparent calc(100% - 22px)
-  );
-  mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent calc(100% - 22px));
 }
 
 /* Day and section labels are quiet; their collapse chevron appears on hover,

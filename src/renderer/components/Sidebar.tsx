@@ -415,7 +415,9 @@ function normalizeSidebarTitleCandidate(value?: string | null): string {
   const candidate = stripSidebarTitleEllipsis(
     (userRequestMatch?.[1] || trimmed).replace(/\s+/g, " ").trim(),
   );
-  return stripSidebarTitleEllipsis(deriveSlashCommandTaskTitle(candidate) || candidate);
+  // Generated titles can end partway through a Markdown link destination.
+  const label = candidate.replace(/\[([^[\]]+)\]\(https?:\/\/[^)\s]*(?:\)|$)/gi, "$1");
+  return stripSidebarTitleEllipsis(deriveSlashCommandTaskTitle(label) || label);
 }
 
 function isGenericSidebarTitle(value: string): boolean {
@@ -2700,6 +2702,11 @@ function SidebarComponent({
     const showCompletionAttention = isCompletionUnread(task);
     const activity = activityOf(task);
     const activityBesideTitle = showsActivityBesideTitle(activity, groupByActivity);
+    const compactRunning =
+      isCalm &&
+      activityBesideTitle &&
+      activity?.category === "running" &&
+      activity.label === "Running";
     const resultSnippet =
       groupByActivity && !activity && !isSubAgent ? sidebarResultSnippet(task) : null;
     const rowStatus =
@@ -2868,11 +2875,23 @@ function SidebarComponent({
         <span
           className={`cli-task-status ${getStatusClass(rowStatus, showCompletionAttention)}`}
           title={
-            rowStatus === "failed" ? "Failed" : rowStatus === "cancelled" ? "Cancelled" : undefined
+            compactRunning
+              ? "Running"
+              : rowStatus === "failed"
+                ? "Failed"
+                : rowStatus === "cancelled"
+                  ? "Cancelled"
+                  : undefined
           }
-          aria-hidden="true"
+          aria-hidden={compactRunning ? undefined : true}
+          role={compactRunning ? "img" : undefined}
+          aria-label={compactRunning ? "Running" : undefined}
         >
-          {getStatusIndicator(rowStatus, false)}
+          {compactRunning ? (
+            <span className="cli-session-indicator calm-running-ring" />
+          ) : (
+            getStatusIndicator(rowStatus, false)
+          )}
         </span>
 
         {task.pinned && (
@@ -2960,6 +2979,10 @@ function SidebarComponent({
                       return <span className="cli-task-agent-name">{label}</span>;
                     })()}
                   </span>
+                ) : isCalm ? (
+                  <span className="cli-task-title" title={sessionTitle}>
+                    {sessionTitle}
+                  </span>
                 ) : (
                   <SidebarWordBoundaryTitle
                     text={sessionTitle}
@@ -2968,7 +2991,7 @@ function SidebarComponent({
                   />
                 )}
               </TaskTitleSelect>
-              {activity && activityBesideTitle && (
+              {activity && activityBesideTitle && !compactRunning && (
                 <span className={`cli-task-activity beside-title ${activity.category ?? "queued"}`}>
                   {activity.label}
                 </span>
@@ -3399,7 +3422,7 @@ function SidebarComponent({
       );
     }
     if (row.kind === "work-link") {
-      const more = `${row.hidden} more ${row.hidden === 1 ? "session" : "sessions"}`;
+      const more = `${row.hidden.toLocaleString("en-US")} more ${row.hidden === 1 ? "session" : "sessions"}`;
       return (
         <button
           type="button"

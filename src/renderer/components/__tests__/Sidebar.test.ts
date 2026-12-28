@@ -103,6 +103,33 @@ describe("Sidebar top-level destinations", () => {
       expect(agents).not.toContain("sidebar-bot-add");
     });
 
+    it("marks running sessions in the icon column and keeps specific activity labels", () => {
+      vi.stubGlobal("document", {
+        documentElement: { classList: { contains: (name: string) => name === "visual-calm" } },
+      });
+      const markup = renderToStaticMarkup(
+        React.createElement(Sidebar, {
+          workspace: null,
+          tasks: ["executing", "planning"].map((status) => ({
+            id: status,
+            title: "Work on the latest report",
+            prompt: "Work",
+            status,
+            workspaceId: "ws-1",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          })) as Any,
+          selectedTaskId: null,
+          onSelectTask: () => {},
+          onTasksChanged: () => {},
+        }),
+      );
+      expect(markup).toContain('role="img" aria-label="Running"');
+      expect(markup).toContain("calm-running-ring");
+      expect(markup).not.toContain('cli-task-activity beside-title running">Running</span>');
+      expect(markup).toContain(">Planning</span>");
+    });
+
     it("keeps a short Recent list and hands every other session over to Work", () => {
       vi.stubGlobal("document", {
         documentElement: { classList: { contains: (name: string) => name === "visual-calm" } },

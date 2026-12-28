@@ -262,7 +262,11 @@ export class PullRequestWatchService {
     try {
       await this.deps.ask(taskId, watchMessage(pr, problems), messageId);
       if (this.watches.get(key) === asked && asked.sendFailures > 0)
-        this.put(key, { ...asked, sendFailures: 0 });
+        this.put(key, {
+          ...asked,
+          sendFailures: 0,
+          told: asked.told === "not_sent" ? undefined : asked.told,
+        });
     } catch (error) {
       logger.warn(`Couldn't ask session ${taskId} to continue:`, error);
       if (this.watches.get(key) !== asked) return;

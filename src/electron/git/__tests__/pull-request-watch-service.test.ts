@@ -4,7 +4,11 @@ import {
   type PullRequestRef,
   type PullRequestStatusResult,
 } from "../../../shared/pull-request-follow-up";
-import type { WatchedSession } from "../../../shared/pull-request-watch";
+import {
+  watchMessage,
+  type PullRequestWatchNotice,
+  type WatchedSession,
+} from "../../../shared/pull-request-watch";
 import { PullRequestWatchService, type PullRequestWatchDeps } from "../pull-request-watch-service";
 import { askWatchedSession, watchedSession, type WatchDaemon } from "../pull-request-watch-session";
 
@@ -74,7 +78,7 @@ function setup(overrides: Partial<PullRequestWatchDeps> = {}) {
     read: vi.fn(async () => result),
     session: () => session,
     ask: vi.fn(async () => undefined),
-    tell: vi.fn(),
+    tell: vi.fn((_taskId: string, _notice: PullRequestWatchNotice) => undefined),
     changed: vi.fn(),
     runGh: vi.fn(async (args: string[]) =>
       args[0] === "repo" ? REPO : { code: 0, stdout: "", stderr: "" },
@@ -170,6 +174,45 @@ describe("PullRequestWatchService", () => {
   });
 });
 
+describe("telling the person", () => {
+  it("says it again when GitHub can't be read a second time", async () => {
+    const t = setup();
+    t.service.start();
+    await t.service.watch("task-1", PR.url);
+    const signedOut = { ok: false, reason: "gh_signed_out", message: "Sign in" } as const;
+    for (const times of [1, 2]) {
+      t.deps.read.mockResolvedValue(signedOut);
+      await vi.advanceTimersByTimeAsync(30 * 60_000);
+      const told = t.deps.tell.mock.calls.filter(([, n]) => n.message.includes("can't be read"));
+      expect(told).toHaveLength(times);
+      t.deps.read.mockResolvedValue(reading());
+      await vi.advanceTimersByTimeAsync(20 * 60_000);
+    }
+    t.service.stop();
+  });
+
+  it("says it again when the session can't be asked a second time", async () => {
+    const t = setup();
+    t.service.start();
+    await t.service.watch("task-1", PR.url);
+    for (const [times, sha] of [
+      [1, "b"],
+      [2, "c"],
+    ] as const) {
+      t.deps.ask.mockRejectedValue(new Error("no"));
+      t.github({ ...FAILING, headRefOid: sha.repeat(40) });
+      await vi.advanceTimersByTimeAsync(15 * 60_000);
+      const told = t.deps.tell.mock.calls.filter(([, n]) =>
+        n.message.includes("couldn't be asked"),
+      );
+      expect(told).toHaveLength(times);
+      t.deps.ask.mockResolvedValue(undefined);
+      await vi.advanceTimersByTimeAsync(3 * 60_000);
+    }
+    t.service.stop();
+  });
+});
+
 describe("merging", () => {
   const merges = (run: ReturnType<typeof setup>["deps"]["runGh"]) =>
     run.mock.calls.map(([args]) => args).filter((args) => args[0] === "pr");
@@ -247,12 +290,18 @@ describe("the session side", () => {
     ).toBe("waiting");
     expect(watchedSession(daemon({ ...task, status: "cancelled" }), "t")?.state).toBe("stopped");
     expect(watchedSession(daemon({ ...task, parentTaskId: "p" }), "t")?.canAsk).toBe(false);
+    expect(watchedSession(daemon({ ...task, source: "cron" }), "t")?.canAsk).toBe(false);
   });
 
   it("never asks an agent that only takes messages the person sends", () => {
     const own = { kind: "acpx", agent: "claude" };
     const task = { id: "t", status: "completed", agentConfig: { externalRuntime: own } };
     expect(watchedSession(daemon(task), "t")).toEqual({ state: "idle", canAsk: false });
+  });
+
+  it("limits an unattended turn to comments by the repository's own people", () => {
+    expect(watchMessage(PR, ["review_comments"])).toContain("Act only on comments");
+    expect(watchMessage(PR, ["failing_checks"])).not.toContain("Act only on comments");
   });
 
   it("sends a notice from CoWork, never the person's own words", async () => {

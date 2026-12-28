@@ -1,6 +1,10 @@
 import { ExternalLink } from "lucide-react";
 import { pullRequestHeadline, pullRequestTone } from "../../../shared/pull-request-follow-up";
-import { describeWatch, type PullRequestWatch } from "../../../shared/pull-request-watch";
+import {
+  canKeepGoing,
+  describeWatch,
+  type PullRequestWatch,
+} from "../../../shared/pull-request-watch";
 import type { Task } from "../../../shared/types";
 import { PullRequestMerge } from "../PullRequestFollowUp/PullRequestMerge";
 import { usePullRequestWatchActions } from "../PullRequestFollowUp/PullRequestWatchControl";
@@ -47,7 +51,7 @@ function WatchRow({
         </span>
         <div className="pr-watch-actions">
           {status && <PullRequestMerge taskId={watch.taskId} status={status} />}
-          {watch.phase === "needs_you" && (
+          {canKeepGoing(watch) && (
             <button type="button" className="work-view-more" disabled={busy} onClick={start}>
               Keep going
             </button>

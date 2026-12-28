@@ -278,7 +278,7 @@ function loginOf(value: unknown): string {
   return typeof login === "string" ? login.toLowerCase() : "";
 }
 
-/** Only these may push to the repository, so only their notes may start work on their own. */
+/** The repository's own people: only their notes may start work on their own. */
 const TRUSTED_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
 
 /**

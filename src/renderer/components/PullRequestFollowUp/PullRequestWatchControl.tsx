@@ -1,7 +1,11 @@
 import { useState } from "react";
 import { Eye } from "lucide-react";
 import type { PullRequestRef } from "../../../shared/pull-request-follow-up";
-import { describeWatch, type PullRequestWatch } from "../../../shared/pull-request-watch";
+import {
+  canKeepGoing,
+  describeWatch,
+  type PullRequestWatch,
+} from "../../../shared/pull-request-watch";
 import { setPullRequestWatches } from "../../state/pull-request-watch-store";
 import "./pull-request-follow-up.css";
 
@@ -57,7 +61,7 @@ export function PullRequestWatchControl({
             {describeWatch(watch)}
           </p>
           <span className="prfu-merge-actions">
-            {watch.phase === "needs_you" && (
+            {canKeepGoing(watch) && (
               <button type="button" className="prfu-button" disabled={busy} onClick={start}>
                 Keep going
               </button>

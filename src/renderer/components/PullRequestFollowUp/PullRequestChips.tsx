@@ -144,7 +144,10 @@ export function PullRequestDetails({
         </div>
       )}
 
-      {status && <PullRequestMerge taskId={taskId} status={status} onChanged={onRefresh} />}
+      {/* Merging, like watching, is the owner's: a guest's window has neither. */}
+      {canWatch && status && (
+        <PullRequestMerge taskId={taskId} status={status} onChanged={onRefresh} />
+      )}
 
       {canWatch && watchable && (
         <PullRequestWatchControl taskId={taskId} pr={pr} watch={watch} askable={askable} />

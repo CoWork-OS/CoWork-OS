@@ -75,6 +75,11 @@ describe("watching from the pull request's details", () => {
     });
     expect(stuck).toContain("Keep going");
     expect(stuck).toContain("Fix failing checks");
+    const failed = details({
+      watch: watch({ phase: "needs_you", reason: "session_failed", problems: ["failing_checks"] }),
+    });
+    expect(failed).toContain("Open it to continue.");
+    expect(failed).not.toContain("Keep going");
   });
 
   it("offers Merge only when nothing stands in the way", () => {
@@ -83,6 +88,10 @@ describe("watching from the pull request's details", () => {
     expect(details({ result: { ok: true, status: status("SUCCESS") } })).toContain("Merge…");
     const unknown = status("SUCCESS", { mergeable: "UNKNOWN" });
     expect(details({ result: { ok: true, status: unknown } })).not.toContain("Merge…");
+    // A guest's window can't watch or merge.
+    expect(
+      details({ result: { ok: true, status: status("SUCCESS") }, canWatch: false }),
+    ).not.toContain("Merge…");
   });
 
   it("shows the app's own words of a refused request", () => {

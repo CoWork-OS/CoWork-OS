@@ -5,7 +5,7 @@ import type {
   TaskEvent,
   TaskFollowUpInput,
 } from "../../shared/types";
-import { isAutomatedTaskLike } from "../../shared/automated-task-detection";
+import { continuesAfterTurn } from "../../shared/automated-task-detection";
 import { formatAgentNoticeMessage } from "../../shared/runtime-notice-message";
 
 /**
@@ -36,18 +36,7 @@ export function runningTurnUpdateText(
     : `USER UPDATE: ${input.message}`;
 }
 
-/**
- * A finished turn does not end a root conversation (Desktop, gateway, bot or a headless
- * client): a later message opens a new turn. A child agent, an automation run and a one-shot
- * CLI run end with their turn.
- */
-export function continuesAfterTurn(task: Task): boolean {
-  return (
-    !task.parentTaskId &&
-    !isAutomatedTaskLike(task) &&
-    task.agentConfig?.cli?.owner !== "cowork-run"
-  );
-}
+export { continuesAfterTurn };
 
 export type BackgroundCompletionDropReason =
   | "task_missing"

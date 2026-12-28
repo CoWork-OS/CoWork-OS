@@ -1,7 +1,5 @@
-import { isPersonalRuntime } from "../../shared/connected-agents";
-import type { WatchedSession } from "../../shared/pull-request-watch";
+import { canAskWatchedSession, type WatchedSession } from "../../shared/pull-request-watch";
 import type { AgentDaemon } from "../agent/daemon";
-import { continuesAfterTurn } from "../agent/background-process-notifications";
 
 export type WatchDaemon = Pick<AgentDaemon, "getTask" | "getWatchdogTaskRuntime" | "sendMessage">;
 
@@ -9,12 +7,7 @@ export type WatchDaemon = Pick<AgentDaemon, "getTask" | "getWatchdogTaskRuntime"
 export function watchedSession(daemon: WatchDaemon, taskId: string): WatchedSession | null {
   const task = daemon.getTask(taskId);
   if (!task || task.sessionArchived) return null;
-  // Agents the person installed or added only take messages the person sends (their admission
-  // checks refuse anything else). Those sessions are watched, never asked.
-  const canAsk =
-    continuesAfterTurn(task) &&
-    !isPersonalRuntime(task.agentConfig) &&
-    !task.agentConfig?.externalRuntime;
+  const canAsk = canAskWatchedSession(task);
   const runtime = daemon.getWatchdogTaskRuntime(taskId);
   if (runtime.waitingForUser) return { state: "waiting", canAsk };
   if (runtime.executorRunning || runtime.queued || runtime.retryPending)

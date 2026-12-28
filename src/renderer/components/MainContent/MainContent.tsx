@@ -438,6 +438,7 @@ import {
   connectedAgentAccessMessage,
   isPersonalRuntime,
 } from "../../../shared/connected-agents";
+import { canAskWatchedSession } from "../../../shared/pull-request-watch";
 import { describeAgentAccess, useAgentSessions } from "../../connected-agents/use-connected-agents";
 import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
 import { ClaudeCodeLimitRing } from "../ClaudeCodeLimits";
@@ -10473,7 +10474,7 @@ function MainContentComponent({
               <PullRequestChips
                 taskId={task.id}
                 pullRequests={sessionPullRequests}
-                askable={!isPersonalRuntime(task.agentConfig)}
+                askable={canAskWatchedSession(task)}
               />
             )}
             {task && (

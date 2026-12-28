@@ -130,6 +130,26 @@ export function formatPastedWebLinkAsMarkdown(text: string): string | null {
   return `[${formatComposerLinkLabel(url)}](${url.toString()})`;
 }
 
+const endsWithLinkPattern = new RegExp(`(?:${markdownLinkPattern.source})$`, "i");
+
+/**
+ * Text as it goes in after `before`. A word right after a link gets a space: the chip's padding
+ * hides that it is missing here, but the sent message shows it.
+ */
+export function composerTextToInsert(text: string, before: string): string {
+  if (/^[\p{L}\p{N}]/u.test(text) && endsWithLinkPattern.test(before)) return ` ${text}`;
+  return text;
+}
+
+/** Pasted text for the message: a web address becomes a link, set apart from the words around it. */
+export function composerTextForPaste(text: string, before: string, after: string): string {
+  const link = formatPastedWebLinkAsMarkdown(text);
+  if (!link) return composerTextToInsert(text, before);
+  const lead = /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}.,:;!?%)\]}’”]$/u.test(before) ? " " : "";
+  const trail = /^[\p{L}\p{N}[@]/u.test(after) ? " " : "";
+  return `${lead}${link}${trail}`;
+}
+
 export function getPastedText(clipboardData: Pick<DataTransfer, "getData">): string {
   const plainText = clipboardData.getData("text/plain");
   if (plainText) return plainText;
@@ -901,6 +921,28 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
       return { start: Math.min(anchor, focus), end: Math.max(anchor, focus) };
     }, [mentionsById]);
 
+    const applyPastedText = useCallback(
+      (text: string) => {
+        const { start, end } = getSelectionRange();
+        const { value } = editStateRef.current;
+        applyTextReplacement(
+          start,
+          end,
+          composerTextForPaste(text, value.slice(0, start), value.slice(end)),
+        );
+      },
+      [applyTextReplacement, getSelectionRange],
+    );
+
+    const applyTypedText = useCallback(
+      (text: string) => {
+        const { start, end } = getSelectionRange();
+        const before = editStateRef.current.value.slice(0, start);
+        applyTextReplacement(start, end, composerTextToInsert(text, before));
+      },
+      [applyTextReplacement, getSelectionRange],
+    );
+
     const deleteSelectionRange = useCallback(
       (direction: "backward" | "forward") => {
         const selection = getSelectionRange();
@@ -959,8 +1001,7 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
           if (typeof text !== "string" || !text) return;
 
           nativeEvent.preventDefault();
-          const range = getSelectionRange();
-          applyTextReplacement(range.start, range.end, formatPastedWebLinkAsMarkdown(text) || text);
+          applyPastedText(text);
           markPasteHandled();
           return;
         }
@@ -969,8 +1010,7 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
           const text = nativeEvent.data;
           if (typeof text !== "string") return;
           nativeEvent.preventDefault();
-          const range = getSelectionRange();
-          applyTextReplacement(range.start, range.end, text);
+          applyTypedText(text);
           return;
         }
 
@@ -992,7 +1032,14 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
           deleteSelectionRange("forward");
         }
       },
-      [applyTextReplacement, deleteSelectionRange, getSelectionRange, markPasteHandled],
+      [
+        applyPastedText,
+        applyTextReplacement,
+        applyTypedText,
+        deleteSelectionRange,
+        getSelectionRange,
+        markPasteHandled,
+      ],
     );
 
     useLayoutEffect(() => {
@@ -1067,8 +1114,7 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
 
       event.preventDefault();
       markKeyboardEditHandled(event.key);
-      const range = getSelectionRange();
-      applyTextReplacement(range.start, range.end, event.key);
+      applyTypedText(event.key);
     };
 
     const handlePaste = (event: ReactClipboardEvent<HTMLDivElement>) => {
@@ -1085,8 +1131,7 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
       const text = getPastedText(event.clipboardData);
       if (!text) return;
       event.preventDefault();
-      const range = getSelectionRange();
-      applyTextReplacement(range.start, range.end, formatPastedWebLinkAsMarkdown(text) || text);
+      applyPastedText(text);
       markPasteHandled();
     };
 

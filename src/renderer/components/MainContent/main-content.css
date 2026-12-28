@@ -8151,9 +8151,9 @@ button.collab-timeline-thought-agent:hover {
 
 .markdown-content a.x-social-link {
   display: inline-flex;
-  align-items: center;
+  /* The icon, the label and the words around the link share one baseline. */
+  align-items: baseline;
   gap: 5px;
-  vertical-align: -2px;
   word-break: normal;
   overflow-wrap: anywhere;
 }
@@ -9225,6 +9225,8 @@ button.collab-timeline-thought-agent:hover {
 }
 
 .composer-link-label {
+  /* Puts the chip on the baseline of the words around it; otherwise the icon sets it. */
+  align-self: baseline;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

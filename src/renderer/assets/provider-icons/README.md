@@ -4,7 +4,7 @@ Each logo belongs to its company and is used only to show which provider is in u
 
 | Files                          | Source                                                                                                                                    |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| All SVGs except `nano-gpt.svg` | [Lobe Icons](https://github.com/lobehub/lobe-icons) 1.107.0 (`@lobehub/icons-static-svg`, MIT), without the `<title>` and size attributes |
+| All SVGs without their own row | [Lobe Icons](https://github.com/lobehub/lobe-icons) 1.107.0 (`@lobehub/icons-static-svg`, MIT), without the `<title>` and size attributes |
 | `nano-gpt.svg`                 | The provider icon sprite of [`@opencode-ai/ui`](https://www.npmjs.com/package/@opencode-ai/ui) 1.19.6 (MIT)                               |
 | `atlara.png`                   | Picture of the GitHub organization [Atlara](https://github.com/Atlara)                                                                    |
 | `atomic-chat.png`              | [AtomicBot-ai](https://github.com/AtomicBot-ai)                                                                                           |
@@ -13,5 +13,6 @@ Each logo belongs to its company and is used only to show which provider is in u
 | `morse.png`                    | [trymorse](https://github.com/trymorse), with less margin                                                                                 |
 | `scrokroad.png`                | [Scrokroad](https://github.com/Scrokroad)                                                                                                 |
 | `synthetic.png`                | [synthetic-lab](https://github.com/synthetic-lab)                                                                                         |
+| `trustedrouter.svg`            | [Lore-Hex/quill-router](https://github.com/Lore-Hex/quill-router), the one-color mark, without the size attributes                        |
 
 Hopscotch and Rapid-MLX have no logo here yet. They, custom endpoints and Mixture of Agents show a neutral icon. To add a logo, put the file here, add it to `PROVIDER_LOGOS` in `src/renderer/components/llm-provider-icons.tsx` and list its source above.

@@ -1,6 +1,7 @@
 /**
  * How CoWork identifies itself to model providers that list the client tools they
- * support (Z.ai and its mainland-China service, BigModel).
+ * support (Z.ai and its mainland-China service, BigModel) or read the name of the
+ * calling app (TrustedRouter).
  */
 
 const CLIENT_NAME = "CoWork-OS";
@@ -29,6 +30,8 @@ export function getCoworkUserAgent(version: string | undefined = getAppVersion()
 
 /** Extra request headers that identify CoWork to the given provider, if it asks for them. */
 export function getClientIdentityHeaders(providerType: string): Record<string, string> | undefined {
+  // TrustedRouter reads the name of the calling app from X-Title.
+  if (providerType === "trustedrouter") return { "X-Title": CLIENT_NAME };
   if (!IDENTIFIED_PROVIDERS.has(providerType)) return undefined;
   return { "User-Agent": getCoworkUserAgent() };
 }

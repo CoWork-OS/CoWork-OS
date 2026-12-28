@@ -57,21 +57,23 @@ export interface SidebarDestination {
 }
 
 const calmOnly = ({ isCalm }: SidebarDestinationContext) => isCalm;
+const desktopOrCalm = ({ isCalm, isBrowserHost }: SidebarDestinationContext) =>
+  !isBrowserHost || isCalm;
 const notCalm = ({ isCalm }: SidebarDestinationContext) => !isCalm;
 
 export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   { id: "home", label: "Home", icon: House, placement: "rail", views: ["main", "home"] },
   {
-    // Every session grouped by project; styled for the Calm theme, like Library and Build.
+    // Keep desktop workflows reachable when switching appearance.
     id: "work",
     label: "Work",
     icon: Layers,
     placement: "rail",
     views: ["work"],
-    isVisible: calmOnly,
+    isVisible: desktopOrCalm,
   },
   {
-    // Agents, schedules, automations and devices as teammates; Calm only, like Work.
+    // Agents, schedules, automations and devices as teammates.
     // In Calm the Devices view opens from Team's device cards, so Team owns it.
     id: "team",
     label: "Team",
@@ -106,14 +108,13 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     hostMethods: ["listRoutines"],
   },
   {
-    // The Library and Build views are only styled for the Calm theme.
     id: "library",
     label: "Library",
     icon: Library,
     placement: "rail",
     views: ["library"],
     hostMethods: ["listBrowserWorkspaceFiles", "listBrowserTaskArtifacts"],
-    isVisible: calmOnly,
+    isVisible: desktopOrCalm,
   },
   {
     id: "gitChanges",
@@ -148,7 +149,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     icon: Hammer,
     placement: "more",
     views: ["build"],
-    isVisible: calmOnly,
+    isVisible: desktopOrCalm,
   },
   {
     // A folder's project: its goal, plan, the work running for it and what it delivered.
@@ -159,7 +160,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     placement: "more",
     views: ["project"],
     hostMethods: ["getWorkspaceProject", "getWorkspaceProjectOverview"],
-    isVisible: calmOnly,
+    isVisible: desktopOrCalm,
   },
   {
     id: "personalApps",

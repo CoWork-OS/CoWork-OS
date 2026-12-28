@@ -1,4 +1,5 @@
 import { TYPOGRAPHY_CHANGED } from "../utils/typography";
+import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -47,8 +48,10 @@ function uniqueTabs(tabs: ShellSessionInfo[]): ShellSessionInfo[] {
 }
 
 function getTabLabel(tab: ShellSessionInfo, workspace: Workspace): string {
-  // The agent's list_terminal_tabs and code block run messages name tabs the same way.
-  return terminalTabLabel(tab.cwd, workspace.name);
+  const folder = terminalTabLabel(tab.cwd, workspace.name);
+  if (!tab.checkout) return folder;
+  const scope = tab.checkout.kind === "worktree" ? "Worktree" : "Workspace";
+  return `${scope} · ${tab.checkout.startingBranch || folder}`;
 }
 
 function readCssVar(name: string, fallback: string): string {
@@ -116,6 +119,8 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
             (window.coworkBrowserHost === true && activeTab.status === "active")),
   );
   const activeTabIdRef = useRef<string | null>(null);
+  const refreshVersion = useRef(0);
+  const [submittedCommand, setSubmittedCommand] = useState(0);
 
   useEffect(() => {
     activeTabIdRef.current = shownTabId;
@@ -138,9 +143,10 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
         })
         .then(() => {
           setError(null);
+          if (/[\r\n]/.test(input)) setSubmittedCommand((count) => count + 1);
         })
         .catch((err: unknown) => {
-          setError(err instanceof Error ? err.message : "Failed to send input.");
+          setError(ipcErrorMessage(err) || "Failed to send input.");
         });
     },
     [taskId, workspace?.id],
@@ -148,9 +154,11 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
 
   const refresh = useCallback(async (): Promise<ShellSessionInfo[]> => {
     if (!workspace?.id) return [];
+    const version = ++refreshVersion.current;
     try {
       const nextTabs = await window.electronAPI.listTerminalTabs(workspace.id, taskId || undefined);
       const dedupedTabs = uniqueTabs(nextTabs);
+      if (version !== refreshVersion.current) return dedupedTabs;
       setTabs(dedupedTabs);
       setActiveTabId((current) => {
         if (current && dedupedTabs.some((tab) => tab.id === current)) return current;
@@ -161,13 +169,27 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
       setTabsLoaded(true);
       return dedupedTabs;
     } catch (err) {
+      if (version !== refreshVersion.current) return [];
       setTabs([]);
       setActiveTabId(null);
       setTabsLoaded(true);
-      setError(err instanceof Error ? err.message : "Failed to load terminal tabs.");
+      setError(ipcErrorMessage(err) || "Failed to load terminal tabs.");
       return [];
     }
   }, [taskId, workspace?.id]);
+
+  // Refresh Git information after a shell command or when returning from another
+  // app. Typing and streamed output alone never trigger Git processes.
+  useEffect(() => {
+    if (window.coworkBrowserHost === true) return;
+    const reload = () => void refresh();
+    window.addEventListener("focus", reload);
+    const timer = submittedCommand ? window.setTimeout(reload, 800) : undefined;
+    return () => {
+      window.removeEventListener("focus", reload);
+      window.clearTimeout(timer);
+    };
+  }, [refresh, submittedCommand]);
 
   const refreshAgentTabs = useCallback(async (): Promise<AgentTerminalTab[]> => {
     if (!taskId || !agentTabsSupported()) {
@@ -240,7 +262,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
       const fitAddon = new FitAddon();
       const webLinksAddon = new WebLinksAddon((_event, uri) => {
         void window.electronAPI.openExternal(uri).catch((err: unknown) => {
-          setError(err instanceof Error ? err.message : "Failed to open link.");
+          setError(ipcErrorMessage(err) || "Failed to open link.");
         });
       });
       terminal.loadAddon(fitAddon);
@@ -258,7 +280,9 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
             })
             .then((updatedTab) => {
               setTabs((current) =>
-                current.map((tab) => (tab.id === updatedTab.id ? updatedTab : tab)),
+                current.map((tab) =>
+                  tab.id === updatedTab.id ? { ...updatedTab, checkout: tab.checkout } : tab,
+                ),
               );
             })
             .catch(() => {
@@ -303,7 +327,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
     terminal.loadAddon(
       new WebLinksAddon((_event, uri) => {
         void window.electronAPI.openExternal(uri).catch((err: unknown) => {
-          setError(err instanceof Error ? err.message : "Failed to open link.");
+          setError(ipcErrorMessage(err) || "Failed to open link.");
         });
       }),
     );
@@ -376,10 +400,11 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
         ...(taskId ? { taskId } : {}),
         title: workspace.name || "Terminal",
       });
+      refreshVersion.current++;
       setTabs((current) => uniqueTabs([...current, tab]));
       setActiveTabId(tab.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create terminal tab.");
+      setError(ipcErrorMessage(err) || "Failed to create terminal tab.");
     } finally {
       createInFlightRef.current = false;
     }
@@ -394,7 +419,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
         });
         setAgentTabs((current) => current.map((tab) => (tab.id === stopped.id ? stopped : tab)));
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to stop the process.");
+        setError(ipcErrorMessage(err) || "Failed to stop the process.");
       }
       return;
     }
@@ -409,7 +434,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
         setTabs((current) => current.map((tab) => (tab.id === updatedTab.id ? updatedTab : tab)));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to stop terminal tab.");
+      setError(ipcErrorMessage(err) || "Failed to stop terminal tab.");
     }
   }, [activeAgentTab, activeTab, taskId, workspace?.id]);
 
@@ -419,7 +444,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
       try {
         await window.electronAPI.closeAgentTerminalTab({ taskId: tab.taskId, tabId: tab.id });
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to close the process tab.");
+        setError(ipcErrorMessage(err) || "Failed to close the process tab.");
         return;
       }
       disposeTerminal(tab.id);
@@ -444,6 +469,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
           workspaceId: workspace.id,
           ...(taskId ? { taskId } : {}),
         });
+        refreshVersion.current++;
         disposeTerminal(tabId);
         setTabs((current) => {
           const next = uniqueTabs(current.filter((tab) => tab.id !== tabId));
@@ -462,7 +488,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
           return next;
         });
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to close terminal tab.");
+        setError(ipcErrorMessage(err) || "Failed to close terminal tab.");
       }
     },
     [disposeTerminal, tabs, taskId, workspace?.id],
@@ -553,6 +579,10 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
 
   useEffect(() => {
     if (!workspace?.id) return;
+    const visibleIds = new Set(tabs.map((tab) => tab.id));
+    for (const id of attachedTabIdsRef.current) {
+      if (!visibleIds.has(id)) disposeTerminal(id);
+    }
     for (const tab of tabs) {
       ensureTerminal(tab.id);
       if (attachedTabIdsRef.current.has(tab.id)) continue;
@@ -565,15 +595,18 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
           input: "",
         })
         .catch((err: unknown) => {
-          setError(err instanceof Error ? err.message : "Failed to attach terminal tab.");
+          setError(ipcErrorMessage(err) || "Failed to attach terminal tab.");
         });
     }
-  }, [ensureTerminal, tabs, taskId, workspace?.id]);
+  }, [disposeTerminal, ensureTerminal, tabs, taskId, workspace?.id]);
 
   useEffect(() => {
     return window.electronAPI.onTerminalTabOutput((event) => {
       if (!workspace?.id || event.workspaceId !== workspace.id) return;
-      const handle = ensureTerminal(event.tabId);
+      // Other checkouts keep running in the same window. Only draw attached tabs.
+      if (!attachedTabIdsRef.current.has(event.tabId)) return;
+      const handle = terminalHandlesRef.current[event.tabId];
+      if (!handle) return;
       handle.terminal.write(event.output);
       if (event.cwd || event.status) {
         setTabs((current) =>
@@ -590,7 +623,7 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
         );
       }
     });
-  }, [ensureTerminal, workspace?.id]);
+  }, [workspace?.id]);
 
   useEffect(() => {
     if (!shownTabId) return;
@@ -625,6 +658,26 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
   }, [disposeTerminal]);
 
   if (!workspace) return null;
+  const origin = activeTab?.checkout;
+  const emptyError = !shownTabId && Boolean(error);
+  const retry = () => {
+    userClosedAllTabsRef.current = false;
+    autoCreateAttemptedRef.current = false;
+    void refresh();
+  };
+  const directory = activeTab?.cwd || activeAgentTab?.cwd;
+  const location = [
+    window.coworkBrowserHost ? "Remote" : "Local",
+    workspace.name,
+    origin?.branch,
+    origin?.changedFiles === undefined
+      ? null
+      : origin.changedFiles === 0
+        ? "Clean"
+        : `${origin.changedFiles} changed`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
     <section className="terminal-dock" aria-label="Terminal tabs">
@@ -642,7 +695,11 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
                   setNotice(null);
                   setActiveTabId(tab.id);
                 }}
-                title={tab.cwd}
+                title={
+                  tab.checkout?.startingBranch
+                    ? `Started on ${tab.checkout.startingBranch}\n${tab.cwd}`
+                    : tab.cwd
+                }
               >
                 <SquareTerminal size={13} />
                 <span>{getTabLabel(tab, workspace)}</span>
@@ -663,14 +720,10 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
             </div>
           ))
         ) : agentTabs.length === 0 ? (
-          <button
-            type="button"
-            className="terminal-dock-tab active"
-            onClick={() => void createTab()}
-          >
+          <span className="terminal-dock-placeholder">
             <SquareTerminal size={13} />
-            <span>{workspace.name || "terminal"}</span>
-          </button>
+            {emptyError ? "Terminal unavailable" : tabsLoaded ? "Terminal" : "Loading terminal…"}
+          </span>
         ) : null}
         {agentTabs.map((tab) => (
           <div
@@ -704,15 +757,26 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
             </button>
           </div>
         ))}
-        <button
-          type="button"
-          className="terminal-dock-icon-btn"
-          onClick={() => void createTab()}
-          title="New terminal tab"
-        >
-          <Plus size={14} />
-        </button>
+        {!emptyError && (
+          <button
+            type="button"
+            className="terminal-dock-icon-btn"
+            onClick={() => void createTab()}
+            title="New terminal tab"
+            aria-label="New terminal tab"
+          >
+            <Plus size={14} />
+          </button>
+        )}
         <div className="terminal-dock-spacer" />
+        {directory && (
+          <div className="terminal-dock-location" title={`${location}\n${directory}`}>
+            <span>{location}</span>
+            <span className="terminal-dock-cwd">
+              <bdi>{directory}</bdi>
+            </span>
+          </div>
+        )}
         {activeTabRunning && (
           <button type="button" className="terminal-dock-action" onClick={() => void stopTab()}>
             Stop
@@ -743,7 +807,17 @@ export const TerminalTabsDock = memo(function TerminalTabsDock({
           />
         ))}
         {error ? (
-          <div className="terminal-dock-error">{error}</div>
+          <div
+            className={emptyError ? "terminal-dock-error empty" : "terminal-dock-error"}
+            role="alert"
+          >
+            <span>{error}</span>
+            {emptyError && (
+              <button type="button" className="terminal-dock-action" onClick={retry}>
+                Retry
+              </button>
+            )}
+          </div>
         ) : notice ? (
           <div className="terminal-dock-notice" role="status">
             {notice}

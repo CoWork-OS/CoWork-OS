@@ -1,11 +1,24 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 import { Copy, ExternalLink, FolderOpen, PanelRight, RefreshCw } from "lucide-react";
 import { getSidePanelViewerKind } from "../utils/open-file-in-panel";
+import {
+  TaskFilePrefixContext,
+  taskFilePath,
+  UNAVAILABLE_TASK_FILE,
+} from "../utils/task-file-path";
 import { useKeepFileCurrent } from "./KeepFileCurrent/keep-file-current-context";
 import "./file-action-menu.css";
 
-type FileActionMenuState = { path: string; x: number; y: number };
+type FileActionMenuState = { path: string; x: number; y: number; anchor?: HTMLElement };
 
 const MENU_VIEWPORT_PADDING = 8;
 
@@ -23,6 +36,7 @@ function FileActionMenu({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState({ top: state.y, left: state.x });
   const { path } = state;
+  const scopedPath = taskFilePath(useContext(TaskFilePrefixContext), workspacePath, path);
   const opensInPanel = Boolean(getSidePanelViewerKind(path));
   const keepCurrent = useKeepFileCurrent();
   const kept = keepCurrent?.keptCurrent(path) ?? null;
@@ -50,20 +64,44 @@ function FileActionMenu({
       onClose();
     };
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.defaultPrevented) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        if (state.anchor?.isConnected) state.anchor.focus();
+      } else if (
+        menuRef.current?.contains(event.target as Node) &&
+        ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)
+      ) {
+        const items = Array.from(
+          menuRef.current.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)'),
+        );
+        if (!items.length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const index = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next =
+          event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? items.length - 1
+              : (index + items.length + (event.key === "ArrowUp" ? -1 : 1)) % items.length;
+        items[next]?.focus();
+      }
     };
     window.addEventListener("pointerdown", handlePointerDown, true);
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("resize", onClose);
     window.addEventListener("scroll", onClose, true);
     menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     return () => {
       window.removeEventListener("pointerdown", handlePointerDown, true);
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("resize", onClose);
       window.removeEventListener("scroll", onClose, true);
     };
-  }, [onClose]);
+  }, [onClose, state.anchor]);
 
   const run = (action: () => unknown) => {
     onClose();
@@ -89,7 +127,13 @@ function FileActionMenu({
       <button
         type="button"
         role="menuitem"
-        onClick={() => run(() => window.electronAPI.openFile(path, workspacePath))}
+        onClick={() =>
+          run(() =>
+            scopedPath
+              ? window.electronAPI.openFile(scopedPath, workspacePath)
+              : window.alert(UNAVAILABLE_TASK_FILE),
+          )
+        }
       >
         <ExternalLink size={14} aria-hidden="true" />
         Open with default app
@@ -97,7 +141,13 @@ function FileActionMenu({
       <button
         type="button"
         role="menuitem"
-        onClick={() => run(() => window.electronAPI.showInFinder(path, workspacePath))}
+        onClick={() =>
+          run(() =>
+            scopedPath
+              ? window.electronAPI.showInFinder(scopedPath, workspacePath)
+              : window.alert(UNAVAILABLE_TASK_FILE),
+          )
+        }
       >
         <FolderOpen size={14} aria-hidden="true" />
         Show in Finder
@@ -112,7 +162,7 @@ function FileActionMenu({
       <button
         type="button"
         role="menuitem"
-        onClick={() => run(() => navigator.clipboard.writeText(path))}
+        onClick={() => run(() => navigator.clipboard.writeText(scopedPath ?? path))}
       >
         <Copy size={14} aria-hidden="true" />
         Copy path
@@ -152,7 +202,7 @@ export function useFileActionMenu(options: {
   );
   const openFileActionMenuAt = useCallback((anchor: HTMLElement, path: string) => {
     const rect = anchor.getBoundingClientRect();
-    setState({ path, x: rect.left, y: rect.bottom + 4 });
+    setState({ path, x: rect.left, y: rect.bottom + 4, anchor });
   }, []);
   const menu = state ? (
     <FileActionMenu

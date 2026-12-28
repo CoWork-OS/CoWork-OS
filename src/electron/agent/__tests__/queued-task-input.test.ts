@@ -3,6 +3,8 @@ import {
   deleteQueuedFollowUp,
   editQueuedFollowUp,
   listQueuedTaskInputs,
+  queuedFollowUpForSend,
+  steerQueuedFollowUp,
 } from "../queued-task-input";
 import { isDeletedQueuedFollowUp, isWaitingToBeRead } from "../../../shared/queued-task-input";
 import type { Task, TaskEvent } from "../../../shared/types";
@@ -48,6 +50,73 @@ function setup(payload = {}) {
 }
 
 describe("server-owned queued inputs", () => {
+  it("promotes a queued correction once without resubmitting text or dropping attachments", () => {
+    const { input, pending, receipt, runtime } = setup({ waitForTurn: true });
+    const live = Object.assign(pending, { waitForTurn: true });
+    runtime.changesInteractionMode = () => false;
+    const persist = vi.fn();
+    const click = {
+      taskId: input.taskId,
+      id: input.id,
+      expectedRevision: 0,
+      delivery: "next_step" as const,
+    };
+    steerQueuedFollowUp(click, [receipt], runtime, persist);
+    expect(persist).toHaveBeenCalledOnce();
+    const updated = persist.mock.calls[0][0];
+    expect(updated).toMatchObject({
+      id: receipt.id,
+      payload: {
+        waitForTurn: false,
+        queuedEditRevision: 1,
+        deliveryStatus: "queued",
+        message: "old",
+      },
+    });
+    expect(live).toMatchObject({ waitForTurn: false, images: [{ id: "attachment" }] });
+    expect(runtime.saveSnapshot).toHaveBeenCalledOnce();
+    expect(() => steerQueuedFollowUp(click, [updated], runtime, persist)).toThrow(/changed/);
+    expect(persist).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the original timing when a mode change, stale text or failed write blocks steering", () => {
+    const { input, pending, receipt, runtime } = setup({ waitForTurn: true });
+    const live = Object.assign(pending, { waitForTurn: true });
+    const click = {
+      taskId: input.taskId,
+      id: input.id,
+      expectedRevision: 0,
+      delivery: "next_step" as const,
+    };
+    const persist = vi.fn(() => {
+      throw new Error("storage failed");
+    });
+    runtime.changesInteractionMode = () => true;
+    expect(() => steerQueuedFollowUp(click, [receipt], runtime, persist)).toThrow(/cannot steer/);
+    runtime.changesInteractionMode = () => false;
+    live.message = "different";
+    expect(() => steerQueuedFollowUp(click, [receipt], runtime, persist)).toThrow(/cannot steer/);
+    live.message = "old";
+    expect(() => steerQueuedFollowUp(click, [receipt], runtime, persist)).toThrow(/storage failed/);
+    expect(live.waitForTurn).toBe(true);
+    expect(runtime.saveSnapshot).not.toHaveBeenCalled();
+  });
+  it("binds Send now to the latest reviewed receipt, including edits that restore old text", () => {
+    const { input, pending, receipt, runtime } = setup();
+    const click = { taskId: input.taskId, id: input.id, expectedRevision: 0 };
+    expect(queuedFollowUpForSend(click, [receipt], runtime)).toBe("old");
+    const updated = { ...receipt, payload: { ...receipt.payload, queuedEditRevision: 2 } };
+    expect(() => queuedFollowUpForSend(click, [receipt, updated], runtime)).toThrow(/changed/);
+    const latest = { ...click, expectedRevision: 2 };
+    expect(queuedFollowUpForSend(latest, [receipt, updated], runtime)).toBe("old");
+    pending.message = "unexpected replacement";
+    expect(() => queuedFollowUpForSend(latest, [updated], runtime)).toThrow(/changed/);
+    expect(() => queuedFollowUpForSend({ ...latest, taskId: "other" }, [updated], runtime)).toThrow(
+      /removed/,
+    );
+    expect(runtime.removeFollowUpAtTurnBoundary).not.toHaveBeenCalled();
+  });
+
   it("deletes only a waiting follow-up and discards its text and attachment metadata", () => {
     const { input, receipt, runtime } = setup({ waitForTurn: true, images: [{ id: "image" }] });
     const persist = vi.fn();

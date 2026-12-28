@@ -128,6 +128,11 @@ export type SettingsCategory =
   | "guardrails"
   | "permissions"
   | "protected-credentials"
+  // User-captured browser checks, encrypted locally and kept out of the source tree.
+  | `visual-checks:${string}`
+  | `related-branches:${string}`
+  | `release-review:${string}`
+  | "release-review-recipes"
   // Tokens CoWork uses to read vault references (1Password, Bitwarden Secrets Manager).
   | "secret-sources"
   | "hooks"

@@ -1612,6 +1612,7 @@ export class ToolRegistry {
       timeout: resolveRunCommandTimeoutMs(input, runtime?.timeoutMs),
       signal,
       authorizeDispatch,
+      verifyShellContext: tracker?.verifyShellContext,
     });
   }
 

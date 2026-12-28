@@ -323,7 +323,7 @@ function finishedActivityLabel(latest: TaskEvent, events: TaskEvent[]): string {
   return label;
 }
 
-function activityLabel(event: TaskEvent, running: boolean): string {
+export function activityLabel(event: TaskEvent, running: boolean): string {
   const payload = asObject(event.payload);
   const step = asObject(payload.step);
   const type = getEffectiveTaskEventType(event);

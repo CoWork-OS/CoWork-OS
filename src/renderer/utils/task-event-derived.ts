@@ -1,4 +1,5 @@
 import { normalizeWorkspacePathKey } from "./artifact-revisions";
+import { committedOutputs, internalReport } from "./commit-outputs";
 import type {
   ActivityGroupViewModel,
   PlanStep,
@@ -720,6 +721,14 @@ function deriveFiles(
     const effectiveType = getEffectiveTaskEventType(event);
     const payload = asObject(event.payload);
     const undone = getUndoneFilePaths(event);
+    if (effectiveType === "worktree_committed" && !guestComputer) {
+      for (const name of committedOutputs(event)) {
+        const key = normalizeWorkspacePathKey(workspace?.path, name);
+        if (!fileMap.has(key) && !undoneKeys.has(key))
+          fileMap.set(key, { path: key, action: "modified", timestamp: event.timestamp });
+      }
+      continue;
+    }
     if (undone) {
       for (const undonePath of undone.paths) {
         const key = normalizeWorkspacePathKey(workspace?.path, undonePath);
@@ -793,6 +802,7 @@ function deriveFiles(
   }
 
   return [...fileMap.values()]
+    .filter((file) => !internalReport(file.path))
     .filter((file) => !file.path.endsWith("/") && !file.path.endsWith("\\"))
     .sort((a, b) => b.timestamp - a.timestamp);
 }
@@ -1185,12 +1195,17 @@ export function deriveSharedTaskEventUiState(
       index >= currentTurnIndex &&
       LIVE_PROJECTION_FORCE_VISIBLE_TYPES.has(effectiveType) &&
       !(effectiveType === "assistant_message" && asObject(event.payload).internal === true);
-    const visibility = forceLive
-      ? "live"
-      : classifyTaskEventForRenderer(event, {
-          taskStatus: params.task?.status,
-          verboseSteps: params.verboseSteps,
-        });
+    const visibility =
+      !params.verboseSteps &&
+      effectiveType === "artifact_created" &&
+      internalReport(event.payload?.path)
+        ? "inspect-only"
+        : forceLive
+          ? "live"
+          : classifyTaskEventForRenderer(event, {
+              taskStatus: params.task?.status,
+              verboseSteps: params.verboseSteps,
+            });
     if (visibility === "live") {
       liveEvents.push(event);
     } else if (visibility === "inspect-only") {

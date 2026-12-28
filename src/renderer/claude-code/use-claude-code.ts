@@ -37,7 +37,7 @@ export async function keepClaudeCodeNewSession(
 }
 
 /** The runtime's state as the main process last saw it. Null in the browser app. */
-export function useClaudeCodeState(): ClaudeCodeState | null {
+export function useClaudeCodeState(enabled = true): ClaudeCodeState | null {
   const [state, setState] = useState<ClaudeCodeState | null>(null);
 
   const load = useCallback(() => {
@@ -52,7 +52,7 @@ export function useClaudeCodeState(): ClaudeCodeState | null {
   }, []);
 
   useEffect(() => {
-    if (!claudeCodeAvailable()) return;
+    if (!enabled || !claudeCodeAvailable()) return;
     load();
     const onChanged = (event: Event) => setState((event as CustomEvent<ClaudeCodeState>).detail);
     window.addEventListener(CHANGED_EVENT, onChanged);
@@ -63,7 +63,7 @@ export function useClaudeCodeState(): ClaudeCodeState | null {
       window.removeEventListener(CHANGED_EVENT, onChanged);
       stop?.();
     };
-  }, [load]);
+  }, [enabled, load]);
 
   return state;
 }

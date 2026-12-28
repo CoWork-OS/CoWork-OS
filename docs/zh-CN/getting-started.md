@@ -52,4 +52,4 @@ Send the invitations,Ana,Blocked,High,2026-03-04,2026-03-11
 
 任务完成后，打开它创建的表格并检查内容：表格应有一行表头和四行任务，“Order event banners” 的 **Owner** 应为 **Ravi**。然后要求修改一次。任务耗时取决于模型和所要求的工作，CoWork 会在任务时间线中显示进度。之后你可以再选择一个包含自己文件的文件夹。
 
-收到回复后，空的输入框可能会建议下一条消息。按 **Tab** 接受，按需编辑后发送。预测功能使用你选择的 LLM 提供商，即使你忽略建议也会消耗 token；启用了配置文件路由时会使用配置的 Cheap 模型。可在 **Settings → Appearance → Composer → Enable composer predictions** 中开启或关闭。首次出现可用的预测时，还会打开一次性的侧边栏提示。参见 [Composer Predictions](../composer-predictions.md)。
+消息预测默认关闭。可在 **Settings → Appearance → Composer → Enable composer predictions** 中开启。开启后，完成或重新打开支持此功能的对话时，若输入框为空，CoWork 可能会将初始提示和最近的消息发送给该会话的模型提供商。若未指定，则使用默认提供商。即使你忽略建议，也可能消耗 token。按 **Tab** 将建议填入草稿，按需编辑后再发送。首次出现可用的预测时，侧边栏还会显示一次提示。参见 [Composer Predictions](../composer-predictions.md)。

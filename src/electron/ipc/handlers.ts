@@ -13,6 +13,7 @@ import { USER_TYPED_TASK_PROMPT } from "../agent/task-prompt-provenance";
 import {
   COMPOSER_PREDICTION_CHANNEL,
   COMPOSER_PREDICTION_CANCEL_CHANNEL,
+  canPredictForTask,
 } from "../../shared/composer-predictions";
 import {
   readAuthorizedApprovalDraftPreview,
@@ -211,10 +212,15 @@ function validateComposerDraftOwner(
   const workspaceId = requireString(request.workspaceId, "workspaceId");
   if (workspaceId.length > 256) throw new Error("workspaceId is too long.");
   const surface =
-    request.surface === "side-chat" || request.surface === "main" ? request.surface : null;
+    request.surface === "side-chat" || request.surface === "main" || request.surface === "build"
+      ? request.surface
+      : null;
   if (!surface) throw new Error("Invalid composer draft surface.");
   const taskId = optionalString(request.taskId) ?? null;
   const remoteDeviceId = optionalString(request.remoteDeviceId);
+  if (surface === "build" && (taskId || scope !== "local")) {
+    throw new Error("Build drafts require a local workspace and no conversation.");
+  }
   if (taskId && taskId.length > 256) throw new Error("taskId is too long.");
   if (remoteDeviceId && remoteDeviceId.length > 256) {
     throw new Error("remoteDeviceId is too long.");
@@ -306,8 +312,15 @@ import {
   normalizeHostname,
 } from "../security/address-classes";
 import { getLocalPreviewProcessService } from "../preview/LocalPreviewProcessService";
+import { resolvePreviewCheckout } from "../preview/preview-checkout";
+import { requirePreviewScript } from "../preview/checkout-manifest";
+import { setupVisualCheckHandlers } from "./visual-check-handlers";
+import { setupRelatedBranchHandlers } from "./related-branch-handlers";
+import { setupReleaseReviewHandlers } from "./release-review-handlers";
+import { setupRepositoryPreflight } from "./repository-preflight";
+import { assertTerminalShellAllowed } from "../terminal/terminal-shell-policy";
 import { getBrowserWorkbenchService } from "../browser/browser-workbench-service";
-import type { LocalPreviewStartRequest } from "../../shared/local-preview";
+import type { LocalPreviewProcessInfo } from "../../shared/local-preview";
 import { ContextPolicyManager } from "../gateway/context-policy-repository-facades";
 import { OnboardingProfileService } from "../onboarding/OnboardingProfileService";
 import type { ApplyOnboardingProfileRequest } from "../../shared/onboarding";
@@ -346,8 +359,6 @@ import {
   ChronicleSettings,
   ChronicleCaptureStatus,
   LLMRoutingRuntimeState,
-  ShellSessionInfo,
-  TerminalTabRunResult,
   TaskEvent,
   TaskEventDetailRequest,
   TaskEventDetailResult,
@@ -396,12 +407,11 @@ import {
 } from "../agent/llm/openai-siwc-oauth";
 import { testJevProvider } from "../agent/jev";
 import { SearchProviderFactory, SearchSettings, SearchProviderType } from "../agent/search";
-import { TerminalPtyManager } from "../terminal/TerminalPtyManager";
-import { assertTerminalShellAllowed } from "../terminal/terminal-shell-policy";
+import { setupTerminalTabHandlers } from "./terminal-tab-handlers";
+import { resolveTerminalCheckout } from "../terminal/terminal-checkout";
 import { setupTerminalBlockRunHandlers } from "./terminal-block-run-handlers";
 import { setupSecurityFindingsHandlers } from "./security-findings-handlers";
 import { setupAgentTerminalHandlers } from "./agent-terminal-handlers";
-import { normalizeTerminalAttachInput } from "../terminal/terminal-input-policy";
 import { ChannelGateway } from "../gateway";
 
 import { getUpdatePrompt, UpdatePreferencesStore, updateManager } from "../updater";
@@ -539,6 +549,11 @@ import { setupSessionInviteAcceptHandler } from "./session-invite-handlers";
 import { setupFileHubHandlers } from "./file-hub-handlers";
 import { setupWorkspaceProjectHandlers } from "./workspace-project-handlers";
 import { admitFirstTask } from "./first-task-admission";
+import {
+  checkComparisonAgentOptions,
+  checkDraftModel,
+  draftComparisonCriteria,
+} from "./draft-task-launch";
 import { WorkspaceProjectService } from "../projects/WorkspaceProjectService";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
@@ -712,6 +727,8 @@ import { setupGpuMachineHandlers } from "./gpu-machine-handlers";
 import { isMainWindowSender, setupClaudeCodeHandlers } from "./claude-code-handlers";
 import { setupOnboardingHandlers } from "./onboarding-handlers";
 import { setupSecondOpinionHandlers } from "./second-opinion-handlers";
+import { setupAgentHandoffHandlers } from "./agent-handoff-handlers";
+import { setupWorktreeHandlers } from "./worktree-handlers";
 import { setWorkspaceRootsSource } from "../agent/claude-code/locate";
 import { claudeCodeTurnPermits } from "../agent/claude-code/provenance";
 import {
@@ -1386,22 +1403,6 @@ function readMailboxIpcId(
   return value;
 }
 
-async function resolveWorkspaceContainedCwd(workspacePath: string, cwd?: string): Promise<string> {
-  const workspaceRealPath = await fs.realpath(workspacePath);
-  const candidate =
-    !cwd || cwd === "."
-      ? workspaceRealPath
-      : path.isAbsolute(cwd)
-        ? cwd
-        : path.resolve(workspaceRealPath, cwd);
-  const candidateRealPath = await fs.realpath(candidate);
-  const relative = path.relative(workspaceRealPath, candidateRealPath);
-  if (relativePathEscapes(relative)) {
-    throw new Error("Terminal cwd must stay within the workspace.");
-  }
-  return candidateRealPath;
-}
-
 async function approveTerminalCommand(params: {
   agentDaemon: AgentDaemon;
   taskId: string;
@@ -1716,8 +1717,8 @@ export async function setupIpcHandlers(
       if (typeof request?.revision !== "string" || request.revision.length > 200) return null;
       const task = await taskRepo.findById(taskId);
       if (!task || !classifyRunOutcome(task).canAdvance) return null;
-      // A session in Claude Code or another agent is never sent to another provider.
-      if (isPersonalRuntime(task.agentConfig)) return null;
+      // Review packets, handoffs and installed agents have their own delivery scope.
+      if (!canPredictForTask(task)) return null;
       const events = await taskEventRepo.findByTaskIdAndTypes(
         taskId,
         ["user_message", "assistant_message", "task_completed"],
@@ -1753,8 +1754,21 @@ export async function setupIpcHandlers(
           if (
             signal.aborted ||
             !queuedTask ||
+            !canPredictForTask(queuedTask) ||
             !classifyRunOutcome(queuedTask).canAdvance ||
             predictionRevision(queuedEvents) !== request.revision
+          )
+            return null;
+          // Never send a queued excerpt to a destination the person has since changed.
+          const activeSelection = resolveComposerPredictionModel({
+            agentConfig: await effectiveTaskModelConfigFor(queuedTask, (roleId) =>
+              agentRoleRepo.findById(roleId),
+            ),
+          });
+          if (
+            signal.aborted ||
+            activeSelection.providerType !== selection.providerType ||
+            activeSelection.modelId !== selection.modelId
           )
             return null;
           const provider = LLMProviderFactory.createProvider({
@@ -1763,8 +1777,8 @@ export async function setupIpcHandlers(
           });
           const { generateComposerPrediction } = await import("../agent/ComposerPredictionService");
           return generateComposerPrediction(
-            task,
-            events,
+            queuedTask,
+            queuedEvents,
             request.revision,
             provider,
             selection.modelId,
@@ -1779,6 +1793,7 @@ export async function setupIpcHandlers(
         20,
       );
       return current &&
+        canPredictForTask(current) &&
         classifyRunOutcome(current).canAdvance &&
         predictionRevision(latestEvents) === request.revision
         ? prediction
@@ -1893,19 +1908,6 @@ export async function setupIpcHandlers(
     .catch((error) => logger.warn("AgentMail realtime failed to start", error));
   const contextPolicyManager = new ContextPolicyManager(db);
   const channelSpecializationRepo = new ChannelSpecializationRepository(db);
-  const resolveTerminalTask = async (
-    workspace: Workspace,
-    taskId?: string,
-  ): Promise<Task | undefined> => {
-    const normalizedTaskId = typeof taskId === "string" ? taskId.trim() : "";
-    if (!normalizedTaskId) return undefined;
-    const task = await taskRepo.findById(normalizedTaskId);
-    if (!task) throw new Error("Task not found for terminal access.");
-    if (task.workspaceId !== workspace.id) {
-      throw new Error("Terminal task does not belong to the selected workspace.");
-    }
-    return task;
-  };
   const getRoutineService = () => options?.getRoutineService?.() || null;
   const managedSessionService = new ManagedSessionService(db, agentDaemon, {
     getRoutineService,
@@ -2207,6 +2209,38 @@ export async function setupIpcHandlers(
         requireWorkspaceContainment && workspaceRoot
           ? await resolveRealPathWithinWorkspace(candidate, workspaceRoot)
           : await fs.realpath(candidate);
+      if (
+        requireWorkspaceContainment &&
+        workspaceRoot &&
+        isPathInside(path.join(workspaceRoot, ".cowork-worktrees"), candidate)
+      ) {
+        // A linked checkout can be moved, replaced, or switched to another branch
+        // while a task is open. Never open its same-named file in the main repo.
+        const workspace = await workspaceRepo.findByPath(workspaceRoot);
+        if (!workspace) throw new Error("The project folder is unavailable.");
+        const [directory, name] = path.relative(workspaceRoot, candidate).split(path.sep);
+        const root = path.join(await fs.realpath(workspaceRoot), directory, name || "");
+        const entries = await agentDaemon.getWorktreeManager().listForWorkspace(workspace.id);
+        const info = entries.find(
+          (item) => item.status === "active" && path.basename(item.worktreePath) === name,
+        );
+        const task = info ? await agentDaemon.getTaskById(info.taskId) : undefined;
+        if (!task) throw new Error("This worktree is no longer active. Select a current task.");
+        const { checkout } = await resolveTerminalCheckout(agentDaemon, workspace, task);
+        if (
+          checkout.kind !== "worktree" ||
+          checkout.root !== root ||
+          !isPathInside(root, realPath)
+        ) {
+          throw new Error("This file is outside the task's worktree.");
+        }
+        agentDaemon.assertTaskWorkspaceFilesystemAccess(
+          task.id,
+          realPath,
+          options?.exactPath ? "write" : "read",
+          "worktree file",
+        );
+      }
       return { resolvedPath: candidate, realPath, attemptedPaths };
     }
 
@@ -4670,182 +4704,11 @@ export async function setupIpcHandlers(
     },
   });
 
-  ipcMain.handle(
-    IPC_CHANNELS.TERMINAL_TAB_LIST,
-    async (_, data?: { workspaceId?: string; taskId?: string }): Promise<ShellSessionInfo[]> => {
-      const workspace = await workspaceRepo.findById(data?.workspaceId || "");
-      if (!workspace) throw new Error("Workspace not found.");
-      return TerminalPtyManager.getInstance().listTabs(workspace.id);
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.TERMINAL_TAB_CREATE,
-    async (
-      _event,
-      data: {
-        workspaceId: string;
-        taskId?: string;
-        cwd?: string;
-        title?: string;
-      },
-    ): Promise<ShellSessionInfo> => {
-      const workspace = await workspaceRepo.findById(data?.workspaceId);
-      if (!workspace) throw new Error("Workspace not found.");
-      assertTerminalShellAllowed(workspace, await resolveTerminalTask(workspace, data?.taskId));
-      const cwd = await resolveWorkspaceContainedCwd(workspace.path, data.cwd);
-      return TerminalPtyManager.getInstance().createTab({
-        workspaceId: workspace.id,
-        workspacePath: workspace.path,
-        cwd,
-        title: data.title,
-      });
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.TERMINAL_TAB_RUN,
-    async (
-      _event,
-      data: {
-        tabId: string;
-        workspaceId: string;
-        taskId: string;
-        command: string;
-        cwd?: string;
-        timeoutMs?: number;
-      },
-    ): Promise<TerminalTabRunResult> => {
-      const workspace = await workspaceRepo.findById(data?.workspaceId);
-      if (!workspace) throw new Error("Workspace not found.");
-      if (!data?.tabId || !data?.command?.trim()) {
-        throw new Error("Terminal tab id and command are required.");
-      }
-      const taskId = typeof data.taskId === "string" ? data.taskId.trim() : "";
-      const task = taskId ? await taskRepo.findById(taskId) : undefined;
-      if (!taskId || !task) {
-        throw new Error("A valid task id is required to run terminal tab commands.");
-      }
-      if (task.workspaceId !== workspace.id) {
-        throw new Error("Terminal task does not belong to the selected workspace.");
-      }
-      assertTerminalShellAllowed(workspace, task);
-      const cwd = await resolveWorkspaceContainedCwd(workspace.path, data.cwd);
-      const timeoutMs = data.timeoutMs || 60 * 60 * 1000;
-      const manager = TerminalPtyManager.getInstance();
-      const tab = manager.listTabs(workspace.id).find((session) => session.id === data.tabId);
-      if (!tab) {
-        throw new Error("Terminal tab not found for workspace.");
-      }
-      await approveTerminalCommand({
-        agentDaemon,
-        taskId,
-        command: data.command,
-        cwd,
-        timeoutMs,
-      });
-      agentDaemon.logEvent(taskId, "tool_call", {
-        tool: "run_command",
-        command: data.command,
-        cwd,
-        source: "terminal_tab",
-      });
-      const updatedTab = manager.runCommandInTab(data.tabId, data.command);
-      agentDaemon.logEvent(taskId, "tool_result", {
-        tool: "run_command",
-        success: true,
-        exitCode: null,
-        terminationReason: undefined,
-        source: "terminal_tab",
-      });
-      return {
-        tab: updatedTab,
-        success: true,
-        stdout: "",
-        stderr: "",
-        exitCode: null,
-        terminationReason: undefined,
-      };
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.TERMINAL_TAB_WRITE,
-    async (
-      event,
-      data: { tabId: string; workspaceId: string; taskId?: string; input: string },
-    ): Promise<ShellSessionInfo> => {
-      const workspace = await workspaceRepo.findById(data?.workspaceId);
-      if (!workspace) throw new Error("Workspace not found.");
-      assertTerminalShellAllowed(workspace, await resolveTerminalTask(workspace, data?.taskId));
-      const manager = TerminalPtyManager.getInstance();
-      const tab = manager.listTabs(workspace.id).find((session) => session.id === data.tabId);
-      if (!tab) throw new Error("Terminal tab not found for workspace.");
-      const input = normalizeTerminalAttachInput(data?.input);
-      manager.attachTerminalTabOutput(
-        data.tabId,
-        `webContents:${event.sender.id}`,
-        (outputEvent) => {
-          event.sender.send(IPC_CHANNELS.TERMINAL_TAB_OUTPUT, {
-            tabId: data.tabId,
-            workspaceId: workspace.id,
-            stream: outputEvent.stream,
-            output: outputEvent.output,
-            cwd: outputEvent.cwd,
-            status: outputEvent.status,
-            timestamp: Date.now(),
-          });
-        },
-      );
-      return input ? manager.writeToTab(data.tabId, input) : tab;
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.TERMINAL_TAB_RESIZE,
-    async (
-      _,
-      data: { tabId: string; workspaceId: string; taskId?: string; cols: number; rows: number },
-    ): Promise<ShellSessionInfo> => {
-      const workspace = await workspaceRepo.findById(data?.workspaceId);
-      if (!workspace) throw new Error("Workspace not found.");
-      assertTerminalShellAllowed(workspace, await resolveTerminalTask(workspace, data?.taskId));
-      const manager = TerminalPtyManager.getInstance();
-      const tab = manager.listTabs(workspace.id).find((session) => session.id === data.tabId);
-      if (!tab) throw new Error("Terminal tab not found for workspace.");
-      return manager.resizeTab(data.tabId, data.cols, data.rows);
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.TERMINAL_TAB_STOP,
-    async (
-      _,
-      data: { tabId: string; workspaceId: string; taskId?: string },
-    ): Promise<ShellSessionInfo | null> => {
-      const workspace = await workspaceRepo.findById(data?.workspaceId);
-      if (!workspace) throw new Error("Workspace not found.");
-      const manager = TerminalPtyManager.getInstance();
-      const tab = manager.listTabs(workspace.id).find((session) => session.id === data.tabId);
-      if (!tab) throw new Error("Terminal tab not found for workspace.");
-      return manager.stopTab(data.tabId);
-    },
-  );
-
-  ipcMain.handle(
-    IPC_CHANNELS.TERMINAL_TAB_CLOSE,
-    async (
-      _,
-      data: { tabId: string; workspaceId: string; taskId?: string },
-    ): Promise<ShellSessionInfo | null> => {
-      const workspace = await workspaceRepo.findById(data?.workspaceId);
-      if (!workspace) throw new Error("Workspace not found.");
-      const manager = TerminalPtyManager.getInstance();
-      const tab = manager.listTabs(workspace.id).find((session) => session.id === data.tabId);
-      if (!tab) throw new Error("Terminal tab not found for workspace.");
-      return manager.closeTab(data.tabId);
-    },
-  );
+  setupTerminalTabHandlers({
+    agentDaemon,
+    authorizeTask: authorizeTaskForEvent,
+    approveTerminalCommand,
+  });
 
   // Task handlers
   ipcMain.handle(IPC_CHANNELS.TASK_CREATE, async (event, data) => {
@@ -4884,6 +4747,12 @@ export async function setupIpcHandlers(
         connectedAgent.agentId,
         connectedAgent.options,
       );
+      if (normalizedAgentConfig.compareGroupId) {
+        checkComparisonAgentOptions(
+          connectedAgent.options,
+          normalizedAgentConfig.externalRuntime.options,
+        );
+      }
     }
 
     const mentionedAgentRoleIds = validated.agentMentions?.length
@@ -4893,7 +4762,9 @@ export async function setupIpcHandlers(
           await agentRoleRepo.findAll(false),
         )
       : [];
+    checkDraftModel(normalizedAgentConfig);
     const taskInput: Omit<Task, "id" | "createdAt" | "updatedAt"> = {
+      ...draftComparisonCriteria(normalizedAgentConfig),
       title,
       prompt,
       // Collaborative setup is prepared from the durable queue, including after a crash.
@@ -5065,6 +4936,8 @@ export async function setupIpcHandlers(
       nextTaskId?: unknown;
       nextRemoteDeviceId?: unknown;
     };
+    if (owner.surface === "build")
+      throw new Error("Build drafts cannot be moved into conversations.");
     const nextTaskId = optionalString(value.nextTaskId) ?? null;
     const nextRemoteDeviceId = optionalString(value.nextRemoteDeviceId);
     if (owner.scope === "remote" && (!nextTaskId || !nextRemoteDeviceId)) {
@@ -5754,6 +5627,7 @@ export async function setupIpcHandlers(
     ) => {
       checkRateLimit(IPC_CHANNELS.TASK_FORK_SESSION);
       const validated = validateInput(ForkSessionSchema, data, "fork session");
+      await authorizeTaskForEvent(event, validated.taskId, "manage");
       const fromEventId =
         typeof validated.fromEventId === "string" && validated.fromEventId.trim().length > 0
           ? validated.fromEventId.trim()
@@ -5826,20 +5700,13 @@ export async function setupIpcHandlers(
     checkRateLimit(IPC_CHANNELS.TASK_SET_MODEL);
     const validated = validateInput(TaskModelSelectionSchema, data, "task model selection");
     await authorizeTaskForEvent(event, validated.taskId, "manage");
-    const task = agentDaemon.setTaskModelSelection(validated.taskId, {
+    // Both the effort and the model belong to this conversation. Changing provider defaults
+    // is a separate Settings action, even for a conversation on the default provider.
+    return agentDaemon.setTaskModelSelection(validated.taskId, {
       providerType: validated.providerType,
       modelKey: validated.modelKey,
+      reasoningEffort: validated.reasoningEffort as LLMReasoningEffort | undefined,
     });
-    if (validated.reasoningEffort) {
-      LLMProviderFactory.saveSettings(
-        LLMProviderFactory.applyReasoningEffortSelection(
-          LLMProviderFactory.loadSettings(),
-          validated.providerType,
-          validated.reasoningEffort as LLMReasoningEffort,
-        ),
-      );
-    }
-    return task;
   });
 
   // The Workspace section's per-conversation connector switches. Narrowing only.
@@ -6343,10 +6210,18 @@ export async function setupIpcHandlers(
     checkRateLimit(IPC_CHANNELS.TASK_PULL_REQUESTS);
     return taskPullRequests.list(pullRequestTaskId(taskId));
   });
-  handleTaskRead(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, async (_, request: unknown) => {
+  handleTaskRead(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS, async (event, request: unknown) => {
     checkRateLimit(IPC_CHANNELS.TASK_PULL_REQUEST_STATUS);
     const body = request && typeof request === "object" ? (request as Record<string, unknown>) : {};
-    return taskPullRequests.status(pullRequestTaskId(body.taskId), body.url, body.force === true);
+    const taskId = pullRequestTaskId(body.taskId);
+    const status = await taskPullRequests.status(taskId, body.url, body.force === true);
+    // Both surfaces read the same owner-authorized PR. Persist a newer observation
+    // even if the release dialog is closed when a check fails.
+    if (typeof body.url === "string" && checkoutReview.isOwner(event)) {
+      await authorizeTaskForEvent(event, taskId, "manage");
+      releaseReviewService.observePullRequest(taskId, body.url, status);
+    }
+    return status;
   });
 
   handleTaskRead(IPC_CHANNELS.TASK_LEARNING_PROGRESS, async (_, taskId: string) => {
@@ -6820,6 +6695,7 @@ export async function setupIpcHandlers(
     return (await managedSessionService.archiveEnvironment(validatedEnvironmentId)) || null;
   });
   setupManagedSessionHandlers({
+    getMainWindow,
     managedSessionService,
     principals: principalCapabilities,
     checkRateLimit,
@@ -6959,8 +6835,38 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.LOCAL_PREVIEW_TEMPLATES, async () =>
     localPreviewService.listTemplates(),
   );
-  ipcMain.handle(IPC_CHANNELS.LOCAL_PREVIEW_START, async (event, request: Any) => {
-    const taskId = requireString(request?.taskId, "taskId");
+  const previewStartSchema = z
+    .object({
+      taskId: UUIDSchema,
+      workspaceId: WorkspaceIdSchema,
+      templateId: z.enum(["npm-dev", "pnpm-dev", "yarn-dev", "bun-dev"]),
+      workingDirectory: z.string().max(4096).optional(),
+      port: z.number().int().min(0).max(65535).optional(),
+      healthPath: z.string().max(256).optional(),
+    })
+    .strict();
+  const currentPreviewCheckout = async (info: LocalPreviewProcessInfo, restarting: boolean) => {
+    const task = await taskRepo.findById(info.taskId);
+    const workspace = await workspaceRepo.findById(info.workspaceId);
+    if (!task || !workspace) throw new Error("The preview task is unavailable.");
+    if (restarting) assertTerminalShellAllowed(workspace, task);
+    const source = await resolvePreviewCheckout(
+      agentDaemon,
+      workspace,
+      task,
+      info.workingDirectory,
+    );
+    if (source.root !== info.workspacePath || source.cwd !== info.workingDirectory) {
+      throw new Error(
+        "The preview is running in a different checkout. Stop it and start a new one.",
+      );
+    }
+    if (restarting) await requirePreviewScript(agentDaemon, task.id, source.cwd);
+    return source;
+  };
+  ipcMain.handle(IPC_CHANNELS.LOCAL_PREVIEW_START, async (event, raw: unknown) => {
+    const request = validateInput(previewStartSchema, raw, "local preview");
+    const { taskId } = request;
     await authorizeTaskForEvent(event, taskId, "contribute");
     const task = await taskRepo.findById(taskId);
     if (!task) throw new Error("Task not found for local preview.");
@@ -6969,17 +6875,21 @@ export async function setupIpcHandlers(
     if (request?.workspaceId !== workspace.id) {
       throw new Error("Local preview workspace does not match the task workspace.");
     }
-    const startRequest: LocalPreviewStartRequest & { workspacePath: string } = {
-      taskId,
-      workspaceId: workspace.id,
-      templateId: request?.templateId,
-      workingDirectory:
-        typeof request?.workingDirectory === "string" ? request.workingDirectory : workspace.path,
-      ...(typeof request?.port === "number" ? { port: request.port } : {}),
-      ...(typeof request?.healthPath === "string" ? { healthPath: request.healthPath } : {}),
-      workspacePath: workspace.path,
-    };
-    return localPreviewService.start(startRequest);
+    assertTerminalShellAllowed(workspace, task);
+    const source = await resolvePreviewCheckout(
+      agentDaemon,
+      workspace,
+      task,
+      request.workingDirectory,
+    );
+    await requirePreviewScript(agentDaemon, task.id, source.cwd);
+    return localPreviewService.start({
+      ...request,
+      workspacePath: source.root,
+      workingDirectory: source.cwd,
+      checkoutKey: source.contentKey,
+      branch: source.branch,
+    });
   });
   ipcMain.handle(IPC_CHANNELS.LOCAL_PREVIEW_STOP, async (event, previewId: string) => {
     const info = await previewForTask(previewId);
@@ -6989,7 +6899,11 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.LOCAL_PREVIEW_RESTART, async (event, previewId: string) => {
     const info = await previewForTask(previewId);
     await authorizeTaskForEvent(event, info.taskId, "contribute");
-    return localPreviewService.restart(info.id);
+    const source = await currentPreviewCheckout(info, true);
+    return localPreviewService.restart(info.id, {
+      checkoutKey: source.contentKey,
+      branch: source.branch,
+    });
   });
   ipcMain.handle(IPC_CHANNELS.LOCAL_PREVIEW_GET, async (event, previewId: string) => {
     const info = await previewForTask(previewId);
@@ -7023,6 +6937,7 @@ export async function setupIpcHandlers(
     if (info.status === "stopped" || info.status === "failed") {
       throw new Error("Local preview is not running.");
     }
+    await currentPreviewCheckout(info, false);
     await getBrowserWorkbenchService().requestOpen({
       taskId: info.taskId,
       sessionId: `local-preview:${info.id}`,
@@ -7067,6 +6982,24 @@ export async function setupIpcHandlers(
   const secureSettingsRepo = SecureSettingsRepository.isInitialized()
     ? SecureSettingsRepository.getInstance()
     : new SecureSettingsRepository(dbManager.getDatabase());
+  const checkoutReview = {
+    agentDaemon,
+    settings: secureSettingsRepo,
+    previews: localPreviewService,
+    authorizeTask: authorizeTaskForEvent,
+    isOwner: (event: IpcMainInvokeEvent) =>
+      isLocalOwner(event) && isMainWindowSender(event, computerUseMainWindow()),
+  };
+  setupVisualCheckHandlers(checkoutReview);
+  setupRelatedBranchHandlers(checkoutReview);
+  const releaseReviewService = setupReleaseReviewHandlers({
+    ...checkoutReview,
+    artifacts: artifactRepo,
+    events: pullRequestEventRepo,
+    pullRequests: taskPullRequests,
+    getMainWindow: computerUseMainWindow,
+    ownerLabel: () => sessionMembershipService.getLocalPrincipal().displayName,
+  });
   const loadSkillsConfig = (): SkillsConfig => {
     const stored = secureSettingsRepo.load<Partial<SkillsConfig>>("skills") || {};
     return {
@@ -7764,10 +7697,15 @@ export async function setupIpcHandlers(
   });
 
   // Typical task cost for a model, from the user's own local history (read-only).
-  ipcMain.handle(IPC_CHANNELS.LLM_TASK_COST_ESTIMATE, async (_, modelId: unknown) => {
-    if (typeof modelId !== "string" || !modelId.trim() || modelId.length > 200) return null;
-    return estimateTaskCost(modelId.trim());
-  });
+  ipcMain.handle(
+    IPC_CHANNELS.LLM_TASK_COST_ESTIMATE,
+    async (_, modelId: unknown, provider?: unknown) => {
+      if (typeof modelId !== "string" || !modelId.trim() || modelId.length > 200) return null;
+      if (provider === undefined) return estimateTaskCost(modelId.trim());
+      if (typeof provider !== "string" || !provider.trim() || provider.length > 200) return null;
+      return estimateTaskCost(modelId.trim(), 3, provider.trim());
+    },
+  );
 
   ipcMain.handle(IPC_CHANNELS.LLM_GET_CONFIG_STATUS, async () => {
     return LLMProviderFactory.getConfigStatus();
@@ -11672,7 +11610,18 @@ export async function setupIpcHandlers(
   });
 
   setupOnboardingHandlers({ getMainWindow: computerUseMainWindow, workspaces: workspaceRepo });
+  setupRepositoryPreflight(agentDaemon, checkoutReview.isOwner);
 
+  setupWorktreeHandlers(agentDaemon, {
+    isOwner: isLocalOwner,
+    authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
+  });
+
+  setupAgentHandoffHandlers({
+    getMainWindow: computerUseMainWindow,
+    authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
+    service: () => agentDaemon.getAgentHandoffs(),
+  });
   setupSecondOpinionHandlers({
     getMainWindow: computerUseMainWindow,
     authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),

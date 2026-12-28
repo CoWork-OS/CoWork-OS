@@ -233,6 +233,18 @@ describe("AgentDaemon.setConnectedAgent", () => {
 });
 
 describe("AgentDaemon.setTaskModelSelection", () => {
+  it("keeps a requested reasoning effort with this conversation and drops the previous model context window", () => {
+    const { daemon } = createDaemonLike({
+      id: "task-1",
+      agentConfig: { modelOptions: { reasoningEffort: "low", contextWindow: 65_536 } },
+    } as Task);
+    const updated = daemon.setTaskModelSelection("task-1", {
+      providerType: "openai",
+      modelKey: "fixture",
+      reasoningEffort: "high",
+    });
+    expect(updated.agentConfig?.modelOptions).toEqual({ reasoningEffort: "high" });
+  });
   it("pins the model on the task only and keeps the rest of its config", () => {
     const { daemon, rows } = createDaemonLike({
       id: "task-1",

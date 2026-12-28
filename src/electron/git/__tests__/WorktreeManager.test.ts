@@ -102,6 +102,16 @@ describeWithSqlite("WorktreeManager", () => {
     ).not.toContain(created.worktreePath);
   });
 
+  it("keeps the original project clean when creating a checkout without an ignore file", async () => {
+    const manager = new WorktreeManagerClass(db);
+    const repo = repository();
+    await manager.createForTask("clean-task", "Pending fix", "workspace-1", repo);
+    expect(fs.existsSync(path.join(repo, ".gitignore"))).toBe(false);
+    expect(
+      execFileSync("git", ["status", "--porcelain", "-uall"], { cwd: repo, encoding: "utf8" }),
+    ).toBe("");
+  });
+
   it("returns secure settings when decryption succeeds", () => {
     mockSecureRepository.loadWithStatus.mockReturnValue({
       status: "success",

@@ -1,5 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { artifactTabLabels } from "../../utils/artifact-tabs";
+import { normalizeWorkspacePathKey } from "../../utils/artifact-revisions";
 import { TurnChangesReview } from "../TurnChangesReview/TurnChangesReview";
 import { ChevronDown, RefreshCw, RotateCcw } from "lucide-react";
 import {
@@ -215,7 +216,7 @@ export function TurnOutputsRow({
     hunk?: { index: number; key: string },
   ) => Promise<TurnFileRevertResult>;
 }) {
-  const { openFileActionMenu, menu } = useFileActionMenu({
+  const { openFileActionMenu, openFileActionMenuAt, menu } = useFileActionMenu({
     workspacePath,
     onOpenInPanel: onOpenFile,
   });
@@ -234,7 +235,18 @@ export function TurnOutputsRow({
     : files.flatMap((file) => (file.review ? [file.review] : []));
   const labels = useMemo(() => artifactTabLabels(files), [files]);
   if (files.length === 0) return null;
-  const lineChanges = changeSet ? summarizeLineChanges(changeSet.files) : null;
+  // A command can produce a file that has no before-image in the tool journal.
+  // Don't describe the journal's partial line count or Undo as the entire diff.
+  const recorded = new Set(
+    changeSet?.files.flatMap((f) =>
+      [f.path, f.displayPath].map((name) => normalizeWorkspacePathKey(workspacePath, name)),
+    ),
+  );
+  const partial =
+    !!changeSet &&
+    files.some((file) => !recorded.has(normalizeWorkspacePathKey(workspacePath, file.path)));
+  const coverage = changeSet?.files.length === 1 ? "1 file" : changeSet?.files.length + " files";
+  const lineChanges = changeSet && !partial ? summarizeLineChanges(changeSet.files) : null;
   const undoBlock = changeSet ? describeUndoBlock(changeSet) : null;
   const confirmUndo = async () => {
     if (!onUndo) return;
@@ -267,7 +279,14 @@ export function TurnOutputsRow({
               className="turn-outputs-file"
               onClick={() => onOpenFile(file.path)}
               onContextMenu={(event) => openFileActionMenu(event, file.path)}
-              title={`${file.path}${keptText ? `\n${keptText}` : ""}\n\nClick to open - Right-click for more options`}
+              aria-keyshortcuts="Shift+F10"
+              onKeyDown={(event) => {
+                if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+                event.preventDefault();
+                event.stopPropagation();
+                openFileActionMenuAt(event.currentTarget, file.path);
+              }}
+              title={`${file.path}${keptText ? `\n${keptText}` : ""}\n\nClick to open · Right-click or Shift+F10 for actions`}
             >
               <FileChipIcon filePath={file.path} />
               <TruncatedText
@@ -317,6 +336,7 @@ export function TurnOutputsRow({
         <button
           type="button"
           className="turn-outputs-view-all"
+          title="Open the session file list. Press Esc to return here."
           onClick={() => onViewAll(files[0].path)}
         >
           Session files
@@ -332,7 +352,7 @@ export function TurnOutputsRow({
             setReviewing(true);
           }}
         >
-          Review
+          {partial ? "Review " + coverage : "Review"}
         </button>
       )}
       {reviewing && reviewTurnKey && onLoadFileDiff && onRevertFile && (
@@ -344,20 +364,25 @@ export function TurnOutputsRow({
         />
       )}
       {changeSet?.undoneAt ? (
-        <span className="turn-outputs-undone">Undone</span>
+        <span className="turn-outputs-undone">{partial ? "Undone · " + coverage : "Undone"}</span>
       ) : changeSet && onUndo ? (
         <button
           type="button"
           className="turn-outputs-undo"
           aria-expanded={confirming}
-          title={undoBlock ?? "Put the files this turn changed back as they were"}
+          title={
+            undoBlock ??
+            (partial
+              ? "Only changes recorded by file tools can be undone here. See the full branch for command output."
+              : "Put the files this turn changed back as they were")
+          }
           onClick={() => {
             setError(null);
             setConfirming((open) => !open);
           }}
         >
           <RotateCcw size={12} aria-hidden="true" />
-          Undo
+          {partial ? "Undo " + coverage : "Undo"}
         </button>
       ) : null}
       {showChecks && reviews.length > 0 && (

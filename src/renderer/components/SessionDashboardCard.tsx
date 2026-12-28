@@ -28,6 +28,8 @@ import type {
 } from "../../shared/local-preview";
 import { buildSessionDashboardMetrics } from "../utils/session-dashboard";
 import { hasLocalPreviewDevScript } from "../utils/session-sidebar-visibility";
+import { taskFilePath, taskFilePrefix } from "../utils/task-file-path";
+import { ipcErrorMessage } from "../utils/ipc-error-message";
 
 interface SessionDashboardCardProps {
   task?: Task;
@@ -131,9 +133,13 @@ export function SessionDashboardCard({
     ]).then(([templates, previews]) => {
       if (cancelled) return;
       const nextTemplates = Array.isArray(templates) ? templates : [];
-      const nextPreview = Array.isArray(previews)
-        ? previews.find((candidate) => candidate.taskId === task.id)
-        : undefined;
+      const taskPreviews = Array.isArray(previews)
+        ? previews.filter((candidate) => candidate.taskId === task.id)
+        : [];
+      const nextPreview =
+        taskPreviews.find(
+          (candidate) => candidate.status === "ready" || candidate.status === "starting",
+        ) ?? taskPreviews.at(-1);
       setPreviewTemplates(nextTemplates);
       setPreview(nextPreview);
       setPreviewTemplateId(nextPreview?.templateId || nextTemplates[0]?.id || "npm-dev");
@@ -144,14 +150,15 @@ export function SessionDashboardCard({
     };
   }, [task?.id, task?.workspaceId, workspacePath, refreshKey]);
 
+  const manifest = taskFilePath(taskFilePrefix(workspacePath, task), workspacePath, "package.json");
   useEffect(() => {
     let cancelled = false;
-    if (!workspacePath || !window.electronAPI?.readFileForViewer) {
+    if (!workspacePath || !manifest || !window.electronAPI?.readFileForViewer) {
       setHasDevScript(false);
       return;
     }
     void window.electronAPI
-      .readFileForViewer("package.json", workspacePath, { includeImageContent: false })
+      .readFileForViewer(manifest, workspacePath, { includeImageContent: false })
       .then((result) => {
         if (cancelled) return;
         if (!result.success || typeof result.data?.content !== "string") {
@@ -170,7 +177,7 @@ export function SessionDashboardCard({
     return () => {
       cancelled = true;
     };
-  }, [workspacePath, refreshKey]);
+  }, [manifest, workspacePath, refreshKey]);
 
   useEffect(() => {
     setPreviewExpanded(false);
@@ -193,11 +200,10 @@ export function SessionDashboardCard({
         taskId: task.id,
         workspaceId: task.workspaceId,
         templateId: previewTemplateId,
-        workingDirectory: workspacePath,
       });
       setPreview(next);
     } catch (cause) {
-      setPreviewError(cause instanceof Error ? cause.message : "Unable to start local preview.");
+      setPreviewError(ipcErrorMessage(cause) || "Unable to start local preview.");
     } finally {
       setPreviewBusy(false);
     }
@@ -210,7 +216,7 @@ export function SessionDashboardCard({
     try {
       setPreview(await window.electronAPI.stopLocalPreview(preview.id));
     } catch (cause) {
-      setPreviewError(cause instanceof Error ? cause.message : "Unable to stop local preview.");
+      setPreviewError(ipcErrorMessage(cause) || "Unable to stop local preview.");
     } finally {
       setPreviewBusy(false);
     }
@@ -223,7 +229,7 @@ export function SessionDashboardCard({
     try {
       setPreview(await window.electronAPI.restartLocalPreview(preview.id));
     } catch (cause) {
-      setPreviewError(cause instanceof Error ? cause.message : "Unable to restart local preview.");
+      setPreviewError(ipcErrorMessage(cause) || "Unable to restart local preview.");
     } finally {
       setPreviewBusy(false);
     }
@@ -237,7 +243,7 @@ export function SessionDashboardCard({
     try {
       setPreview(await window.electronAPI.openLocalPreview(preview.id));
     } catch (cause) {
-      setPreviewError(cause instanceof Error ? cause.message : "Unable to open local preview.");
+      setPreviewError(ipcErrorMessage(cause) || "Unable to open local preview.");
     } finally {
       setPreviewBusy(false);
     }
@@ -368,7 +374,9 @@ export function SessionDashboardCard({
       ) : null}
       {hasPreviewTools ? (
         <div className="session-dashboard-preview">
-          <div className="session-dashboard-section-label">Local preview</div>
+          <div className="session-dashboard-section-label">
+            Local preview{task.worktreeBranch ? ` · ${task.worktreeBranch}` : ""}
+          </div>
           <div className="session-dashboard-preview-controls">
             <select
               aria-label="Local preview command"

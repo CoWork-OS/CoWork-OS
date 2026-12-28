@@ -234,6 +234,7 @@ import * as fsPromises from "fs/promises";
 import * as path from "path";
 import * as os from "os";
 import { createHash, randomUUID } from "crypto";
+import { scopedReviewRequest } from "./second-opinion/review-request";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { AgentDaemon } from "./daemon";
@@ -691,6 +692,7 @@ import { requestsGpuMachine } from "../gpu-machines/request";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
 import { userTypedFollowUpText } from "./follow-up-provenance";
 import { userTypedWords } from "./user-typed-words";
+import { buildWorkspaceRequest } from "../../shared/build-task";
 import { listAttachedFilePaths } from "./runtime/composer-draft-sent-check";
 import { isTaskPromptFromUser } from "./task-prompt-provenance";
 
@@ -11223,6 +11225,14 @@ ${transcript}
       : undefined;
 
     try {
+      if (this.task?.agentConfig?.secondOpinion?.patch) {
+        request = scopedReviewRequest(
+          request,
+          this.task.agentConfig.secondOpinion,
+          effectiveProvider.type,
+          this.modelKey,
+        );
+      }
       const normalizedMessages = assertNormalizedTurnTranscript(request.messages, (message) =>
         this.emitEvent("log", { message }),
       );
@@ -19835,6 +19845,16 @@ ${transcript}
    */
   private async autoGenerateReport(): Promise<void> {
     if (!this.task.agentConfig?.autoReportEnabled) return;
+    // A background summary writes into the very checkout being committed.
+    // Its timing and the project's ignore rules must never decide the patch.
+    // The run summary is already saved with the task. Reports the user asked
+    // the agent to produce still go through its regular file tools.
+    if (
+      this.task.worktreePath ||
+      this.task.agentConfig.requireWorktree ||
+      this.task.agentConfig.worktreeMode === "worktree"
+    )
+      return;
     const reportRunId = this.task.runId;
     // Child lanes (collab members, verifiers, synthesis) hand their output to
     // the parent; writing a report file for each surfaced internal notes as
@@ -26094,6 +26114,9 @@ You are continuing a previous conversation. The context from the previous conver
     // Attached file names and their text are not a request for a project: "config.json" in the
     // attachment list matched the file pattern and paused a new session to ask for a folder.
     raw = userTypedWords(raw);
+    // Build adds "Fix what you find" for preview verification. It says nothing about
+    // whether the person asked to change an existing repository.
+    if (this.task?.agentConfig?.taskOrigin === "build") raw = buildWorkspaceRequest(raw);
 
     const text = raw.toLowerCase().trim();
 
@@ -45373,15 +45396,18 @@ Return ONLY a JSON object:
     opts?: { requiresImageInput?: boolean },
   ): void {
     this.providerFailoverRequiresImageInput = opts?.requiresImageInput === true;
-    this.providerFailoverSelections = LLMProviderFactory.resolveProviderFailoverChain(
-      primarySelection,
-      this.modelSelectionConfig(),
-      {
-        forceProfile,
-        isVerificationTask: this.isVerificationTaskRoute(),
-        requiresImageInput: this.providerFailoverRequiresImageInput,
-      },
-    );
+    this.providerFailoverSelections =
+      this.task?.agentConfig?.secondOpinion?.patch || this.task?.agentConfig?.agentHandoff
+        ? [primarySelection]
+        : LLMProviderFactory.resolveProviderFailoverChain(
+            primarySelection,
+            this.modelSelectionConfig(),
+            {
+              forceProfile,
+              isVerificationTask: this.isVerificationTaskRoute(),
+              requiresImageInput: this.providerFailoverRequiresImageInput,
+            },
+          );
     this.providerFailoverIndex = 0;
     this.providerFailoverPreserveUntil = 0;
   }
@@ -49270,7 +49296,9 @@ Return ONLY a JSON object:
    * Where a waiting message stands: "can_send" and "sending" are about adding it to the running
    * Claude Code turn, "steering" means CoWork's own agent reads it at its next step.
    */
-  queuedMessageState(messageId: string): "can_send" | "sending" | "steering" | "waiting" {
+  queuedMessageState(
+    messageId: string,
+  ): "can_send" | "can_steer" | "sending" | "steering" | "waiting" {
     if (this.sendingNow.has(messageId)) return "sending";
     if (this.steeringNext.has(messageId) && this.isRunning) return "sending";
     const runner = this.acpxRuntimeRunner;
@@ -49279,9 +49307,26 @@ Return ONLY a JSON object:
       (followUp) => followUp.messageId === messageId,
     );
     if (pending && this.isRunning && !this.task.agentConfig?.externalRuntime) {
-      return pending.waitForTurn || runtime.changesInteractionMode(pending)
-        ? "waiting"
-        : "steering";
+      if (runtime.changesInteractionMode(pending)) return "waiting";
+      if (!pending.waitForTurn) return "steering";
+      // Only a local human follow-up can be promoted. A change of interaction
+      // mode ahead of it prevents the native loop reaching it on this turn.
+      if (
+        pending.deliveryMode !== "follow_up" ||
+        pending.messageSource === "agent" ||
+        pending.surfaceOrigin ||
+        pending.senderTaskId ||
+        this.cancelled ||
+        this.shutdownRequested ||
+        this.wrapUpRequested ||
+        this.paused
+      )
+        return "waiting";
+      for (const queued of runtime.state.queues.pendingFollowUps) {
+        if (queued === pending) break;
+        if (!queued.waitForTurn && runtime.changesInteractionMode(queued)) return "waiting";
+      }
+      return "can_steer";
     }
     return pending &&
       this.isRunning &&
@@ -49326,7 +49371,7 @@ Return ONLY a JSON object:
    * Adds a waiting message to the running Claude Code turn. It leaves the queue only once Claude
    * Code has read it. If the turn ends before that, it starts as the next turn as usual.
    */
-  async sendQueuedMessageNow(messageId: string): Promise<void> {
+  async sendQueuedMessageNow(messageId: string, reviewedMessage?: string): Promise<void> {
     const state = this.queuedMessageState(messageId);
     if (state === "sending") return;
     const runner = this.acpxRuntimeRunner;
@@ -49342,7 +49387,11 @@ Return ONLY a JSON object:
       const images = await loadClaudeImages(find()?.images);
       // Read after the wait: the turn may have ended and taken the message meanwhile.
       const pending = find();
-      if (!pending || !this.isRunning) throw unavailable();
+      if (!pending || !this.isRunning || runner !== this.acpxRuntimeRunner) throw unavailable();
+      if (reviewedMessage !== undefined && pending.message !== reviewedMessage)
+        throw new Error("This queued message changed. Check the updated message and try again.");
+      if (!canAddToClaudeCodeTurn(this.task.id, pending) || runtime.changesInteractionMode(pending))
+        throw unavailable();
       const text = this.buildQuotedAssistantContextMessage(
         pending.message,
         pending.quotedAssistantMessage,

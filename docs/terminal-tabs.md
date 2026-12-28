@@ -15,6 +15,19 @@ This is one of the larger steps toward CoWork OS as a GUI-first AI super app and
 - **Cwd-aware tabs**: tab labels use the current directory when the shell emits cwd metadata. The macOS zsh integration emits OSC-7 cwd updates without writing setup commands into the visible terminal.
 - **Link handling**: xterm web-link support makes URLs in terminal output clickable where the renderer allows it.
 
+## Choosing the checkout
+
+Open **More → Terminal** while viewing a task. The dock shows the branch and folder.
+A worktree task opens a shell in its own checkout. Switching to another task hides
+that checkout’s tabs and returning brings them back while the shells are running.
+Local tasks share the workspace tabs, including tabs created before checkout metadata
+was available. A shell can change directories without changing which task owns its tab.
+
+If Git no longer lists the checkout on the expected branch, restore the worktree or
+select another task before opening a shell. CoWork also checks the checkout when
+opening files in the editor and running a shell block. The desktop fixture
+`scripts/qa/terminal-checkout.mjs` exercises both worktrees and the base project.
+
 ## Why it matters
 
 Before this capability, CoWork could run shell commands and preserve shell-session state, but the user-facing terminal surface was custom-rendered. That made every terminal behavior a possible product-specific edge case: redraws, Tab completion, Ctrl+C, interactive CLI login flows, prompt rendering, and process control all needed bespoke handling.

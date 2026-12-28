@@ -805,6 +805,7 @@ const TASK_METHODS = [
   "isInTemporarySession",
   "findStartedTaskIds",
   "findSideSessions",
+  "findHandoffs",
   "delete",
   "findByTargetNodeId",
   "findByTargetNodeIds",

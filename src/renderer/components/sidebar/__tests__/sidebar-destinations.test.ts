@@ -53,14 +53,14 @@ describe("getActiveSidebarDestination", () => {
     expect(getActiveSidebarDestination("devices", "sessions", desktopContext)).toBe("devices");
   });
 
-  it("offers the project plan in Calm's More menu and highlights it on its page", () => {
+  it("offers the project plan on every desktop and highlights it on its page", () => {
     const calm = getSidebarRailLayout(calmContext, []);
     expect(ids(calm.more)).toContain("projectPlan");
     expect(ids(calm.rail)).not.toContain("projectPlan");
     expect(getActiveSidebarDestination("project", "sessions", calmContext)).toBe("projectPlan");
-    expect(
-      ids(getSidebarRailLayout({ isCalm: false, isBrowserHost: false }, []).more),
-    ).not.toContain("projectPlan");
+    expect(ids(getSidebarRailLayout({ isCalm: false, isBrowserHost: false }, []).more)).toContain(
+      "projectPlan",
+    );
   });
 
   it("keeps Agents highlighted while the panel shows the bot roster", () => {
@@ -71,10 +71,27 @@ describe("getActiveSidebarDestination", () => {
 });
 
 describe("getSidebarRailLayout", () => {
-  it("shows calm-only destinations only in the Calm theme", () => {
+  it("keeps everyday work available across all desktop appearances", () => {
     const desktop = getSidebarRailLayout({ isCalm: false, isBrowserHost: false }, []);
-    expect(ids(desktop.rail)).toEqual(["home", "inbox", "agents", "automations"]);
-    expect(ids(desktop.more)).toEqual(["devices", "missionControl", "personalApps", "addTools"]);
+    expect(ids(desktop.rail)).toEqual([
+      "home",
+      "work",
+      "inbox",
+      "agents",
+      "automations",
+      "library",
+    ]);
+    expect(ids(desktop.more)).toEqual([
+      "devices",
+      "missionControl",
+      "build",
+      "projectPlan",
+      "personalApps",
+      "addTools",
+    ]);
+    const browser = getSidebarRailLayout({ isCalm: false, isBrowserHost: true }, []);
+    expect(ids(browser.rail)).not.toContain("work");
+    expect(ids(browser.more)).not.toContain("build");
 
     const calm = getSidebarRailLayout({ isCalm: true, isBrowserHost: false }, []);
     expect(ids(calm.rail).slice(0, 3)).toEqual(["home", "work", "team"]);
@@ -95,7 +112,7 @@ describe("getSidebarRailLayout", () => {
       "build",
       "devices",
     ]);
-    expect(ids(layout.pinned)).toEqual(["missionControl", "devices"]);
+    expect(ids(layout.pinned)).toEqual(["missionControl", "build", "devices"]);
   });
 
   it("hides Git Changes on the desktop app", () => {
@@ -109,7 +126,7 @@ describe("getSidebarRailLayout", () => {
       [],
       ["automations", "inbox"],
     );
-    expect(ids(layout.rail)).toEqual(["automations", "inbox", "home", "agents"]);
+    expect(ids(layout.rail)).toEqual(["automations", "inbox", "home", "work", "agents", "library"]);
   });
 });
 
@@ -157,7 +174,7 @@ describe("rail shortcuts and reordering", () => {
   it("treats an order matching the default as not custom", () => {
     const context = { isCalm: false, isBrowserHost: false };
     expect(isCustomSidebarRailOrder(context, [])).toBe(false);
-    expect(isCustomSidebarRailOrder(context, ["home", "inbox", "agents"])).toBe(false);
+    expect(isCustomSidebarRailOrder(context, ["home", "work", "inbox", "agents"])).toBe(false);
     expect(isCustomSidebarRailOrder(context, ["inbox", "home"])).toBe(true);
     // Calm's Library sits last by default, so naming it last isn't custom either.
     expect(

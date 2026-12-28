@@ -39,6 +39,19 @@ describe("desktop Library artifact actions", () => {
     expect(markup).not.toContain("disabled");
     expect(markup).not.toContain("Use in new task");
   });
+  it("includes the branch and agent in the visible and accessible source identity", () => {
+    const identity = "review/filter · Claude Code";
+    const markup = renderToStaticMarkup(
+      <LibraryArtifactRow
+        file={file}
+        onPreview={vi.fn()}
+        sourceLabels={new Map([["t", identity]])}
+      />,
+    );
+    expect(markup).toContain("Preview report.pdf from Draft findings, Research, " + identity);
+    expect(markup).toContain(">" + identity + "<");
+    expect(markup).toContain('data-library-row="artifact:report"');
+  });
   it("names the destination when reusing an artifact across workspaces", () => {
     const markup = renderToStaticMarkup(
       <LibraryArtifactRow

@@ -201,7 +201,8 @@ Redaction and limits:
 
 ### Export
 
-- Mission Control: open a task and choose **Export handoff**.
+- In **Work** or **Mission Control**, open a local task and choose **Export handoff**. Review
+  the local package, including the manifest, exact files, sizes, checksums and skipped items.
 - CLI: `cowork handoff export <managedSessionId>` or `cowork handoff export --task <taskId>`,
   optionally `--out <dir inside the workspace>`.
 - Control Plane: `managedSession.exportHandoff` with `{ sessionId }` or `{ taskId }`, optionally
@@ -210,15 +211,106 @@ Redaction and limits:
 A file that changed after the session recorded it is listed with `copied: false` and a warning.
 Files outside the workspace, symlinked paths and unsafe names are skipped.
 
+The original session stays on the source computer. Keep it as the source of truth until you
+compare the receipt on the destination. Export only prepares a local copy. It does not send files
+over the network, copy repository history or transfer permissions.
+
+### Include selected code changes
+
+For a paused or finished task with its own active Git worktree, the desktop owner can open
+**Export handoff → Include selected code changes**. Enter up to eight tracked paths, one per
+line. **Review changes** shows the branch, base, current HEAD and the actual replacements
+relative to the commit where the task began. A replacement spans the first through last
+changed line in that file. Check the displayed text for sensitive information. **Save with
+selected changes** rechecks the selection and writes a separate package containing the
+session record and the selected changes. The original package keeps its artifact copies.
+
+The destination needs an existing clean, linked Git worktree checked out at the exact base
+commit. Register that worktree itself as the destination workspace and choose a solo agent
+and environment that can write those files without requiring another worktree. On that host,
+copy the new package into the workspace's `.cowork/handoffs/`. Choose **Work → Receive handoff**
+on that desktop, or use the local admin CLI with a loopback-only Control Plane, without proxy
+or browser access.
+
+```sh
+cowork handoff import .cowork/handoffs/PACKAGE_ID --environment ENV_ID --agent AGENT_ID --dry-run
+cowork handoff import .cowork/handoffs/PACKAGE_ID --environment ENV_ID --agent AGENT_ID --expect-review DIGEST --apply-checkout BRANCH
+```
+
+Compare the manifest checksum with the source. Inspect the dry run's target folder, branch
+and changed lines before substituting the displayed digest and destination branch. The second
+command applies the selected committed and uncommitted changes together as local edits.
+It preserves the destination's HEAD and leaves both primary checkouts and the source task
+alone. Inspect the destination receipt, review approvals again and rerun checks. Reimport of
+the same received package in that workspace is refused.
+
+Only existing regular tracked source or text files up to 64 KiB each with UTF-8 and LF endings
+qualify. New, removed, ignored, untracked, binary, executable, linked, hidden, instruction
+and detected sensitive files are excluded. The format carries no Git objects, index state,
+tools or active processes. The destination must be free of submodules. If either side cannot
+use this format, the original session-and-artifacts package remains available.
+
+The repeatable checks are `src/electron/managed/__tests__/session-handoff-checkout.test.ts`
+and `scripts/qa/drive-checkout-handoff.mjs`. After building Electron, React and the CLI, run
+`node scripts/qa/drive-desktop.mjs scripts/qa/drive-checkout-handoff.mjs --sessions=0 --size=1200x820 --shots=output/playwright/checkout-handoff`.
+The fixture uses independent Git repositories and two disposable Electron hosts with just
+loopback listeners on `127.0.0.1`.
+
 ### Import and resume
 
-Copy the package folder into the target workspace's `.cowork/handoffs/`, then:
+#### On the receiving desktop
 
-- CLI: `cowork handoff import <package dir> --environment <environmentId>`. Add `--dry-run` to
-  see what would be restored without writing anything, and `--agent <agentId>` when the source
-  agent does not exist on this installation.
-- Control Plane: `managedSession.importHandoff` with
-  `{ manifestPath, environmentId, agentId?, dryRun? }`.
+1. In **Work** or **Devices**, choose **Receive handoff**. Select an existing local managed
+   environment. CoWork shows the exact inbox inside that workspace. If you have no managed
+   environment yet, save an agent for the destination workspace in **Agents** first.
+2. Copy the complete exported `handoff-…` folder into the displayed directory, creating
+   the directory if needed. The transfer is up to you. Pairing alone does not copy a package.
+3. Choose **Refresh packages**, select the package and a local agent, then **Review package**.
+   Review the context the model will receive, the destination folder, access profile, branch,
+   changed lines and omitted files. Previewing leaves files and sessions untouched.
+4. Compare the manifest SHA-256 with the exporting desktop. A matching checksum cannot
+   identify the author. Only if you trust the source, tick the confirmation box and choose
+   **Receive and start**. CoWork asks again in a native dialog. This one-time approval
+   starts a new session using the destination agent's existing access and configured model.
+   A changed review or an expired ten-minute confirmation requires another preview.
+5. Save the destination receipt with **Copy receipt**, then **Open session**. Keep the
+   original until the checksums match. Rerun tests and revisit unresolved approvals.
+   To look up the last ten receipts after moving the package, reopen **Receive handoff**,
+   select the environment and expand **Recent receipts in this workspace**.
+
+The local desktop owner can receive either the selected code changes described above or a
+session with ordinary UTF-8 `.txt`, `.md`, `.csv` or `.tsv` documents. Other artifact formats,
+detected credentials, hidden files and instructions are skipped. Existing different documents
+stay in place. The receipt flags omissions. The browser and invited windows cannot receive
+packages. No recipient gets new permissions or credentials.
+
+After building Electron and React, exercise the two local profiles with
+`node scripts/qa/drive-desktop.mjs scripts/qa/drive-receive-handoff.mjs --sessions=0 --size=1200x820 --shots=output/playwright/receive`.
+The scripted model listens on `127.0.0.1`. The fixture supplies the native dialog responses
+inside its disposable process. See also `src/electron/ipc/__tests__/session-handoff-receive-handlers.test.ts`
+and `src/electron/managed/__tests__/ManagedSessionService.handoff.test.ts`.
+
+#### From the command line
+
+Use Desktop or the headless Electron daemon on the destination. The standalone Node daemon
+does not expose managed-session import or export on its Control Plane.
+
+Copy the package folder into the target workspace's `.cowork/handoffs/`. Run
+`cowork handoff import <package dir> --environment <environmentId> --dry-run` there. Add
+`--agent <agentId>` to select an agent available on the destination. Check the original manifest
+checksum, the environment and agent versions, and which files will be copied, reused or skipped.
+The preview writes nothing and starts no session.
+
+To continue with precisely that plan, replace `--dry-run` with `--expect-review <digest>` using
+the digest from the preview. A changed package, destination revision or file plan requires a new
+preview. Session-and-artifact imports still work without a digest. The admin Control Plane method
+`managedSession.importHandoff` accepts
+`{ manifestPath, environmentId, agentId?, dryRun?, expectedReviewDigest? }`.
+
+The destination records its session and task IDs, time, manifest checksum and review digest in
+the import result and the `handoff.imported` session event. A partial receipt lists omissions.
+Inspect it before relying on the copy. A receipt proves neither the sender's identity nor that
+the work passed its tests. The new session must run local checks and request approvals again.
 
 Import:
 
@@ -238,7 +330,7 @@ Import:
    unverified, and the message is capped at 8,000 characters;
 5. seeds the new session's contract with the decisions and constraints (reversals included) and
    earlier requirements, each marked "(imported, unverified)", and the restored files as artifact
-   revisions;
+   revisions. Previously satisfied requirements need fresh evidence on the destination.
 6. turns each pending approval or input into a new pending wait on the new session. Nothing the
    earlier session asked for is granted; the new session asks again, and the carried-over wait is
    closed when the new task finishes;
@@ -254,6 +346,13 @@ copies, restore) and `ManagedSessionService.exportHandoff` / `importHandoff`. Te
 `src/electron/managed/__tests__/ManagedSessionService.handoff.test.ts`,
 `src/electron/managed/__tests__/session-handoff.test.ts` and the `handoff` replay fixture in
 `src/electron/sessions/WorkSessionReplayEvaluationService.ts`.
+
+To exercise the full transfer locally, build Electron, React and the CLI, then run
+`node scripts/qa/drive-desktop.mjs scripts/qa/drive-session-handoff.mjs --sessions=0 --size=1200x820 --shots=output/playwright/session-handoff`.
+The fixture uses isolated desktop and headless Electron profiles and binds its control plane
+and scripted model to `127.0.0.1`. It checks the source export, refuses a stale preview after
+a local edit, imports the reviewed plan, reads the stored receipt and verifies that the new
+session receives a request to repeat local checks.
 
 ## Current UI State
 

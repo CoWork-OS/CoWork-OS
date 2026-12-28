@@ -82,7 +82,7 @@ When the agent notices work outside your request, it proposes it as a suggested 
 
 ### Composer predictions
 
-The empty composer can suggest your next message after a response. Press **Tab** to accept, then edit and send. Enable or disable predictions under **Settings → Appearance → Composer**; a first-use sidebar tooltip links to the setting. Prediction generation uses your selected LLM provider and consumes tokens, including suggestions you dismiss. [Composer Predictions](composer-predictions.md)
+Predictions are off by default. Opt in under **Settings → Appearance → Composer** to suggest your next message when you finish or reopen a supported conversation. An empty composer can then send the prompt and recent messages to the session’s provider or, if none is set, your default provider. Even suggestions you dismiss can cost tokens. Press **Tab** to fill the draft, then edit and send. [Composer Predictions](composer-predictions.md)
 
 ### Calm interface
 

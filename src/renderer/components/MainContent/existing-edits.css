@@ -1,0 +1,139 @@
+.existing-edits-open,
+.existing-edits-dialog button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  cursor: pointer;
+  padding: 5px;
+}
+
+.existing-edits-open {
+  font-weight: 500;
+  padding: 2px 3px;
+  color: var(--color-text);
+}
+.existing-edits-open:hover,
+.existing-edits-dialog button:hover,
+.existing-edits-dialog [aria-pressed="true"] {
+  background: var(--color-bg-tertiary, var(--color-bg-secondary));
+  color: var(--color-text);
+}
+.existing-edits-open:focus-visible,
+.existing-edits-dialog :focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: -2px;
+}
+
+.existing-edits-dialog {
+  position: fixed;
+  width: min(940px, 94vw);
+  height: min(630px, 85vh);
+  padding: 0;
+  margin: auto;
+  background: var(--color-bg-primary);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  color: var(--color-text);
+  font-size: 13px;
+  overflow: hidden;
+}
+.existing-edits-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.existing-edits-dialog::backdrop {
+  background: rgb(0 0 0 / 35%);
+}
+.existing-edits-dialog header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--color-border);
+  padding: 16px 18px;
+}
+.existing-edits-dialog header > div {
+  flex: 1;
+  min-width: 0;
+}
+.existing-edits-dialog h2 {
+  font-size: 17px;
+  font-weight: 600;
+  margin: 0;
+}
+.existing-edits-dialog p {
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.existing-edits-dialog p:empty {
+  display: none;
+}
+.existing-edits-body {
+  display: grid;
+  grid-template-columns: minmax(180px, 29%) minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.existing-edits-body nav,
+.existing-edits-body section {
+  min-height: 0;
+  overflow: auto;
+  padding: 10px;
+}
+.existing-edits-body nav {
+  border-right: 1px solid var(--color-border);
+}
+.existing-edits-body nav button {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  text-align: left;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  padding: 9px;
+}
+.existing-edits-body small {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+.existing-edits-body section {
+  user-select: text;
+}
+.existing-edits-body pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  tab-size: 2;
+  font: 12px/1.6 var(--font-mono);
+}
+.existing-edits-body pre span {
+  display: block;
+  padding: 0 6px;
+}
+.existing-edits-body [data-tone="add"] {
+  background: color-mix(in srgb, var(--color-success, #16805c) 16%, transparent);
+}
+.existing-edits-body [data-tone="delete"] {
+  background: color-mix(in srgb, var(--color-error, #ca4545) 16%, transparent);
+}
+.existing-edits-body [data-tone="info"],
+.existing-edits-body [data-tone="hunk"] {
+  color: var(--color-text-secondary);
+}
+@media (max-width: 620px) {
+  .existing-edits-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 30% 1fr;
+  }
+  .existing-edits-body nav {
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+}

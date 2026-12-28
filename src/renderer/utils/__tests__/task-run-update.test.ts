@@ -3,7 +3,7 @@ import { stoppedRunCases } from "../../../shared/__tests__/run-outcome-cases";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import type { Task, TaskEvent } from "../../../shared/types";
 import { deriveReplayTaskSnapshot } from "../task-replay-state";
-import { projectTaskRunEvent } from "../task-run-update";
+import { changesTaskCheckout, projectTaskCheckout, projectTaskRunEvent } from "../task-run-update";
 import { mergeSidebarInitialPageWithSelectedTask } from "../sidebar-task-summaries";
 
 const active = {
@@ -23,6 +23,48 @@ function event(
 ): TaskEvent {
   return { id: type, taskId: active.id, schemaVersion: 2, type, timestamp, payload };
 }
+
+describe("checkout updates after task completion", () => {
+  const done: Task = {
+    ...active,
+    workspaceId: "w",
+    status: "completed",
+    worktreeStatus: "committing",
+  };
+  const saved: Task = {
+    ...active,
+    workspaceId: "w",
+    worktreePath: "/branch",
+    worktreeBranch: "fix",
+    worktreeStatus: "active",
+  };
+  it("refreshes checkout metadata independently of the run and its messages", () => {
+    expect(changesTaskCheckout(event("worktree_committed", {}))).toBe(true);
+    expect(changesTaskCheckout(event("worktree_ready", {}))).toBe(true);
+    expect(changesTaskCheckout(event("assistant_message", {}))).toBe(false);
+    const updated = projectTaskCheckout(done, saved);
+    expect(updated).toEqual({
+      ...done,
+      worktreeStatus: "active",
+      worktreePath: "/branch",
+      worktreeBranch: "fix",
+    });
+    expect(projectTaskCheckout(updated, saved)).toBe(updated);
+    expect(
+      projectTaskCheckout(updated, { ...saved, worktreeStatus: "cleaned" }).worktreeStatus,
+    ).toBe("cleaned");
+  });
+  it("ignores another session, workspace or prior run", () => {
+    for (const other of [
+      { id: "other" },
+      { workspaceId: "x" },
+      { runRevision: 1 },
+      { runId: "other" },
+    ]) {
+      expect(projectTaskCheckout(done, { ...saved, ...other })).toBe(done);
+    }
+  });
+});
 
 describe("task run updates", () => {
   it.each(stoppedRunCases)(

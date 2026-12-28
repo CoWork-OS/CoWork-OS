@@ -410,6 +410,7 @@ describe("Claude Code in the composer", () => {
     const panel = (session?: { error: string }) =>
       renderToStaticMarkup(
         createElement(ClaudeCodeQuickPanel, {
+          favorites: createElement("button", null, "Use favorite Gateway"),
           claudeCode: {
             chosen: true,
             problem: null,
@@ -424,6 +425,8 @@ describe("Claude Code in the composer", () => {
         }),
       );
     expect(panel()).toContain("Use Model A instead of Claude Code");
+    expect(panel()).toContain("Use favorite Gateway");
+    expect(panel({ error: "" })).toContain("Use favorite Gateway");
     expect(panel({ error: "" })).not.toContain("Model A");
   });
 

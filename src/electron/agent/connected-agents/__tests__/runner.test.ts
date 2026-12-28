@@ -151,6 +151,57 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     fs.rmSync(base, { recursive: true, force: true });
   });
 
+  it.each([
+    ["codex-acp", []],
+    ["agy", ["acp"]],
+    ["muse", ["acp"]],
+  ] as const)(
+    "uses only the fixed %s command and keeps the normal turn boundary",
+    async (program, args) => {
+      const bin = path.join(base, "bin");
+      fs.copyFileSync(path.join(bin, "opencode"), path.join(bin, program));
+      stored = { ...agent, program };
+      if (program === "codex-acp") env.CODEX_PATH = path.join(base, "alternate-binary");
+      plan({
+        turns: [[say("A local fixture.")]],
+        configOptions: [
+          model("small"),
+          {
+            id: "approval",
+            name: "Approval",
+            category: "mode",
+            type: "select",
+            currentValue: "normal",
+            options: [{ value: "always", name: "Always" }],
+          },
+        ],
+      });
+      const runner = create();
+      await expect(runner.prompt("Test")).rejects.toThrow("only for a task or message you send");
+      await expect(
+        checkAgent(stored, { env, locate: { homedir: base }, signInWith: "browser" }),
+      ).rejects.toThrow("terminal");
+      expect(fs.existsSync(env.FAKE_LOG!)).toBe(false);
+      const checked = await checkAgent(stored, { env, locate: { homedir: base } });
+      expect(checked.status.state).toBe("ready");
+      expect(checked.options?.map((option) => option.id)).toEqual(["model"]);
+      expect(calls("session/prompt")).toHaveLength(0);
+      assertAccess.mockImplementationOnce(() => {
+        throw new Error("not full access");
+      });
+      await expect(run("Test", runner)).rejects.toThrow("not full access");
+      expect(starts()).toHaveLength(1);
+      expect((await run("Test", runner, true)).assistantText).toBe("A local fixture.");
+      expect(starts()).toHaveLength(2);
+      for (const start of starts()) {
+        expect(start.start).toEqual(args);
+        expect(start.env).not.toHaveProperty("MY_KEY");
+        expect(start.env).not.toHaveProperty("CODEX_PATH");
+      }
+      expect(calls("session/prompt")).toHaveLength(1);
+    },
+  );
+
   it("starts the program without CoWork's variables and offers it nothing of its own", async () => {
     plan({
       turns: [[say("Hel"), say("lo."), { request: { method: "fs/read_text_file", params: {} } }]],

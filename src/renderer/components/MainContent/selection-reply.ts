@@ -3,6 +3,37 @@ import type { QuotedAssistantMessage } from "../../../shared/types";
 /** Elements whose text can be selected and replied to; carries the quote's source event. */
 export const REPLY_SOURCE_SELECTOR = "[data-reply-source]";
 const MAX_QUOTE_CHARS = 2000;
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Some desktop hosts leave the caret of a read-only field fixed on arrow keys. */
+export function movePassageCaret(
+  field: Pick<
+    HTMLTextAreaElement,
+    "value" | "selectionStart" | "selectionEnd" | "selectionDirection"
+  >,
+  key: "ArrowLeft" | "ArrowRight",
+  extend: boolean,
+) {
+  const { value, selectionStart: start, selectionEnd: end, selectionDirection } = field;
+  const right = key === "ArrowRight";
+  const backward = selectionDirection === "backward";
+  const anchor = backward ? end : start;
+  const caret = backward ? start : end;
+  const segment = graphemes.segment(value).containing(right ? caret : caret - 1);
+  const next =
+    !extend && start !== end
+      ? right
+        ? end
+        : start
+      : segment
+        ? segment.index + (right ? segment.segment.length : 0)
+        : caret;
+  return {
+    start: extend ? Math.min(anchor, next) : next,
+    end: extend ? Math.max(anchor, next) : next,
+    backward: extend && next < anchor,
+  };
+}
 
 /**
  * Returns the reply source shared by both ends of the current selection, or null when the

@@ -54,6 +54,7 @@ import {
   setAnnotationBaseRevision,
 } from "./annotation-results-sql";
 import { SecureSettingsRepository } from "./SecureSettingsRepository";
+import { deleteTaskReviewSettings } from "./secure-settings-sql";
 import { listRecentArtifacts } from "./artifact-library-sql";
 import type { LibraryArtifact, LibraryArtifactFilter } from "../file-hub/types";
 import { findTaskTitlesByIds, findTimelineCursorAfter } from "./message-search-sql";
@@ -79,6 +80,7 @@ import {
 } from "./transactional-review-sql";
 import { updateTaskTitleIfUnchanged } from "./task-title-sql";
 import { BUILD_PROMPT_MARKER } from "../../shared/build-task";
+import { taskAgentLabelFromFields } from "../../shared/task-agent-label";
 import { isTerminalTaskStatus } from "../../shared/task-status";
 import { purgeTaskDerivedRows } from "../memory/memory-purge-sql";
 import {
@@ -1871,6 +1873,8 @@ export class TaskStore {
         continuation_count,
         awaiting_user_input_reason_code,
         worktree_path,
+        worktree_branch,
+        worktree_status,
         target_node_id,
         company_id,
         goal_id,
@@ -1886,6 +1890,25 @@ export class TaskStore {
         ) AS sidebar_prompt_preview,
         SUBSTR(COALESCE(result_summary, ''), 1, 512) AS result_summary,
         SUBSTR(COALESCE(semantic_summary, ''), 1, 512) AS semantic_summary,
+        CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.compareGroupId') = 'text'
+          AND length(json_extract(agent_config, '$.compareGroupId')) BETWEEN 1 AND 128
+          THEN json_extract(agent_config, '$.compareGroupId')
+        END AS compare_group_id,
+        CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.compareVariant') = 'integer'
+          THEN json_extract(agent_config, '$.compareVariant')
+        END AS compare_variant,
+        CASE WHEN json_valid(agent_config)
+          THEN SUBSTR(json_extract(agent_config, '$.externalRuntime.kind'), 1, 16)
+        END AS runtime_kind,
+        CASE WHEN json_valid(agent_config) THEN
+          CASE json_extract(agent_config, '$.externalRuntime.kind')
+            WHEN 'agent' THEN SUBSTR(json_extract(agent_config, '$.externalRuntime.name'), 1, 80)
+            WHEN 'acpx' THEN SUBSTR(json_extract(agent_config, '$.externalRuntime.agent'), 1, 80)
+          END
+        END AS runtime_name,
+        CASE WHEN json_valid(agent_config) AND json_extract(agent_config, '$.modelPinned') = 1
+          THEN SUBSTR(json_extract(agent_config, '$.modelKey'), 1, 80)
+        END AS pinned_model,
         CASE
           WHEN agent_config IS NOT NULL AND json_valid(agent_config)
           THEN json_extract(agent_config, '$.videoGenerationMode')
@@ -2314,6 +2337,8 @@ export class TaskStore {
       const deleteWorktreeInfo = this.db.prepare("DELETE FROM worktree_info WHERE task_id = ?");
       deleteWorktreeInfo.run(taskId);
 
+      deleteTaskReviewSettings(this.db, taskId);
+
       // Control values the user set in this task's interactive answers.
       deleteAnswerSurfaceStateForTask(this.db, taskId);
       // Tool results kept as data for this task's answers.
@@ -2623,6 +2648,12 @@ export class TaskStore {
   private mapRowToSidebarTask(row: Any): Task {
     type SidebarAgentConfig = NonNullable<Task["agentConfig"]>;
     const agentConfig: SidebarAgentConfig = {};
+    if (typeof row.compare_group_id === "string" && row.compare_group_id.trim()) {
+      agentConfig.compareGroupId = row.compare_group_id;
+      if (Number.isSafeInteger(row.compare_variant) && row.compare_variant > 0) {
+        agentConfig.compareVariant = row.compare_variant;
+      }
+    }
     if (row.agent_config_task_origin === "build") {
       agentConfig.taskOrigin = "build";
     }
@@ -2675,6 +2706,11 @@ export class TaskStore {
       title: row.title,
       prompt: "",
       sidebarPromptPreview: row.sidebar_prompt_preview || undefined,
+      sidebarAgentLabel: taskAgentLabelFromFields(
+        row.runtime_kind,
+        row.runtime_name,
+        row.pinned_model,
+      ),
       status: row.status,
       workspaceId: row.workspace_id,
       createdAt: row.created_at,
@@ -2694,6 +2730,8 @@ export class TaskStore {
       boardColumn: row.board_column || undefined,
       priority: row.priority ?? undefined,
       worktreePath: row.worktree_path || undefined,
+      worktreeBranch: row.worktree_branch || undefined,
+      worktreeStatus: row.worktree_status || undefined,
       sessionId: row.session_id || undefined,
       sessionArchived: Number(row.session_archived) === 1 ? true : undefined,
       sessionArchivedAt:
@@ -2826,8 +2864,16 @@ export class TaskStore {
     return this.findLinked("parent_task_id = ?", parentTaskId);
   }
 
+  /** Handoffs can be resumed by their exact receipt, even after a restart. */
+  findHandoffs(taskId: string): Task[] {
+    return this.findLinked("branch_from_task_id = ? AND branch_label = 'handoff'", taskId);
+  }
+
   private findLinked(
-    condition: "parent_task_id = ?" | "branch_from_task_id = ? AND source = 'side_chat'",
+    condition:
+      | "parent_task_id = ?"
+      | "branch_from_task_id = ? AND source = 'side_chat'"
+      | "branch_from_task_id = ? AND branch_label = 'handoff'",
     taskId: string,
   ): Task[] {
     const stmt = this.db.prepare(`

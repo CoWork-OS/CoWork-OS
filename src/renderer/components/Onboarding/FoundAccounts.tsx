@@ -14,6 +14,7 @@ import {
 } from "../../claude-code/use-claude-code";
 import { hasHostMethods } from "../../host/browser-capabilities";
 import { LLMProviderIcon } from "../llm-provider-icons";
+import { capacityAge, planCapacity } from "../MainContent/ProviderCapacity";
 import "./found-accounts.css";
 
 const CLAUDE_CODE_DETAIL: Record<ClaudeCodeSignInMethod, string> = {
@@ -189,6 +190,15 @@ export function FoundAccountsView({
   onAccept: () => void;
 }) {
   const [accepted, setAccepted] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const limits = found?.claude?.limits;
+  useEffect(() => {
+    if (!limits?.checkedAt && !limits?.notice) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [limits]);
+  const plan = limits && planCapacity(limits, now);
   const {
     claude: claudeFound,
     claudeInUse,
@@ -215,7 +225,13 @@ export function FoundAccountsView({
               <LLMProviderIcon provider="claude-code" size={18} />
               <div className="found-accounts-text">
                 <strong>Claude Code</strong>
-                <span>{CLAUDE_CODE_DETAIL[found.claude!.status!.method]}</span>
+                <span>Installed program · {CLAUDE_CODE_DETAIL[found.claude!.status!.method]}</span>
+                {plan && (
+                  <span>
+                    {plan.summary} · {plan.detail}
+                    {capacityAge(plan, now)}
+                  </span>
+                )}
                 {usage?.claude && <span>{usage.claude}</span>}
               </div>
               {claudeInUse ? (
@@ -281,10 +297,10 @@ export function FoundAccountsView({
                 <strong>ChatGPT</strong>
                 <span>
                   {chatGptInUse
-                    ? "Signed in with your ChatGPT account"
+                    ? "Connected account · Uses your ChatGPT plan"
                     : signingIn
                       ? "Finish signing in in your browser"
-                      : "Codex is signed in here. Approve CoWork once in your browser."}
+                      : "Codex is signed in here. Connect your ChatGPT account to CoWork in your browser."}
                 </span>
                 {usage?.codex && <span>{usage.codex}</span>}
               </div>

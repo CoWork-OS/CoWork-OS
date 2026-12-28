@@ -324,7 +324,31 @@ async function main() {
     const file = path.join(shots, `${name}.png`);
     await current.page.evaluate(() => document.fonts.ready.then(() => {}));
     // A hidden window does not advance CSS transitions, so finish them first.
-    await current.page.screenshot({ path: file, animations: "disabled" });
+    const zoomed = await current.app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().some((window) =>
+        window.webContents.getURL().includes("/renderer/index.html") &&
+        Math.abs(window.webContents.getZoomFactor() - 1) > 0.001,
+      ),
+    );
+    if (zoomed) {
+      // Playwright's CSS viewport clips the edges of a zoomed Electron window.
+      await current.page.evaluate(() => {
+        for (const animation of document.getAnimations()) {
+          if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
+        }
+      });
+      // Wait until Electron has painted a newly focused control or text edit.
+      await delay(80);
+      const bytes = await current.app.evaluate(async ({ BrowserWindow }) => {
+        const main = BrowserWindow.getAllWindows().find((window) =>
+          window.webContents.getURL().includes("/renderer/index.html"),
+        );
+        return (await main.webContents.capturePage()).toPNG();
+      });
+      fs.writeFileSync(file, bytes);
+    } else {
+      await current.page.screenshot({ path: file, animations: "disabled" });
+    }
     console.log(`Saved ${file}`);
   };
   try {
@@ -359,12 +383,17 @@ async function main() {
       throw error;
     }
     assert.deepEqual(errors, [], "The page threw errors");
-    console.log("Steps passed");
   } finally {
-    await current?.app.close().catch(() => {});
-    await model.close();
-    fs.rmSync(profile, { recursive: true, force: true });
+    try {
+      if (current && current.app.process().exitCode === null && !current.app.process().signalCode) {
+        await closeDisposableDesktop(current.app);
+      }
+    } finally {
+      await model.close();
+      fs.rmSync(profile, { recursive: true, force: true });
+    }
   }
+  console.log("Steps passed");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

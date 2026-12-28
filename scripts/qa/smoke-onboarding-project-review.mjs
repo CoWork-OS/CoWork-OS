@@ -53,6 +53,13 @@ try {
   });
   const button = (name) => page.getByRole("button", { name, exact: true });
   const prompt = page.getByRole("textbox", { name: "Your first task" });
+  await page.goto(origin + "/installed");
+  await page.getByText(/Installed program · Signed in with your Claude account/).waitFor();
+  await page.getByText(/86% used.*Resets.*Updated 2 minutes ago/).waitFor();
+  await button("Connect ChatGPT").waitFor();
+  await page.getByText("Installed helpers", { exact: true }).waitFor();
+  await page.getByText(/Claude Code · Ask for approval/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.projectCalls), []);
   const text = "Write a project brief.\nKeep this formatting.";
   for (const action of ["Retry task", "Explore CoWork"]) {
     await page.goto(origin + "/lost");

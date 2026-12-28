@@ -1,0 +1,243 @@
+.repository-launch {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 7px;
+  margin-top: 9px;
+  color: var(--color-text-secondary);
+  font: 400 12px/1.45 var(--font-ui, inherit);
+  text-align: left;
+}
+
+.repository-launch .repository-line,
+.repository-launch .repository-base,
+.repository-launch .repository-approach,
+.repository-launch .repository-project,
+.repository-launch .repository-head,
+.repository-launch .repository-pair {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.repository-launch .repository-line,
+.repository-launch .repository-pair {
+  flex-wrap: wrap;
+  gap: 5px 12px;
+}
+
+.repository-launch .repository-head {
+  color: var(--color-text);
+  max-width: min(29%, 195px);
+}
+
+.repository-launch .calm-folder-button,
+.repository-launch .input-status-workspace {
+  max-width: 175px;
+}
+
+.repository-launch .input-status-workspace {
+  color: var(--color-text-secondary);
+  font: inherit;
+  min-height: 28px;
+}
+
+.repository-launch .input-status-workspace:hover {
+  color: var(--color-text);
+}
+
+.repository-launch .repository-summary,
+.repository-launch .repository-shortcuts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.repository-launch .repository-summary {
+  justify-content: space-between;
+}
+
+.repository-launch .repository-runtime {
+  overflow-wrap: anywhere;
+}
+
+.repository-launch .repository-runtime:has(.repository-program-billing) {
+  display: grid;
+  gap: 3px;
+}
+
+.repository-launch .repository-shortcuts button {
+  border: 0;
+  padding: 3px 0;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.repository-launch .repository-shortcuts button:hover {
+  color: var(--color-text);
+}
+
+.repository-launch .repository-shortcuts kbd {
+  padding: 1px 3px;
+  font: inherit;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+}
+
+.repository-launch .repository-head span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Keep the prompt and checkout in view on a short or zoomed repository start. */
+html.visual-terminal .main-body.welcome-view:has(.repository-launch) {
+  justify-content: safe center;
+  align-items: safe center;
+  overflow-y: auto;
+  padding-block: 22px;
+}
+
+html.visual-terminal .welcome-content:has(.repository-launch) {
+  min-width: 0;
+  max-width: 736px;
+  container-type: inline-size;
+}
+
+.repository-terminal-heading {
+  margin-bottom: 20px;
+  text-align: left;
+  color: var(--color-text);
+}
+
+.repository-terminal-heading h1 {
+  font-size: 24px;
+  margin: 0 0 6px;
+}
+
+.repository-terminal-heading p,
+.repository-placeholder {
+  font: 400 13px/1.5 var(--font-ui);
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.repository-placeholder {
+  position: absolute;
+  pointer-events: none;
+}
+
+.welcome-content:has(.repository-launch) .welcome-input-footer {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.welcome-content:has(.repository-launch) .input-right-actions {
+  margin-left: auto;
+  max-width: 100%;
+}
+
+.welcome-content:has(.repository-launch) .model-label-text {
+  max-width: min(168px, 26cqi);
+}
+
+@media (max-height: 730px) {
+  html:root .main-content.work-home .main-body.welcome-view:has(.repository-launch) {
+    padding-top: 30px;
+  }
+  .welcome-content:has(.repository-launch) .work-home-heading {
+    margin-bottom: 18px;
+  }
+}
+
+.repository-launch svg {
+  flex-shrink: 0;
+}
+
+.repository-launch .repository-edits,
+.repository-launch .repository-problem {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.repository-launch .repository-refresh {
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  height: 26px;
+  width: 26px;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+}
+
+.repository-launch .repository-refresh:hover {
+  color: var(--color-text);
+  background: var(--color-bg-secondary);
+}
+
+.repository-launch select,
+.repository-launch input {
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-bg-primary);
+  padding: 5px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.repository-launch select {
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.repository-launch .repository-base select {
+  max-width: 230px;
+}
+
+.repository-launch .repository-location {
+  margin-left: auto;
+}
+
+.repository-launch .repository-options {
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.repository-launch .repository-pair input {
+  flex: 1 1 185px;
+}
+
+.repository-launch .repository-approach {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.repository-launch .model-label-text {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repository-launch :is(select, input, button):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.repository-launch code {
+  color: var(--color-text);
+  font-size: inherit;
+}

@@ -636,11 +636,10 @@ try {
             };
           }),
         );
-      assert.equal(
-        actions.filter((action) => action.label?.startsWith("Change model source")).length,
-        1,
-      );
-      assert.equal(actions.filter((action) => action.label === "Send message").length, 1);
+      // This disposable profile has no provider. Neither control should imply
+      // that a model is connected or a draft can be sent yet.
+      assert.equal(actions.filter((action) => action.label === "Connect AI").length, 1);
+      assert.equal(actions.filter((action) => action.label === "Connect AI to send").length, 1);
       assert.deepEqual(
         actions.filter((action) => !action.reachable),
         [],
@@ -671,6 +670,9 @@ try {
     const outputs = page.locator(".turn-outputs-file");
     const disclosure = page.locator(".turn-outputs-more");
     await outputs.first().waitFor();
+    const filesHeading = page.locator(".right-panel .cli-section-header").filter({ hasText: /Files/i }).first();
+    await filesHeading.waitFor();
+    if ((await filesHeading.getAttribute("aria-expanded")) === "false") await press(filesHeading);
     await page.locator(".cli-file-name").first().waitFor();
     await delay(300);
     assert.deepEqual(await outputs.allTextContents(), [

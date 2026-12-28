@@ -339,7 +339,7 @@ their tests are in [Running a session in your own Claude Code](../claude-code-ru
 
 ### Sessions in Other Agents
 
-OpenCode, Hermes Agent and Factory Droid also run outside CoWork's sandbox, and decide themselves
+Installed programs using the Agent Client Protocol run outside CoWork's sandbox and decide themselves
 what they ask about. CoWork can't see or stop anything else, so they need Full access, and only
 messages the person sends in the desktop window can start a turn. What an agent asks still passes
 protected paths, blocked commands and the permission rules, and is only ever allowed once. The

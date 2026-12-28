@@ -1,0 +1,159 @@
+.ah-overlay {
+  z-index: 1240;
+}
+.branch-review.ah-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(620px, 95vw);
+  max-height: min(850px, 91vh);
+  background: var(--br-bg);
+  border: 1px solid var(--br-border);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 12px 64px rgb(0 0 0/0.19);
+  outline: none;
+}
+.ah-dialog .ah-scroll {
+  overflow: auto;
+  min-height: 0;
+  padding: 2px 22px 18px;
+  overscroll-behavior: contain;
+}
+.ah-dialog p {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+  color: var(--br-dim);
+}
+.ah-dialog strong {
+  font-weight: 600;
+}
+.ah-dialog p[role="alert"] {
+  color: var(--color-error);
+  font-weight: 530;
+}
+.ah-dialog small {
+  font-size: 12px;
+  color: var(--br-dim);
+}
+.ah-dialog footer {
+  padding: 8px 22px 16px;
+  border-top: 1px solid var(--br-border);
+}
+.ah-dialog footer > div,
+.ah-git,
+.ah-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ah-dialog footer small,
+.ah-git code {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.ah-dialog footer .br-selectable {
+  margin: 4px 0 14px;
+}
+.ah-scope {
+  padding: 12px 14px;
+  margin: 12px 0 16px;
+  background: var(--br-soft);
+  border-radius: 8px;
+  align-items: flex-start;
+}
+.ah-scope svg {
+  margin-top: 2px;
+  color: var(--br-accent);
+  flex-shrink: 0;
+}
+.ah-scope p {
+  margin: 2px 0 3px;
+}
+.ah-summary p {
+  margin: 1px 0 10px;
+  color: var(--br-text);
+}
+.ah-summary strong {
+  font-size: 12px;
+  color: var(--br-dim);
+}
+.ah-git {
+  border-top: 1px solid var(--br-border);
+  padding-top: 12px;
+}
+.ah-git span {
+  font-size: 12px;
+  font-weight: 550;
+}
+.ah-files {
+  border-bottom: 1px solid var(--br-border);
+  margin: 10px 0;
+  padding: 4px 0;
+  max-height: 190px;
+  overflow: auto;
+}
+.ah-files code {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+.ah-files small {
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.ah-dialog summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  font-weight: 550;
+}
+.ah-dialog summary::before {
+  content: "›";
+  display: inline-block;
+  font-size: 16px;
+}
+.ah-dialog details[open] summary::before {
+  transform: rotate(90deg);
+}
+.ah-dialog pre {
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 10px;
+  background: var(--br-soft);
+  border-radius: 8px;
+}
+.ah-packet {
+  margin-top: 12px;
+}
+.ah-dialog .br-field textarea {
+  resize: vertical;
+  max-height: 160px;
+}
+@media (max-width: 530px) {
+  .ah-dialog .br-bar span,
+  .ah-dialog footer small {
+    display: none;
+  }
+  .ah-dialog .br-bar strong {
+    margin-right: auto;
+  }
+  .ah-dialog footer > div {
+    justify-content: flex-end;
+  }
+}
+
+.ah-dialog p.ah-check {
+  color: var(--br-text);
+  font-weight: 550;
+  margin: 8px 0;
+}
+.ah-summary details {
+  grid-column: 1/-1;
+  color: var(--br-dim);
+}
+.ah-summary details summary {
+  cursor: pointer;
+}

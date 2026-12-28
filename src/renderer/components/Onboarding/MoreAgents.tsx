@@ -1,11 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, Plus } from "lucide-react";
 import { LM_STUDIO_BASE_URL, pickLmStudioChatModel } from "../../../shared/onboarding";
-import {
-  EXTERNAL_RUNTIME_AGENT_LABELS,
-  type ExternalRuntimeAgent,
-  type LLMProviderType,
-} from "../../../shared/types";
+import type { LLMProviderType } from "../../../shared/types";
 import type { ClaudeCodeState } from "../../../shared/claude-code-runtime";
 import type { useOnboardingFlow } from "../../hooks/useOnboardingFlow";
 import { LLMProviderIcon } from "../llm-provider-icons";
@@ -63,7 +59,6 @@ export function MoreAgents({
   title,
   claude,
   chatGptListed,
-  installed,
   disabled,
   onCheckAgain,
 }: {
@@ -74,7 +69,6 @@ export function MoreAgents({
   claude: ClaudeCodeState | null | undefined;
   /** ChatGPT has its own row above. */
   chatGptListed: boolean;
-  installed: readonly ExternalRuntimeAgent[];
   disabled: boolean;
   onCheckAgain: () => void;
 }) {
@@ -85,8 +79,6 @@ export function MoreAgents({
   const claudeHint = claudeCodeSetupHint(claude);
   const needsKey = KEY_PROVIDERS.find((entry) => entry.id === provider)?.requiresKey !== false;
   const site = PROVIDER_KEY_SITES[provider];
-  // Claude Code is a runtime with its own row; the others take work that a task hands to them.
-  const helpers = installed.filter((agent) => agent !== "claude");
 
   const account = (
     route: "openrouter" | "chatgpt" | "grok",
@@ -178,15 +170,19 @@ export function MoreAgents({
                 </button>
               </li>
             )}
+            <li className="welcome-connection-kind">Accounts</li>
             {account(
               "openrouter",
               "openrouter",
               "OpenRouter",
-              "Free models to start with. Sign in, no key to copy.",
+              "Sign in to choose a model. Pricing varies by model.",
             )}
             {!chatGptListed &&
               account("chatgpt", "openai", "ChatGPT", "Sign in with your ChatGPT account.")}
             {account("grok", "xai", "Grok", "Sign in with your Grok account.")}
+            {(local.ollama || local.lmstudio) && (
+              <li className="welcome-connection-kind">Local models</li>
+            )}
             {local.ollama &&
               localModel("Ollama", local.ollama, () => {
                 void flow.connectProvider({
@@ -204,6 +200,7 @@ export function MoreAgents({
                 });
               })}
           </ul>
+          <p className="welcome-connection-kind">API or cloud · Provider charges may apply</p>
           <form
             className="welcome-key"
             onSubmit={(event) => {
@@ -244,7 +241,7 @@ export function MoreAgents({
               className="welcome-button"
               disabled={disabled || (needsKey && !key.trim())}
             >
-              {flow.connecting ? "Checking…" : "Use key"}
+              {flow.connecting ? "Checking…" : needsKey ? "Use key" : "Connect"}
             </button>
             {flow.connecting && (
               <button
@@ -263,13 +260,6 @@ export function MoreAgents({
                 {site.label}
               </a>
               .{site.note ? ` ${site.note}` : ""}
-            </p>
-          )}
-          {helpers.length > 0 && (
-            <p className="welcome-note">
-              Also installed here:{" "}
-              {helpers.map((agent) => EXTERNAL_RUNTIME_AGENT_LABELS[agent]).join(", ")}. With Full
-              access on, you can ask CoWork to hand work to one of them.
             </p>
           )}
         </div>

@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useRef, useState } from "react";
-import { Check, ChevronLeft, Search, Settings2 } from "lucide-react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Check, ChevronLeft, Search, Settings2, Star } from "lucide-react";
+import { useModelFavorites } from "./ModelFavorites";
 import type {
   LLMModelInfo,
   LLMProviderInfo,
@@ -22,6 +23,8 @@ interface ReasoningOption {
 }
 
 interface ModelSourcePickerProps {
+  scopeLabel?: string;
+  initialProvider?: LLMProviderType;
   /** Configured model sources, current one first. */
   providers: LLMProviderInfo[];
   selectedProvider: LLMProviderType;
@@ -50,6 +53,8 @@ interface ModelSourcePickerProps {
  * reasoning depth for the current model.
  */
 export function ModelSourcePicker({
+  scopeLabel,
+  initialProvider,
   providers,
   selectedProvider,
   selectedModel,
@@ -67,16 +72,27 @@ export function ModelSourcePicker({
   claudeCode,
   agents,
 }: ModelSourcePickerProps) {
-  const [browsingProvider, setBrowsingProvider] = useState<LLMProviderType>(selectedProvider);
+  const [browsingProvider, setBrowsingProvider] = useState<LLMProviderType>(
+    initialProvider ?? selectedProvider,
+  );
   const [browsingClaudeCode, setBrowsingClaudeCode] = useState(false);
   const [browsingAgentId, setBrowsingAgentId] = useState(agents?.chosen?.id);
   const browsingAgent = agents?.agents.find((agent) => agent.id === browsingAgentId);
   const [search, setSearch] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+  const { favorites, toggle, message } = useModelFavorites();
+  const [cursor, setCursor] = useState(-1);
+  const listId = useId();
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     searchRef.current?.focus();
-  }, [browsingProvider, browsingClaudeCode]);
+    setCursor(-1);
+  }, [browsingProvider, browsingClaudeCode, browsingAgentId]);
+  useEffect(() => {
+    if (cursor >= 0)
+      listRef.current?.querySelectorAll(".msp-entry")[cursor]?.scrollIntoView({ block: "nearest" });
+  }, [cursor]);
 
   // The source in use comes first.
   const orderedProviders = [
@@ -94,7 +110,7 @@ export function ModelSourcePicker({
         (model) =>
           model.displayName.toLowerCase().includes(query) ||
           model.key.toLowerCase().includes(query) ||
-          model.description.toLowerCase().includes(query),
+          model.description?.toLowerCase().includes(query),
       )
     : models;
   const isBrowsingCurrent = modelInUse && browsingProvider === selectedProvider;
@@ -162,7 +178,7 @@ export function ModelSourcePicker({
         >
           <ChevronLeft size={16} aria-hidden="true" />
         </button>
-        <span className="msp-title">Choose a model</span>
+        <span className="msp-title">{scopeLabel ?? "Choose a model"}</span>
         <button
           type="button"
           className="msp-icon-btn msp-manage"
@@ -175,7 +191,23 @@ export function ModelSourcePicker({
       </div>
 
       {(providers.length > 1 || claudeCode || agentTabs) && (
-        <div className="msp-sources" role="tablist" aria-label="Model sources">
+        <div
+          className="msp-sources"
+          role="tablist"
+          aria-label="Model sources"
+          onKeyDown={(event) => {
+            if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+            const tabs = Array.from(
+              event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
+            );
+            const index = tabs.indexOf(event.target as HTMLButtonElement);
+            if (index < 0) return;
+            event.preventDefault();
+            tabs[
+              (index + tabs.length + (event.key === "ArrowLeft" ? -1 : 1)) % tabs.length
+            ]?.focus();
+          }}
+        >
           {claudeCode?.chosen && claudeCodeTab}
           {agents?.chosen && agentTabs}
           {orderedProviders.map((provider, index) => {
@@ -216,6 +248,13 @@ export function ModelSourcePicker({
           choice={agents}
           onPicked={onClose}
         />
+      ) : browsing?.configured === false ? (
+        <div className="msp-empty" role="status">
+          <p>Connect {browsingLabel} or select a different source. Your draft will stay here.</p>
+          <button type="button" className="button-secondary" onClick={onManageSources}>
+            Connect {browsingLabel}
+          </button>
+        </div>
       ) : (
         <>
           <label className="msp-search">
@@ -224,12 +263,33 @@ export function ModelSourcePicker({
               ref={searchRef}
               type="text"
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              role="combobox"
+              aria-expanded={!!filteredModels.length && !loadState}
+              aria-controls={listId}
+              aria-autocomplete="list"
+              aria-activedescendant={filteredModels[cursor] ? listId + "-" + cursor : undefined}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setCursor(-1);
+              }}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return;
-                if (event.key === "Enter" && query && filteredModels[0]) {
+                if (
+                  filteredModels.length &&
+                  (event.key === "ArrowDown" || event.key === "ArrowUp")
+                ) {
                   event.preventDefault();
-                  onSelectModel(browsingProvider, filteredModels[0].key, filteredModels[0]);
+                  setCursor((position) =>
+                    event.key === "ArrowDown"
+                      ? (position + 1) % filteredModels.length
+                      : position <= 0
+                        ? filteredModels.length - 1
+                        : position - 1,
+                  );
+                } else if (event.key === "Enter") {
+                  event.preventDefault();
+                  const model = filteredModels[cursor] ?? (query ? filteredModels[0] : undefined);
+                  if (model) onSelectModel(browsingProvider, model.key, model);
                 } else if (event.key === "Escape") {
                   event.preventDefault();
                   onClose();
@@ -241,8 +301,15 @@ export function ModelSourcePicker({
             <span className="msp-search-count">{filteredModels.length}</span>
           </label>
 
+          {message && (
+            <div role="status" className="msp-favorite-message">
+              {message}
+            </div>
+          )}
           <div
             className="msp-list"
+            ref={listRef}
+            id={listId}
             role={!loadState && filteredModels.length > 0 ? "listbox" : undefined}
             aria-label={
               !loadState && filteredModels.length > 0 ? `${browsingLabel} models` : undefined
@@ -268,25 +335,46 @@ export function ModelSourcePicker({
                 {query ? `No models match “${search.trim()}”` : "No models available"}
               </div>
             ) : (
-              filteredModels.map((model) => {
+              filteredModels.map((model, index) => {
                 const selected = isBrowsingCurrent && model.key === selectedModel;
                 const detail = getModelDetail(model);
+                const favorite = favorites.some(
+                  (f) => f.provider === browsingProvider && f.key === model.key,
+                );
+                const verb = favorite ? "Remove favorite" : "Save favorite";
                 return (
-                  <button
-                    key={model.key}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    className={`msp-model${selected ? " selected" : ""}`}
-                    onClick={() => onSelectModel(browsingProvider, model.key, model)}
-                    title={model.key}
-                  >
-                    <span className="msp-model-copy">
-                      <span className="msp-model-name">{model.displayName}</span>
-                      {detail && <span className="msp-model-detail">{detail}</span>}
-                    </span>
-                    {selected && <Check size={15} className="msp-model-check" aria-hidden="true" />}
-                  </button>
+                  <div key={model.key} className="msp-entry" role="presentation">
+                    <button
+                      id={listId + "-" + index}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      data-highlighted={index === cursor}
+                      className={`msp-model${selected ? " selected" : ""}`}
+                      onClick={() => onSelectModel(browsingProvider, model.key, model)}
+                      title={model.key}
+                    >
+                      <span className="msp-model-copy">
+                        <span className="msp-model-name">{model.displayName}</span>
+                        {detail && <span className="msp-model-detail">{detail}</span>}
+                      </span>
+                      {selected && (
+                        <Check size={15} className="msp-model-check" aria-hidden="true" />
+                      )}
+                    </button>
+                    {browsing?.configured && (
+                      <button
+                        type="button"
+                        className="msp-favorite"
+                        aria-label={verb + " " + model.displayName}
+                        aria-pressed={favorite}
+                        title={verb + " · " + browsingLabel + " · " + model.displayName}
+                        onClick={() => toggle(browsingProvider, model.key, model.displayName)}
+                      >
+                        <Star size={15} aria-hidden fill={favorite ? "currentColor" : "none"} />
+                      </button>
+                    )}
+                  </div>
                 );
               })
             )}

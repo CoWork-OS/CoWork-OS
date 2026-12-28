@@ -116,7 +116,6 @@ import { setupPluginDistributionHandlers } from "./ipc/plugin-distribution-handl
 import { setupAdminPolicyHandlers } from "./ipc/admin-policy-handlers";
 import { setupAgentSecurityHandlers } from "./ipc/agent-security-handlers";
 import { NumbatService } from "./security/numbat";
-import { setupWorktreeHandlers } from "./ipc/worktree-handlers";
 
 import { UsageInsightsProjector } from "./reports/UsageInsightsProjector";
 import { describeCronRunStatus } from "../shared/cron-outcomes";
@@ -4276,9 +4275,6 @@ if (isMacSafeStorageMigrationWorker) {
         setupCanvasHandlers(mainWindow, agentDaemon);
         startupActionGate.open();
         CanvasManager.getInstance().setMainWindow(mainWindow);
-
-        // Initialize Git Worktree handlers
-        setupWorktreeHandlers(agentDaemon);
 
         const channelInitStartedAt = Date.now();
         await channelGateway.initialize(mainWindow);

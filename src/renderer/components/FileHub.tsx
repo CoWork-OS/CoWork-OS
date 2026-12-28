@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import {
   FolderOpen,
   File,
@@ -16,7 +16,9 @@ import {
   CornerLeftUp,
   X,
 } from "lucide-react";
-import { isTempWorkspaceId } from "../../shared/types";
+import { isTempWorkspaceId, type Task } from "../../shared/types";
+import { sessionSourceLabels } from "../utils/session-source-labels";
+import { libraryPosition, mayRestoreFocus, type PaneNavigation } from "../hooks/usePaneNavigation";
 import type { FileHubSource, LibraryArtifactFile, UnifiedFile } from "../../shared/file-hub";
 import { hasHostMethod } from "../host/browser-capabilities";
 import { triggerBrowserBlobDownload } from "../host/browser-download";
@@ -102,6 +104,8 @@ export function resolveViewerWorkspacePath(
 export interface FileHubProps extends LibraryArtifactActions {
   workspaceId?: string;
   workspaceName?: string;
+  paneNavigation?: PaneNavigation;
+  tasks?: readonly Task[];
 }
 
 export const FileHub: React.FC<FileHubProps> = (props) => {
@@ -114,6 +118,8 @@ export const FileHub: React.FC<FileHubProps> = (props) => {
 function DesktopFileHub({
   workspaceId: selectedWorkspaceId,
   workspaceName,
+  paneNavigation,
+  tasks,
   onOpenSourceTask,
   onUseArtifact,
 }: FileHubProps) {
@@ -122,11 +128,19 @@ function DesktopFileHub({
     selectedWorkspaceId && !isTempWorkspaceId(selectedWorkspaceId)
       ? selectedWorkspaceId
       : undefined;
-  const [activeSource, setActiveSource] = useState<FileHubSource>("local");
-  const [artifactScope, setArtifactScope] = useState<"current" | "all">("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  const [saved] = useState(() => libraryPosition(paneNavigation, selectedWorkspaceId));
+  const [activeSource, setActiveSource] = useState<FileHubSource>(saved?.source ?? "local");
+  const [artifactScope, setArtifactScope] = useState<"current" | "all">(saved?.scope ?? "all");
+  const [searchQuery, setSearchQuery] = useState(saved?.query ?? "");
   const [recentFiles, setRecentFiles] = useState<UnifiedFile[]>([]);
-  const [showRecent, setShowRecent] = useState(false);
+  const [showRecent, setShowRecent] = useState(saved?.recent ?? false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const sourceLabels = useMemo(
+    () =>
+      sessionSourceLabels((tasks ?? []).map((task) => ({ id: task.id, title: task.title, task }))),
+    [tasks],
+  );
   const [availableSources, setAvailableSources] = useState<FileHubSource[]>(["local", "artifacts"]);
   const [viewerTarget, setViewerTarget] = useState<{
     filePath: string;
@@ -134,7 +148,7 @@ function DesktopFileHub({
     artifact?: LibraryArtifactFile;
   } | null>(null);
   // Local folders opened below the workspace root, outermost first; empty at the root.
-  const [folderTrail, setFolderTrail] = useState<UnifiedFile[]>([]);
+  const [folderTrail, setFolderTrail] = useState<UnifiedFile[]>(saved?.folders ?? []);
   const [workspaceRoots, setWorkspaceRoots] = useState<string[]>([]);
   // Root of the selected workspace as the main process resolved it for the Local listing.
   const [listedRoot, setListedRoot] = useState<string | null>(null);
@@ -199,10 +213,70 @@ function DesktopFileHub({
   }, [request, showRecent, artifactTab, showingArtifactIndex]);
 
   // Folders opened in one workspace mean nothing in another.
+  const previousWorkspace = useRef(workspaceId);
   useEffect(() => {
+    if (previousWorkspace.current === workspaceId) return;
+    previousWorkspace.current = workspaceId;
     setFolderTrail([]);
     setListedRoot(null);
   }, [workspaceId]);
+
+  useLayoutEffect(() => {
+    if (!paneNavigation) return;
+    const previous = paneNavigation.library;
+    const sameList =
+      previous &&
+      previous.source === activeSource &&
+      previous.scope === artifactScope &&
+      previous.query === searchQuery &&
+      previous.recent === showRecent &&
+      previous.folders.at(-1)?.id === folderTrail.at(-1)?.id;
+    paneNavigation.library = {
+      workspaceId: selectedWorkspaceId,
+      source: activeSource,
+      scope: artifactScope,
+      query: searchQuery,
+      recent: showRecent,
+      folders: folderTrail,
+      output: sameList ? previous.output : undefined,
+    };
+  }, [
+    paneNavigation,
+    selectedWorkspaceId,
+    activeSource,
+    artifactScope,
+    searchQuery,
+    showRecent,
+    folderTrail,
+  ]);
+
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const target = saved?.output;
+    if (!target || !list) {
+      if (paneNavigation && mayRestoreFocus()) searchRef.current?.focus();
+      return;
+    }
+    const observer = new MutationObserver(restore);
+    function restore() {
+      if (!mayRestoreFocus() || paneNavigation?.library?.output !== target) {
+        observer.disconnect();
+        return;
+      }
+      const row = Array.from(list?.querySelectorAll<HTMLElement>("[data-library-row]") ?? []).find(
+        (node) => node.dataset.libraryRow === target?.id,
+      );
+      if (!row) return;
+      const control = Array.from(
+        row.querySelectorAll<HTMLButtonElement>("[data-library-control]"),
+      ).find((button) => button.dataset.libraryControl === target?.control);
+      observer.disconnect();
+      (control ?? row.querySelector<HTMLButtonElement>("button") ?? row).focus();
+    }
+    observer.observe(list, { subtree: true, childList: true });
+    restore();
+    return () => observer.disconnect();
+  }, [paneNavigation, saved]);
 
   useEffect(() => {
     (async () => {
@@ -268,7 +342,7 @@ function DesktopFileHub({
       : lastPathSegment(String(currentFolder?.metadata?.workspacePath || "")) || "Workspace";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+    <div className="file-hub" style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       {/* Search bar */}
       <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-color, #333)" }}>
         <div
@@ -284,7 +358,27 @@ function DesktopFileHub({
         >
           <Search size={14} style={{ color: "var(--text-tertiary, #666)", flexShrink: 0 }} />
           <input
+            ref={searchRef}
             type="search"
+            aria-keyshortcuts="ArrowDown"
+            title="Press ↓ to browse results"
+            onKeyDown={(event) => {
+              if (
+                event.key !== "ArrowDown" ||
+                event.altKey ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey
+              )
+                return;
+              const first = listRef.current?.querySelector<HTMLButtonElement>(
+                '[data-library-control="preview"]',
+              );
+              if (first) {
+                event.preventDefault();
+                first.focus();
+              }
+            }}
             aria-label={
               artifactTab ? "Search artifact filenames" : "Search files across all sources"
             }
@@ -302,6 +396,7 @@ function DesktopFileHub({
             }
             style={{
               flex: 1,
+              minWidth: 0,
               border: "none",
               background: "none",
               color: "var(--text-primary, #e5e5e5)",
@@ -379,7 +474,53 @@ function DesktopFileHub({
       </div>
 
       {/* File list */}
-      <div style={{ flex: 1, overflowY: "auto", padding: "8px 0" }}>
+      <div
+        ref={listRef}
+        style={{ flex: 1, overflowY: "auto", padding: "8px 0" }}
+        onFocusCapture={(event) => {
+          const button = (event.target as Element).closest<HTMLElement>("[data-library-control]");
+          const row = button?.closest<HTMLElement>("[data-library-row]");
+          if (
+            !row?.dataset.libraryRow ||
+            !button?.dataset.libraryControl ||
+            !paneNavigation?.library
+          )
+            return;
+          paneNavigation.library.output = {
+            id: row.dataset.libraryRow,
+            control: button.dataset.libraryControl,
+            index: Array.from(event.currentTarget.querySelectorAll("[data-library-row]")).indexOf(
+              row,
+            ),
+          };
+        }}
+        onKeyDown={(event) => {
+          if (
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            !["ArrowDown", "ArrowUp", "Escape"].includes(event.key)
+          )
+            return;
+          const row = (event.target as Element).closest<HTMLElement>("[data-library-row]");
+          if (!row) return;
+          event.preventDefault();
+          const rows = Array.from(
+            event.currentTarget.querySelectorAll<HTMLElement>("[data-library-row]"),
+          );
+          const index = rows.indexOf(row);
+          if (event.key === "Escape" || (event.key === "ArrowUp" && !index))
+            searchRef.current?.focus();
+          else {
+            const next = rows[index + (event.key === "ArrowUp" ? -1 : 1)];
+            const preview = next?.matches("button")
+              ? next
+              : next?.querySelector<HTMLButtonElement>('[data-library-control="preview"]');
+            preview?.focus();
+          }
+        }}
+      >
         {artifactTab && !supportsArtifactIndex && (
           <div className="library-output-scope" role="note">
             This host lists the 50 newest artifacts. Filename search checks the 200 newest. Open a
@@ -403,6 +544,12 @@ function DesktopFileHub({
               </select>
             </label>
             <LibraryArtifactList
+              sourceLabels={sourceLabels}
+              returnTo={
+                paneNavigation?.library?.query === searchQuery
+                  ? paneNavigation.library.output
+                  : undefined
+              }
               key={JSON.stringify([artifactWorkspaceId, query])}
               workspaceId={artifactWorkspaceId}
               query={query}
@@ -479,6 +626,7 @@ function DesktopFileHub({
               supportsArtifactIndex && isLibraryArtifactFile(file) ? (
                 <LibraryArtifactRow
                   key={file.id}
+                  sourceLabels={sourceLabels}
                   file={file}
                   destinationName={destinationName}
                   onPreview={handleFileClick}
@@ -488,6 +636,8 @@ function DesktopFileHub({
               ) : (
                 <button
                   key={file.id}
+                  data-library-row={file.id}
+                  data-library-control="preview"
                   type="button"
                   onClick={() => handleFileClick(file)}
                   aria-label={`${file.isDirectory ? "Open folder" : "Open file"} ${file.name}`}

@@ -29,6 +29,7 @@
 .terminal-dock-tab-wrap {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
   max-width: 210px;
   border-radius: 7px;
 }
@@ -40,6 +41,7 @@
 
 .terminal-dock-tab {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: 6px;
   max-width: 180px;
@@ -121,6 +123,29 @@
   flex: 1;
 }
 
+.terminal-dock-location {
+  display: flex;
+  min-width: 0;
+  max-width: 62%;
+  align-items: baseline;
+  gap: 10px;
+  margin-right: 6px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.terminal-dock-location span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.terminal-dock-cwd {
+  direction: rtl;
+  font-family: var(--font-mono);
+  max-width: 44%;
+}
+
 .terminal-dock-body {
   position: relative;
   height: calc(100% - 34px);
@@ -188,4 +213,31 @@
 
 .theme-light .terminal-dock {
   background: #fff;
+}
+
+.terminal-dock-placeholder {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.terminal-dock-error.empty {
+  inset: 20px auto auto 20px;
+  max-width: min(475px, calc(100% - 40px));
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  color: var(--color-text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+
+.terminal-dock-error.empty .terminal-dock-action {
+  border: 1px solid var(--color-border-subtle);
+  color: var(--color-text-primary);
 }

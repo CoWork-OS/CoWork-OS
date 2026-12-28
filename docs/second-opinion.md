@@ -59,3 +59,41 @@ A review is a hidden session of its own, stored like a side chat and marked by `
 npx vitest run src/electron/agent/second-opinion src/shared/__tests__/second-opinion.test.ts \
   src/electron/ipc/__tests__/second-opinion-handlers.test.ts src/renderer/second-opinion
 ```
+
+## Review a committed patch
+
+Open [branch review](worktrees.md) and choose **Second opinion** or use **Review
+file** by one file in the diff. Select a connected reviewer and examine the text
+before submitting. The request includes the displayed goal, selected diffs,
+your question and an optional check summary. It excludes the source transcript,
+attachments and tools. The selected-text path needs a provider that can run with
+no tools. A folder-based review has a different scope.
+
+The preview includes up to 40 text changes, 20,000 characters per change and
+60,000 total diff characters. It lists excluded and unavailable items.
+Sensitive-looking content can be left out. Inspect the remaining selection yourself.
+A new edit makes an older review historical. Inspect a finding in the diff, then
+return only the findings you choose. Returning a finding starts a normal turn in
+the original session. **Ask aside** keeps a separate question out of that turn.
+
+## Continue with another agent
+
+Use the action by the patch or choose another provider on a saved personal session.
+Read the proposed transfer and choose the files to include. Check the recipient,
+changes to access, remaining work, previous decisions and tests. Attachments
+stay behind. Reattach any required material in the next session. The source keeps
+its history and the receiving agent gets no previous one-time approvals. The
+optional switch within the same session shares that conversation instead.
+
+For an eligible Git checkout the continuation starts on the recorded commit in a
+separate worktree and copies only selected pending edits. The preview considers
+up to 50 paths and 4 MiB of file contents. A reference does not restrict an agent's
+access to other files authorized by the destination profile. Review the listed
+omissions and run the checks again. Preparing the handoff does not send a model
+request. The new session waits for an instruction. Continue device-run or team
+room work through its existing coordinator.
+
+The desktop drivers `scripts/qa/patch-opinion-steps.mjs` and
+`scripts/qa/agent-handoff-steps.mjs` check the sent request, selected files,
+changed sources, unavailable reviewers, restart and duplicate actions. See
+[live checks](live-checks.md).

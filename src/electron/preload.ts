@@ -1,4 +1,11 @@
 import type { EarlierToolUsage, EarlierToolUsageRequest } from "../shared/task-tool-usage";
+import { VISUAL_CHECK_CHANNELS, type VisualCheckAPI } from "../shared/visual-checks";
+import { RELATED_BRANCH_CHANNELS, type RelatedBranchesAPI } from "../shared/related-branches";
+import {
+  SESSION_HANDOFF_RECEIVE,
+  type ReceiveHandoffRequest,
+  type ReceiveHandoffResult,
+} from "../shared/session-handoff-receive";
 import type { RecoveryCommand, RecoveryResult } from "../shared/run-recovery";
 import type {
   ApproveCompletedTaskSkill,
@@ -73,6 +80,17 @@ import { CLAUDE_CODE_IPC_CHANNELS } from "../shared/claude-code-runtime";
 import { CONNECTED_AGENT_IPC_CHANNELS } from "../shared/connected-agents";
 import { ONBOARDING_IPC_CHANNELS } from "../shared/onboarding";
 import { SECOND_OPINION_IPC_CHANNELS } from "../shared/second-opinion";
+import { RELEASE_CHANNELS, type ReleaseReviewAPI } from "../shared/release-review";
+import type {
+  RepositoryPreflightRequest,
+  RepositoryPreflight,
+} from "../shared/repository-preflight";
+import {
+  AGENT_HANDOFF_IPC,
+  type AgentHandoffAPI,
+  type HandoffPreviewInput,
+  type HandoffCreateInput,
+} from "../shared/agent-handoff";
 import type { AndroidPhoneSettings, AndroidPhoneStatus } from "../shared/android-phone";
 import type {
   CuaSpaceConnectionResult,
@@ -310,6 +328,8 @@ import type {
   ManagedSession,
   ManagedSessionCreateInput,
   SessionHandoffExportResult,
+  HandoffCheckoutPreview,
+  HandoffCheckoutSelection,
   ManagedSessionEvent,
   ManagedSessionRequirementCorrectionRequest,
   ManagedSessionUserMessageRequest,
@@ -495,6 +515,8 @@ import type {
   MentionStatus,
   MentionType,
   MergeReview,
+  WorktreeReviewAction,
+  WorktreeReviewResult,
   MigrationStatus,
   NotificationType,
   RemoteGatewayConfig,
@@ -1830,6 +1852,29 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on(IPC_CHANNELS.AGENT_TERMINAL_EVENT, handler);
     return () => ipcRenderer.removeListener(IPC_CHANNELS.AGENT_TERMINAL_EVENT, handler);
   },
+  listRelatedBranches: (input: Parameters<RelatedBranchesAPI["listRelatedBranches"]>[0]) =>
+    ipcRenderer.invoke(RELATED_BRANCH_CHANNELS.LIST, input),
+  listRelatedBranchOptions: (
+    input: Parameters<RelatedBranchesAPI["listRelatedBranchOptions"]>[0],
+  ) => ipcRenderer.invoke(RELATED_BRANCH_CHANNELS.OPTIONS, input),
+  linkRelatedBranch: (input: Parameters<RelatedBranchesAPI["linkRelatedBranch"]>[0]) =>
+    ipcRenderer.invoke(RELATED_BRANCH_CHANNELS.LINK, input),
+  unlinkRelatedBranch: (input: Parameters<RelatedBranchesAPI["unlinkRelatedBranch"]>[0]) =>
+    ipcRenderer.invoke(RELATED_BRANCH_CHANNELS.UNLINK, input),
+  checkRelatedBranch: (input: Parameters<RelatedBranchesAPI["checkRelatedBranch"]>[0]) =>
+    ipcRenderer.invoke(RELATED_BRANCH_CHANNELS.CHECK, input),
+  listVisualChecks: (input: Parameters<VisualCheckAPI["listVisualChecks"]>[0]) =>
+    ipcRenderer.invoke(VISUAL_CHECK_CHANNELS.LIST, input),
+  readVisualCheck: (input: Parameters<VisualCheckAPI["readVisualCheck"]>[0]) =>
+    ipcRenderer.invoke(VISUAL_CHECK_CHANNELS.READ, input),
+  inspectVisualCheckPage: (input: Parameters<VisualCheckAPI["inspectVisualCheckPage"]>[0]) =>
+    ipcRenderer.invoke(VISUAL_CHECK_CHANNELS.PAGE, input),
+  saveVisualCheck: (input: Parameters<VisualCheckAPI["saveVisualCheck"]>[0]) =>
+    ipcRenderer.invoke(VISUAL_CHECK_CHANNELS.SAVE, input),
+  reviewVisualCheck: (input: Parameters<VisualCheckAPI["reviewVisualCheck"]>[0]) =>
+    ipcRenderer.invoke(VISUAL_CHECK_CHANNELS.REVIEW, input),
+  removeVisualCheck: (input: Parameters<VisualCheckAPI["removeVisualCheck"]>[0]) =>
+    ipcRenderer.invoke(VISUAL_CHECK_CHANNELS.REMOVE, input),
   listLocalPreviewTemplates: () =>
     ipcRenderer.invoke(IPC_CHANNELS.LOCAL_PREVIEW_TEMPLATES) as Promise<
       LocalPreviewCommandTemplate[]
@@ -2088,8 +2133,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_RESOLVE_BASE_COMMIT, data) as Promise<{
       commit: string;
     }>,
-  getMergeReview: (workspaceId: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_MERGE_REVIEW, workspaceId) as Promise<MergeReview>,
+  getMergeReview: (workspaceId: string, initial?: { initialTaskId?: string; more?: boolean }) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.WORKTREE_MERGE_REVIEW,
+      workspaceId,
+      initial,
+    ) as Promise<MergeReview>,
+  reviewWorktree: (input: WorktreeReviewAction) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_REVIEW_ACTION, input) as Promise<WorktreeReviewResult>,
   getHygieneReport: (data?: { includeAll?: boolean }) =>
     ipcRenderer.invoke(IPC_CHANNELS.LIFECYCLE_HYGIENE_REPORT, data) as Promise<HygieneReport>,
   retireLifecycleItem: (data: { kind: LifecycleKind; id: string }) =>
@@ -3390,7 +3441,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.MANAGED_SESSION_CANCEL_IPC, sessionId) as Promise<
       ManagedSession | undefined
     >,
-  exportSessionHandoff: (request: { sessionId?: string; taskId?: string }) =>
+  receiveSessionHandoff: (request: ReceiveHandoffRequest) =>
+    ipcRenderer.invoke(SESSION_HANDOFF_RECEIVE, request) as Promise<ReceiveHandoffResult>,
+  previewHandoffCheckout: (request: { taskId: string; paths: string[] }) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.SESSION_HANDOFF_CHECKOUT_PREVIEW,
+      request,
+    ) as Promise<HandoffCheckoutPreview>,
+  exportSessionHandoff: (request: {
+    sessionId?: string;
+    taskId?: string;
+    checkoutSelection?: HandoffCheckoutSelection;
+  }) =>
     ipcRenderer.invoke(
       IPC_CHANNELS.SESSION_HANDOFF_EXPORT_IPC,
       request,
@@ -3469,8 +3531,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.JEV_TEST_PROVIDER, config),
   getLLMModels: () => ipcRenderer.invoke(IPC_CHANNELS.LLM_GET_MODELS),
   getLLMConfigStatus: () => ipcRenderer.invoke(IPC_CHANNELS.LLM_GET_CONFIG_STATUS),
-  getTaskCostEstimate: (modelId: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.LLM_TASK_COST_ESTIMATE, modelId) as Promise<{
+  getTaskCostEstimate: (modelId: string, provider?: LLMProviderType) =>
+    ipcRenderer.invoke(IPC_CHANNELS.LLM_TASK_COST_ESTIMATE, modelId, provider) as Promise<{
       modelId: string;
       sampleSize: number;
       medianCost: number;
@@ -4649,6 +4711,30 @@ contextBridge.exposeInMainWorld("electronAPI", {
     return () => ipcRenderer.removeListener(CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, handler);
   },
   // Another model's opinion of a reply (docs/second-opinion.md)
+  getReviewAttention: (input: { taskIds: string[] }) =>
+    ipcRenderer.invoke(RELEASE_CHANNELS.ATTENTION, input),
+  getRepositoryPreflight: (request: RepositoryPreflightRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_PREFLIGHT, request),
+  getReleaseBoard: (input: Parameters<ReleaseReviewAPI["getReleaseBoard"]>[0]) =>
+    ipcRenderer.invoke(RELEASE_CHANNELS.READ, input),
+  findReleaseFiles: (input: Parameters<ReleaseReviewAPI["findReleaseFiles"]>[0]) =>
+    ipcRenderer.invoke(RELEASE_CHANNELS.FILES, input),
+  addReleaseFile: (input: Parameters<ReleaseReviewAPI["addReleaseFile"]>[0]) =>
+    ipcRenderer.invoke(RELEASE_CHANNELS.PICK, input),
+  applyReleaseDecision: (input: Parameters<ReleaseReviewAPI["applyReleaseDecision"]>[0]) =>
+    ipcRenderer.invoke(RELEASE_CHANNELS.APPLY, input),
+  prepareReleaseReviewPacket: (
+    input: Parameters<ReleaseReviewAPI["prepareReleaseReviewPacket"]>[0],
+  ) => ipcRenderer.invoke(RELEASE_CHANNELS.SHARE, input),
+  getApprovedReleaseCopy: (input: Parameters<ReleaseReviewAPI["getApprovedReleaseCopy"]>[0]) =>
+    ipcRenderer.invoke(RELEASE_CHANNELS.EXPORT_CSV, input),
+  getApprovedReleaseArtifact: (
+    input: Parameters<ReleaseReviewAPI["getApprovedReleaseArtifact"]>[0],
+  ) => ipcRenderer.invoke(RELEASE_CHANNELS.ARTIFACT, input),
+  previewAgentHandoff: (data: HandoffPreviewInput) =>
+    ipcRenderer.invoke(AGENT_HANDOFF_IPC.PREVIEW, data),
+  createAgentHandoff: (data: HandoffCreateInput) =>
+    ipcRenderer.invoke(AGENT_HANDOFF_IPC.CREATE, data),
   previewSecondOpinion: (data: {
     taskId: string;
     eventId: string;
@@ -5340,7 +5426,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Git Worktree APIs
   getWorktreeWorkspaceInfo: (workspaceId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_WORKSPACE_INFO, workspaceId),
-  mergeWorktree: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_MERGE, taskId),
+  mergeWorktree: (taskId: string, revision: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_MERGE, taskId, revision),
   cleanupWorktree: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_CLEANUP, taskId),
   getWorktreeSettings: () => ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_GET_SETTINGS),
   saveWorktreeSettings: (settings: Any) =>
@@ -5981,7 +6068,10 @@ export interface BrowserWorkbenchInspectTarget {
 // Export Mission Control types
 export type { HeartbeatStatus, HeartbeatResult, HeartbeatEvent, AgentAutonomyLevel };
 
-export interface ElectronAPI {
+export interface ElectronAPI extends ReleaseReviewAPI {
+  getRepositoryPreflight(request: RepositoryPreflightRequest): Promise<RepositoryPreflight>;
+  previewAgentHandoff: AgentHandoffAPI["previewAgentHandoff"];
+  createAgentHandoff: AgentHandoffAPI["createAgentHandoff"];
   listLibraryArtifacts: (
     request: import("../shared/file-hub").LibraryArtifactRequest,
   ) => Promise<import("../shared/file-hub").LibraryArtifactPage>;
@@ -6073,6 +6163,17 @@ export interface ElectronAPI {
   registerBrowserWorkbenchSession: (
     data: BrowserWorkbenchSessionRegistration,
   ) => Promise<{ success: boolean }>;
+  listRelatedBranches: RelatedBranchesAPI["listRelatedBranches"];
+  listRelatedBranchOptions: RelatedBranchesAPI["listRelatedBranchOptions"];
+  linkRelatedBranch: RelatedBranchesAPI["linkRelatedBranch"];
+  unlinkRelatedBranch: RelatedBranchesAPI["unlinkRelatedBranch"];
+  checkRelatedBranch: RelatedBranchesAPI["checkRelatedBranch"];
+  listVisualChecks: VisualCheckAPI["listVisualChecks"];
+  readVisualCheck: VisualCheckAPI["readVisualCheck"];
+  inspectVisualCheckPage: VisualCheckAPI["inspectVisualCheckPage"];
+  saveVisualCheck: VisualCheckAPI["saveVisualCheck"];
+  reviewVisualCheck: VisualCheckAPI["reviewVisualCheck"];
+  removeVisualCheck: VisualCheckAPI["removeVisualCheck"];
   listLocalPreviewTemplates: () => Promise<LocalPreviewCommandTemplate[]>;
   startLocalPreview: (request: LocalPreviewStartRequest) => Promise<LocalPreviewProcessInfo>;
   stopLocalPreview: (previewId: string) => Promise<LocalPreviewProcessInfo>;
@@ -6226,7 +6327,11 @@ export interface ElectronAPI {
     branch?: string;
   }) => Promise<{ commit: string }>;
   /** Worktree changes waiting to merge, grouped by intent, with combined-state checks. */
-  getMergeReview: (workspaceId: string) => Promise<MergeReview>;
+  getMergeReview: (
+    workspaceId: string,
+    initial?: { initialTaskId?: string; more?: boolean },
+  ) => Promise<MergeReview>;
+  reviewWorktree: (input: WorktreeReviewAction) => Promise<WorktreeReviewResult>;
   /** Mission Control > Operations > Hygiene: unused, ownerless and broken generated software. */
   getHygieneReport: (data?: { includeAll?: boolean }) => Promise<HygieneReport>;
   /** Archive or disable the item where its store can, and mark it retired. Nothing is deleted. */
@@ -7141,9 +7246,15 @@ export interface ElectronAPI {
   ) => Promise<{ resumed: boolean; session?: ManagedSession }>;
   cancelManagedSession: (sessionId: string) => Promise<ManagedSession | undefined>;
   /** Write a handoff package for a managed session or a task under its workspace. */
+  receiveSessionHandoff: (request: ReceiveHandoffRequest) => Promise<ReceiveHandoffResult>;
+  previewHandoffCheckout: (request: {
+    taskId: string;
+    paths: string[];
+  }) => Promise<HandoffCheckoutPreview>;
   exportSessionHandoff: (request: {
     sessionId?: string;
     taskId?: string;
+    checkoutSelection?: HandoffCheckoutSelection;
   }) => Promise<SessionHandoffExportResult>;
   getSessionMembers: (request: SessionMembersRequest) => Promise<SessionShareSnapshot>;
   createSessionInvite: (request: SessionInviteCreateInput) => Promise<SessionInviteCreateResult>;
@@ -7182,7 +7293,10 @@ export interface ElectronAPI {
     config: JevTestProviderRequest,
   ) => Promise<{ success: boolean; error?: string }>;
   getLLMModels: () => Promise<Array<{ key: string; displayName: string; description: string }>>;
-  getTaskCostEstimate: (modelId: string) => Promise<{
+  getTaskCostEstimate: (
+    modelId: string,
+    provider?: LLMProviderType,
+  ) => Promise<{
     modelId: string;
     sampleSize: number;
     medianCost: number;
@@ -9527,7 +9641,7 @@ export interface ElectronAPI {
   getWorktreeWorkspaceInfo: (
     workspaceId: string,
   ) => Promise<import("../shared/types").WorktreeWorkspaceInfo>;
-  mergeWorktree: (taskId: string) => Promise<Any>;
+  mergeWorktree: (taskId: string, revision: string) => Promise<Any>;
   cleanupWorktree: (taskId: string) => Promise<{ success: boolean }>;
   getWorktreeSettings: () => Promise<Any>;
   saveWorktreeSettings: (settings: Any) => Promise<{ success: boolean; error?: string }>;

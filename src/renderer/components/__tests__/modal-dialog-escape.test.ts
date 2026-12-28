@@ -40,15 +40,18 @@ const fakeDocument = {
 class FakeElement {
   tabIndex = 0;
   isConnected = true;
-  constructor(private readonly items: FakeElement[] = []) {}
+  constructor(
+    private readonly items: FakeElement[] = [],
+    private readonly disclosure = false,
+  ) {}
   focus() {
     fakeDocument.activeElement = this;
   }
   contains(node: unknown): boolean {
     return node === this || this.items.some((item) => item.contains(node));
   }
-  querySelectorAll() {
-    return this.items;
+  querySelectorAll(selector: string) {
+    return this.items.filter((item) => !item.disclosure || selector.includes("summary"));
   }
   matches() {
     return false;
@@ -104,6 +107,17 @@ afterEach(() => {
 });
 
 describe("useModalDialog", () => {
+  it("allows Tab to continue from a native disclosure to the next action", () => {
+    const first = new FakeElement();
+    const summary = new FakeElement([], true);
+    const last = new FakeElement();
+    open(new FakeElement([first, summary, last]), vi.fn());
+    summary.focus();
+    expect(press("Tab").defaultPrevented).toBe(false);
+    last.focus();
+    expect(press("Tab").defaultPrevented).toBe(true);
+    expect(fakeDocument.activeElement).toBe(first);
+  });
   it("moves focus in, closes on Escape and gives focus back to the opener", () => {
     const opener = new FakeElement();
     opener.focus();

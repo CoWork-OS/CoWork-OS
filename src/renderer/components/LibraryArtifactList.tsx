@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { LibraryPosition } from "../hooks/usePaneNavigation";
 import { File } from "lucide-react";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { formatSize, formatDate } from "./file-hub-format";
@@ -15,6 +16,8 @@ export interface LibraryArtifactActions {
 }
 
 interface ArtifactListProps extends LibraryArtifactActions {
+  sourceLabels?: ReadonlyMap<string, string>;
+  returnTo?: LibraryPosition["output"];
   workspaceId?: string;
   query: string;
   destinationName?: string;
@@ -39,20 +42,23 @@ export function LibraryArtifactRow({
   onPreview,
   onOpenSourceTask,
   onUseArtifact,
+  sourceLabels,
 }: Pick<
   ArtifactListProps,
-  "onPreview" | "onOpenSourceTask" | "onUseArtifact" | "destinationName"
+  "onPreview" | "onOpenSourceTask" | "onUseArtifact" | "destinationName" | "sourceLabels"
 > & {
   file: LibraryArtifactFile;
 }) {
   const { taskId, taskTitle, workspaceId, workspaceName, workspacePath } = file.metadata;
+  const identity = sourceLabels?.get(taskId);
   return (
-    <div className="library-output-row">
+    <div className="library-output-row" data-library-row={file.id}>
       <button
         type="button"
+        data-library-control="preview"
         className="library-output-preview"
         onClick={() => onPreview(file)}
-        aria-label={`Preview ${file.name} from ${taskTitle || taskId}, ${workspaceName || workspaceId}`}
+        aria-label={`Preview ${file.name} from ${taskTitle || taskId}, ${workspaceName || workspaceId}${identity ? ", " + identity : ""}`}
         title={file.path}
       >
         <File size={16} aria-hidden="true" />
@@ -61,6 +67,7 @@ export function LibraryArtifactRow({
           <span>
             <span title={workspacePath}>Workspace · {workspaceName || workspaceId}</span>
             <span>Task · {taskTitle || taskId}</span>
+            {identity && <span>{identity}</span>}
             <span>
               {formatSize(file.size)} · {formatDate(file.modifiedAt)}
             </span>
@@ -111,6 +118,7 @@ export function LibraryArtifactControls({
     <>
       <div className="library-output-actions" role="group" aria-label={`Actions for ${file.name}`}>
         <button
+          data-library-control="source"
           type="button"
           disabled={!onOpenSourceTask}
           title={!onOpenSourceTask ? "Opening source tasks is unavailable here" : undefined}
@@ -120,6 +128,7 @@ export function LibraryArtifactControls({
         </button>
         {showReuse && (
           <button
+            data-library-control="reuse"
             type="button"
             disabled={!onUseArtifact || preparing}
             aria-label={`Use ${file.name} in a new task in ${destination}`}
@@ -144,12 +153,18 @@ export function LibraryArtifactControls({
 }
 
 /** The owner keys this list by workspace and query so every new search starts on the first page. */
-export function LibraryArtifactList({ workspaceId, query, ...actions }: ArtifactListProps) {
+export function LibraryArtifactList({
+  workspaceId,
+  query,
+  returnTo,
+  ...actions
+}: ArtifactListProps) {
   const [files, setFiles] = useState<LibraryArtifactFile[]>([]);
   const [cursor, setCursor] = useState<LibraryArtifactCursor>();
   const [nextCursor, setNextCursor] = useState<LibraryArtifactCursor | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [attempt, setAttempt] = useState(0);
+  const [restore] = useState(returnTo);
 
   useEffect(() => {
     let active = true;
@@ -169,6 +184,22 @@ export function LibraryArtifactList({ workspaceId, query, ...actions }: Artifact
       active = false;
     };
   }, [workspaceId, query, cursor, attempt]);
+
+  // Reload only as far as the user browsed, stopping as soon as the exact
+  // artifact reappears. Never select another result by title or old index.
+  useEffect(() => {
+    if (
+      !restore ||
+      status !== "ready" ||
+      !files.length ||
+      !nextCursor ||
+      files.length > restore.index ||
+      files.some((file) => file.id === restore.id)
+    )
+      return;
+    setStatus("loading");
+    setCursor(nextCursor);
+  }, [restore, status, files, nextCursor]);
 
   return (
     <>

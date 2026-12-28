@@ -40,25 +40,130 @@ each workspace's new task worktrees:
 The recipe is kept in the app's settings, never read from the repository, so a cloned
 repository can't set one. A follow-up that reuses a worktree doesn't run it again.
 
-## Compare
+## Testing a client and API together
 
-**Compare** (next to Local and Worktree) builds the same request as 2 or 3 variants, each in
-its own worktree. All variants start from the same commit: the starting branch is resolved to
-one commit when you press build, so a branch that moves meanwhile does not split them. An
-optional **check** (for example `npm test`) is the variant's success criteria: each variant
-runs it before it finishes, through its own `run_command`, so the task's shell permission and
-approvals apply. Compare variants are one family: they never block each other.
+Use the desktop app to start a separate worktree task in each repository. The API
+needs a root `package.json` with a `dev` script that accepts a loopback host and
+port. The client needs a tracked root `package.json` with a `test:integration`
+script. That script must read the `--api-url` argument, exercise the API, check
+the response and return a nonzero exit code when it fails.
+
+1. Open the client task’s branch review and choose **Repositories**. Select an
+   authorized API task and choose **Link branch**. You can link one branch per
+   additional repository.
+2. Inspect **Checkout and setup** and **View diff** for each repository. Prepare
+   outstanding edits in their own tasks.
+3. Choose **Start API preview** or use a preview already running from the API
+   checkout. Review the client script and the command with its
+   `http://127.0.0.1` address, then choose **Run integration test**.
+4. Review the one-time command request. The client runs through the task’s usual
+   command tools, sandbox and approval rules. A link grants no access to the other
+   repository’s files.
+
+Results identify both commits. Changing either checkout, the setup recipe or a
+local check can invalidate the result. Each branch still needs its own review
+and merge decision. **Unlink** removes the association and leaves both checkouts
+in place. The fixture `scripts/qa/related-branches.mjs` checks API requests,
+approval denial, incompatible responses and restart. See [live checks](live-checks.md)
+for the commands. The disposable servers bind only to `127.0.0.1`.
+
+## Start from a session or Build
+
+When you choose a Git repository in a new session, you can inspect existing edits,
+use the local checkout, start an isolated branch or compare two approaches. Check
+the folder, machine, branch and earlier edits before sending. With the prompt
+focused, use **⌘⇧M** for model search and **⌘⇧O** for the checkout selector on Mac.
+The draft owns its own model, provider, effort and branch choices. A previous
+conversation and the app default keep their own settings.
+
+Choose **Compare** in a new session or Build. Pick A in the prompt and B beside
+**Approach B**. On either picker, **Shift + ↓** opens all sources directly.
+Each approach has its own model and reasoning choices. Both receive the same
+request and start from the displayed commit in separate checkouts. If the branch
+moves before launch, review the new commit before trying again. Build also
+supports a third variant with configured models. C repeats A.
+
+On desktop, either picker can use your enabled [Claude Code](claude-code-runtime.md)
+or an [added program](connected-agents.md) such as OpenCode. Installed programs
+run outside CoWork’s sandbox and use their own accounts. Costs may be unknown.
+Both branches use the same access profile. Added programs require **Full access**.
+Choose it only if you trust both programs and the repository. Each turn still
+requires the program’s usual permissions.
+
+Enter a shared check for a new session or any comparison with an installed
+program. Configured models use the ordinary task verifier. For an installed
+program, review the candidate and select **Run checks** in Branch review.
+The same applies to a single isolated branch with an installed program and
+an optional check. Check the estimated budget separately for each configured
+model. Actual account limits may differ.
+
+If a choice is unavailable before launch, correct it in the draft. If A starts
+and B cannot, open A from the notice. The draft stays available. Sending again
+starts a new comparison and can use the first account again.
+
+Desktop fixture [smoke-installed-comparison.mjs](../scripts/qa/smoke-installed-comparison.mjs)
+exercises both entry points with disposable Claude Code and OpenCode programs
+and a mixed program and loopback model. It uses no real accounts.
+
+## Read changes beside the conversation
+
+Open **Diff** in the session header or press **Cmd+Shift+D** on macOS and
+**Ctrl+Shift+D** on Windows or Linux. **Reference** adds a filename and
+version to your unsent draft. To include a range, select the lines first.
+The draft receives a reference, without the source text.
+
+An isolated checkout shows the committed patch, later edits and up to 50
+earlier commits on its first-parent history. Open **History** to read an
+individual commit. Return to the current patch before checking or merging.
+The session monitors the visible checkout and marks an earlier pass stale
+when the files change. CoWork checks again at the moment of use.
+
+A new session started with **Local** shows current changes in the shared
+project. These include edits by other people and tools. Choose a file to
+inspect it and use **Refresh project changes** after an edit or a branch
+switch. Untracked files require an explicit selection. The preview excludes
+private and inaccessible paths and has no merge action.
 
 ## Merge review
 
-When the folder is a Git project, Build shows a **merge review** of the worktree builds
-waiting to merge (not yet merged, removed or failed), grouped by intent. A Compare request is
-one group of alternatives: each variant shows its branch, status, check result and diff size,
-with **Merge** and **Keep only this** (removes the other variants' worktrees after a
-confirmation). Other builds are grouped by title. Because different groups have to combine,
-the review lists files more than one group changed and pairs of branches that would conflict,
-computed with `git merge-tree --write-tree` (Git 2.38 or later; older Git shows overlapping
-files only). Nothing is merged without your click.
+Open a worktree session’s branch button, or use **Inspect** in Build. Each
+alternative belongs to an explicit comparison. Identical titles on separate
+launches stay separate. **Compare approaches** lines up the two commits by file
+and marks the lines that differ, with a separate view for pending edits. Return
+to it from **Compare A and B** in the list. Pick **Review A** or **Review B** to
+inspect one branch, or **Use A** or **Use B** to merge a checked approach after
+confirming its commit. The other approach stays on its own branch. When edits in
+the project folder block a merge, the notice names the first five files. Move
+between branches with **Alt + ↑** and **Alt + ↓**.
+Find text in a patch with **⌘F** on Mac or **Ctrl+F** elsewhere.
+
+- Review **Pending** and **Committed** separately. **Prepare new candidate** lists
+  the paths it will commit, including new files. Review the new commit and check
+  again. Commit binary, sensitive, partial-index or oversized edits yourself when
+  the panel cannot present them completely. Git-ignored files stay out.
+- **Run checks** tests the current committed candidate. Grant command access only
+  after reading the request. The history includes the command, time, run and
+  checked commit. **Files present** and **Formatting only** describe narrower
+  checks. Neither counts as a passing command in [release review](release-review.md).
+- If the target advanced, **Update from** integrates the target on the task branch.
+  Resolve any conflicts there and check the new version. Existing changes in the
+  project folder also block a local merge.
+- **Merge** asks you to confirm a short commit ID. The host checks both revisions
+  again and fast-forwards only the selected local target. Publishing, sending and
+  deploying remain separate. A failed, missing or historical check cannot approve a
+  newer version. **Remove checkout, keep branch** requires a clean checkout and a
+  separate confirmation. It leaves the local branch available in Git.
+
+Build pages through eight tasks at a time. Shared paths are checked first across
+independent groups, including different pages. A pair of alternatives within one
+comparison does not need to merge together. Expand the coverage line to check
+additional batches of up to 40 pairs. Changes start a new pass. Each pass retains at
+most 5,000 pair results. A dirty checkout, missing task, unsupported Git version
+or exceeded limit can leave unconfirmed pairs. Review those separately.
+
+The desktop fixtures are `scripts/qa/branch-review-steps.mjs`,
+`scripts/qa/branch-coverage-steps.mjs` and `scripts/qa/smoke-draft-launch.mjs`.
+See [live checks](live-checks.md) for the commands.
 
 ## Shared-change coordination
 
@@ -77,8 +182,7 @@ Mission Control lists each file two or more tasks are changing: in the same fold
 **Needs attention**, in worktrees as a review to do before merging. Application operations
 keep their own resource locks; they are not part of these claims.
 
-This uses CoWork's existing named task branches and repository-local
-`.cowork-worktrees` directory. Detached-HEAD checkouts, copying uncommitted changes into a
-worktree, a cleanup command before a worktree is removed, and Local/Worktree session handoff
-are not supported.
-The Build location selector currently requires the desktop host API.
+CoWork uses named task branches and the repository-local `.cowork-worktrees`
+directory. The Build selector requires the desktop host API and a named starting
+branch. An ordinary new worktree starts at a commit. To continue with selected
+uncommitted edits, use [Continue with another agent](second-opinion.md).

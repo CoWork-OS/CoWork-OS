@@ -1,9 +1,38 @@
 import { describe, expect, it } from "vitest";
+import type { Task } from "../../../shared/types";
 import {
+  attentionSessionOrder,
   nextAttentionSessionId,
   sessionOrderFromSidebarRows,
   sessionIdAtPosition,
 } from "../session-navigation";
+
+describe("attentionSessionOrder", () => {
+  it("puts unresolved decisions ahead of unread completions and skips snoozed questions", () => {
+    const tasks = [
+      { id: "waiting", status: "paused" },
+      { id: "question", status: "executing" },
+      { id: "stale", status: "completed", terminalStatus: "ok" },
+    ] as Task[];
+    const waiting = new Map([
+      ["question", "Response needed"],
+      ["stale", "Approval needed"],
+    ]);
+    const deferred = new Map([["question", Date.now() + 60_000]]);
+    expect(attentionSessionOrder(tasks, waiting, deferred, ["unread"])).toEqual(["waiting"]);
+    expect(attentionSessionOrder(tasks.slice(1), waiting, deferred, ["unread"])).toEqual([
+      "unread",
+    ]);
+    expect(attentionSessionOrder(tasks.slice(1), waiting, new Map(), ["unread"])).toEqual([
+      "question",
+    ]);
+    expect(
+      attentionSessionOrder([], new Map([["other-project", "Approval needed"]]), new Map(), [
+        "unread",
+      ]),
+    ).toEqual(["other-project"]);
+  });
+});
 
 function taskRow(id: string, depth = 0, section: "user" | "automated" = "user", synthetic = false) {
   return { kind: "task", section, row: { depth, node: { synthetic, task: { id } } } };

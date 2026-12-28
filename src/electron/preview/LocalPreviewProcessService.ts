@@ -81,10 +81,16 @@ const PREVIEW_ENV_KEYS = new Set([
   "WINDIR",
 ]);
 
+type LaunchRequest = LocalPreviewStartRequest & {
+  workspacePath: string;
+  checkoutKey?: string;
+  branch?: string;
+};
+
 type PreviewRuntime = {
   key: string;
   info: LocalPreviewProcessInfo;
-  request: LocalPreviewStartRequest;
+  request: LaunchRequest;
   child: ChildProcess;
   stopRequested: boolean;
   logListeners: Map<string, (event: LocalPreviewLogEvent) => void>;
@@ -303,9 +309,7 @@ export class LocalPreviewProcessService {
     return this.templates.map(cloneTemplate);
   }
 
-  async start(
-    request: LocalPreviewStartRequest & { workspacePath: string },
-  ): Promise<LocalPreviewProcessInfo> {
+  async start(request: LaunchRequest): Promise<LocalPreviewProcessInfo> {
     const template = this.templates.find((candidate) => candidate.id === request.templateId);
     if (!template || !isTemplateId(template.id)) {
       throw new Error("Unsupported local preview command template.");
@@ -323,7 +327,13 @@ export class LocalPreviewProcessService {
       throw new Error("A local preview is already running for this workspace directory.");
     }
     const inFlight = this.starts.get(key);
-    if (inFlight) return await inFlight;
+    if (inFlight) {
+      const started = await inFlight;
+      if (started.taskId !== request.taskId || started.checkoutKey !== request.checkoutKey) {
+        throw new Error("Another task or revision is already starting a preview in this folder.");
+      }
+      return started;
+    }
 
     const startPromise = this.startInternal({
       ...request,
@@ -338,11 +348,14 @@ export class LocalPreviewProcessService {
     }
   }
 
-  async restart(previewId: string): Promise<LocalPreviewProcessInfo> {
+  async restart(
+    previewId: string,
+    identity?: Pick<LaunchRequest, "checkoutKey" | "branch">,
+  ): Promise<LocalPreviewProcessInfo> {
     const runtime = this.getRuntime(previewId);
     const request = { ...runtime.request };
     await this.stop(previewId);
-    return await this.start({ ...request, workspacePath: runtime.info.workspacePath });
+    return await this.start({ ...request, ...identity, workspacePath: runtime.info.workspacePath });
   }
 
   async stop(previewId: string): Promise<LocalPreviewProcessInfo> {
@@ -402,7 +415,7 @@ export class LocalPreviewProcessService {
   }
 
   private async startInternal(
-    request: LocalPreviewStartRequest & { workspacePath: string; workingDirectory: string },
+    request: LaunchRequest & { workingDirectory: string },
   ): Promise<LocalPreviewProcessInfo> {
     const template = this.templates.find((candidate) => candidate.id === request.templateId)!;
     const port = await allocateLoopbackPort(normalizePort(request.port));
@@ -418,6 +431,8 @@ export class LocalPreviewProcessService {
       workspaceId: request.workspaceId,
       workspacePath: request.workspacePath,
       workingDirectory: request.workingDirectory,
+      checkoutKey: request.checkoutKey,
+      branch: request.branch,
       templateId: request.templateId,
       command: formatCommand(template, args),
       host: LOCAL_PREVIEW_HOST,

@@ -124,6 +124,43 @@ describe("browser navigation desktop methods", () => {
     expect(Object.keys(defs).some((name) => name.toLowerCase().includes("ipc"))).toBe(false);
   });
 
+  it("validates linked approval fields and keeps the normal workspace permission check", async () => {
+    const respond = vi.fn().mockResolvedValue({ status: "completed" });
+    Object.assign(routineService, {
+      getWorkflowRun: async (id: string) => ({ id, routineId: "routine" }),
+      get: async () => ({ workspaceId: workspace.id }),
+      respondToWorkflowApproval: respond,
+    });
+    const defs = definitions();
+    const name = "respondToRoutineWorkflowApproval";
+    const decision = {
+      runId: "run",
+      stepId: "step",
+      approvalId: "approval",
+      reviewDigest: "a".repeat(64),
+      linkedReviewUpdatedAt: 12345,
+      approved: true,
+    };
+    for (const change of [
+      { approvalId: undefined },
+      { reviewDigest: "a" },
+      { linkedReviewUpdatedAt: false },
+      { linkedReviewUpdatedAt: 0 },
+    ]) {
+      await expect(invoke(defs, name, [{ ...decision, ...change }])).rejects.toThrow();
+    }
+    expect(respond).not.toHaveBeenCalled();
+    await invoke(defs, name, [decision]);
+    expect(respond).toHaveBeenCalledWith(decision);
+    const permissions = await managed.getMyWorkspacePermissions(workspace.id);
+    vi.mocked(managed.getMyWorkspacePermissions).mockResolvedValue({
+      ...permissions,
+      canRunAgents: false,
+    });
+    await expect(invoke(defs, name, [decision])).rejects.toThrow(/access/i);
+    expect(respond).toHaveBeenCalledTimes(1);
+  });
+
   it("previews bounded scheduling input without exposing the host name to a browser", async () => {
     const schedule = { kind: "cron", expr: "0 9 * * *" };
     const previewSchedule = vi.fn().mockReturnValue({

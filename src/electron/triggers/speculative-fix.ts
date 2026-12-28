@@ -61,6 +61,7 @@ export interface NormalizedSpeculativeFixConfig {
 }
 
 export interface SpeculativeDiffStat {
+  revision?: string;
   filesChanged: number;
   linesAdded: number;
   linesRemoved: number;

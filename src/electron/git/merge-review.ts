@@ -1,127 +1,285 @@
 import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
-/**
- * Merge review (shared-change coordination, agent-first roadmap WP11): the worktree changes of
- * one workspace that are waiting to merge, grouped by intent, with checks on their combined
- * state. Tasks of one Build Compare request, or with the same title, are one intent: they are
- * alternatives, and one of them is merged. Different intents must combine, so the review lists
- * files more than one intent changed and pairs of branches that would conflict.
- */
+import { reviewAgentLabel } from "./review-agent-label";
 import type {
   MergeReview,
   MergeReviewGroup,
   MergeReviewTask,
   Task,
+  WorktreeCandidate,
   WorktreeInfo,
 } from "../../shared/types";
 
 const OPEN_WORKTREE_STATUSES = new Set(["creating", "active", "committing", "merging", "conflict"]);
-const MAX_TASKS = 8;
+const MAX_PAIRS = 40;
+const MAX_SAVED_PAIRS = 5_000;
 
+/** Only for the overview. Check, merge and PR actions always inspect the repository again. */
+export class ReviewPairSession {
+  private readonly snapshots = new Map<
+    string,
+    {
+      signature: string;
+      lastRead: number;
+      results: Map<number, string[] | null>;
+    }
+  >();
+
+  forSnapshot(workspaceId: string, signature: string) {
+    const now = Date.now();
+    for (const [id, snapshot] of this.snapshots) {
+      if (now - snapshot.lastRead > 10 * 60_000) this.snapshots.delete(id);
+    }
+    const current = this.snapshots.get(workspaceId);
+    this.snapshots.delete(workspaceId);
+    const results =
+      current?.signature === signature ? current.results : new Map<number, string[] | null>();
+    this.snapshots.set(workspaceId, { signature, results, lastRead: now });
+    if (this.snapshots.size > 4) this.snapshots.delete(this.snapshots.keys().next().value!);
+    return results;
+  }
+}
+
+type Stats = { filesChanged: number; linesAdded: number; linesRemoved: number };
 export interface MergeReviewSources {
   listWorktrees(workspaceId: string): Promise<WorktreeInfo[]>;
   getTask(taskId: string): Promise<Task | undefined>;
-  diffStats(
+  inspect?(
     info: WorktreeInfo,
-  ): Promise<{ filesChanged: number; linesAdded: number; linesRemoved: number } | null>;
+  ): Promise<{ candidate: WorktreeCandidate; paths: string[]; stats?: Stats }>;
+  diffStats(info: WorktreeInfo, ancestor?: string, head?: string): Promise<Stats | null>;
   changedFiles(info: WorktreeInfo): Promise<string[]>;
-  /** The latest `verification_passed` / `verification_failed` event of a task. */
-  latestCheck(taskId: string): Promise<{ passed: boolean; message?: string } | undefined>;
-  /** Files that would conflict between two branches; null when git cannot tell. */
-  mergeConflicts(repoPath: string, branchA: string, branchB: string): Promise<string[] | null>;
+  latestCheck?(taskId: string): Promise<MergeReviewTask["check"]>;
+  /** A comparison uses immutable commits when available, never pending edits. */
+  mergeConflicts(repoPath: string, a: string, b: string): Promise<string[] | null>;
 }
 
-function intentKey(task: Task): { key: string; intent: string; compareGroupId?: string } {
-  const compareGroupId = task.agentConfig?.compareGroupId;
-  if (compareGroupId)
-    return { key: `compare:${compareGroupId}`, intent: task.title, compareGroupId };
-  const intent = task.title.trim();
-  return { key: `title:${intent.toLowerCase().replace(/\s+/g, " ")}`, intent };
+async function bounded<T, R>(items: T[], read: (item: T) => Promise<R>): Promise<R[]> {
+  const values: R[] = [];
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const index = next++;
+      values[index] = await read(items[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(3, items.length) }, worker));
+  return values;
 }
 
+/** A matching title is not a relationship. Only an explicit comparison denotes alternatives.
+ * Every open branch contributes to the file map. Bound Git subprocesses, not visible tasks. */
 export async function buildMergeReview(
   workspaceId: string,
   sources: MergeReviewSources,
+  first?: { initialTaskId?: string; more?: boolean },
+  session?: ReviewPairSession,
 ): Promise<MergeReview> {
   const worktrees = (await sources.listWorktrees(workspaceId))
-    .filter((info) => OPEN_WORKTREE_STATUSES.has(info.status))
-    .sort((a, b) => a.createdAt - b.createdAt)
-    .slice(0, MAX_TASKS);
-
+    .filter((info) => info.workspaceId === workspaceId && OPEN_WORKTREE_STATUSES.has(info.status))
+    .sort((a, b) => a.createdAt - b.createdAt || a.taskId.localeCompare(b.taskId));
   const groups = new Map<string, MergeReviewGroup>();
-  const entries: Array<{ groupKey: string; info: WorktreeInfo; task: MergeReviewTask }> = [];
-  for (const info of worktrees) {
+  const partial = !!first && !first.more && worktrees.length > 8;
+  const entries = await bounded(worktrees, async (info) => {
     const task = await sources.getTask(info.taskId);
-    if (!task) continue;
-    const [stats, files, check] = await Promise.all([
-      sources.diffStats(info).catch(() => null),
-      sources.changedFiles(info).catch(() => []),
-      sources.latestCheck(info.taskId).catch(() => undefined),
-    ]);
-    const { key, intent, compareGroupId } = intentKey(task);
-    const reviewTask: MergeReviewTask = {
-      taskId: task.id,
-      title: task.title,
+    const valid =
+      task && (!task.workspaceId || task.workspaceId === workspaceId) ? task : undefined;
+    const compareGroupId = valid?.agentConfig?.compareGroupId;
+    const groupKey = compareGroupId ? `compare:${compareGroupId}` : `task:${info.taskId}`;
+    const inspecting = partial && info.taskId !== first?.initialTaskId;
+    let candidate: WorktreeCandidate | undefined;
+    let check: MergeReviewTask["check"];
+    let stats: Stats | null = null;
+    let files: string[] = [];
+    let unavailable: string | undefined;
+    try {
+      if (!valid) throw new Error("Task unavailable. Restore the original checkout.");
+      if (inspecting) {
+        files = [];
+      } else if (sources.inspect) {
+        const inspected = await sources.inspect(info);
+        candidate = inspected.candidate;
+        stats = inspected.stats ?? null;
+        files = [...new Set([...inspected.paths, ...candidate.pending])];
+        const proof = candidate.history[0];
+        if (
+          proof?.revision === candidate.revision &&
+          ["passed", "failed"].includes(candidate.state)
+        )
+          check = { passed: proof.passed, message: proof.message };
+      } else {
+        files = await sources.changedFiles(info);
+        check = await sources.latestCheck?.(info.taskId);
+      }
+      if (!inspecting) {
+        stats ??= await sources.diffStats(info, candidate?.ancestor, candidate?.head);
+        if (!stats) throw new Error("Diff statistics are unavailable. Refresh the comparison.");
+      }
+    } catch (error) {
+      unavailable =
+        error instanceof Error &&
+        !error.message.includes("failed:") &&
+        !error.message.includes("ENOENT")
+          ? error.message.slice(0, 240)
+          : "Checkout unavailable. Restore the folder and task branch, then refresh.";
+    }
+    const row: MergeReviewTask = {
+      taskId: info.taskId,
+      title: valid?.title || info.branchName,
       branch: info.branchName,
-      status: task.status,
-      ...taskRunSummaryFields(task),
-      worktreeStatus: info.status,
-      ...(task.agentConfig?.compareVariant ? { variant: task.agentConfig.compareVariant } : {}),
-      ...(check ? { check } : {}),
+      status: valid?.status || "missing",
+      ...(valid && taskRunSummaryFields(valid)),
+      worktreeStatus: valid?.worktreeStatus === "committing" ? "committing" : info.status,
+      variant: valid?.agentConfig?.compareVariant,
+      agentLabel: valid && reviewAgentLabel(valid),
+      candidate,
+      unavailable,
+      check,
+      changedFiles: files,
+      ...(inspecting ? { inspecting: true } : {}),
       diff: {
         files: stats?.filesChanged ?? files.length,
         additions: stats?.linesAdded ?? 0,
         deletions: stats?.linesRemoved ?? 0,
       },
-      changedFiles: files,
     };
-    const group = groups.get(key) ?? {
-      intent,
-      ...(compareGroupId ? { compareGroupId } : {}),
+    return { groupKey, compareGroupId, info, task: row };
+  });
+  const touched = new Map<string, Map<string, string[]>>();
+  for (const { groupKey, compareGroupId, task } of entries) {
+    const group: MergeReviewGroup = groups.get(groupKey) ?? {
+      // Each alternative's title starts with its own letter. The group is about the shared goal.
+      intent: compareGroupId ? task.title.replace(/^Approach [A-Z] · /, "") : task.title,
+      compareGroupId,
       tasks: [],
     };
-    group.tasks.push(reviewTask);
-    groups.set(key, group);
-    entries.push({ groupKey: key, info, task: reviewTask });
-  }
-
-  // Files changed by more than one intent: those changes have to combine.
-  const touchedBy = new Map<string, Map<string, string[]>>();
-  for (const entry of entries) {
-    for (const file of entry.task.changedFiles) {
-      const byGroup = touchedBy.get(file) ?? new Map<string, string[]>();
-      byGroup.set(entry.groupKey, [...(byGroup.get(entry.groupKey) ?? []), entry.task.taskId]);
-      touchedBy.set(file, byGroup);
+    group.tasks.push(task);
+    groups.set(groupKey, group);
+    for (const file of task.changedFiles) {
+      const byGroup = touched.get(file) ?? new Map<string, string[]>();
+      byGroup.set(groupKey, [...(byGroup.get(groupKey) ?? []), task.taskId]);
+      touched.set(file, byGroup);
     }
   }
-  const overlaps = [...touchedBy.entries()]
-    .filter(([, byGroup]) => byGroup.size > 1)
-    .map(([file, byGroup]) => ({ path: file, taskIds: [...byGroup.values()].flat() }))
+  for (const group of groups.values()) {
+    if (group.compareGroupId)
+      group.tasks.sort((a, b) => (a.variant ?? Infinity) - (b.variant ?? Infinity));
+  }
+  const overlaps = [...touched]
+    .filter(([, groups]) => groups.size > 1)
+    .map(([path, groups]) => ({ path, taskIds: [...groups.values()].flat() }))
     .sort((a, b) => a.path.localeCompare(b.path));
-
-  // Pairs from different intents that would conflict if both were merged.
+  const sharedPaths = new Set(overlaps.map((o) => o.path));
+  // Never reuse a result computed from a moving ref. A change to the set, order, grouping
+  // or observed revisions of the branches starts a new coverage pass.
+  const saved =
+    !partial && session && entries.every((e) => e.task.unavailable || e.task.candidate?.head)
+      ? session.forSnapshot(
+          workspaceId,
+          JSON.stringify(
+            entries.map(({ groupKey, info, task }) => [
+              groupKey,
+              info.taskId,
+              info.repoPath,
+              task.candidate?.head,
+              task.candidate?.revision,
+              task.unavailable,
+            ]),
+          ),
+        )
+      : undefined;
+  type Pair = [number, (typeof entries)[number], (typeof entries)[number]];
+  const shared: Pair[] = [];
+  const other: Pair[] = [];
   const conflicts: MergeReview["checks"]["conflicts"] = [];
-  let conflictCheckAvailable = true;
-  for (let i = 0; i < entries.length; i += 1) {
-    for (let j = i + 1; j < entries.length; j += 1) {
-      const a = entries[i];
+  let compared = 0;
+  let remaining = 0;
+  let pairs = 0;
+  for (let i = 0; i < entries.length; i++) {
+    const a = entries[i];
+    for (let j = i + 1; j < entries.length; j++) {
       const b = entries[j];
       if (a.groupKey === b.groupKey) continue;
-      const repoPath = a.info.repoPath || b.info.repoPath;
-      if (!repoPath) continue;
-      const files = await sources
-        .mergeConflicts(repoPath, a.info.branchName, b.info.branchName)
-        .catch(() => null);
-      if (files === null) {
-        conflictCheckAvailable = false;
+      pairs++;
+      if (partial) continue;
+      if (
+        a.task.unavailable ||
+        b.task.unavailable ||
+        a.task.candidate?.pending.length ||
+        b.task.candidate?.pending.length
+      )
+        continue;
+      if (
+        (!a.info.repoPath && !b.info.repoPath) ||
+        (a.info.repoPath && b.info.repoPath && a.info.repoPath !== b.info.repoPath)
+      )
+        continue;
+      if (saved?.has(pairs)) {
+        const files = saved.get(pairs);
+        if (files) {
+          compared++;
+          if (files.length) conflicts.push({ taskIds: [a.task.taskId, b.task.taskId], files });
+        }
         continue;
       }
-      if (files.length > 0) conflicts.push({ taskIds: [a.task.taskId, b.task.taskId], files });
+      remaining++;
+      if (shared.length >= MAX_PAIRS) continue;
+      const overlaps = a.task.changedFiles.some(
+        (file) => sharedPaths.has(file) && b.task.changedFiles.includes(file),
+      );
+      if (overlaps) shared.push([pairs, a, b]);
+      else if (other.length < MAX_PAIRS) other.push([pairs, a, b]);
     }
   }
-
+  const alreadyChecked = saved?.size ?? 0;
+  const limit = Math.min(
+    MAX_SAVED_PAIRS - alreadyChecked,
+    first?.more ? MAX_PAIRS : Math.max(0, MAX_PAIRS - alreadyChecked),
+  );
+  const results = await bounded([...shared, ...other].slice(0, limit), async ([index, a, b]) => {
+    const repoPath = (a.info.repoPath || b.info.repoPath)!;
+    const files = await sources
+      .mergeConflicts(
+        repoPath,
+        a.task.candidate?.head ?? a.info.branchName,
+        b.task.candidate?.head ?? b.info.branchName,
+      )
+      .catch(() => null);
+    saved?.set(index, files);
+    if (!files) return null;
+    const taskIds: [string, string] = [a.task.taskId, b.task.taskId];
+    return { taskIds, files };
+  });
+  for (const result of results)
+    if (result) {
+      compared++;
+      if (result.files.length) conflicts.push(result);
+    }
+  const nextBatch = saved
+    ? Math.min(
+        MAX_PAIRS,
+        remaining - results.length,
+        MAX_SAVED_PAIRS - alreadyChecked - results.length,
+      )
+    : 0;
+  const inspected = entries.filter(
+    (entry) => !entry.task.unavailable && !entry.task.inspecting,
+  ).length;
   return {
     workspaceId,
     groups: [...groups.values()],
-    checks: { overlaps, conflicts, conflictCheckAvailable },
+    ...(partial ? { inspecting: true } : {}),
+    checks: {
+      overlaps,
+      conflicts,
+      conflictCheckAvailable: compared === pairs && inspected === worktrees.length,
+      coverage: {
+        total: worktrees.length,
+        inspected,
+        pairs,
+        compared,
+        skipped: pairs - compared,
+        ...(nextBatch > 0 ? { nextBatch } : {}),
+      },
+    },
   };
 }

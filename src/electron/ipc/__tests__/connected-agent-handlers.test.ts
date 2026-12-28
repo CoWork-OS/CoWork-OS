@@ -81,6 +81,10 @@ describe("the IPC of added agents", () => {
     await expect(add("droid")).rejects.toThrow("isn't installed");
     for (const raw of [
       { program: "sh" },
+      { program: "codex" },
+      { program: "muse", args: ["--trust-workspace"] },
+      { program: "agy", command: "agy" },
+      { program: "codex-acp", env: {} },
       { program: "opencode", command: "/tmp/evil" },
       { program: "opencode", args: ["--yolo"] },
       {},
@@ -93,6 +97,27 @@ describe("the IPC of added agents", () => {
     expect(state.agents.map((agent) => agent.id)).toEqual([id]);
     expect(state.programs).toContainEqual({ program: "droid", installed: false });
   });
+
+  it.each(["codex-acp", "agy", "muse"])(
+    "adds %s only by ID with no per-program overrides",
+    async (program) => {
+      const id = await add(program);
+      expect(locate).toHaveBeenCalledWith(program);
+      await expect(
+        call(CHANNELS.UPDATE, { id, setVariable: { name: "CODEX_PATH", value: "other" } }),
+      ).rejects.toThrow("Custom variables");
+      await expect(
+        call(CHANNELS.UPDATE, { id, setVariable: { name: "CONFIG", value: "other" } }),
+      ).rejects.toThrow("Custom variables");
+      const result = await call(CHANNELS.CHECK, { id });
+      expect(result.agents[0]).toMatchObject({
+        id,
+        program,
+        status: { state: "ready" },
+        variables: [],
+      });
+    },
+  );
 
   it("returns the names of variables, not their values", async () => {
     const id = await add();

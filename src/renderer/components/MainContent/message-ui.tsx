@@ -272,18 +272,23 @@ export const MessageQuoteButton = memo(function MessageQuoteButton({
 
 export const MessageForkButton = memo(function MessageForkButton({
   onFork,
+  showLabel,
 }: {
   onFork: () => void;
+  showLabel?: boolean;
 }) {
   return (
     <button
       type="button"
-      className="message-action-btn message-fork-btn"
-      onClick={onFork}
-      title="Fork from this message"
+      className={`message-action-btn message-fork-btn${showLabel ? " message-steering-action" : ""}`}
+      onClick={(event) => {
+        if (event.detail <= 1) onFork();
+      }}
+      title="Start a new session from this message and keep this one"
       aria-label="Fork from this message"
     >
       <GitFork size={15} strokeWidth={1.75} aria-hidden="true" />
+      {showLabel && "Fork"}
     </button>
   );
 });

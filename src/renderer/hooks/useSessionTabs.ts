@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import type { Task } from "../../shared/types";
+import { navigationModalOpen } from "./usePaneNavigation";
 import { sessionTabShortcutFromEvent } from "../components/CommandMenu/keyboard-shortcuts";
 import {
   isSameNavigationEntry,
@@ -314,7 +315,7 @@ export function useSessionTabs<View extends string>({
       if (event.defaultPrevented) return;
       const shortcut = sessionTabShortcutFromEvent(event, isMac);
       const state = store.getState();
-      if (!shortcut || state.tabs.length < 2) return;
+      if (!shortcut || state.tabs.length < 2 || event.isComposing || navigationModalOpen()) return;
       event.preventDefault();
       if (shortcut.type === "next") commit(selectRelativeTab(state, 1));
       else if (shortcut.type === "previous") commit(selectRelativeTab(state, -1));

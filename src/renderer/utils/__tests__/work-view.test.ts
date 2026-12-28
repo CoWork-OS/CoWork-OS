@@ -64,6 +64,7 @@ describe("buildWorkModel", () => {
     expect(model.counts).toEqual({
       all: 6,
       needs: 1,
+      later: 0,
       running: 1,
       done: 1,
       review: 0,
@@ -86,9 +87,19 @@ describe("buildWorkModel", () => {
 
   it("collapses repeated runs of the same work and leads with the one that needs you", () => {
     const model = build([
-      task("a", { title: "Banner test", updatedAt: NOW - 1 * MIN }),
-      task("b", { title: "banner  test", updatedAt: NOW - 3 * MIN, status: "failed" }),
-      task("c", { title: "Banner test", updatedAt: NOW - 2 * MIN, status: "paused" }),
+      task("a", { title: "Banner test", sessionId: "banner", updatedAt: NOW - 1 * MIN }),
+      task("b", {
+        title: "banner  test",
+        sessionId: "banner",
+        updatedAt: NOW - 3 * MIN,
+        status: "failed",
+      }),
+      task("c", {
+        title: "Banner test",
+        sessionId: "banner",
+        updatedAt: NOW - 2 * MIN,
+        status: "paused",
+      }),
     ]);
     const [row] = model.groups[0].rows;
     expect(model.groups[0].rows).toHaveLength(1);
@@ -100,18 +111,117 @@ describe("buildWorkModel", () => {
 
   it("archives only independent idle sessions and keeps all tasks in the shown session", () => {
     const title = "Weekly rollup";
+    const agentConfig = { compareGroupId: "weekly" };
     const tasks = [
-      task("shown", { title, sessionId: "retained", updatedAt: NOW }),
-      task("shown-companion", { title, sessionId: "retained", updatedAt: NOW - MIN }),
-      task("other", { title, sessionId: "older", updatedAt: NOW - 2 * MIN }),
-      task("other-companion", { title, sessionId: "older", updatedAt: NOW - 3 * MIN }),
-      task("busy", { title, sessionId: "active", updatedAt: NOW - 4 * MIN }),
+      task("shown", { title, agentConfig, sessionId: "retained", updatedAt: NOW }),
+      task("shown-companion", { title, agentConfig, sessionId: "retained", updatedAt: NOW - MIN }),
+      task("other", { title, agentConfig, sessionId: "older", updatedAt: NOW - 2 * MIN }),
+      task("other-companion", { title, agentConfig, sessionId: "older", updatedAt: NOW - 3 * MIN }),
+      task("busy", { title, agentConfig, sessionId: "active", updatedAt: NOW - 4 * MIN }),
+      task("pending-review", {
+        title,
+        agentConfig,
+        worktreeBranch: "review",
+        worktreeStatus: "active",
+        updatedAt: NOW - 4 * MIN,
+      }),
       task("busy-child", { parentTaskId: "busy", sessionId: "active", status: "executing" }),
-      task("legacy", { title, updatedAt: NOW - 5 * MIN }),
+      task("legacy", { title, agentConfig, updatedAt: NOW - 5 * MIN }),
     ];
     const [row] = build(tasks).groups[0].rows;
     expect(row.task.id).toBe("shown");
     expect(row.archivableTaskIds).toEqual(["other", "legacy"]);
+  });
+
+  it("keeps same-title branches and unrelated sessions separate while grouping explicit comparisons", () => {
+    const title = "Fix CSV";
+    const tasks = [
+      task("a", { title, worktreeBranch: "fix/set" }),
+      task("b", { title, worktreeBranch: "fix/filter", sidebarAgentLabel: "Codex" }),
+      task("c", { title }),
+      task("d", { title }),
+      task("first", {
+        title,
+        worktreeBranch: "compare/set",
+        agentConfig: { compareGroupId: "csv", compareVariant: 1 },
+      }),
+      task("second", {
+        title: "Another name",
+        worktreeBranch: "compare/filter",
+        agentConfig: { compareGroupId: "csv", compareVariant: 2 },
+      }),
+    ];
+    const rows = build(tasks).groups[0].rows;
+    expect(rows).toHaveLength(5);
+    expect(rows.find(({ isComparison }) => isComparison)?.runs).toHaveLength(2);
+    expect(rows.every((row) => row.archivableTaskIds.length === 0)).toBe(true);
+    expect(build(tasks, { query: "compare/filter" }).groups[0].rows[0].task.id).toBe("second");
+    expect(build(tasks, { query: "codex" }).groups[0].rows[0].task.id).toBe("b");
+  });
+
+  it("finds a failed variant even after its sibling finished, without counting past attempts as active variants", () => {
+    const tasks = [
+      task("passed", {
+        terminalStatus: "ok",
+        updatedAt: NOW,
+        agentConfig: { compareGroupId: "orders", compareVariant: 1 },
+      }),
+      task("failed", {
+        status: "failed",
+        updatedAt: NOW - MIN,
+        agentConfig: { compareGroupId: "orders", compareVariant: 2 },
+      }),
+      task("previous", {
+        status: "cancelled",
+        updatedAt: NOW - 2 * MIN,
+        agentConfig: { compareGroupId: "orders", compareVariant: 1 },
+      }),
+    ];
+    const all = build(tasks);
+    expect(all.counts).toMatchObject({ all: 1, failed: 1, done: 1, cancelled: 0 });
+    expect(all.groups[0].rows[0].task.id).toBe("failed");
+    expect(all.groups[0].rows[0].variantCount).toBe(2);
+    const done = build(tasks, { status: "done" });
+    expect(done.groups[0].rows[0].task.id).toBe("passed");
+    expect(done.groups[0].rows[0].runs).toHaveLength(3);
+    expect(build(tasks, { status: "failed" }).groups[0].rows[0].task.id).toBe("failed");
+    expect(build(tasks, { query: "Session passed" }).counts.failed).toBe(0);
+    const pending = task("waiting", {
+      status: "paused",
+      terminalStatus: "needs_user_action",
+      agentConfig: { compareGroupId: "orders", compareVariant: 1 },
+    });
+    const waiting = build([...tasks, pending]);
+    expect(waiting.groups[0].rows[0].task.id).toBe("waiting");
+    expect(waiting.counts).toMatchObject({ all: 1, needs: 1, done: 1, failed: 1 });
+  });
+
+  it("brings decisions before more recent projects and snoozes only a matching question", () => {
+    const tasks = [
+      task("recent", { updatedAt: NOW }),
+      task("waiting", { workspaceId: "tmp", status: "paused" }),
+    ];
+    const question = {
+      id: "question:1",
+      kind: "question",
+      taskId: "waiting",
+      title: "Which column?",
+      state: "Question",
+    } as AttentionItem;
+    const [first] = build(tasks, {}, [question]).groups;
+    expect(first.label).toBe("No project");
+    expect(first.rows[0].nextAction).toBe("Answer question");
+    const model = buildWorkModel({
+      tasks,
+      workspaces,
+      context,
+      attention: [question],
+      filters: DEFAULT_WORK_FILTERS,
+      deferred: new Map([["waiting", NOW + MIN]]),
+    });
+    expect(model.counts.later).toBe(1);
+    expect(model.counts.needs).toBe(0);
+    expect(model.groups[1].rows[0].deferredUntil).toBe(NOW + MIN);
   });
 
   it("keeps matching titles in different workspaces separate while project details load", () => {

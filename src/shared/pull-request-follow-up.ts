@@ -39,6 +39,11 @@ export interface PullRequestStatus extends PullRequestRef {
   title: string;
   state: PullRequestState;
   headBranch: string;
+  headSha?: string;
+  baseSha?: string;
+  /** Named checks with an explicit success outcome. Neutral and skipped are excluded. */
+  successfulChecks?: string[];
+  rollupComplete?: boolean;
   baseBranch: string;
   checks: PullRequestChecks;
   review: PullRequestReview;
@@ -78,6 +83,8 @@ export const GH_PR_VIEW_FIELDS = [
   "reviewDecision",
   "statusCheckRollup",
   "headRefName",
+  "headRefOid",
+  "baseRefOid",
   "baseRefName",
   "comments",
   "reviews",
@@ -288,6 +295,20 @@ export function summarizePullRequest(
           ? "review_required"
           : null;
   const checks = summarizeChecks(data.statusCheckRollup);
+  const rollup = Array.isArray(data.statusCheckRollup) ? data.statusCheckRollup : undefined;
+  const successfulChecks = rollup?.slice(0, 500).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const name = str(item.name ?? item.context, MAX_CHECK_NAME_CHARS);
+    const success =
+      item.context !== undefined
+        ? upper(item.state) === "SUCCESS"
+        : upper(item.status) === "COMPLETED" && upper(item.conclusion) === "SUCCESS";
+    return name && success ? [name] : [];
+  });
+  const oid = (v: unknown) =>
+    typeof v === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(v)
+      ? v.toLowerCase()
+      : undefined;
   const conversation = Array.isArray(data.comments) ? data.comments.length : 0;
   const reviewNotes = Array.isArray(data.reviews)
     ? data.reviews.filter(
@@ -318,6 +339,18 @@ export function summarizePullRequest(
     title: str(data.title, MAX_TITLE_CHARS) || `Pull request #${expected.number}`,
     state,
     headBranch: str(data.headRefName, MAX_BRANCH_CHARS),
+    ...(oid(data.headRefOid)
+      ? {
+          headSha: oid(data.headRefOid),
+          baseSha: oid(data.baseRefOid),
+          successfulChecks,
+          rollupComplete:
+            !!rollup &&
+            rollup.length > 0 &&
+            rollup.length <= 500 &&
+            rollup.every((item) => item && typeof item === "object"),
+        }
+      : {}),
     baseBranch: str(data.baseRefName, MAX_BRANCH_CHARS),
     checks,
     review,

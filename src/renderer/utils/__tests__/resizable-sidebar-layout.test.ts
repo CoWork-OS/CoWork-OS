@@ -7,6 +7,12 @@ import {
 } from "../resizable-sidebar-layout";
 
 describe("resizable sidebar layout", () => {
+  it("keeps side chat narrow unless the user has resized it", () => {
+    expect(getWorkbenchSidebarWidth(1808, 0, null, "side-chat")).toBe(540);
+    expect(getWorkbenchSidebarWidth(1112, 0, null, "side-chat")).toBe(420);
+    expect(getWorkbenchSidebarWidth(1808, 0, 670, "side-chat")).toBe(670);
+  });
+
   it("balances the chat and file on laptops and leaves room for a third column on wide screens", () => {
     expect(getWorkbenchSidebarWidth(1112, 0, null, "balanced")).toBe(618);
     expect(getWorkbenchSidebarWidth(1112, 0, null, "calm")).toBe(704);

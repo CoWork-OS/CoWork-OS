@@ -12694,7 +12694,7 @@ a,
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.6;
-  white-space: pre-wrap;
+  white-space: var(--cw-code-white-space, pre-wrap);
   word-break: break-word;
   color: var(--color-text);
   background: var(--color-bg-input);
@@ -12853,6 +12853,7 @@ a,
 
 /* JSON tree */
 .file-viewer-json-tree {
+  overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.55;
@@ -12874,7 +12875,7 @@ a,
   align-items: baseline;
   gap: 6px;
   padding-right: 8px;
-  white-space: pre-wrap;
+  white-space: var(--cw-code-white-space, pre-wrap);
   word-break: break-word;
 }
 

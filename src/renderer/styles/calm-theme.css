@@ -715,8 +715,10 @@ html.visual-calm .calm-main .input-textarea {
   color: var(--calm-text);
 }
 
-/* A 36px line: 24px of text at the feed's 15px, 6px above and below. */
+/* Keep a 36px line while matching the conversation text. */
 html.visual-calm .calm-main .input-container .input-textarea {
+  font-family: var(--cw-transcript-font);
+  font-size: var(--cw-transcript-body-size);
   padding: 6px 0;
   line-height: 24px;
 }

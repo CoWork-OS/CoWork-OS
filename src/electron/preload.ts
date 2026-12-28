@@ -7845,6 +7845,7 @@ export interface ElectronAPI {
       | "coral";
     uiDensity?: "focused" | "full" | "power";
     timelineVerbosity?: "summary" | "verbose";
+    typography?: import("../shared/typography").Typography;
     commandOutputStyle?: "terminal" | "minimal";
     language?: string;
     devRunLoggingEnabled?: boolean;
@@ -7882,6 +7883,7 @@ export interface ElectronAPI {
       | "coral";
     uiDensity?: "focused" | "full" | "power";
     timelineVerbosity?: "summary" | "verbose";
+    typography?: import("../shared/typography").Typography;
     commandOutputStyle?: "terminal" | "minimal";
     language?: string;
     devRunLoggingEnabled?: boolean;

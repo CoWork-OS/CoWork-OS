@@ -1,3 +1,4 @@
+import { normalizeTypography } from "../../shared/typography";
 import type { ElectronAPI } from "../../electron/preload";
 import type {
   AppNotification,
@@ -2461,6 +2462,7 @@ function sanitizeBrowserAppearance(value: Record<string, unknown>): Partial<Appe
   if (value.timelineVerbosity === "summary" || value.timelineVerbosity === "verbose") {
     result.timelineVerbosity = value.timelineVerbosity;
   }
+  if (value.typography !== undefined) result.typography = normalizeTypography(value.typography);
   if (value.commandOutputStyle === "terminal" || value.commandOutputStyle === "minimal") {
     result.commandOutputStyle = value.commandOutputStyle;
   }

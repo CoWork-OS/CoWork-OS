@@ -7451,7 +7451,8 @@ button.collab-timeline-thought-agent:hover {
   font-size: 12px;
   line-height: 1.45;
   color: var(--color-text-secondary);
-  white-space: pre;
+  white-space: var(--cw-code-white-space, pre-wrap);
+  overflow-wrap: anywhere;
 }
 
 .latex-artifact-loading,
@@ -7705,6 +7706,8 @@ button.collab-timeline-thought-agent:hover {
 }
 
 .markdown-content pre {
+  white-space: var(--cw-code-white-space, pre-wrap);
+  overflow-wrap: anywhere;
   background: #1e1e2e;
   border-radius: var(--radius-md);
   padding: 12px;
@@ -7849,7 +7852,8 @@ button.collab-timeline-thought-agent:hover {
 .code-block-wrapper code {
   display: block;
   padding: 12px;
-  white-space: pre;
+  white-space: var(--cw-code-white-space, pre-wrap);
+  overflow-wrap: anywhere;
   max-height: min(380px, 52vh);
   overflow-x: auto;
   overflow-y: auto;
@@ -8323,8 +8327,8 @@ button.collab-timeline-thought-agent:hover {
   padding: 10px 12px;
   font-size: 11px;
   line-height: 1.5;
-  white-space: pre-wrap;
-  word-wrap: break-word;
+  white-space: var(--cw-code-white-space, pre-wrap);
+  overflow-wrap: anywhere;
   color: #cdd6f4;
   max-height: 400px;
   overflow-y: auto;
@@ -8333,7 +8337,7 @@ button.collab-timeline-thought-agent:hover {
 
 .code-preview-content code {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--cw-mono-size, 13px);
   background: transparent;
 }
 
@@ -8753,8 +8757,10 @@ button.collab-timeline-thought-agent:hover {
 
 .diff-line pre {
   margin: 0;
-  white-space: pre-wrap;
-  word-wrap: break-word;
+  white-space: var(--cw-code-white-space, pre-wrap);
+  min-width: 0;
+  overflow-x: auto;
+  overflow-wrap: anywhere;
   flex: 1;
 }
 
@@ -14656,14 +14662,15 @@ button.live-plan-subagents:focus-visible {
 .build-changes-lines {
   margin: 0;
   padding: 4px 0;
-  font: 400 12px/1.55 var(--font-mono);
-  white-space: pre;
+  font: 400 var(--cw-mono-size, 13px)/1.55 var(--font-mono);
+  white-space: var(--cw-code-white-space, pre-wrap);
+  overflow-wrap: anywhere;
   overflow-x: auto;
 }
 
 .diff-row {
   display: flex;
-  min-width: max-content;
+  min-width: var(--cw-diff-min-width, 0);
 }
 
 .diff-row code {
@@ -14851,7 +14858,7 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 
 .chat-message.assistant-message
   .chat-bubble-content.markdown-content
-  :not(pre)
+  :not(pre, .code-block-wrapper)
   > code:not(.answer-surface *) {
   padding: 0.12em 0.4em;
   border-radius: 5px;
@@ -14946,11 +14953,23 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
 :root {
   --cw-transcript-font:
     -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", var(--font-ui);
-  --cw-transcript-body-size: 15px;
-  --cw-transcript-activity-size: 13px;
+  --cw-transcript-body-size: calc(14px * var(--cw-ui-scale, 1));
+  --cw-transcript-activity-size: calc(13px * var(--cw-ui-scale, 1));
   --cw-transcript-activity-color: color-mix(in srgb, var(--color-text) 60%, transparent);
-  --cw-transcript-meta-size: 12px;
-  --cw-transcript-icon-size: 13px;
+  --cw-transcript-meta-size: calc(12px * var(--cw-ui-scale, 1));
+  --cw-transcript-icon-size: calc(13px * var(--cw-ui-scale, 1));
+}
+
+.input-container .prompt-composer-input.input-textarea {
+  font-family: var(--cw-transcript-font);
+  font-size: var(--cw-transcript-body-size);
+}
+
+:is(.chat-message, .side-chat-message) .markdown-content pre code {
+  font-family: var(--font-mono);
+  font-size: var(--cw-mono-size, 13px);
+  white-space: var(--cw-code-white-space, pre-wrap);
+  overflow-wrap: anywhere;
 }
 
 /* Outranks the generic 13px `.chat-message.user-message .chat-bubble` rule. */
@@ -15269,7 +15288,8 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
   border-radius: var(--radius-md);
   font-family: var(--font-mono);
   font-size: 12px;
-  white-space: pre-wrap;
+  white-space: var(--cw-code-white-space, pre-wrap);
+  overflow-wrap: anywhere;
   overflow-x: auto;
 }
 

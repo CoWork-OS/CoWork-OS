@@ -56,15 +56,18 @@ logs before guessing:
 
 ## Before you push
 
-Run `npm run verify`: CI's code checks (format, lint, every TypeScript config, docs, renderer,
-web and connector builds, full test suite) in one command. It neither packages installers (see
-`docs/development.md`) nor starts the app. For a change someone can see or run, also pick the
-matching check in `docs/live-checks.md`; it covers screens, approvals, connectors, the daemon and
-the CLI, and shows how to take before and after screenshots of the desktop app.
+While you work, run only tests covering the files you changed. Choose the verification path
+based on the global Codex instructions.
 
-While you work, run only the tests for the code you changed. Run the full suite once, as part of
-`npm run verify`, when the change is ready to push. If it fails, fix and rerun the failing files
-first, then run `npm run verify` again.
+- On a Mac with a global `Testing on this Mac` section, follow that section. Skip local
+  `npm run verify`, full Vitest runs, lint and builds. Push the branch and check GitHub CI.
+  If macOS testing is needed, manually dispatch the "macOS Tests" workflow for that branch.
+- Elsewhere, run `npm run verify` before pushing. It checks formatting, lint, TypeScript,
+  docs, renderer, web and connector builds, and the full test suite. If it fails, fix and
+  rerun the failing checks first, then run `npm run verify` again.
+
+For a change someone can see or run, also pick the matching check in `docs/live-checks.md`.
+Follow any global limits on local builds, screen tests and concurrent Electron sessions.
 
 For faster loops use `npx vitest run <file>`, `npm run test:watch` (no skills precheck) and
 `npm run fmt`. `npm run test` runs `npm run skills:check` first, so a broken bundled skill fails

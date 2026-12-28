@@ -67,10 +67,7 @@ test("expects catalog version 1.0.0 for a bundled skill without a version", (t) 
   const unversioned = { ...skill, metadata: {} };
   const options = { bundled: [unversioned], registry: [unversioned] };
   assert.equal(drift(t, options).length, 1);
-  assert.deepEqual(
-    drift(t, { ...options, catalog: [{ ...catalogEntry, version: "1.0.0" }] }),
-    [],
-  );
+  assert.deepEqual(drift(t, { ...options, catalog: [{ ...catalogEntry, version: "1.0.0" }] }), []);
 });
 
 test("the repository's registry matches its bundled skills", () => {

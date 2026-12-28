@@ -14278,35 +14278,65 @@ button.live-plan-subagents:focus-visible {
   }
 }
 
-/* --- Select-to-reply popover --------------------------------------------------
-   Selecting text in an assistant message opens a small card under the selection: the quoted
-   text (two lines) above a reply field. The quote stays highlighted while the field has focus. */
+/* Selected text actions */
 .selection-reply-popover {
   position: fixed;
   z-index: var(--layer-popover);
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 12px 10px 14px;
+  align-items: center;
+  padding: 3px;
   border: 1px solid var(--color-border-subtle);
-  border-radius: 14px;
-  background: var(--color-bg-elevated, var(--color-bg-primary));
-  box-shadow:
-    0 12px 32px rgba(15, 23, 42, 0.14),
-    0 2px 6px rgba(15, 23, 42, 0.08);
-  font-family: var(--font-ui);
+  border-radius: 12px;
+  background: var(--color-bg-primary);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.1);
+  user-select: none;
 }
 
-.selection-reply-popover.placement-above {
-  transform: translateY(-100%);
+.selection-reply-popover.is-choosing button {
+  position: relative;
+  padding: 6px 11px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-primary);
+  font: 14px var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.selection-reply-popover.is-choosing button + button::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 25%;
+  height: 50%;
+  border-left: 1px solid var(--color-border-subtle);
+}
+
+.selection-reply-popover.is-choosing button:hover,
+.selection-reply-popover.is-choosing button:focus-visible {
+  background: var(--color-bg-hover);
+}
+
+.selection-reply-popover.is-composing {
+  flex-direction: column;
+  align-items: stretch;
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 24px));
+  gap: 8px;
+  padding: 11px 14px 9px 16px;
+  border-radius: 14px;
+  border-color: var(--color-border);
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.14);
+  user-select: text;
 }
 
 .selection-reply-quote {
   margin: 0;
-  padding: 0 0 0 10px;
+  padding: 0 0 0 8px;
   border-left: 2px solid var(--color-border);
-  color: var(--color-text-muted);
-  font-size: 13px;
+  color: var(--color-text-secondary);
+  font-size: 14px;
   line-height: 1.45;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -14324,6 +14354,7 @@ button.live-plan-subagents:focus-visible {
 
 .selection-reply-input {
   flex: 1 1 auto;
+  min-width: 0;
   min-height: 24px;
   max-height: 120px;
   padding: 3px 0;
@@ -14331,7 +14362,7 @@ button.live-plan-subagents:focus-visible {
   outline: none;
   resize: none;
   background: transparent;
-  color: var(--color-text);
+  color: var(--color-text-primary);
   font: inherit;
   font-size: 14px;
   line-height: 1.4;
@@ -14339,7 +14370,7 @@ button.live-plan-subagents:focus-visible {
 }
 
 .selection-reply-input::placeholder {
-  color: var(--color-text-muted);
+  color: var(--color-text-secondary);
 }
 
 .selection-reply-send {
@@ -14352,14 +14383,17 @@ button.live-plan-subagents:focus-visible {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--color-text);
-  color: var(--color-bg-primary);
+  background: transparent;
+  color: var(--color-text-primary);
   cursor: pointer;
-  transition: opacity 0.15s ease;
+}
+
+.selection-reply-send:hover:not(:disabled) {
+  background: var(--color-bg-hover);
 }
 
 .selection-reply-send:disabled {
-  opacity: 0.25;
+  color: var(--color-text-secondary);
   cursor: default;
 }
 

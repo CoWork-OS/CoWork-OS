@@ -14,6 +14,7 @@ type SideChatPanelProps = {
   loading?: boolean;
   sending?: boolean;
   onSendMessage: (message: string) => void | boolean | Promise<void | boolean>;
+  focusRequest?: number;
   draftValue?: string;
   draftRevision?: number;
   draftSnapshot?: ComposerDraft | null;
@@ -107,6 +108,7 @@ export const SideChatPanel = memo(function SideChatPanel({
   loading = false,
   sending = false,
   onSendMessage,
+  focusRequest,
   draftValue = "",
   draftRevision = 0,
   draftSnapshot = null,
@@ -115,6 +117,14 @@ export const SideChatPanel = memo(function SideChatPanel({
   onClose,
   onOpenSideTask,
 }: SideChatPanelProps) {
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!focusRequest || !input) return;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }, [focusRequest]);
+
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const draftRevisionRef = useRef(draftRevision);
   const draftSnapshotRef = useRef<ComposerDraft | null>(draftSnapshot);
@@ -248,6 +258,7 @@ export const SideChatPanel = memo(function SideChatPanel({
 
       <footer className="side-chat-composer">
         <textarea
+          ref={inputRef}
           value={draftValue}
           onChange={(event) => {
             const draft = onDraftValueChange?.(event.target.value);

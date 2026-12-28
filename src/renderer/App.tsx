@@ -984,6 +984,7 @@ type RemoteTaskView = {
   hasMoreHistory: boolean;
 };
 type SideChatState = {
+  focusRequest?: number;
   parentTaskId: string;
   parentTask: Task | null;
   task: Task | null;
@@ -1121,6 +1122,7 @@ type SelectedTaskWorkspaceViewProps = {
     taskId: string;
     fromEventId?: string;
     initialMessage?: string;
+    draftQuote?: string;
   }) => Promise<void>;
   onSendInBackground?: (request: { taskId: string; message: string }) => Promise<boolean>;
   onSendSideChatMessage: (message: string) => Promise<void>;
@@ -2322,6 +2324,7 @@ const SelectedTaskWorkspaceView = memo(
                       <SideChatPanel
                         parentTask={sideChat.parentTask}
                         sideTask={sideChat.task}
+                        focusRequest={sideChat.focusRequest}
                         events={sideChat.events}
                         loading={sideChat.loading}
                         sending={sideChat.sending}
@@ -7470,7 +7473,12 @@ export function App() {
   );
 
   const handleOpenSideChat = useCallback(
-    async (request: { taskId: string; fromEventId?: string; initialMessage?: string }) => {
+    async (request: {
+      taskId: string;
+      fromEventId?: string;
+      initialMessage?: string;
+      draftQuote?: string;
+    }) => {
       if (!hasHostMethod("forkTaskSession")) return;
       const cleanupStaleSideChat = (taskId: string) => {
         const cleanup = hasHostMethod("deleteTask")
@@ -7491,14 +7499,28 @@ export function App() {
         tasksRef.current.find((candidate) => candidate.id === parentTaskId) ||
         ((await window.electronAPI.getTask(parentTaskId).catch(() => null)) as Task | null);
       if (sideChatRequestSeqRef.current !== requestSeq) return;
+      // A selection seeds an editable draft. Only an explicit initialMessage starts a turn.
+      const seedDraft = (task: Task) => {
+        if (!request.draftQuote) return {};
+        const owner = {
+          scope: "local",
+          workspaceId: task.workspaceId,
+          taskId: task.id,
+          surface: "side-chat",
+        } as const;
+        const current = composerDraftStore.ensure(owner);
+        const quote = request.draftQuote.replace(/^/gm, "> ");
+        composerDraftStore.update(owner, { text: quote + "\n\n" + current.text });
+        return { focusRequest: requestSeq };
+      };
       const existing = sideChatRef.current;
       if (existing?.parentTaskId === parentTaskId && existing.task?.id && !request.fromEventId) {
-        setRightSidebarCollapsed(false);
-        if (parentTask) {
-          setSideChat((prev) =>
-            prev?.parentTaskId === parentTaskId ? { ...prev, parentTask } : prev,
-          );
-        }
+        const focus = seedDraft(existing.task);
+        setSideChat((prev) =>
+          prev?.parentTaskId === parentTaskId
+            ? { ...prev, parentTask: parentTask ?? prev.parentTask, ...focus }
+            : prev,
+        );
         if (initialMessage) {
           try {
             await handleSendSideChatMessage(initialMessage);
@@ -7510,7 +7532,6 @@ export function App() {
       }
 
       setCurrentView("main");
-      setRightSidebarCollapsed(false);
       setSideChat({
         parentTaskId,
         parentTask,
@@ -7546,15 +7567,8 @@ export function App() {
           !cappedForkedEvents.some(
             (event) => getEffectiveTaskEventType(event) === "assistant_message",
           );
-        setSideChat({
-          parentTaskId,
-          parentTask,
-          task: forkedTask,
-          events: cappedForkedEvents,
-          loading: false,
-          sending: initialMessageStillSending,
-        });
-        sideChatRef.current = {
+        const opened = {
+          ...seedDraft(forkedTask),
           parentTaskId,
           parentTask,
           task: forkedTask,
@@ -7562,6 +7576,8 @@ export function App() {
           loading: false,
           sending: initialMessageStillSending,
         };
+        setSideChat(opened);
+        sideChatRef.current = opened;
       } catch (error) {
         if (sideChatRequestSeqRef.current !== requestSeq) return;
         console.error("Failed to open sidechat:", error);

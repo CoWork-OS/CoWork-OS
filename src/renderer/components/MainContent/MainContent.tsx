@@ -715,6 +715,7 @@ interface MainContentProps {
     taskId: string;
     fromEventId?: string;
     initialMessage?: string;
+    draftQuote?: string;
   }) => void | Promise<void>;
   /**
    * Cmd/Ctrl+Shift+Enter while the agent works: start a new session from this conversation
@@ -10535,11 +10536,21 @@ function MainContentComponent({
           />
           {/* Find in session (Cmd/Ctrl+F) renders its bar here, pinned to the top. */}
           <div className="session-find-host" data-session-find-host="" />
-          {!isBotConversation && !followUpHold && (
+          {!isBotConversation && !followUpHold && !isReplayMode && (
             <SelectionReplyPopover
+              key={task?.id}
               containerRef={mainBodyRef}
               agentName={agentContext.agentName || "CoWork"}
               onReply={handleReplyToSelection}
+              onAskInSideChat={
+                task &&
+                !remoteSession &&
+                onOpenSideChat &&
+                hasHostMethod("forkTaskSession") &&
+                (window.coworkBrowserHost !== true || workspace?.permissions.write === true)
+                  ? (quote) => void onOpenSideChat({ taskId: task.id, draftQuote: quote.message })
+                  : undefined
+              }
             />
           )}
           <div

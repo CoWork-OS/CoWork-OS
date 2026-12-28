@@ -632,15 +632,44 @@ try {
       }
       await menu.waitFor({ state: "hidden" });
       assert.equal(await quote.count(), 0);
-      await label.evaluate((element) => {
-        const paragraph = element.closest("p");
-        window.getSelection().selectAllChildren(paragraph);
-        paragraph.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
-      });
-      await quote.waitFor();
+      const selectPassage = async () => {
+        await report.evaluate((passage) => {
+          window.getSelection().selectAllChildren(passage);
+          passage.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
+        });
+        await quote.waitFor();
+      };
+      await selectPassage();
+      assert.deepEqual(await quote.locator("button").allTextContents(), ["Ask in side chat", "Quote"]);
+      assert.equal(await quote.locator("textarea").count(), 0);
+      await capture(page, "selection-actions");
       await page.keyboard.press("Escape");
       await quote.waitFor({ state: "hidden" });
-      await page.evaluate(() => window.getSelection().removeAllRanges());
+      await selectPassage();
+      await quote.getByText("Quote", { exact: true }).click();
+      const reply = quote.locator("textarea");
+      await reply.waitFor();
+      assert.equal(await quote.locator("blockquote").innerText(), "Sales report");
+      assert(await reply.evaluate((input) => input === document.activeElement));
+      assert.equal(await quote.locator("button").count(), 1);
+      const send = quote.getByRole("button", { name: "Send reply" });
+      assert(await send.isDisabled());
+      await reply.fill("Could you explain this?");
+      assert(await send.isEnabled());
+      await capture(page, "selection-reply");
+      await page.keyboard.press("Escape");
+      await quote.waitFor({ state: "hidden" });
+      await selectPassage();
+      await quote.getByText("Ask in side chat").click();
+      const sideInput = page.getByRole("textbox", { name: "Ask a side question" });
+      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Ask a side question");
+      assert.equal(await sideInput.inputValue(), "> Sales report\n\n");
+      await sideInput.fill("Keep my question");
+      await selectPassage();
+      await quote.getByText("Ask in side chat").click();
+      await page.waitForFunction(() => document.activeElement?.value?.includes("Keep my question") && document.activeElement.value.startsWith("> "));
+      assert.equal(await sideInput.inputValue(), "> Sales report\n\nKeep my question");
+      await page.getByRole("button", { name: "Close side conversation" }).click();
     }
     await capture(page, "result");
     await press(disclosure);

@@ -3070,14 +3070,13 @@ export async function setupIpcHandlers(
           case "code":
           case "text":
           case "json": {
-            content = isGuessedText
-              ? decodeText(await fs.readFile(fileReadPath))
-              : await fs.readFile(fileReadPath, "utf-8");
+            // The extension determines presentation, not the file's character encoding.
+            content = decodeText(await fs.readFile(fileReadPath));
             break;
           }
 
           case "csv": {
-            content = await fs.readFile(fileReadPath, "utf-8");
+            content = decodeText(await fs.readFile(fileReadPath));
             spreadsheetPreview = buildDelimitedSpreadsheetPreview(content, {
               delimiter: extension === ".tsv" ? "\t" : ",",
               sheetName: path.basename(fileReadPath, extension),

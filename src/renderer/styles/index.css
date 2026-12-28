@@ -24019,8 +24019,10 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
   display: none;
 }
 
+/* This is a fallback. Keep the input exclusions from raising specificity above
+   the transcript, side-chat and code editors' own typography rules. */
 html
-  :is(
+  :where(
     input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
     textarea,
     select,
@@ -24037,13 +24039,8 @@ html
     .command-stdin-input,
     [role="textbox"]
   ) {
-  font-family: var(--font-google-sans);
+  font-family: var(--font-ui);
   font-variant-ligatures: none;
-  font-variation-settings:
-    "ROND" 0,
-    "slnt" 0,
-    "wdth" 92;
-  letter-spacing: 0;
 }
 /* ==================== END CRITICAL TASK COMPOSER STARTUP STYLES ==================== */
 

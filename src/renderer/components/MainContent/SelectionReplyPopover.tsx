@@ -63,7 +63,8 @@ export function SelectionReplyPopover({
   // Open on a finished selection inside an assistant message.
   useEffect(() => {
     let pending: number | undefined;
-    const cancelSelection = () => {
+    const cancelSelection = (event: MouseEvent) => {
+      if (popoverRef.current?.contains(event.target as Node)) return;
       window.clearTimeout(pending);
       close();
     };

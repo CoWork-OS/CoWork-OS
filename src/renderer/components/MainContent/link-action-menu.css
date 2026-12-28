@@ -11,3 +11,11 @@
   color: var(--color-text-secondary);
   font-size: 12px;
 }
+
+.markdown-content.copy-message-text a.x-social-link {
+  display: inline;
+}
+
+.copy-message-text :is(.x-social-link-icon, .clickable-file-path-icon) {
+  display: none !important;
+}

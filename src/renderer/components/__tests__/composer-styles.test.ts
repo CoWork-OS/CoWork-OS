@@ -9,6 +9,20 @@ const mainContentStylesPath = fileURLToPath(
 const calmStylesPath = fileURLToPath(new URL("../../styles/calm-theme.css", import.meta.url));
 
 describe("Composer styles", () => {
+  it("lets both conversation inputs use the selected transcript font", () => {
+    const source = readFileSync(stylesPath, "utf8");
+    const controls = source.match(
+      /html\s+:where\([^{}]*\[role="textbox"\][^{}]*\)\s*\{([^}]*)\}/s,
+    )?.[1];
+    expect(controls).toContain("font-family: var(--font-ui)");
+    expect(source).not.toMatch(
+      /html\s+:is\([^{}]*\[role="textbox"\][^{}]*\)\s*\{[^}]*font-family:/s,
+    );
+    const sideChat = readFileSync(new URL("../side-chat-panel.css", import.meta.url), "utf8");
+    expect(sideChat).toMatch(/\.side-chat-composer textarea \{[^}]*font: inherit;/s);
+    expect(sideChat).toMatch(/\.side-chat-panel \{[^}]*font-family: var\(--cw-transcript-font\);/s);
+  });
+
   it("pads the Calm message box once, so one line of text stays 50px tall", () => {
     const source = readFileSync(calmStylesPath, "utf8");
 

@@ -15561,7 +15561,8 @@ ${transcript}
     }
 
     // "resolves sqlite3 on PATH" is about the environment variable, unless the step also gives
-    // the file's own path. "The response has the JSON keys" is about a response, not a file.
+    // the file's own path. "The response has the JSON keys" is about a response, unless the plan
+    // saves a JSON file.
     const namesWorkspaceFile = extractUnlistedAbsolutePaths(step.description).some((candidate) =>
       this.isPathInsideWorkspace(candidate),
     );
@@ -15570,11 +15571,14 @@ ${transcript}
       : String(step.description || "")
           .replace(/\bPATH\b/g, " ")
           .toLowerCase();
-    if (/https?:\/\/|\b(?:endpoint|api|requests?|responses?)\b/.test(description)) {
-      fileDescription = fileDescription.replace(
-        /(?<![.\w-])json\s+(?:keys?|fields?|responses?|bod(?:y|ies)|payloads?)\b/g,
-        " ",
-      );
+    const planSavesJson = this.plan?.steps?.some((candidate) =>
+      candidate.outputs?.some((output) => /\.jsonl?$/i.test(output)),
+    );
+    if (
+      !planSavesJson &&
+      /https?:\/\/|\b(?:endpoint|api|requests?|responses?)\b/.test(description)
+    ) {
+      fileDescription = fileDescription.replace(/(?<![.\w-])json\s+(?:keys?|fields?)\b/g, " ");
     }
     // "...and no file-writing operations" forbids a file; it does not ask to verify one.
     const positiveDescription = fileDescription.replace(
@@ -29014,18 +29018,23 @@ You are continuing a previous conversation. The context from the previous conver
   /**
    * "Confirm /app/sqlite/sqlite3 exists" names a program without a file extension, and
    * "/app/meeting.ics" a type the artifact path patterns don't list, so they never see it. The
-   * step is about that file when every path it names this way exists and at least one is a
-   * non-empty file in the workspace.
+   * step is about that program when every one it names exists and at least one is a non-empty
+   * file in the workspace. A file of an unlisted type counts only when the check opens with it:
+   * later in the sentence it may be an input, or a file that should be gone.
    */
   private stepReferencesExistingUnlistedFile(step: PlanStep): boolean {
     let namesWorkspaceFile = false;
+    const subject = String(step.description || "").replace(
+      /^\s*verify\b:?\s*(?:(?:confirm|check|ensure|that)\s+)*["'`]?/i,
+      "",
+    );
     const namesListedFile = extractArtifactPathCandidates(step.description).length > 0;
     for (const candidate of extractUnlistedAbsolutePaths(step.description)) {
-      // In "out.pdf matches /app/notes.ics" the second file may be the input, so it says
-      // nothing about the first.
-      if (namesListedFile && path.posix.extname(candidate)) continue;
+      const hasExtension = path.posix.extname(candidate) !== "";
+      if (hasExtension && (namesListedFile || !subject.startsWith(candidate))) continue;
       if (!this.isPathInsideWorkspace(candidate) || !this.canReadWorkspacePath(candidate)) continue;
       const stat = fs.statSync(candidate, { throwIfNoEntry: false });
+      if (!stat && hasExtension) continue;
       if (!stat) return false;
       if (stat.isFile() && stat.size > 0) namesWorkspaceFile = true;
     }

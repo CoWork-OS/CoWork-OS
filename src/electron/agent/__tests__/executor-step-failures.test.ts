@@ -1752,9 +1752,23 @@ describe("TaskExecutor executeStep failure handling", () => {
     "Verify: confirm the report file exists and the tool is on PATH.",
     "Verify: the JSON fields are present.",
     "Verify: confirm results.json fields match the API response.",
+    "Verify: the exported JSON payload from the API exists.",
   ])("still asks for the file in: %s", (description) => {
     const runner = createExecutorWithStubs([], {}) as Any;
     const step = { id: "verify", kind: "verification", description, status: "pending" };
+    expect(runner.resolveVerificationModeForStep(step)).toBe("artifact_file");
+  });
+
+  it("asks for the file when the plan saves the JSON that a response returned", () => {
+    const runner = createExecutorWithStubs([], {}) as Any;
+    const step = {
+      id: "verify",
+      kind: "verification",
+      description: "Verify: the saved API response has the required JSON fields.",
+      status: "pending",
+    };
+    const save = { id: "save", description: "Save it", outputs: ["out.json"], status: "completed" };
+    runner.plan = { description: "Save the response", steps: [save, step] };
     expect(runner.resolveVerificationModeForStep(step)).toBe("artifact_file");
   });
 
@@ -2837,6 +2851,15 @@ describe("TaskExecutor executeStep failure handling", () => {
 
       expect(provesFile(`Verify: ${workspaceDir}/meeting.ics is valid.`)).toBe(true);
       expect(provesFile(`Verify: agenda.pdf matches ${workspaceDir}/meeting.ics.`)).toBe(false);
+      expect(provesFile(`Verify: the report file covers ${workspaceDir}/meeting.ics.`)).toBe(false);
+    });
+
+    it("accepts a program when the check also says that another file is gone", () => {
+      fs.writeFileSync(path.join(workspaceDir, "server"), "program");
+      executor = createExecutorWithStubs([], {});
+      (executor as Any).workspace.path = workspaceDir;
+      const description = `Verify: ${workspaceDir}/server exists and ${workspaceDir}/server.lock is gone.`;
+      expect((executor as Any).stepReferencesExistingUnlistedFile({ description })).toBe(true);
     });
 
     it("fails that check when the file was never written", async () => {

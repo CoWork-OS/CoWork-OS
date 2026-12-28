@@ -49,6 +49,8 @@ import { useWorkReviews } from "./useWorkReviews";
 import type { OpenReview } from "../BranchReview/open-review";
 import { reviewDestination, workReviewKey } from "../../utils/work-review-navigation";
 import { useWorkReviewNavigation } from "./useWorkReviewNavigation";
+import { usePullRequestWatches } from "../../state/pull-request-watch-store";
+import { PullRequestWatchList } from "./PullRequestWatchList";
 import "./work-view.css";
 
 /** Rows shown per project before "Show all". */
@@ -102,6 +104,8 @@ export interface WorkPaneState {
   reviewKey?: string;
   expandedGroups: ReadonlySet<string>;
   returnTo?: { rowId: string; taskId: string; variant: boolean; historyOpen: boolean };
+  /** The watched pull requests are showing instead of the sessions. */
+  pullRequests?: boolean;
 }
 
 function formatDateTime(timestamp: number): string {
@@ -199,6 +203,8 @@ function WorkPane({
   const returnTo = useRef(saved?.returnTo);
   const [filters, setFilters] = useState<WorkFilters>(saved?.filters ?? DEFAULT_WORK_FILTERS);
   const [selectedId, setSelectedId] = useState<string | null>(saved?.selectedId ?? null);
+  const { watches } = usePullRequestWatches();
+  const [pullRequests, setPullRequests] = useState(saved?.pullRequests ?? false);
   const [compact, setCompact] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -314,8 +320,9 @@ function WorkPane({
       reviewKey,
       expandedGroups,
       returnTo: returnTo.current,
+      pullRequests,
     });
-  }, [filters, selectedId, reviewKey, expandedGroups, paneId, paneStates]);
+  }, [filters, selectedId, reviewKey, expandedGroups, pullRequests, paneId, paneStates]);
 
   const visibleGroups = useMemo(
     () =>
@@ -474,9 +481,12 @@ function WorkPane({
               <button
                 key={tab.id}
                 type="button"
-                className={`work-view-tab${filters.status === tab.id ? " active" : ""}`}
-                aria-pressed={filters.status === tab.id}
-                onClick={() => setFilter("status", tab.id)}
+                className={`work-view-tab${!pullRequests && filters.status === tab.id ? " active" : ""}`}
+                aria-pressed={!pullRequests && filters.status === tab.id}
+                onClick={() => {
+                  setPullRequests(false);
+                  setFilter("status", tab.id);
+                }}
               >
                 {tab.label}
                 <span className="work-view-tab-count">
@@ -485,8 +495,19 @@ function WorkPane({
                 </span>
               </button>
             ))}
+            {(watches.length > 0 || pullRequests) && (
+              <button
+                type="button"
+                className={`work-view-tab${pullRequests ? " active" : ""}`}
+                aria-pressed={pullRequests}
+                onClick={() => setPullRequests(true)}
+              >
+                Pull requests
+                <span className="work-view-tab-count">{watches.length}</span>
+              </button>
+            )}
           </div>
-          <div className="work-view-filters">
+          <div className="work-view-filters" hidden={pullRequests}>
             <label className="work-view-search">
               <Search size={15} aria-hidden="true" />
               <input
@@ -555,8 +576,14 @@ function WorkPane({
           </div>
         </div>
 
+        {pullRequests && (
+          <PullRequestWatchList watches={watches} tasks={tasks} onOpenTask={onOpenTask} />
+        )}
+
+        {/* Kept mounted behind the pull requests: the list measures itself and holds the detail. */}
         <div
           ref={bodyRef}
+          hidden={pullRequests}
           className={`work-view-body${compact ? " compact" : ""}`}
           onKeyDown={(event) => {
             if (

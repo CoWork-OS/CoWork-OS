@@ -18,6 +18,10 @@ import {
   formatSpawnRecapLine,
   formatSpawnedAgentLabel,
 } from "../../../shared/subagent-presentation";
+import {
+  parseRuntimeNoticeMessage,
+  type RuntimeNoticeView,
+} from "../../../shared/runtime-notice-message";
 import { parseCodeBlockRunMessage } from "../../../shared/terminal-output-text";
 import { formatTimelineActivityLabel } from "../../../shared/timeline-v2";
 import { sanitizeToolCallTextFromAssistant } from "../../../shared/tool-call-text-sanitizer";
@@ -596,6 +600,12 @@ function countLines(count: number): string {
   return `${count} line${Math.abs(count) === 1 ? "" : "s"}`;
 }
 
+const RUNTIME_NOTICE_TURN_TITLE: Record<RuntimeNoticeView["source"], string> = {
+  agent: "Continued after a sub-agent's report",
+  process: "Continued after a background command",
+  pull_request: "Continued for the pull request",
+};
+
 export function renderEventTitle(
   event: TaskEvent,
   workspacePath?: string,
@@ -782,6 +792,9 @@ export function renderEventTitle(
           ? event.payload.followUpMessage.trim()
           : "";
       if (isEventWaitMessage(followUpMessage)) return "Continued after the wait";
+      // CoWork's own notice has its row in the conversation; its text is written for the model.
+      const notice = parseRuntimeNoticeMessage(followUpMessage);
+      if (notice) return RUNTIME_NOTICE_TURN_TITLE[notice.source];
       // A code block run's output reads as the command it came from, not the whole output.
       const codeBlockRun = parseCodeBlockRunMessage(followUpMessage);
       if (codeBlockRun) {
@@ -1422,7 +1435,8 @@ export function renderEventDetails(
         typeof event.payload?.followUpMessage === "string"
           ? event.payload.followUpMessage.trim()
           : "";
-      if (isEventWaitMessage(followUpMessage)) return null;
+      if (isEventWaitMessage(followUpMessage) || parseRuntimeNoticeMessage(followUpMessage))
+        return null;
       return (
         <div className="event-details follow-up-completed-details">
           <div className="follow-up-completed-title">Follow-up received</div>

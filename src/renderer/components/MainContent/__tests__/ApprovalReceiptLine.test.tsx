@@ -5,6 +5,7 @@ import type { ApprovalReceipt } from "../../../utils/approval-receipts";
 import { ApprovalReceiptLine } from "../ApprovalReceiptLine";
 import { renderEventTitle } from "../timeline-event-rendering";
 import type { TaskEvent } from "../../../../shared/types";
+import { watchMessage } from "../../../../shared/pull-request-watch";
 
 const approved: ApprovalReceipt = {
   outcome: "approved",
@@ -66,6 +67,23 @@ describe("renderEventTitle for a follow-up", () => {
       },
     } as unknown as Parameters<typeof renderEventTitle>[0];
     expect(renderEventTitle(woken)).toBe("Continued after the wait");
+  });
+
+  it("does not print what CoWork wrote to the agent about a watched pull request", () => {
+    const pr = {
+      url: "https://github.com/acme/widgets/pull/42",
+      owner: "acme",
+      repo: "widgets",
+      number: 42,
+    };
+    const asked = {
+      id: "asked",
+      taskId: "t",
+      timestamp: 1,
+      type: "follow_up_completed",
+      payload: { followUpMessage: watchMessage(pr, ["failing_checks"]) },
+    } as unknown as Parameters<typeof renderEventTitle>[0];
+    expect(renderEventTitle(asked)).toBe("Continued for the pull request");
   });
 });
 

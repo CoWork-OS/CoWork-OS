@@ -35,6 +35,13 @@ export interface PullRequestChecks {
   cancelledNames: string[];
 }
 
+export interface PullRequestFeedback {
+  /** Newest comment or review by an owner, member or collaborator of the repository. */
+  trustedAt?: number;
+  /** Newest comment or review by anyone else, such as a stranger on a public repository. */
+  outsideAt?: number;
+}
+
 export interface PullRequestStatus extends PullRequestRef {
   title: string;
   state: PullRequestState;
@@ -49,6 +56,10 @@ export interface PullRequestStatus extends PullRequestRef {
   review: PullRequestReview;
   /** Conversation comments plus reviews that left a note. */
   comments: number;
+  /** What people other than the pull request's author wrote, split by who may change the code. */
+  feedback?: PullRequestFeedback;
+  /** False while GitHub is still working out whether it can be merged. */
+  mergeKnown?: boolean;
   /** What stands between this pull request and merging, most pressing first. Empty when merged or closed. */
   blockers: PullRequestBlocker[];
   fetchedAt: number;
@@ -88,6 +99,7 @@ export const GH_PR_VIEW_FIELDS = [
   "baseRefName",
   "comments",
   "reviews",
+  "author",
 ].join(",");
 
 const NAME = "[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,99})";
@@ -261,6 +273,41 @@ function summarizeChecks(rollup: unknown): PullRequestChecks {
   return checks;
 }
 
+function loginOf(value: unknown): string {
+  const login = value && typeof value === "object" ? (value as Record<string, unknown>).login : "";
+  return typeof login === "string" ? login.toLowerCase() : "";
+}
+
+/** The repository's own people: only their notes may start work on their own. */
+const TRUSTED_ASSOCIATIONS = ["OWNER", "MEMBER", "COLLABORATOR"];
+
+/**
+ * When others last wrote on the pull request. Notes by its author are left out: the agent
+ * writes with the same account, and would otherwise answer itself.
+ */
+function summarizeFeedback(data: Record<string, unknown>): PullRequestFeedback {
+  const author = loginOf(data.author);
+  const out: PullRequestFeedback = {};
+  const add = (item: unknown, time: "createdAt" | "submittedAt") => {
+    if (!item || typeof item !== "object") return;
+    const note = item as Record<string, unknown>;
+    if (note.viewerDidAuthor === true || note.isMinimized === true) return;
+    if (author && loginOf(note.author) === author) return;
+    // An approval without a word asks for nothing, and a pending review isn't sent yet.
+    const state = upper(note.state);
+    if (state === "PENDING" || (state === "APPROVED" && !str(note.body, 10))) return;
+    const at = typeof note[time] === "string" ? Date.parse(note[time] as string) : NaN;
+    if (!Number.isFinite(at) || at <= 0) return;
+    const key = TRUSTED_ASSOCIATIONS.includes(upper(note.authorAssociation))
+      ? "trustedAt"
+      : "outsideAt";
+    if (at > (out[key] ?? 0)) out[key] = at;
+  };
+  if (Array.isArray(data.comments)) for (const item of data.comments) add(item, "createdAt");
+  if (Array.isArray(data.reviews)) for (const item of data.reviews) add(item, "submittedAt");
+  return out;
+}
+
 /**
  * Turns `gh pr view --json` output into a status. Returns null when it isn't a pull request
  * object for the expected URL.
@@ -355,6 +402,8 @@ export function summarizePullRequest(
     checks,
     review,
     comments: conversation + reviewNotes,
+    feedback: summarizeFeedback(data),
+    mergeKnown: upper(data.mergeable) === "MERGEABLE" || upper(data.mergeable) === "CONFLICTING",
     blockers,
     fetchedAt,
   };
@@ -383,6 +432,20 @@ export function pullRequestHeadline(status: PullRequestStatus): string {
   if (first) return BLOCKER_TEXT[first];
   if (status.state === "draft") return "Draft";
   return "Ready to merge";
+}
+
+/**
+ * Whether merging can be offered: open, nothing in the way, every check finished, and GitHub has
+ * worked out that it merges cleanly.
+ */
+export function isReadyToMerge(status: PullRequestStatus): boolean {
+  return (
+    status.state === "open" &&
+    status.blockers.length === 0 &&
+    status.checks.pending === 0 &&
+    status.mergeKnown === true &&
+    !!status.headSha
+  );
 }
 
 export type PullRequestTone = "good" | "bad" | "waiting" | "done";

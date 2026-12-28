@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, GitPullRequest, RefreshCw, Wrench } from "lucide-react";
+import { ExternalLink, Eye, GitPullRequest, RefreshCw, Wrench } from "lucide-react";
 import {
   describeBlocker,
   pullRequestHeadline,
@@ -12,7 +12,11 @@ import {
   type PullRequestStatus,
   type PullRequestStatusResult,
 } from "../../../shared/pull-request-follow-up";
+import type { PullRequestWatch } from "../../../shared/pull-request-watch";
 import { usePullRequestStatus } from "../../hooks/usePullRequestStatus";
+import { findPullRequestWatch, usePullRequestWatches } from "../../state/pull-request-watch-store";
+import { PullRequestMerge } from "./PullRequestMerge";
+import { PullRequestWatchControl } from "./PullRequestWatchControl";
 import "./pull-request-follow-up.css";
 
 const REVIEW_TEXT: Record<NonNullable<PullRequestStatus["review"]>, string> = {
@@ -53,6 +57,9 @@ export function PullRequestDetails({
   pr,
   result,
   loading,
+  watch,
+  canWatch = false,
+  askable = true,
   onRefresh,
   onClose,
 }: {
@@ -60,13 +67,19 @@ export function PullRequestDetails({
   pr: PullRequestRef;
   result: PullRequestStatusResult | null;
   loading: boolean;
+  watch?: PullRequestWatch;
+  canWatch?: boolean;
+  /** False when the session's agent only takes messages the person sends. */
+  askable?: boolean;
   onRefresh: () => void;
   onClose: () => void;
 }) {
   const [sent, setSent] = useState<PullRequestRepairKind | null>(null);
   const [failed, setFailed] = useState(false);
   const status = result?.ok ? result.status : null;
-  const choices = status ? repairChoices(status) : [];
+  // The watch already asked the session; a second request for the same problem helps nobody.
+  const choices = status && watch?.phase !== "fixing" ? repairChoices(status) : [];
+  const watchable = watch || status?.state === "open" || status?.state === "draft";
   const canSend = typeof window.electronAPI?.sendMessage === "function";
 
   const repair = (kind: PullRequestRepairKind) => {
@@ -131,6 +144,15 @@ export function PullRequestDetails({
         </div>
       )}
 
+      {/* Merging, like watching, is the owner's: a guest's window has neither. */}
+      {canWatch && status && (
+        <PullRequestMerge taskId={taskId} status={status} onChanged={onRefresh} />
+      )}
+
+      {canWatch && watchable && (
+        <PullRequestWatchControl taskId={taskId} pr={pr} watch={watch} askable={askable} />
+      )}
+
       {canSend && choices.length > 0 && (
         <div className="prfu-repair" role="group" aria-label="Repair">
           <span className="prfu-section-label">
@@ -176,12 +198,18 @@ function PullRequestChip({
   pr,
   result,
   loading,
+  watch,
+  canWatch,
+  askable,
   onRefresh,
 }: {
   taskId: string;
   pr: PullRequestRef;
   result: PullRequestStatusResult | null;
   loading: boolean;
+  watch: PullRequestWatch | undefined;
+  canWatch: boolean;
+  askable: boolean;
   onRefresh: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -215,12 +243,13 @@ function PullRequestChip({
         className={`prfu-chip prfu-tone-${chipTone(result)}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={`Pull request #${pr.number}${text ? `: ${text}` : ""}`}
+        title={`Pull request #${pr.number}${text ? `: ${text}` : ""}${watch ? " (watching)" : ""}`}
         onClick={() => setOpen((value) => !value)}
       >
         <GitPullRequest size={13} aria-hidden="true" />
         <span className="prfu-chip-number">#{pr.number}</span>
         {text && <span className="prfu-chip-status">{text}</span>}
+        {watch && <Eye size={12} aria-label="Watching" className="prfu-chip-watch" />}
       </button>
       {open && (
         <PullRequestDetails
@@ -228,6 +257,9 @@ function PullRequestChip({
           pr={pr}
           result={result}
           loading={loading}
+          watch={watch}
+          canWatch={canWatch}
+          askable={askable}
           onRefresh={onRefresh}
           onClose={() => setOpen(false)}
         />
@@ -240,11 +272,15 @@ function PullRequestChip({
 export function PullRequestChips({
   taskId,
   pullRequests,
+  askable = true,
 }: {
   taskId: string;
   pullRequests: readonly PullRequestRef[];
+  /** False when the session's agent only takes messages the person sends. */
+  askable?: boolean;
 }) {
   const { entries, refresh } = usePullRequestStatus(taskId, pullRequests);
+  const { available, watches } = usePullRequestWatches();
   if (pullRequests.length === 0) return null;
   return (
     <div className="prfu-chips" aria-label="Pull requests this session opened">
@@ -255,6 +291,9 @@ export function PullRequestChips({
           pr={pr}
           result={entries[pr.url]?.result ?? null}
           loading={entries[pr.url]?.loading ?? false}
+          watch={findPullRequestWatch(watches, taskId, pr.url)}
+          canWatch={available}
+          askable={askable}
           onRefresh={() => refresh(pr)}
         />
       ))}

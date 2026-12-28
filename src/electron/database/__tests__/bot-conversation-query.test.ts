@@ -8,7 +8,7 @@ describe("bot conversation query isolation", () => {
     const db = new DatabaseSync(":memory:");
     try {
       db.exec(`CREATE TABLE tasks (id TEXT, title TEXT, prompt TEXT, raw_prompt TEXT, user_prompt TEXT,
-        result_summary TEXT, status TEXT, workspace_id TEXT, assigned_agent_role_id TEXT,
+        result_summary TEXT, status TEXT, error TEXT, workspace_id TEXT, assigned_agent_role_id TEXT,
         agent_config TEXT, created_at INTEGER, updated_at INTEGER, session_id TEXT, source TEXT,
         is_pinned INTEGER, completed_at INTEGER, last_run_duration_ms INTEGER, parent_task_id TEXT,
         agent_type TEXT, worker_role TEXT, board_column TEXT, priority INTEGER,

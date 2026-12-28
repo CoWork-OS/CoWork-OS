@@ -69,6 +69,25 @@ function render(overrides: Partial<Props> = {}): string {
   );
 }
 
+describe("CalmHomeToday suggestion", () => {
+  const home = (idea: HomeTodayCard, needsYou: HomeTodayCard[] = []) =>
+    render({ today: { needsYou, idea, handled: [] } });
+
+  it("is one row until opened, while a card that waits on the person stays full", () => {
+    const html = home(card("idea", { title: "Draft the brief" }), [card("decision")]);
+    expect(html).toMatch(/calm-today-idea-toggle" aria-expanded="false" title="Draft the brief"/);
+    // One "why" and one button row: the decision's.
+    expect(html.match(/calm-today-card-why/g)).toHaveLength(1);
+    expect(html.match(/calm-today-card-actions/g)).toHaveLength(1);
+  });
+
+  it("stays open when work on it is already under way", () => {
+    const html = home(card("idea", { prep: { state: "running", text: "Preparing" } }));
+    expect(html).not.toContain("calm-today-idea-toggle");
+    expect(html).toContain("Preparing");
+  });
+});
+
 describe("CalmHomeToday preview", () => {
   it("shows none of the preview with it off", () => {
     const html = render({ checkedLine: "Checked your sessions at 9:41 AM." });

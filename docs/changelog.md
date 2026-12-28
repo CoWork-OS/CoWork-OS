@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The file preview opens more files: any readable text file, whatever its name (`Dockerfile`, `LICENSE`, `.gitignore`, `.lua`), `.heic`, `.tiff` and `.avif` pictures, and `.m4v`, `.mkv`, `.avi` and `.mpg` videos. Pictures up to 50 MB open instead of 10 MB. Videos in those formats need `ffmpeg`, and HEIC photos need macOS or `heif-convert`.
 - Clicking a `.mov` file now plays it in the preview. Files the player can't decode, such as ProRes, are converted to a temporary copy first, with `ffmpeg` or, on a Mac without it, the converter that comes with macOS. Converted previews now keep their sound, and videos over 500 MB open too.
 
+### Changed
+
+- A finished answer shows less around it. The buttons under it are now four icons: **Reply**, **Copy**, **Fork** and **…**, which holds **Ask aside**, **Select text**, **Second opinion**, **Retry** and feedback. **Memory used** appears once per turn instead of under every message. Commands that ran after the answer are inside **Worked for**, and the file line keeps **File checks** and **Session files** under its own **…** unless a check found something.
+- **Work** lists what needs you, then what is running, then everything else by time, so old failures no longer come before today's work. Runs of one schedule share a row, how work ended is a **Result** menu instead of five more tabs, and a failed session says what went wrong.
+- The start screens are shorter. On Home a suggestion is one line that opens to the full card, and **Recent work** is folded until you open it; it then stays open. Build no longer explains the folder and keys on every visit, and **Build a personal app** is below the examples.
+
 ### Removed
 
 - The `scrape_page`, `scrape_multiple`, `scrape_extract`, `scrape_session` and `scraping_status` agent tools and their Scrapling bridge. Nothing in the app could turn them on and every call failed. The Web Scraper, Price Tracker, Site Mapper, Lead Scraper, Content Monitor and Link Research skills now use `web_fetch` and the browser tools. An old `scraping-settings.json`, which could hold a proxy password in plain text, is deleted from a profile when it is next opened.
@@ -27,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In a session with its own worktree, the line under the answer shows the lines added and removed again, and says **Review** and **Undo** instead of "Review 1 file" and "Undo 1 file".
 - On a Mac, a file that an outside agent makes in a session without a folder now counts as made. The session was reported as "Partly done", because the agent and CoWork wrote the temporary folder's path differently.
 - The folder menu under the message box shows each folder on one line with its location, fits more folders on the screen and can be used with the arrow keys. It no longer jumps above its button while you search, and the button that removes a folder shows its icon again in the Calm theme.
 - `.m4a`, `.ogg`, `.flac` and `.aac` files over 25 MB play in the file preview instead of failing.

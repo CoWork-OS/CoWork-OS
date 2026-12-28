@@ -141,7 +141,8 @@ export default async function ({ page, app, seeded, profile, shot: defaultShot, 
   await open(seeded.task.id);
   const latest = page.locator(".chat-message.assistant-message").last();
   const actions = latest.locator(".message-actions").last();
-  await button(actions, "Select text").waitFor();
+  const tools = button(actions, "More answer actions");
+  await tools.waitFor();
   await page.mouse.move(2, 2);
   const checkFit = async () => {
     assert.ok(
@@ -181,6 +182,8 @@ export default async function ({ page, app, seeded, profile, shot: defaultShot, 
   await quoted.waitFor();
   assert.match(await quoted.innerText(), /draft/i);
   await press(button(main, "Remove quoted message"));
+  await press(tools);
+  await checkFit();
   await press(button(actions, "Select text"));
   const dialog = page.getByRole("dialog", { name: "Select a passage" });
   await dialog.waitFor();
@@ -238,7 +241,8 @@ export default async function ({ page, app, seeded, profile, shot: defaultShot, 
   const fork = button(actions, "Fork from this message");
   await input.press("ArrowUp");
   await focused(button(actions, "Reply"));
-  for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+  // Reply, Copy, Fork: the labelled actions wait behind "…".
+  for (let i = 0; i < 2; i++) await page.keyboard.press("Tab");
   await focused(fork);
   // A true keyboard activation plus a second activation in the same IPC round-trip.
   await fork.evaluate((el) => el.addEventListener("click", () => el.click(), { once: true }));

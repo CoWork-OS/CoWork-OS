@@ -933,6 +933,76 @@ export function mergeAdjacentActivityBlockRows(feedRows: TaskFeedRow[]): TaskFee
   return merged;
 }
 
+/** A row about a file the agent wrote. It sits between two blocks of the same work. */
+function isWrittenFileRow(row: TaskFeedRow): boolean {
+  if (row.kind !== "timeline" || row.item.kind !== "event") return false;
+  const type = getEffectiveTaskEventType(row.item.event as TaskEvent);
+  return type === "file_created" || type === "file_modified" || type === "artifact_created";
+}
+
+/**
+ * A block's line sums up all the work between two messages. A file row between two blocks made
+ * the transcript say "Created 1 file, Explored 3 files" twice, so finished work joins into the
+ * first block and the file rows follow it. The turn still running keeps its order.
+ */
+export function joinActivityAroundFileRows(
+  feedRows: TaskFeedRow[],
+  options: { isTaskWorking: boolean },
+): TaskFeedRow[] {
+  const liveFrom = options.isTaskWorking
+    ? feedRows.map(getTaskFeedRowEventType).lastIndexOf("user_message")
+    : feedRows.length;
+  const joined: TaskFeedRow[] = [];
+  let blockAt = -1;
+  let filesSinceBlock = 0;
+  feedRows.forEach((row, index) => {
+    if (row.kind === "timeline" && row.item.kind === "action_block") {
+      const block = joined[blockAt];
+      if (
+        index < liveFrom &&
+        filesSinceBlock > 0 &&
+        block?.kind === "timeline" &&
+        block.item.kind === "action_block"
+      ) {
+        joined[blockAt] = {
+          ...block,
+          item: {
+            ...block.item,
+            events: [...block.item.events, ...row.item.events],
+            eventIndices: [...block.item.eventIndices, ...row.item.eventIndices],
+          },
+          estimatedHeight: Math.max(block.estimatedHeight, row.estimatedHeight),
+          revision: `${block.revision}+${row.revision}`,
+          visiblePerfEventId: row.visiblePerfEventId ?? block.visiblePerfEventId,
+        };
+        return;
+      }
+      blockAt = joined.length;
+      filesSinceBlock = 0;
+    } else if (blockAt >= 0 && isWrittenFileRow(row)) {
+      filesSinceBlock += 1;
+    } else {
+      blockAt = -1;
+    }
+    joined.push(row);
+  });
+  return joined;
+}
+
+/** Every reply's event id, with the ids of all replies in the same turn. */
+export function collectTurnReplyIds(events: readonly TaskEvent[]): Map<string, readonly string[]> {
+  const turns = new Map<string, readonly string[]>();
+  let turn: string[] = [];
+  for (const event of events) {
+    const type = getEffectiveTaskEventType(event);
+    if (type === "user_message") turn = [];
+    if ((type !== "assistant_message" && type !== "task_completed") || !event.id) continue;
+    turn.push(event.id);
+    turns.set(event.id, turn);
+  }
+  return turns;
+}
+
 /**
  * Plan-step start/finish markers ("Step complete: …"). Compact activity rows leave them out
  * when the block has real actions to show; the plan's progress lives in the Progress panel.
@@ -1039,6 +1109,23 @@ function isTurnAnswerRow(row: TaskFeedRow): boolean {
   return event.payload?.internal !== true;
 }
 
+/** What stays in view of a folded row: failures and requests for action. */
+function criticalRowsOf(row: TaskFeedRow): TaskFeedRow[] {
+  const isActivityBlock = row.kind === "timeline" && row.item.kind === "action_block";
+  return getTaskFeedRowEvents(row)
+    .filter(({ event }) => isDeliveryCriticalEvent(event))
+    .map(({ event, eventIndex, eventOrder }) =>
+      isActivityBlock ? createDeliveryEventRow(row, event, eventIndex, eventOrder) : row,
+    );
+}
+
+/** Work a finished turn did after its answer, such as the check command that runs last. */
+function isActivityRow(row: TaskFeedRow): boolean {
+  return (
+    row.kind === "command-outputs" || (row.kind === "timeline" && row.item.kind === "action_block")
+  );
+}
+
 /** The names of the videos a row plays, when it is the message the app adds for a new video. */
 function getNewVideoNames(row: TaskFeedRow): string[] {
   const event = getTaskFeedRowEvent(row);
@@ -1049,8 +1136,9 @@ function getNewVideoNames(row: TaskFeedRow): string[] {
 /**
  * Splits the feed into conversation turns — each user message opens one, and the task prompt
  * opens the first — and gives every turn a "Working for / Worked for" header. A finished turn
- * folds its work (commentary and activity rows) behind that header unless the user expanded
- * it, leaving the user message, any critical events, the final answer and what follows it.
+ * folds its work (commentary and activity rows, also those after the answer) behind that
+ * header unless the user expanded it, leaving the user message, any critical events, the final
+ * answer and what it delivered.
  */
 export function applyTurnDisclosures(
   feedRows: TaskFeedRow[],
@@ -1161,7 +1249,10 @@ export function applyTurnDisclosures(
       expanded:
         !collapsible ||
         options.isTurnExpanded(segment.id) ||
-        (Boolean(options.revealRowKey) && work.some((row) => row.key === options.revealRowKey)),
+        (Boolean(options.revealRowKey) &&
+          [...work, ...delivered.filter(isActivityRow)].some(
+            (row) => row.key === options.revealRowKey,
+          )),
       collapsible,
     };
     const stats = options.statsByTurnId?.get(segment.id);
@@ -1220,16 +1311,16 @@ export function applyTurnDisclosures(
           rows.push(row);
           continue;
         }
-        const isActivityBlock = row.kind === "timeline" && row.item.kind === "action_block";
-        for (const { event, eventIndex, eventOrder } of getTaskFeedRowEvents(row)) {
-          if (!isDeliveryCriticalEvent(event)) continue;
-          rows.push(
-            isActivityBlock ? createDeliveryEventRow(row, event, eventIndex, eventOrder) : row,
-          );
-        }
+        rows.push(...criticalRowsOf(row));
       }
     }
-    rows.push(...delivered.slice(0, 1), ...(videoRow ? [videoRow] : []), ...delivered.slice(1));
+    rows.push(
+      ...delivered.slice(0, 1),
+      ...(videoRow ? [videoRow] : []),
+      ...delivered
+        .slice(1)
+        .flatMap((row) => (turn.expanded || !isActivityRow(row) ? [row] : criticalRowsOf(row))),
+    );
   });
   return { rows, turns };
 }

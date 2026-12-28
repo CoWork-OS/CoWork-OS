@@ -1894,6 +1894,10 @@ export class TaskStore {
           AND length(json_extract(agent_config, '$.compareGroupId')) BETWEEN 1 AND 128
           THEN json_extract(agent_config, '$.compareGroupId')
         END AS compare_group_id,
+        CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.scheduledJobId') = 'text'
+          THEN SUBSTR(json_extract(agent_config, '$.scheduledJobId'), 1, 128)
+        END AS scheduled_job_id,
+        CASE WHEN status = 'failed' THEN SUBSTR(error, 1, 512) END AS failure_error,
         CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.compareVariant') = 'integer'
           THEN json_extract(agent_config, '$.compareVariant')
         END AS compare_variant,
@@ -2654,6 +2658,9 @@ export class TaskStore {
         agentConfig.compareVariant = row.compare_variant;
       }
     }
+    if (typeof row.scheduled_job_id === "string" && row.scheduled_job_id.trim()) {
+      agentConfig.scheduledJobId = row.scheduled_job_id;
+    }
     if (row.agent_config_task_origin === "build") {
       agentConfig.taskOrigin = "build";
     }
@@ -2724,6 +2731,7 @@ export class TaskStore {
       parentTaskId: row.parent_task_id || undefined,
       agentType: row.agent_type || undefined,
       agentConfig: hasAgentConfig ? agentConfig : undefined,
+      error: row.failure_error || undefined,
       resultSummary: row.result_summary || undefined,
       assignedAgentRoleId: row.assigned_agent_role_id || undefined,
       workerRole: row.worker_role || undefined,

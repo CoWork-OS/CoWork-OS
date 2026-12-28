@@ -7,6 +7,7 @@ import {
   MemoryUsedView,
   describeMemoryWhy,
   describeRepoLineWhy,
+  joinMemoryUsedRefs,
   openMemoryUsedKitFile,
   resolveMemoryUsedEntries,
   type MemoryUsedEntry,
@@ -47,6 +48,20 @@ const attribution = (replies: MemoryUsedForTask["replies"], ids: string[]): Memo
   taskId: "task-1",
   replies,
   replyEventIds: ids,
+});
+
+describe("joinMemoryUsedRefs", () => {
+  it("lists what every reply of the turn used once, in the order it was used", () => {
+    const replies: Record<string, string[]> = { a: ["memory:1", "memory:2"], b: ["memory:2", "x"] };
+    const store = {
+      getReply: (_task: string, id: string) =>
+        replies[id] ? ({ refs: replies[id] } as never) : null,
+    };
+    expect(joinMemoryUsedRefs(store, "task-1", ["a", "unknown", "b"])).toBe(
+      "memory:1\nmemory:2\nx",
+    );
+    expect(joinMemoryUsedRefs(store, "task-1", ["unknown"])).toBe("");
+  });
 });
 
 describe("MemoryUsedView", () => {

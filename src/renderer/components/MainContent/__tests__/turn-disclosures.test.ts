@@ -3,8 +3,10 @@ import type { EventType, TaskEvent } from "../../../../shared/types";
 import {
   INITIAL_TURN_ID,
   applyTurnDisclosures,
+  collectTurnReplyIds,
   isPlanStepLifecycleEvent,
   isQuietActivityBlock,
+  joinActivityAroundFileRows,
   mergeAdjacentActivityBlockRows,
   shouldUseTurnDisclosures,
   type TaskFeedRow,
@@ -82,6 +84,38 @@ describe("applyTurnDisclosures", () => {
     });
     expect(keysOf(rows)).toContain("event:commentary-1");
     expect(turns.map((turn) => turn.expanded)).toEqual([true, false]);
+  });
+
+  it("folds a check that ran after the answer, and keeps what the turn delivered and any failure", () => {
+    const outputs = { kind: "turn-outputs", key: "outputs", files: [] } as unknown as TaskFeedRow;
+    const after = blockRow("after", [
+      makeEvent("check", 210, "tool_call", { tool: "run_command" }),
+      makeEvent("broken", 211, "timeline_error", { message: "Could not save" }),
+    ]);
+    const project = (expanded: boolean) =>
+      keysOf(
+        applyTurnDisclosures([...firstTurn, after, outputs], {
+          isTaskWorking: false,
+          taskStartedAt: 100,
+          isTurnExpanded: () => expanded,
+        }).rows,
+      );
+    const folded = project(false);
+    expect(folded).not.toContain("action-block:after");
+    expect(folded.indexOf("event:answer-1")).toBeLessThan(folded.indexOf("outputs"));
+    expect(folded.some((key) => key.includes("broken"))).toBe(true);
+    expect(project(true)).toContain("action-block:after");
+  });
+
+  it("shows work after the answer when the turn has no header to fold it behind", () => {
+    const { rows } = applyTurnDisclosures(
+      [
+        eventRow("answer", 200, "assistant_message", { message: "Done." }),
+        blockRow("after", [makeEvent("check", 210, "tool_call", { tool: "run_command" })]),
+      ],
+      { isTaskWorking: false, taskStartedAt: 100, isTurnExpanded: () => false },
+    );
+    expect(keysOf(rows)).toEqual(["event:answer", "action-block:after"]);
   });
 
   it("takes a stop out of the time only as far as the turn counts it", () => {
@@ -443,7 +477,6 @@ describe("applyTurnDisclosures", () => {
       `turn-header:${INITIAL_TURN_ID}`,
       "event:answer-1",
       "event:commentary-2",
-      "action-block:block-2",
     ]);
   });
 
@@ -563,5 +596,54 @@ describe("isQuietActivityBlock", () => {
     expect(isQuietActivityBlock(markers, 0)).toBe(true);
     expect(isQuietActivityBlock(markers, 2)).toBe(false);
     expect(isQuietActivityBlock([...markers, makeEvent("fail", 4, "step_failed")], 0)).toBe(false);
+  });
+});
+
+describe("joinActivityAroundFileRows", () => {
+  const call = (id: string, at: number) => makeEvent(id, at, "tool_call", { tool: "read_file" });
+  const rows = [
+    eventRow("user", 100, "user_message", { message: "Write it" }),
+    blockRow("one", [call("a", 110)]),
+    eventRow("file", 120, "file_created", { path: "proposal.md" }),
+    blockRow("two", [call("b", 130)]),
+    eventRow("said", 140, "assistant_message", { message: "Written." }),
+    blockRow("three", [call("c", 150)]),
+  ];
+
+  it("joins the blocks a file row split, and no others", () => {
+    const joined = joinActivityAroundFileRows(rows, { isTaskWorking: false });
+    expect(keysOf(joined)).toEqual([
+      "event:user",
+      "action-block:one",
+      "event:file",
+      "event:said",
+      "action-block:three",
+    ]);
+    const block = joined[1];
+    const events =
+      block.kind === "timeline" && block.item.kind === "action_block" ? block.item.events : [];
+    expect(events.map((event) => (event as TaskEvent).id)).toEqual(["a", "b"]);
+  });
+
+  it("leaves the turn that is still running in its order", () => {
+    expect(keysOf(joinActivityAroundFileRows(rows, { isTaskWorking: true }))).toEqual(keysOf(rows));
+    const later = [...rows, eventRow("next", 200, "user_message", { message: "And now" })];
+    expect(joinActivityAroundFileRows(later, { isTaskWorking: true })).toHaveLength(
+      later.length - 1,
+    );
+  });
+});
+
+describe("collectTurnReplyIds", () => {
+  it("gives every reply the replies of its own turn", () => {
+    const turns = collectTurnReplyIds([
+      makeEvent("r1", 1, "assistant_message"),
+      makeEvent("r2", 2, "assistant_message"),
+      makeEvent("u", 3, "user_message"),
+      makeEvent("r3", 4, "assistant_message"),
+    ]);
+    expect(turns.get("r1")).toEqual(["r1", "r2"]);
+    expect(turns.get("r3")).toEqual(["r3"]);
+    expect(turns.has("u")).toBe(false);
   });
 });

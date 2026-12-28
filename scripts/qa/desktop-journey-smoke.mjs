@@ -561,11 +561,17 @@ try {
   if (extended) await page.emulateMedia({ reducedMotion: "reduce" });
   await resize(1400, 880);
   await page.locator(".welcome-view").waitFor();
-  if (ids.report && revisedHome)
-    await page.locator(".work-home-row").filter({ hasText: reportTitle }).waitFor();
+  const recentWork = page.locator(".work-home-toggle");
+  if (ids.report && revisedHome) await recentWork.waitFor();
   if (!ids.report && revisedHome) await page.locator(".work-home-starter").first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => {}));
   await capture(page, "home");
+  // Recent work starts folded and stays open once asked for, also in the next window.
+  if (ids.report && revisedHome) {
+    assert.equal(await recentWork.getAttribute("aria-expanded"), "false");
+    await press(recentWork);
+    await page.locator(".work-home-row").filter({ hasText: reportTitle }).waitFor();
+  }
   if (scenario === "edges") await verifyTextPreviews();
   if (scenario === "edges" && visualTheme === "calm") {
     const folderMenu = page.locator(".workspace-dropdown");

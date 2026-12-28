@@ -6,6 +6,7 @@ import {
   actorInitials,
   buildWorkModel,
   originFactLabel,
+  workFailureReason,
   workGroupSummary,
   type WorkFilters,
 } from "../work-view";
@@ -72,6 +73,41 @@ describe("buildWorkModel", () => {
       cancelled: 1,
       failed: 1,
     });
+  });
+
+  it("lists finished work by time, so old failures do not push today's work down", () => {
+    const model = build([
+      task("old-failure", { status: "failed", updatedAt: NOW - 90 * 24 * 60 * MIN }),
+      task("today", { terminalStatus: "ok", updatedAt: NOW - MIN }),
+      task("running", { status: "executing", updatedAt: NOW - 60 * MIN }),
+      task("waiting", { status: "paused", updatedAt: NOW - 120 * MIN }),
+      task("new-failure", { status: "failed", updatedAt: NOW }),
+    ]);
+    expect(model.groups[0].rows.map((row) => row.task.id)).toEqual([
+      "waiting",
+      "running",
+      "new-failure",
+      "today",
+      "old-failure",
+    ]);
+  });
+
+  it("shows a schedule's runs as one row, apart from other schedules and branch runs", () => {
+    const agentConfig = { scheduledJobId: "drift" };
+    const model = build([
+      task("latest", { agentConfig, terminalStatus: "ok", updatedAt: NOW }),
+      task("earlier", { agentConfig, status: "failed", updatedAt: NOW - MIN }),
+      task("other", { agentConfig: { scheduledJobId: "news" }, updatedAt: NOW - 2 * MIN }),
+      task("branch", { agentConfig, worktreeBranch: "fix/docs", updatedAt: NOW - 3 * MIN }),
+    ]);
+    const rows = model.groups[0].rows;
+    expect(rows.map((row) => row.runs.map((run) => run.task.id))).toEqual([
+      ["latest", "earlier"],
+      ["other"],
+      ["branch"],
+    ]);
+    expect(rows[0].status).toBe("done");
+    expect(rows[0].isComparison).toBe(false);
   });
 
   it("filters completed, partially completed, and cancelled work separately", () => {
@@ -318,5 +354,24 @@ describe("helpers", () => {
     expect(originFactLabel({ kind: "background", label: "Started by Heartbeat" })).toBe(
       "Heartbeat",
     );
+  });
+});
+
+describe("workFailureReason", () => {
+  it("says what the error says, without the raw response around it", () => {
+    expect(workFailureReason("fetch failed")).toBe("fetch failed");
+    expect(
+      workFailureReason(
+        'Token refresh failed (401): {\n  "error": {\n    "message": "Your session has ended. Please log in again.",\n    "type": "x"',
+      ),
+    ).toBe("Token refresh failed (401): Your session has ended. Please log in again.");
+    expect(workFailureReason('Bad request: {"code": 7}')).toBe("Bad request");
+    expect(workFailureReason(undefined)).toBe("");
+  });
+
+  it("cuts a long error at a word", () => {
+    const reason = workFailureReason("word ".repeat(100));
+    expect(reason.length).toBeLessThanOrEqual(241);
+    expect(reason.endsWith("word…")).toBe(true);
   });
 });

@@ -141,7 +141,7 @@ import {
   isLastAssistantMessageEvent,
 } from "./message-ui";
 import { SecondOpinionButton } from "../../second-opinion/SecondOpinionButton";
-import { MessageSteering } from "./MessageSteering";
+import { MessageReplyButton, MessageSteering } from "./MessageSteering";
 import { AnswerTools } from "./AnswerTools";
 import { SecondOpinionLines } from "../../second-opinion/SecondOpinionLines";
 import { BotMessageAvatar } from "./BotEarlierConversations";
@@ -161,12 +161,14 @@ import {
   getAutoScrollTargetTop,
   getBootstrapProgressTitle,
   getCommandOutputSessionsRevision,
+  collectTurnReplyIds,
   getMidTurnReplyEventIds,
   getStepMessageEventIds,
   getTaskFeedRowVisiblePerfEventId,
   hasAgentReasoningPanelContent,
   isPlanStepLifecycleEvent,
   isQuietActivityBlock,
+  joinActivityAroundFileRows,
   mergeAdjacentActivityBlockRows,
   selectVisibleTaskFeedRows,
   shouldShowBootstrapProgressRow,
@@ -2127,10 +2129,17 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       ),
     [foldedDisplayFeedRows, searchEvent, trimmedPrompt, isBotConversation],
   );
+  const joinedFeedRows = useMemo(
+    () =>
+      isReplayMode
+        ? searchableFeedRows
+        : joinActivityAroundFileRows(searchableFeedRows, { isTaskWorking }),
+    [isReplayMode, isTaskWorking, searchableFeedRows],
+  );
   const turnProjectedFeedRows = useMemo(
     () =>
       turnDisclosuresEnabled
-        ? applyTurnDisclosures(mergeAdjacentActivityBlockRows(searchableFeedRows), {
+        ? applyTurnDisclosures(mergeAdjacentActivityBlockRows(joinedFeedRows), {
             revealRowKey: searchRowKey,
             isTaskWorking,
             taskStartedAt: task?.createdAt ?? 0,
@@ -2144,12 +2153,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 isCurrent: false,
               }),
           }).rows
-        : searchableFeedRows,
+        : joinedFeedRows,
     [
       disclosureIntents,
       expandedArtifactStacks,
+      joinedFeedRows,
       questionAnswers,
-      searchableFeedRows,
       searchRowKey,
       isTaskWorking,
       task?.createdAt,
@@ -2426,6 +2435,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     () => getMidTurnReplyEventIds(timelineItems),
     [timelineItems],
   );
+  const turnReplyIds = useMemo(() => collectTurnReplyIds(events), [events]);
 
   const conversationFlow = useMemo(
     () => (
@@ -2542,6 +2552,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 lastAssistantMessage?.id === event.id ? 1 : 0,
                 stepMessageEventIds.has(event.id) ? 1 : 0,
                 midTurnReplyEventIds.has(event.id) ? 1 : 0,
+                turnReplyIds.get(event.id)?.length ?? 0,
                 stepFeedbackOpen ? 1 : 0,
                 stepFeedbackSending ? 1 : 0,
                 stepFeedbackText,
@@ -3713,6 +3724,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 const sourceUserMessage = getPreviousUserMessageText(events, item.eventIndex);
                 const isLastAssistant = isLastAssistantMessageEvent(event, lastAssistantMessage);
                 const isStepMessage = Boolean(event.id) && stepMessageEventIds.has(event.id);
+                const onReplyFromAnswer =
+                  isLastAssistant && !isBotConversation && !isReplayMode && cleanedMessageText
+                    ? props.onReplyWithQuote
+                    : undefined;
                 const assistantStatusLabel =
                   isLastAssistant && !isConversationOnlySurface
                     ? getAssistantBubbleStatusLabel(
@@ -3836,7 +3851,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                               )}
                             </div>
                           )}
-                          {/* The last answer keeps its routing choices visible without a hover. */}
+                          {/* The last answer keeps its icons visible without a hover; the rest is under "…". */}
                           {!isStepMessage && event.payload?.generatedBy !== "media_preview" && (
                             <div
                               className={`message-actions${midTurnReplyEventIds.has(event.id) ? " floating" : ""}`}
@@ -3853,50 +3868,71 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                   }
                                 />
                               )}
-                              {isLastAssistant &&
-                                !isBotConversation &&
-                                !isReplayMode &&
-                                displayedEvent?.id &&
-                                cleanedMessageText &&
-                                props.onReplyWithQuote && (
-                                  <MessageSteering
-                                    key={`steer:${displayedEvent.id}`}
-                                    text={cleanedMessageText}
-                                    eventId={displayedEvent.id}
-                                    taskId={displayedEvent.taskId || task.id}
-                                    onReply={props.onReplyWithQuote}
-                                    onAskAside={props.onAskAside}
-                                  />
-                                )}
+                              {onReplyFromAnswer && displayedEvent?.id && (
+                                <MessageReplyButton
+                                  text={cleanedMessageText}
+                                  eventId={displayedEvent.id}
+                                  taskId={displayedEvent.taskId || task.id}
+                                  onReply={onReplyFromAnswer}
+                                />
+                              )}
+                              <MessageCopyButton text={cleanedMessageText} />
+                              <MessageSpeakButton text={messageText} voiceEnabled={voiceEnabled} />
                               {displayedEvent?.id &&
                                 onForkTaskSessionFromEvent &&
                                 !isBotConversation &&
                                 !isReplayMode &&
                                 isLastAssistant && (
                                   <MessageForkButton
-                                    showLabel
                                     onFork={() => onForkTaskSessionFromEvent(displayedEvent)}
                                   />
                                 )}
-                              <MessageCopyButton text={cleanedMessageText} />
-                              <MessageSpeakButton text={messageText} voiceEnabled={voiceEnabled} />
                               {event.id &&
                                 event.taskId &&
-                                !(isLastAssistant && isTaskWorking) &&
+                                !isLastAssistant &&
                                 !midTurnReplyEventIds.has(event.id) && (
-                                  <SecondOpinionButton
-                                    taskId={event.taskId}
-                                    eventId={event.id}
-                                    showLabel={isLastAssistant}
-                                  />
+                                  <SecondOpinionButton taskId={event.taskId} eventId={event.id} />
                                 )}
+                              {onReplyFromAnswer && displayedEvent?.id && isTaskWorking && (
+                                <AnswerTools key={`steer:${displayedEvent.id}`}>
+                                  <MessageSteering
+                                    text={cleanedMessageText}
+                                    eventId={displayedEvent.id}
+                                    taskId={displayedEvent.taskId || task.id}
+                                    onReply={onReplyFromAnswer}
+                                    onAskAside={props.onAskAside}
+                                  />
+                                  <button
+                                    type="button"
+                                    className="message-action-btn bubble-feedback-toggle"
+                                    onClick={() => setStepFeedbackOpen((o) => !o)}
+                                    title="Give feedback"
+                                    aria-label="Give feedback"
+                                  >
+                                    <ThumbsUp size={15} strokeWidth={1.75} aria-hidden="true" />{" "}
+                                    Give feedback
+                                  </button>
+                                </AnswerTools>
+                              )}
                               {isLastAssistant && event.id && !isTaskWorking && (
-                                <AnswerTools
-                                  key={`tools:${event.id}`}
-                                  retry={Boolean(
-                                    event.taskId && !followUpHold && !isBotConversation,
+                                <AnswerTools key={`tools:${event.id}`}>
+                                  {onReplyFromAnswer && displayedEvent?.id && (
+                                    <MessageSteering
+                                      key={`steer:${displayedEvent.id}`}
+                                      text={cleanedMessageText}
+                                      eventId={displayedEvent.id}
+                                      taskId={displayedEvent.taskId || task.id}
+                                      onReply={onReplyFromAnswer}
+                                      onAskAside={props.onAskAside}
+                                    />
                                   )}
-                                >
+                                  {event.taskId && (
+                                    <SecondOpinionButton
+                                      taskId={event.taskId}
+                                      eventId={event.id}
+                                      showLabel
+                                    />
+                                  )}
                                   {event.taskId && !followUpHold && !isBotConversation && (
                                     <RetryReplyButton taskId={event.taskId} eventId={event.id} />
                                   )}
@@ -3970,34 +4006,39 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                                   </div>
                                 </AnswerTools>
                               )}
-                              {isLastAssistant && isTaskWorking && !isBotConversation && (
-                                <button
-                                  type="button"
-                                  className="message-action-btn bubble-feedback-toggle"
-                                  onClick={() => setStepFeedbackOpen((o) => !o)}
-                                  title="Give feedback"
-                                  aria-label="Give feedback"
-                                >
-                                  <Ellipsis size={15} strokeWidth={1.75} aria-hidden="true" />
-                                </button>
+                              {isLastAssistant &&
+                                isTaskWorking &&
+                                !isBotConversation &&
+                                !(onReplyFromAnswer && displayedEvent?.id) && (
+                                  <button
+                                    type="button"
+                                    className="message-action-btn bubble-feedback-toggle"
+                                    onClick={() => setStepFeedbackOpen((o) => !o)}
+                                    title="Give feedback"
+                                    aria-label="Give feedback"
+                                  >
+                                    <Ellipsis size={15} strokeWidth={1.75} aria-hidden="true" />
+                                  </button>
+                                )}
+                              {/* Memory the turn used, once, on the reply that ends it (hidden
+                                  memory_used events, attributed to replies in main). */}
+                              {!isBotConversation && !midTurnReplyEventIds.has(event.id) && (
+                                <MemoryUsedAffordance
+                                  taskId={task.id}
+                                  workspaceId={workspace?.id}
+                                  eventId={event.id}
+                                  turnEventIds={turnReplyIds.get(event.id)}
+                                  onOpenMemoryHub={
+                                    onOpenSettings
+                                      ? // App's settings opener accepts every Settings tab id.
+                                        () => onOpenSettings("memory" as SettingsTab)
+                                      : undefined
+                                  }
+                                />
                               )}
                             </div>
                           )}
                           {event.id && <SecondOpinionLines eventId={event.id} />}
-                          {/* Memory the reply used (hidden memory_used events, attributed in main). */}
-                          {!isBotConversation && (
-                            <MemoryUsedAffordance
-                              taskId={task.id}
-                              workspaceId={workspace?.id}
-                              eventId={event.id}
-                              onOpenMemoryHub={
-                                onOpenSettings
-                                  ? // App's settings opener accepts every Settings tab id.
-                                    () => onOpenSettings("memory" as SettingsTab)
-                                  : undefined
-                              }
-                            />
-                          )}
                           {isLastAssistant && stepFeedbackOpen && !isBotConversation && (
                             <div className="bubble-feedback-panel">
                               {currentStep && (
@@ -4427,6 +4468,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       lastAssistantMessage,
       stepMessageEventIds,
       midTurnReplyEventIds,
+      turnReplyIds,
       returnToDefaultTranscript,
       timelineItems,
       timelineRef,

@@ -20,6 +20,26 @@ describe("TaskStore.findAll", () => {
     expect(prepare.mock.calls[0][0]).toContain("'$.taskOrigin'");
     expect(prepare.mock.calls[0][0]).toContain("INSTR(COALESCE(prompt, '')");
   });
+  it("carries the schedule and a short failure reason into the task list", () => {
+    const { repository, all, prepare } = createRepository();
+    all.mockReturnValue([
+      {
+        id: "task-1",
+        title: "Drift check",
+        status: "failed",
+        workspace_id: "ws",
+        created_at: 1,
+        scheduled_job_id: "drift",
+        failure_error: "fetch failed",
+      } as Any,
+    ]);
+    const task = repository.findSidebarSummaries(10, 0)[0];
+    expect(task.agentConfig?.scheduledJobId).toBe("drift");
+    expect(task.error).toBe("fetch failed");
+    const sql = prepare.mock.calls[0][0];
+    expect(sql).toContain("CASE WHEN status = 'failed' THEN SUBSTR(error, 1, 512) END");
+    expect(sql).toContain("'$.scheduledJobId'");
+  });
   it("queries exact cron occurrences independently of sidebar limits and task status", () => {
     const { repository, prepare, all } = createRepository();
     expect(repository.findByScheduledRun("ws", "job", 123)?.id).toBe("task-1");

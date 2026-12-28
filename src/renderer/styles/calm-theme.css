@@ -1397,19 +1397,6 @@ html:root .calm-build-inner {
   padding-top: 14vh;
 }
 
-html:root .calm-build-kicker {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 14px;
-  padding: 5px 12px;
-  border-radius: var(--calm-radius-pill);
-  border: 1px solid var(--calm-border);
-  background: var(--calm-surface);
-  color: var(--calm-text-secondary);
-  font: 600 12.5px var(--font-mono);
-}
-
 html:root .calm-build-title {
   margin-bottom: 10px;
 }
@@ -1716,6 +1703,69 @@ html.visual-calm .calm-today-card-idea {
   border-style: dashed;
   border-color: var(--calm-border-strong);
   box-shadow: none;
+}
+
+html.visual-calm .calm-today-card-idea:has(.calm-today-idea-head) {
+  padding: 0 14px 16px;
+  border-radius: 14px;
+}
+
+html.visual-calm .calm-today-card-idea.is-folded {
+  padding-bottom: 0;
+}
+
+html.visual-calm .calm-today-idea-head {
+  margin: 0;
+}
+
+html.visual-calm .calm-today-idea-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: calc(100% + 28px);
+  min-width: 0;
+  margin-inline: -14px;
+  padding: 9px 14px;
+  border: none;
+  border-radius: 13px;
+  background: none;
+  color: var(--calm-text);
+  font: 500 14px/1.4 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+html.visual-calm .calm-today-idea-toggle:focus-visible {
+  outline-offset: -2px;
+}
+
+html.visual-calm .calm-today-idea-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html.visual-calm .calm-today-idea-toggle[aria-expanded="true"] .calm-today-idea-title {
+  overflow: visible;
+  white-space: normal;
+}
+
+html.visual-calm .calm-today-idea-source {
+  flex-shrink: 0;
+  color: var(--calm-text-muted);
+  font: 400 12.5px/1.4 var(--font-ui);
+}
+
+html.visual-calm .calm-today-idea-toggle > svg {
+  flex-shrink: 0;
+  color: var(--calm-text-muted);
+  transition: transform 0.15s var(--calm-ease);
+}
+
+html.visual-calm .calm-today-idea-toggle[aria-expanded="true"] > svg {
+  transform: rotate(180deg);
 }
 
 html.visual-calm .calm-today-card-head {
@@ -3494,14 +3544,6 @@ html:root .calm-build-status {
   gap: 12px;
 }
 
-html:root .calm-build-hints {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--calm-text-muted);
-  font: 400 12px var(--font-ui);
-}
-
 html:root .calm-build-status {
   flex-wrap: wrap;
 }
@@ -3714,45 +3756,29 @@ html:root .calm-build-transfer-note {
   font-size: 12px;
 }
 
-/* Help text on the left, key hints on the right: one quiet line under the row. */
-html:root .calm-build-footnote {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
+/* One quiet line under the row, only when the chosen place needs explaining. */
+html:root .calm-build-location-help {
   width: 100%;
-  margin-top: 8px;
-  padding: 0 12px;
+  margin: 8px 0 0;
+  padding: 2px 20px 0;
+  color: var(--calm-text-muted);
+  font: 400 12px/1.5 var(--font-ui);
   text-align: left;
 }
 
-html:root .calm-build-location-help {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  padding: 2px 0 0 8px;
-  color: var(--calm-text-muted);
-  font: 400 12px/1.5 var(--font-ui);
+html:root .calm-build-location-help:empty {
+  display: none;
 }
 
-html:root .calm-build-footnote .calm-build-hints {
-  flex-shrink: 0;
-  padding-right: 8px;
-}
-
-html:root .calm-build-hints kbd {
-  display: inline-flex;
-  align-items: center;
+html:root .calm-build-links {
+  display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border: 1px solid var(--calm-border-strong);
-  border-bottom-width: 2px;
-  border-radius: 5px;
-  background: var(--calm-surface);
-  color: var(--calm-text-secondary);
-  font: 500 10.5px var(--font-mono);
+  gap: 4px 20px;
+}
+
+html:root .calm-build-links > .use-cases-welcome-link {
+  margin-inline: 0;
 }
 
 html:root .calm-build-recent {

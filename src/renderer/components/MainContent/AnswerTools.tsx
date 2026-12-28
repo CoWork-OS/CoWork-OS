@@ -1,9 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { Ellipsis } from "lucide-react";
 
 /** Keep optional answer actions beside their turn. The native controls and
  * their confirmation menus keep their own activation and focus behavior. */
-export function AnswerTools({ children, retry }: { children: ReactNode; retry: boolean }) {
+export function AnswerTools({ children }: { children: ReactNode }) {
   const [expanded, setExpanded] = useState(false);
   const controls = useId();
   const opener = useRef<HTMLButtonElement>(null);
@@ -20,9 +20,9 @@ export function AnswerTools({ children, retry }: { children: ReactNode; retry: b
       <button
         ref={opener}
         type="button"
-        className="message-action-btn message-tools-toggle"
+        className={`message-action-btn message-tools-toggle${expanded ? " active" : ""}`}
         aria-label="More answer actions"
-        title={retry ? "Retry this answer or give feedback" : "Give feedback on this answer"}
+        title="More answer actions"
         aria-expanded={expanded}
         aria-controls={controls}
         onClick={() => setExpanded((value) => !value)}
@@ -34,7 +34,7 @@ export function AnswerTools({ children, retry }: { children: ReactNode; retry: b
           }
         }}
       >
-        More <ChevronDown size={13} aria-hidden="true" />
+        <Ellipsis size={15} strokeWidth={1.75} aria-hidden="true" />
       </button>
       <div
         id={controls}

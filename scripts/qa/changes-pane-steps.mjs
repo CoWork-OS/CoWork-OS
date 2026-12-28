@@ -10,6 +10,8 @@ async function readInput(page) {
 export async function inspectBesideChat({ page, shot, model, head }) {
   const panel = pane(page);
   const actions = page.locator(".message-actions").last();
+  const more = actions.getByRole("button", { name: "More answer actions", exact: true });
+  await more.click();
   for (const name of ["Reply", "Ask aside", "Select text"]) {
     assert.equal(
       await actions.getByRole("button", { name, exact: true }).count(),
@@ -17,6 +19,7 @@ export async function inspectBesideChat({ page, shot, model, head }) {
       name + " should appear once after the task finishes",
     );
   }
+  await more.click();
   const old = "Is the file order stable?";
   await input(page).fill(old);
   const requests = model.requests.length;

@@ -1199,12 +1199,12 @@
       "id": "openai-whisper-api",
       "name": "Openai-whisper-api",
       "description": "Transcribe audio via OpenAI Whisper, Atlas Cloud, or MuAPI speech-to-text APIs.",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "author": "CoWork OS",
       "tags": ["Tools"],
       "icon": "☁️",
       "category": "Tools",
-      "updatedAt": "2026-10-22",
+      "updatedAt": "2026-12-28",
       "homepage": "https://github.com/CoWork-OS/CoWork-OS/blob/main/resources/skills/openai-whisper-api.json"
     },
     {

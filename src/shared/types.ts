@@ -2504,6 +2504,16 @@ export interface ExternalRuntimeConfig {
   model?: ClaudeCodeModel;
   effort?: ClaudeCodeEffort;
 }
+/** An agent the person added in Settings > AI & Models > Agents (src/shared/connected-agents.ts). */
+export interface ConnectedAgentRuntimeConfig {
+  kind: "agent";
+  /** The saved agent. How it is started is looked up in the main process, never taken from here. */
+  agentId: string;
+  /** Its name when the session started, for labels. Written by the main process. */
+  name?: string;
+  /** The person's choices, such as the model, by the agent's own option ids. */
+  options?: Record<string, string>;
+}
 export type TurnBudgetPolicy = "hard_window" | "adaptive_unbounded";
 export type VerificationArtifactPathPolicy =
   | "require_existing"
@@ -3045,7 +3055,7 @@ export interface AgentConfig {
    */
   capabilityHint?: ModelCapability;
   /** Optional external runtime for delegated coding-agent tasks. */
-  externalRuntime?: ExternalRuntimeConfig;
+  externalRuntime?: ExternalRuntimeConfig | ConnectedAgentRuntimeConfig;
   /**
    * When true, the task is a video generation task (taskDomain should also be "media").
    * Video tools are strongly preferred; unrelated workflows are suppressed.

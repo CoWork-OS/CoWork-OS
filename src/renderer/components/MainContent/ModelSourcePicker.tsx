@@ -10,6 +10,9 @@ import { getModelAccessDescriptor } from "../../../shared/model-access";
 import { LLMProviderIcon } from "../llm-provider-icons";
 import { getModelDetail } from "../../utils/model-detail";
 import type { ClaudeCodeChoice } from "../ClaudeCodeComposer";
+import type { AgentChoice } from "../../connected-agents/use-connected-agents";
+import { AgentIcon } from "../AgentIcon";
+import { AgentSource } from "./AgentSource";
 import { ClaudeCodeSource } from "./ClaudeCodeSource";
 import "./model-source-picker.css";
 
@@ -23,7 +26,7 @@ interface ModelSourcePickerProps {
   providers: LLMProviderInfo[];
   selectedProvider: LLMProviderType;
   selectedModel: string;
-  /** False while Claude Code is picked instead, so nothing here is marked as in use. */
+  /** False while Claude Code or another agent is picked instead, so nothing here is marked as in use. */
   modelInUse: boolean;
   selectedReasoningEffort?: LLMReasoningEffort;
   /** Reasoning levels the current model supports. */
@@ -38,6 +41,8 @@ interface ModelSourcePickerProps {
   onManageSources: () => void;
   /** Set while the person's own Claude Code can run this session. */
   claudeCode?: ClaudeCodeChoice;
+  /** Set while an added agent can run this session. */
+  agents?: AgentChoice;
 }
 
 /**
@@ -60,9 +65,12 @@ export function ModelSourcePicker({
   onClose,
   onManageSources,
   claudeCode,
+  agents,
 }: ModelSourcePickerProps) {
   const [browsingProvider, setBrowsingProvider] = useState<LLMProviderType>(selectedProvider);
   const [browsingClaudeCode, setBrowsingClaudeCode] = useState(false);
+  const [browsingAgentId, setBrowsingAgentId] = useState(agents?.chosen?.id);
+  const browsingAgent = agents?.agents.find((agent) => agent.id === browsingAgentId);
   const [search, setSearch] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -93,6 +101,7 @@ export function ModelSourcePicker({
 
   const browse = (providerType: LLMProviderType) => {
     setBrowsingClaudeCode(false);
+    setBrowsingAgentId(undefined);
     setBrowsingProvider(providerType);
     setSearch("");
     onLoadProvider(providerType);
@@ -105,7 +114,10 @@ export function ModelSourcePicker({
       role="tab"
       aria-selected={browsingClaudeCode}
       className={`msp-source${browsingClaudeCode ? " active" : ""}`}
-      onClick={() => setBrowsingClaudeCode(true)}
+      onClick={() => {
+        setBrowsingAgentId(undefined);
+        setBrowsingClaudeCode(true);
+      }}
       title="The Claude Code installed on this computer, with its own sign-in"
     >
       <span className="msp-source-icon" aria-hidden="true">
@@ -115,6 +127,28 @@ export function ModelSourcePicker({
       {claudeCode.chosen && <span className="msp-source-dot" aria-label="in use" />}
     </button>
   );
+
+  // Likewise beside the source in use, or first when one of them is in use.
+  const agentTabs = agents?.agents.map((agent) => (
+    <button
+      key={agent.id}
+      type="button"
+      role="tab"
+      aria-selected={browsingAgent === agent}
+      className={`msp-source${browsingAgent === agent ? " active" : ""}`}
+      onClick={() => {
+        setBrowsingClaudeCode(false);
+        setBrowsingAgentId(agent.id);
+      }}
+      title={`${agent.name} on this computer, with its own sign-in`}
+    >
+      <span className="msp-source-icon" aria-hidden="true">
+        <AgentIcon program={agent.program} size={14} />
+      </span>
+      <span>{agent.name}</span>
+      {agents.chosen?.id === agent.id && <span className="msp-source-dot" aria-label="in use" />}
+    </button>
+  ));
 
   return (
     <div className="model-dropdown-panel msp" role="dialog" aria-label="Choose a model">
@@ -140,11 +174,13 @@ export function ModelSourcePicker({
         </button>
       </div>
 
-      {(providers.length > 1 || claudeCode) && (
+      {(providers.length > 1 || claudeCode || agentTabs) && (
         <div className="msp-sources" role="tablist" aria-label="Model sources">
           {claudeCode?.chosen && claudeCodeTab}
+          {agents?.chosen && agentTabs}
           {orderedProviders.map((provider, index) => {
-            const active = !browsingClaudeCode && provider.type === browsingProvider;
+            const active =
+              !browsingClaudeCode && !browsingAgent && provider.type === browsingProvider;
             return (
               <Fragment key={provider.type}>
                 <button
@@ -164,6 +200,7 @@ export function ModelSourcePicker({
                   )}
                 </button>
                 {index === 0 && !claudeCode?.chosen && claudeCodeTab}
+                {index === 0 && !agents?.chosen && agentTabs}
               </Fragment>
             );
           })}
@@ -172,6 +209,13 @@ export function ModelSourcePicker({
 
       {claudeCode && browsingClaudeCode ? (
         <ClaudeCodeSource choice={claudeCode} onPicked={onClose} />
+      ) : agents && browsingAgent ? (
+        <AgentSource
+          key={browsingAgent.id}
+          agent={browsingAgent}
+          choice={agents}
+          onPicked={onClose}
+        />
       ) : (
         <>
           <label className="msp-search">

@@ -181,7 +181,8 @@ export function withClaudeCodeOptions(
 }
 
 export function isClaudeCodeRuntime(config: AgentConfig | null | undefined): boolean {
-  return config?.externalRuntime?.agent === "claude";
+  const runtime = config?.externalRuntime;
+  return runtime?.kind !== "agent" && runtime?.agent === "claude";
 }
 
 export function compareClaudeCodeVersions(left: string, right: string): number {

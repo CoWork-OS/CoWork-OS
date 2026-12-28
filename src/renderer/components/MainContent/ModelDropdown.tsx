@@ -23,6 +23,8 @@ import {
 import { describeClaudeCodeOptions } from "../../claude-code/options";
 import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import type { SettingsTab } from "./main-content-types";
+import { describeAgentModel, type AgentChoice } from "../../connected-agents/use-connected-agents";
+import { AgentIcon } from "../AgentIcon";
 
 type ModelPickerView = "quick" | "advanced";
 /** Room above the trigger that fits the quick controls; with less, the menu may open downward. */
@@ -261,6 +263,66 @@ export function ClaudeCodeQuickPanel({
   );
 }
 
+/** The quick controls while an added agent is picked. */
+export function AgentQuickPanel({
+  choice,
+  modelLabel,
+  onUseModel,
+  onOpenAdvanced,
+}: {
+  choice: AgentChoice & { chosen: NonNullable<AgentChoice["chosen"]> };
+  /** The CoWork model a new session goes back to. */
+  modelLabel: string;
+  onUseModel: () => void;
+  onOpenAdvanced: () => void;
+}) {
+  const { chosen: agent } = choice;
+  const model = describeAgentModel(agent, choice.choices);
+  return (
+    <div
+      className="model-dropdown-panel model-quick-panel"
+      role="dialog"
+      aria-label={`${agent.name} model`}
+    >
+      <div className="model-quick-model-copy">
+        <span className="model-quick-model-icon" aria-hidden="true">
+          <AgentIcon program={agent.program} />
+        </span>
+        <span className="model-quick-model-text">
+          <strong>{agent.name}</strong>
+          <span className="model-quick-model-detail">
+            {choice.session
+              ? "Changes apply from your next message"
+              : "Runs this session with its own sign-in"}
+          </span>
+        </span>
+      </div>
+      {choice.agents.some(({ id }) => id === agent.id) && (
+        <button type="button" className="model-quick-custom" onClick={onOpenAdvanced}>
+          <strong>{model ? `Model: ${model.name}` : "Model and options"}</strong>
+          <ChevronRight size={16} aria-hidden="true" />
+        </button>
+      )}
+      {choice.session ? (
+        <>
+          <p className="claude-code-switch-note">
+            Another provider gets this conversation with your next message and works in CoWork, with
+            the access set here.
+          </p>
+          <button type="button" className="model-quick-custom" onClick={onOpenAdvanced}>
+            <strong>Use another provider</strong>
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        </>
+      ) : (
+        <button type="button" className="model-quick-custom" onClick={onUseModel}>
+          <strong>Use {modelLabel} instead</strong>
+        </button>
+      )}
+    </div>
+  );
+}
+
 // Searchable Model Dropdown Component
 export interface ModelDropdownProps {
   models: LLMModelInfo[];
@@ -278,6 +340,8 @@ export interface ModelDropdownProps {
   onOpenSettings?: (tab?: SettingsTab) => void;
   /** Set while the person may run this session in their own Claude Code instead of a model. */
   claudeCode?: ClaudeCodeChoice;
+  /** Set while the person may run this session in an agent they added. */
+  agents?: AgentChoice;
 }
 
 export function ModelDropdown({
@@ -291,6 +355,7 @@ export function ModelDropdown({
   onModelChange,
   onOpenSettings,
   claudeCode,
+  agents,
 }: ModelDropdownProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [opensDown, setOpensDown] = useState(false);
@@ -396,6 +461,9 @@ export function ModelDropdown({
     models.find((model) => model.key === selectedModel);
   const selectedModelLabel = selectedModelInfo?.displayName || selectedModel || "Select Model";
   const claudeCodeChosen = claudeCode?.chosen === true;
+  const agent = agents?.chosen ?? null;
+  const agentModel = agent && describeAgentModel(agent, agents?.choices ?? {});
+  const ownProgram = claudeCodeChosen ? "Claude Code" : agent?.name;
   const currentProviderLabel =
     configuredProviders.find((provider) => provider.type === selectedProvider)?.name ||
     selectedProvider;
@@ -463,6 +531,7 @@ export function ModelDropdown({
             : reasoningEfforts[0];
 
     if (claudeCodeChosen) claudeCode?.onChoose(false);
+    if (agent && !agents?.session) void agents?.onChoose(null, {});
     onModelChange({
       providerType,
       modelKey,
@@ -492,13 +561,13 @@ export function ModelDropdown({
         type="button"
         className={`${variant === "label" ? "model-label-subtle" : "model-selector"} ${isOpen ? "open" : ""}`}
         title={
-          claudeCodeChosen
-            ? "This session runs in your own Claude Code"
+          ownProgram
+            ? `This session runs in your own ${ownProgram}${agentModel ? ` (${agentModel.name})` : ""}`
             : `${currentProviderLabel}: ${selectedModelLabel} (${currentAccess.label})`
         }
         aria-label={
-          claudeCodeChosen
-            ? "Change model source, currently Claude Code"
+          ownProgram
+            ? `Change model source, currently ${ownProgram}`
             : `Change model source, currently ${currentProviderLabel}, ${selectedModelLabel}`
         }
         aria-haspopup="dialog"
@@ -513,17 +582,27 @@ export function ModelDropdown({
         }}
         onKeyDown={handleKeyDown}
       >
-        <LLMProviderIcon provider={claudeCodeChosen ? "claude-code" : selectedProvider} size={14} />
+        {agent ? (
+          <AgentIcon program={agent.program} size={14} />
+        ) : (
+          <LLMProviderIcon
+            provider={claudeCodeChosen ? "claude-code" : selectedProvider}
+            size={14}
+          />
+        )}
         {/* The logo stands for Claude Code; the button's label and tooltip name it. */}
         <span className="model-label-text" hidden={claudeCodeChosen}>
-          {claudeCodeChosen ? null : selectedModelLabel}
+          {claudeCodeChosen ? null : (agent?.name ?? selectedModelLabel)}
         </span>
+        {agentModel?.chosen && (
+          <span className="model-selector-effort">{agentModel.name.split("/").pop()}</span>
+        )}
         {claudeCodeChosen && describeClaudeCodeOptions(claudeCode.options) && (
           <span className="model-selector-effort">
             {describeClaudeCodeOptions(claudeCode.options)}
           </span>
         )}
-        {effectiveReasoningEffort && !claudeCodeChosen && (
+        {effectiveReasoningEffort && !ownProgram && (
           <span className="model-selector-effort">
             {
               reasoningEffortOptions.find((option) => option.value === effectiveReasoningEffort)
@@ -557,6 +636,16 @@ export function ModelDropdown({
               }}
               onOpenAdvanced={() => setPickerView("advanced")}
             />
+          ) : pickerView === "quick" && agents && agent ? (
+            <AgentQuickPanel
+              choice={{ ...agents, chosen: agent }}
+              modelLabel={selectedModelLabel}
+              onUseModel={() => {
+                void agents.onChoose(null, {});
+                closeAndRestoreFocus();
+              }}
+              onOpenAdvanced={() => setPickerView("advanced")}
+            />
           ) : pickerView === "quick" ? (
             <QuickModelPicker
               providerType={selectedProvider}
@@ -581,10 +670,10 @@ export function ModelDropdown({
               providers={configuredProviders}
               selectedProvider={selectedProvider}
               selectedModel={selectedModel}
-              modelInUse={!claudeCodeChosen}
+              modelInUse={!ownProgram}
               selectedReasoningEffort={effectiveReasoningEffort}
               reasoningOptions={
-                claudeCodeChosen
+                ownProgram
                   ? []
                   : reasoningEffortOptions.filter((option) =>
                       selectedReasoningEfforts.includes(option.value),
@@ -605,6 +694,7 @@ export function ModelDropdown({
               onClose={closeAndRestoreFocus}
               onManageSources={handleOpenProviders}
               claudeCode={claudeCode}
+              agents={agents}
             />
           )}
         </div>

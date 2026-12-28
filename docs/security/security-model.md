@@ -337,6 +337,16 @@ paths and blocked commands are refused in every one, and profiles with limits th
 outside the sandbox can't be held to are refused as a whole. Only messages the person sends in the desktop window can start a turn. The checks and
 their tests are in [Running a session in your own Claude Code](../claude-code-runtime.md).
 
+### Sessions in Other Agents
+
+OpenCode, Hermes Agent and Factory Droid also run outside CoWork's sandbox, and decide themselves
+what they ask about. CoWork can't see or stop anything else, so they need Full access, and only
+messages the person sends in the desktop window can start a turn. What an agent asks still passes
+protected paths, blocked commands and the permission rules, and is only ever allowed once. The
+window names one of the known programs, never a command, and gets the names of saved variables, not
+their values. The checks and their tests are in
+[Running a session in another agent](../connected-agents.md).
+
 ### Memory Write Governance
 
 Durable memory writes can be approval-gated before commit. The Memory Hub setting `memoryWriteApprovalMode` supports:

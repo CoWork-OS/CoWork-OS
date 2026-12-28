@@ -408,12 +408,19 @@ import { fitComposerMenuHeight, fitComposerMenuWidth } from "./composer-menu-fit
 import { BrowserProfileNotice } from "./BrowserProfileNotice";
 import { InteractionModePicker } from "./InteractionModePicker";
 import { ModelDropdown } from "./ModelDropdown";
+import {
+  allowsConnectedAgent,
+  connectedAgentAccessMessage,
+  isPersonalRuntime,
+} from "../../../shared/connected-agents";
+import { describeAgentAccess, useAgentSessions } from "../../connected-agents/use-connected-agents";
 import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
 import { ClaudeCodeLimitRing } from "../ClaudeCodeLimits";
 import {
   describeClaudeCodeAccess,
   describeClaudeCodeDraftProblem,
   describeClaudeCodeOffer,
+  describeUnsupportedDraft,
 } from "../../claude-code/composer";
 import { saveClaudeCodeNewSession, useClaudeCodeState } from "../../claude-code/use-claude-code";
 import {
@@ -1548,13 +1555,38 @@ function MainContentComponent({
     if (!claudeCodeStateRef.current) return;
     claudeCodeStateRef.current = saveClaudeCodeNewSession(claudeCodeStateRef.current, change);
   };
+  // Other agents the person added. Of all these, one choice holds for the next new session.
+  const agentSessions = useAgentSessions({
+    task,
+    offerNew: Boolean(newLocalWorkspaceId),
+    offerSession: Boolean(
+      task &&
+      !isBrowserHost &&
+      !remoteSession &&
+      !task.parentTaskId &&
+      !task.agentConfig?.botConversation &&
+      task.agentConfig?.externalRuntime?.kind !== "acpx",
+    ),
+    onPicked: () => {
+      if (claudeCodeChosen) changeClaudeCodeNewSession({ chosen: false });
+    },
+    onTaskUpdated,
+    onOpenSettings: onOpenSettings ? () => onOpenSettings("agents") : undefined,
+  });
+  const agentChosen = claudeCodeChosen ? null : agentSessions.chosen;
+  const runningAgentName =
+    agentSessions.running && !remoteSession ? agentSessions.running.name || "The agent" : null;
+  const agentName = task ? runningAgentName : agentChosen?.name;
   const claudeCodeChoice =
     claudeCodeProblem === undefined
       ? undefined
       : {
           chosen: claudeCodeChosen,
           problem: claudeCodeProblem,
-          onChoose: (chosen: boolean) => changeClaudeCodeNewSession({ chosen }),
+          onChoose: (chosen: boolean) => {
+            if (chosen) agentSessions.clear();
+            changeClaudeCodeNewSession({ chosen });
+          },
           onOpenSettings: openClaudeCodeSettings,
           options: claudeCodeOptions,
           onOptionsChange: ({ model, effort }: ClaudeCodeOptions) =>
@@ -1610,6 +1642,12 @@ function MainContentComponent({
         );
         return false;
       }
+      if (agentChosen && !isPersonalRuntime(options?.agentConfig)) {
+        setAttachmentError(
+          `${agentChosen.name} can't run this kind of session. Pick another model for it first.`,
+        );
+        return false;
+      }
       let snapshot;
       try {
         snapshot = selection ?? (await captureTaskConnectorSelection());
@@ -1639,7 +1677,7 @@ function MainContentComponent({
       }
       return result;
     },
-    [createTask, captureTaskConnectorSelection, claudeCodeChosen, onDraftAccepted],
+    [createTask, captureTaskConnectorSelection, claudeCodeChosen, agentChosen, onDraftAccepted],
   );
   const onCreateTask = newLocalWorkspaceId && createTask ? startComposerTask : createTask;
   // The Calm home's Today stack: the shared "needs you" queue (approvals, questions, waiting
@@ -1975,7 +2013,9 @@ function MainContentComponent({
   const describeAccess = (profile: AccessProfileDefinition): string =>
     claudeCodeChosen || runsClaudeCode
       ? describeClaudeCodeAccess(profile)
-      : getAccessProfilePresentation(profile, approvalPromptsEnabled).description;
+      : agentName
+        ? describeAgentAccess(agentName, profile)
+        : getAccessProfilePresentation(profile, approvalPromptsEnabled).description;
   const profileConstraintNotice = useMemo(() => {
     const notices: string[] = [];
     if (selectedProfileId && selectedAccessProfile.label === "Unavailable access profile") {
@@ -5150,23 +5190,27 @@ function MainContentComponent({
     </TaskNotice>
   );
   // Said before sending, so the draft stays put. The main process refuses the same cases.
+  const agentDraft = {
+    mode: selectedInteractionMode,
+    collaborative: !task && collaborativeModeEnabled,
+    autonomous: !task && autonomousModeEnabled,
+    temporary: !task && temporarySession,
+    mentions: integrationMentionSpans.length > 0,
+    command:
+      parseLeadingGoalSlashCommand(inputValue.trim()).matched ||
+      parseLeadingMessageAppShortcut(inputValue.trim()).matched,
+  };
   const claudeCodeDraftProblem =
     claudeCodeChosen || runsClaudeCode
       ? // While the first check runs, sending is fine: the main process checks again.
         (claudeCodeChosen && claudeCodeState?.status && claudeCodeProblem) ||
         (claudeCodeState?.noticeChanged && CLAUDE_CODE_NOTICE_CHANGED_MESSAGE) ||
-        describeClaudeCodeDraftProblem({
-          access: selectedAccessProfile,
-          mode: selectedInteractionMode,
-          collaborative: !task && collaborativeModeEnabled,
-          autonomous: !task && autonomousModeEnabled,
-          temporary: !task && temporarySession,
-          mentions: integrationMentionSpans.length > 0,
-          command:
-            parseLeadingGoalSlashCommand(inputValue.trim()).matched ||
-            parseLeadingMessageAppShortcut(inputValue.trim()).matched,
-        })
-      : null;
+        describeClaudeCodeDraftProblem({ access: selectedAccessProfile, ...agentDraft })
+      : agentName
+        ? allowsConnectedAgent(selectedAccessProfile)
+          ? describeUnsupportedDraft(agentName, agentDraft)
+          : connectedAgentAccessMessage(agentName)
+        : null;
   const claudeCodeNotice = claudeCodeDraftProblem ? (
     <TaskNotice tone="warning">
       <NoticeMessage title={claudeCodeDraftProblem} role="alert" />
@@ -5185,7 +5229,7 @@ function MainContentComponent({
         onOpenSettings={onOpenSettings}
         variant={uiDensity === "focused" ? "label" : "button"}
         align={uiDensity === "focused" ? "right" : "left"}
-        options={task.agentConfig?.externalRuntime ?? {}}
+        options={(task.agentConfig?.externalRuntime as ClaudeCodeOptions | undefined) ?? {}}
         onOptionsChange={saveSessionClaudeCodeOptions}
       />
     ) : null;
@@ -5940,7 +5984,9 @@ function MainContentComponent({
                     claudeCodeOptions,
                   ),
                 }
-              : {}),
+              : agentChosen && agentSessions.chosenRuntime
+                ? { externalRuntime: agentSessions.chosenRuntime }
+                : {}),
           },
           ...createMentionOptions,
           ...(taskAccessProfileId ? { accessProfileId: taskAccessProfileId } : {}),
@@ -8418,6 +8464,9 @@ function MainContentComponent({
         onModelChange={onModelChange}
         onOpenSettings={onOpenSettings}
         claudeCode={claudeCodeChoice}
+        agents={
+          agentSessions.forNewSession && { ...agentSessions.forNewSession, chosen: agentChosen }
+        }
         variant={modelOnLeft ? "button" : "label"}
         align={modelOnLeft ? "left" : "right"}
       />
@@ -11087,7 +11136,9 @@ function MainContentComponent({
               {renderSlashDropdown()}
             </div>
             <div className="input-actions">
-              {contextUsage && !runsClaudeCode && <ContextMeter usage={contextUsage} />}
+              {contextUsage && !runsClaudeCode && !runningAgentName && (
+                <ContextMeter usage={contextUsage} />
+              )}
               {uiDensity === "focused" && runsClaudeCode && claudeCodeDropdown}
               {uiDensity === "focused" && !runsClaudeCode && (
                 <ModelDropdown
@@ -11099,6 +11150,7 @@ function MainContentComponent({
                   onModelChange={onModelChange}
                   onOpenSettings={onOpenSettings}
                   claudeCode={sessionClaudeCodeChoice}
+                  agents={agentSessions.forSession}
                   variant="label"
                   align="right"
                 />
@@ -11194,6 +11246,7 @@ function MainContentComponent({
                     onModelChange={onModelChange}
                     onOpenSettings={onOpenSettings}
                     claudeCode={sessionClaudeCodeChoice}
+                    agents={agentSessions.forSession}
                   />
                 )}
                 <div className="workspace-dropdown-container" ref={workspaceDropdownRef}>

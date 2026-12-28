@@ -256,9 +256,18 @@ import type { LlmCallRow } from "../database/llm-call-events";
 import { TaskMutationLedger } from "./task-mutation-ledger";
 import { USER_TYPED_FOLLOW_UP } from "./follow-up-provenance";
 import { claudeCodeTurnPermits } from "./claude-code/provenance";
+import { assertConnectedAgentMode } from "./connected-agents/admission";
+import { closeTaskConnection } from "./connected-agents/connection";
+import { ENTERED_AGENT_FIELD } from "./connected-agents/history";
+import { connectedAgentRuntime } from "./connected-agents/settings";
+import {
+  isPersonalRuntime,
+  personalRuntimeName,
+  type ConnectedAgentChoices,
+} from "../../shared/connected-agents";
 import { SecondOpinionService } from "./second-opinion/service";
 import {
-  HELD_AFTER_RESTART_MESSAGE,
+  heldAfterRestartMessage,
   SENT_IN_WINDOW_FIELD,
   messagesAtRestart,
   type MessagesAtRestart,
@@ -3012,8 +3021,8 @@ export class AgentDaemon extends EventEmitter {
       };
     }
     if (
-      // The prompt goes to the person's own Claude Code only, not to a CoWork decision model.
-      isClaudeCodeRuntime(config) ||
+      // The prompt goes to the person's own agent only, not to a CoWork decision model.
+      isPersonalRuntime(config) ||
       config.collaborativeMode ||
       config.multitaskMode ||
       config.verificationAgent ||
@@ -3163,7 +3172,7 @@ export class AgentDaemon extends EventEmitter {
     const config = task.agentConfig;
     if (!config) return { task, changed: false, status: "skipped", reason: "no_agent_config" };
     if (
-      isClaudeCodeRuntime(config) ||
+      isPersonalRuntime(config) ||
       config.modelKey ||
       config.llmProfile ||
       config.llmProfileForced ||
@@ -3540,8 +3549,8 @@ export class AgentDaemon extends EventEmitter {
               );
         const recovery = orphanedTaskRecovery({
           hasSavedState:
-            // Claude Code keeps the conversation itself.
-            isClaudeCodeRuntime(task.agentConfig) ||
+            // Claude Code and other agents keep the conversation themselves.
+            isPersonalRuntime(task.agentConfig) ||
             Boolean(hasSnapshot || hasPlan || unfinishedUserTurn),
           resumesOnStartup: this.shouldResumeTaskOnStartup(task),
           task,
@@ -4201,7 +4210,7 @@ export class AgentDaemon extends EventEmitter {
         task.status === "queued" &&
         (this.attemptStore.hasUncheckpointedEffect(task.id, task.runId ?? task.id) ||
           // The person's Resume had to wait for a free slot.
-          (isClaudeCodeRuntime(task.agentConfig) && claudeCodeTurnPermits.hasResume(task.id)))
+          (isPersonalRuntime(task.agentConfig) && claudeCodeTurnPermits.hasResume(task.id)))
       ) {
         if (
           !this.commitRunTransition(task, { status: "interrupted" }, "task_interrupted", {
@@ -4882,10 +4891,11 @@ export class AgentDaemon extends EventEmitter {
       return;
     }
 
-    const runsInClaudeCode = isClaudeCodeRuntime(currentTask.agentConfig);
-    if (runsInClaudeCode && !claudeCodeTurnPermits.hasResume(task.id)) {
+    const runsInOwnAgent = isPersonalRuntime(currentTask.agentConfig);
+    if (runsInOwnAgent && !claudeCodeTurnPermits.hasResume(task.id)) {
       // Only the person may start it, so it waits, interrupted, for their Resume.
-      this.updateTask(task.id, { error: HELD_AFTER_RESTART_MESSAGE });
+      const name = personalRuntimeName(currentTask.agentConfig);
+      this.updateTask(task.id, { error: heldAfterRestartMessage(name) });
       this.finishQueueSlotIfTracked(task.id);
       return;
     }
@@ -4935,9 +4945,9 @@ export class AgentDaemon extends EventEmitter {
       recoveredBotHandoff?.messageSource === "user" ? undefined : hasPlan,
       events,
     );
-    // Claude Code's own conversation records what it already did.
+    // The agent's own conversation records what it already did.
     if (
-      !runsInClaudeCode &&
+      !runsInOwnAgent &&
       this.attemptStore.hasUncheckpointedEffect(
         task.id,
         task.runId ?? task.id,
@@ -4982,7 +4992,7 @@ export class AgentDaemon extends EventEmitter {
     // yet. Let resumeAfterInterruption replay that exact handoff instead of
     // falling back to the bot persona's synthetic starter prompt.
     if (
-      !runsInClaudeCode &&
+      !runsInOwnAgent &&
       shouldRestartInterruptedTask({
         hasSnapshot,
         hasPlan: Boolean(hasPlan),
@@ -9812,7 +9822,7 @@ export class AgentDaemon extends EventEmitter {
         // Unavailable or unknown drivers retain ordinary MCP policy.
       }
     }
-    let evaluation = PermissionEngine.evaluate({
+    const engineRequest: Parameters<typeof PermissionEngine.evaluate>[0] = {
       trustedLocalComputerUse,
       askInFullAccess: details?.askInFullAccess === true,
       allowOrdinaryDeletes: details?.allowOrdinaryDeletes === true,
@@ -9864,7 +9874,15 @@ export class AgentDaemon extends EventEmitter {
             ),
           )
         : undefined,
-    });
+    };
+    let evaluation = PermissionEngine.evaluate(engineRequest);
+    // One action on several files is only as free as the file with the strictest rule.
+    for (const rulePath of Array.isArray(details?.rulePaths) ? details.rulePaths : []) {
+      if (evaluation.decision === "deny") break;
+      if (typeof rulePath !== "string" || rulePath === engineRequest.path) continue;
+      const other = PermissionEngine.evaluate({ ...engineRequest, path: rulePath });
+      if (other.decision === "deny" || evaluation.decision === "allow") evaluation = other;
+    }
     const scope = PermissionEngine.inferScope({
       workspace:
         workspace ||
@@ -16979,6 +16997,15 @@ export class AgentDaemon extends EventEmitter {
     );
   }
 
+  /** Handoffs need the original delivery receipts and session markers. The compact work-session
+   * projection can omit both, as well as messages copied from a fork. Keep timeline order. */
+  getAgentReplayEvents(taskId: string, kind: "messages" | "log"): TaskEvent[] {
+    return this.eventRepo.findByTaskIdAndTypes(
+      taskId,
+      kind === "messages" ? ["user_message", "assistant_message"] : ["log"],
+    );
+  }
+
   getTaskEventCount(taskId: string): number {
     const legacy = () => this.eventRepo.countByTaskId(taskId);
     return this.workSessionProtocolService?.readTaskEventCount(taskId, legacy) ?? legacy();
@@ -17616,9 +17643,9 @@ export class AgentDaemon extends EventEmitter {
     if (!task) {
       throw new Error(`Task ${taskId} not found`);
     }
-    // Picking a model in a Claude Code session is the only way it leaves that runtime.
-    const leavesClaudeCode = isClaudeCodeRuntime(task.agentConfig);
-    if (leavesClaudeCode) this.dropIdleExecutor(taskId);
+    // Picking a model in such a session is the only way it leaves Claude Code or another agent.
+    const leavesOwnAgent = isPersonalRuntime(task.agentConfig);
+    if (leavesOwnAgent) this.dropIdleExecutor(taskId);
     // Model options describe the model the task is leaving.
     const {
       llmProfileForced: _forced,
@@ -17629,7 +17656,7 @@ export class AgentDaemon extends EventEmitter {
     this.taskRepo.update(taskId, {
       agentConfig: {
         ...agentConfig,
-        ...(externalRuntime && !leavesClaudeCode ? { externalRuntime } : {}),
+        ...(externalRuntime && !leavesOwnAgent ? { externalRuntime } : {}),
         providerType: selection.providerType,
         modelKey: selection.modelKey,
         modelPinned: true,
@@ -17646,7 +17673,7 @@ export class AgentDaemon extends EventEmitter {
       providerType: selection.providerType,
       modelKey: selection.modelKey,
       // Tells the next executor that no saved state holds this conversation, only its events.
-      ...(leavesClaudeCode ? { leftExternalRuntime: true } : {}),
+      ...(leavesOwnAgent ? { leftExternalRuntime: true } : {}),
     });
     return updatedTask;
   }
@@ -17654,10 +17681,12 @@ export class AgentDaemon extends EventEmitter {
   /** The next message then builds a new executor from the task's saved settings and events. */
   private dropIdleExecutor(taskId: string): void {
     const cached = this.activeTasks.get(taskId);
-    if (!cached) return;
-    if (cached.executor.isRunning) {
+    if (cached?.executor.isRunning) {
       throw new Error("This session is still working. Stop it or wait, then switch.");
     }
+    // An agent's program outlives its executor, and must not go on without what is said meanwhile.
+    void closeTaskConnection(taskId);
+    if (!cached) return;
     this.releaseExecutorConnections(taskId);
     this.activeTasks.delete(taskId);
   }
@@ -17683,10 +17712,11 @@ export class AgentDaemon extends EventEmitter {
   setClaudeCodeOptions(taskId: string, options: ClaudeCodeOptions): Task {
     const task = this.taskRepo.findById(taskId);
     if (!task) throw new Error(`Task ${taskId} not found`);
-    const current = task.agentConfig?.externalRuntime;
+    const stored = task.agentConfig?.externalRuntime;
     const enters = !isClaudeCodeRuntime(task.agentConfig);
+    const current = stored?.kind === "acpx" ? stored : undefined;
     if (enters) {
-      if (current || task.parentTaskId || task.source === "side_chat") {
+      if (stored || task.parentTaskId || task.source === "side_chat") {
         throw new Error("This session can't move to Claude Code. Start a new one for it.");
       }
       if (!ClaudeCodeSettingsManager.isEnabled()) throw claudeCodeErrors.disabled();
@@ -17719,6 +17749,51 @@ export class AgentDaemon extends EventEmitter {
         ? `This session continues in Claude Code (model ${model}, reasoning ${effort}).`
         : `Claude Code model set to ${model}, reasoning to ${effort}.`,
       ...(enters ? { [ENTERED_CLAUDE_CODE_FIELD]: true } : {}),
+    });
+    return { ...task, agentConfig };
+  }
+
+  /**
+   * The added agent of a session and the choices for it, from its next message on. A session on
+   * one of CoWork's own models, or in another added agent, moves there. Every turn still has to
+   * pass admitConnectedAgentTurn and the access check before anything starts.
+   */
+  setConnectedAgent(taskId: string, agentId: string, choices: ConnectedAgentChoices): Task {
+    const task = this.taskRepo.findById(taskId);
+    if (!task) throw new Error(`Task ${taskId} not found`);
+    const stored = task.agentConfig?.externalRuntime;
+    const runtime = connectedAgentRuntime(agentId, choices);
+    const name = runtime.name ?? "the agent";
+    const enters = stored?.kind !== "agent" || stored.agentId !== agentId;
+    if (enters) {
+      if ((stored && stored.kind !== "agent") || task.source === "side_chat") {
+        throw new Error(`This session can't move to ${name}. Start a new one for it.`);
+      }
+      assertConnectedAgentMode(task, name);
+      this.dropIdleExecutor(taskId);
+    }
+    // The agent has its own model; the one the session leaves must not linger.
+    const {
+      providerType: _provider,
+      modelKey: _model,
+      modelPinned: _pinned,
+      modelOptions: _modelOptions,
+      llmProfileForced: _forced,
+      ...kept
+    } = task.agentConfig || {};
+    const agentConfig: AgentConfig = { ...kept, externalRuntime: runtime };
+    this.taskRepo.update(taskId, { agentConfig });
+    const cached = this.activeTasks.get(taskId);
+    if (cached) {
+      cached.executor.updateTaskAgentConfig(agentConfig);
+      cached.lastAccessed = Date.now();
+    }
+    const chosen = Object.values(runtime.options ?? {}).join(", ");
+    this.logEvent(taskId, "log", {
+      message: enters
+        ? `This session continues in ${name}${chosen ? ` (${chosen})` : ""}.`
+        : `${name} set to ${chosen || "its own choices"}.`,
+      ...(enters ? { [ENTERED_AGENT_FIELD]: true } : {}),
     });
     return { ...task, agentConfig };
   }
@@ -21921,7 +21996,7 @@ export class AgentDaemon extends EventEmitter {
       }
     }
 
-    if (task.agentConfig?.externalRuntime?.kind === "acpx") {
+    if (task.agentConfig?.externalRuntime) {
       throw new Error(
         "Queue-only messages require a native worker. External ACP runtimes do not expose durable prompt acceptance; use a normal follow-up instead.",
       );
@@ -22628,7 +22703,7 @@ export class AgentDaemon extends EventEmitter {
 
   /** Marks a stored message as the person's own, so that their Resume can still send it. */
   private windowMessageMark(task: Task, message: string, messageId?: string) {
-    return isClaudeCodeRuntime(task.agentConfig) &&
+    return isPersonalRuntime(task.agentConfig) &&
       claudeCodeTurnPermits.hasMessage(task.id, message, messageId)
       ? { [SENT_IN_WINDOW_FIELD]: true }
       : {};

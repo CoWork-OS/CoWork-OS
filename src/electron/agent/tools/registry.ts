@@ -75,6 +75,7 @@ import {
   Workspace,
   GatewayContextType,
   AgentConfig,
+  ExternalRuntimeConfig,
   AgentType as _AgentType,
   Task,
   TaskEvent,
@@ -14478,7 +14479,7 @@ ${skillDescriptions}`;
     /** For the caller, when the agent does not run in the role it asked for. */
     roleNote?: string;
     extractionMode: boolean;
-    externalRuntime?: AgentConfig["externalRuntime"];
+    externalRuntime?: ExternalRuntimeConfig;
   }> {
     const {
       prompt,

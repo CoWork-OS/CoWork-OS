@@ -117,6 +117,9 @@ hero:
       text: Claude Code Runtime
       link: /claude-code-runtime
     - theme: alt
+      text: Other Agents
+      link: /connected-agents
+    - theme: alt
       text: Runtime Visibility
       link: /operator-runtime-visibility
     - theme: alt

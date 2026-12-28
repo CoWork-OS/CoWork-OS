@@ -51,7 +51,7 @@ export function describeClaudeCodeStatus(status: ClaudeCodeStatus): {
 }
 
 /** A command for the person's own terminal, with a button that copies it. */
-function TerminalCommand({ command }: { command: string }) {
+export function TerminalCommand({ command }: { command: string }) {
   const [result, setResult] = useState<"" | "copied" | "failed">("");
   return (
     <div className="claude-code-command">

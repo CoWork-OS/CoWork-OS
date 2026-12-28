@@ -87,6 +87,19 @@ function makes(command: string, file: string): boolean {
     .some((part) => MAKER.test(part) && names(part.replace(/\s-i\s+\S+/g, " "), file));
 }
 
+/** A program may name the workspace by its real path, as with /var and /private/var. */
+export function resolveInWorkspace(root: string, file: string): string {
+  const target = path.resolve(root, file);
+  if (isPathStrictlyInside(root, target)) return target;
+  try {
+    const real = fsSync.realpathSync(root);
+    if (isPathStrictlyInside(real, target)) return path.join(root, path.relative(real, target));
+  } catch {
+    // The workspace is gone; nothing is inside it.
+  }
+  return target;
+}
+
 export class TurnFiles {
   private readonly startedAt = Date.now();
   private readonly ran = new Map<string, RanCommand>();
@@ -223,19 +236,8 @@ export class TurnFiles {
     });
   }
 
-  /** The program may name the workspace by its real path, as with /var and /private/var. */
   private resolve(file: string): string {
-    const target = path.resolve(this.root, file);
-    if (isPathStrictlyInside(this.root, target)) return target;
-    try {
-      const real = fsSync.realpathSync(this.root);
-      if (isPathStrictlyInside(real, target)) {
-        return path.join(this.root, path.relative(real, target));
-      }
-    } catch {
-      // The workspace is gone; nothing is inside it.
-    }
-    return target;
+    return resolveInWorkspace(this.root, file);
   }
 
   private relative(file: string): string {

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Run a session in another agent you already have on your computer: OpenCode, Hermes Agent or Factory Droid. Add it in **Settings > AI & Models > Agents**, then pick it in the model menu beside your providers. It works with its own sign-in and models, and CoWork shows its answers, commands, files and questions in the conversation, continues it after a restart and lets you move the session to another provider and back. An agent runs outside CoWork's sandbox and decides itself what to ask, so it needs Full access and works only on messages you send yourself. See [Running a session in another agent](connected-agents.md).
 - The first start is now one page. Connect an AI, press **Find my projects** to bring in the folders you already work in with Claude Code or Codex, and write a first task if you like; every part is optional. CoWork reads that history only after you press the button, and nothing leaves your computer. See [First-result onboarding](first-result-onboarding.md#find-my-projects).
 - The first screen lists the AI subscriptions already signed in on your computer: your own Claude Code, and ChatGPT when Codex is signed in with it. Each takes one step to use. CoWork asks those programs and never reads their credentials. See [Accounts found on this computer](first-result-onboarding.md#accounts-found-on-this-computer).
 - Run a session in your own installed Claude Code, with its own sign-in, an approval for each write, command and web request, and your plan limits shown. A message you send while it works steers it, and **⌘Enter** queues one for after the run. Off by default. See [Running a session in your own Claude Code](claude-code-runtime.md).
@@ -26,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On a Mac, a file that an outside agent makes in a session without a folder now counts as made. The session was reported as "Partly done", because the agent and CoWork wrote the temporary folder's path differently.
 - The folder menu under the message box shows each folder on one line with its location, fits more folders on the screen and can be used with the arrow keys. It no longer jumps above its button while you search, and the button that removes a folder shows its icon again in the Calm theme.
 - `.m4a`, `.ogg`, `.flac` and `.aac` files over 25 MB play in the file preview instead of failing.
 - A plan step that needs the result of a sub-agent it started now waits until the sub-agent is done, then goes on with that result. Before, the step was judged while the sub-agent was still at work, so it failed, and so did the later steps that built on it. Your messages, **Stop** and **Wrap up** still get through during the wait, and a step that only starts a sub-agent in the background does not wait.

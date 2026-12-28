@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Watch until it can merge** keeps an eye on a pull request a session opened after you leave it. When checks fail, a conflict appears or a teammate comments, CoWork asks the session to fix it, then tells you when it is ready. **Merge…** merges exactly the commit you saw, and only while nothing stands in the way. **Work** lists every pull request you're watching. See [Getting Started](docs/getting-started.md).
 - **Compare 2 approaches**: give one prompt to two models or agents, each on its own branch from the same commit. **Compare approaches** then lines up both versions, marks the lines that differ and shows each check result. **Use A** or **Use B** merges the one you pick after you confirm its commit, and the other keeps its branch. See [Worktrees](docs/worktrees.md).
 - **Branch review** lists the branches waiting to be merged, runs your check command on the exact commit and points out branches that conflict with each other. A new edit, a failed check or a moved target blocks the merge until you check again. **Cmd+Shift+D** opens the changes beside the conversation.
 - **Release review** ties one accepted patch to its checks, a CSV export and the customer message. A change to any of them withdraws the approval. See [Release review](docs/release-review.md).

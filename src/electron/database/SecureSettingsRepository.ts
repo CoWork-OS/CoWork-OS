@@ -132,6 +132,8 @@ export type SettingsCategory =
   | `visual-checks:${string}`
   | `related-branches:${string}`
   | `release-review:${string}`
+  // Pull requests CoWork keeps watching, with what it last saw and did (all sessions).
+  | "pull-request-watches"
   | "release-review-recipes"
   // Tokens CoWork uses to read vault references (1Password, Bitwarden Secrets Manager).
   | "secret-sources"

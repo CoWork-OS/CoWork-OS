@@ -111,6 +111,11 @@ html:root .work-view-select select {
   font: inherit;
 }
 
+html:root .work-view-filters[hidden],
+html:root .work-view-body[hidden] {
+  display: none;
+}
+
 /* ---------- Body: list + detail ---------- */
 
 html:root .work-view-body {

@@ -10470,7 +10470,11 @@ function MainContentComponent({
               <DiffDockButton taskId={task.id} />
             )}
             {task && !isBotConversation && sessionPullRequests.length > 0 && (
-              <PullRequestChips taskId={task.id} pullRequests={sessionPullRequests} />
+              <PullRequestChips
+                taskId={task.id}
+                pullRequests={sessionPullRequests}
+                askable={!isPersonalRuntime(task.agentConfig)}
+              />
             )}
             {task && (
               <div className="main-header-task-menu-container" ref={taskHeaderMenuRef}>

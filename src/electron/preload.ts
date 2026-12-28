@@ -80,6 +80,11 @@ import { CLAUDE_CODE_IPC_CHANNELS } from "../shared/claude-code-runtime";
 import { CONNECTED_AGENT_IPC_CHANNELS } from "../shared/connected-agents";
 import { ONBOARDING_IPC_CHANNELS } from "../shared/onboarding";
 import { SECOND_OPINION_IPC_CHANNELS } from "../shared/second-opinion";
+import {
+  PULL_REQUEST_WATCH_CHANNELS,
+  type PullRequestMergeResult,
+  type PullRequestWatch,
+} from "../shared/pull-request-watch";
 import { RELEASE_CHANNELS, type ReleaseReviewAPI } from "../shared/release-review";
 import type {
   RepositoryPreflightRequest,
@@ -3074,6 +3079,27 @@ contextBridge.exposeInMainWorld("electronAPI", {
       url,
       force: force === true,
     }) as Promise<import("../shared/pull-request-follow-up").PullRequestStatusResult>,
+  listPullRequestWatches: () =>
+    ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.LIST) as Promise<PullRequestWatch[]>,
+  watchPullRequest: (taskId: string, url: string) =>
+    ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.START, { taskId, url }) as Promise<
+      PullRequestWatch[]
+    >,
+  unwatchPullRequest: (taskId: string, url: string) =>
+    ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.STOP, { taskId, url }) as Promise<
+      PullRequestWatch[]
+    >,
+  mergePullRequest: (taskId: string, url: string, headSha: string) =>
+    ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.MERGE, {
+      taskId,
+      url,
+      headSha,
+    }) as Promise<PullRequestMergeResult>,
+  onPullRequestWatchesChanged: (callback: (watches: PullRequestWatch[]) => void) => {
+    const listener = (_: unknown, watches: PullRequestWatch[]) => callback(watches);
+    ipcRenderer.on(PULL_REQUEST_WATCH_CHANNELS.CHANGED, listener);
+    return () => ipcRenderer.removeListener(PULL_REQUEST_WATCH_CHANNELS.CHANGED, listener);
+  },
 
   listTaskTraceRuns: (request?: import("../shared/types").ListTaskTraceRunsRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_TRACE_LIST, request) as Promise<TaskTraceRunSummary[]>,
@@ -6976,6 +7002,17 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     url: string,
     force?: boolean,
   ) => Promise<import("../shared/pull-request-follow-up").PullRequestStatusResult>;
+  /** Pull requests CoWork keeps watching in the background, across all sessions. */
+  listPullRequestWatches: () => Promise<PullRequestWatch[]>;
+  watchPullRequest: (taskId: string, url: string) => Promise<PullRequestWatch[]>;
+  unwatchPullRequest: (taskId: string, url: string) => Promise<PullRequestWatch[]>;
+  /** Merges the commit the person was shown; refused when anything changed or stands in the way. */
+  mergePullRequest: (
+    taskId: string,
+    url: string,
+    headSha: string,
+  ) => Promise<PullRequestMergeResult>;
+  onPullRequestWatchesChanged: (callback: (watches: PullRequestWatch[]) => void) => () => void;
   getQueuedTaskInputs: (
     taskId: string,
   ) => Promise<import("../shared/queued-task-input").QueuedTaskInput[]>;

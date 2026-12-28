@@ -1,0 +1,97 @@
+import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { z } from "zod";
+import {
+  PULL_REQUEST_WATCH_CHANNELS as C,
+  type PullRequestWatch,
+} from "../../shared/pull-request-watch";
+import type { AgentDaemon } from "../agent/daemon";
+import type { SecureSettingsRepository } from "../database/SecureSettingsRepository";
+import { runGh, type PullRequestStatusReader } from "../git/pull-request-status";
+import { PullRequestWatchService } from "../git/pull-request-watch-service";
+import { askWatchedSession, watchedSession } from "../git/pull-request-watch-session";
+import type { TaskPullRequestIndex } from "../git/task-pull-requests";
+import type { NotificationService } from "../notifications";
+import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
+import { UUIDSchema, validateInput } from "../utils/validation";
+
+const CATEGORY = "pull-request-watches";
+
+const pullRequestSchema = z
+  .object({ taskId: UUIDSchema, url: z.string().min(1).max(300) })
+  .strict();
+const mergeSchema = pullRequestSchema.extend({
+  headSha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
+});
+
+/** Watching and merging are the owner's, from the app's own window. */
+export function setupPullRequestWatchHandlers(deps: {
+  agentDaemon: AgentDaemon;
+  settings: SecureSettingsRepository;
+  reader: PullRequestStatusReader;
+  pullRequests: TaskPullRequestIndex;
+  getNotifications: () => Pick<NotificationService, "add"> | null;
+  getMainWindow: () => BrowserWindow | null;
+  isOwner(event: IpcMainInvokeEvent): boolean;
+  authorizeTask(
+    event: IpcMainInvokeEvent,
+    taskId: string,
+    capability: "view" | "manage",
+  ): Promise<unknown>;
+}): PullRequestWatchService {
+  const { agentDaemon, settings, reader, pullRequests } = deps;
+  const service = new PullRequestWatchService({
+    load: () => settings.load<{ watches: PullRequestWatch[] }>(CATEGORY),
+    save: (value) => settings.save(CATEGORY, value),
+    readOpened: (taskId, url, force) => pullRequests.status(taskId, url, force),
+    read: (pr, options) => reader.read(pr, options),
+    session: (taskId) => watchedSession(agentDaemon, taskId),
+    ask: (taskId, message, messageId) => askWatchedSession(agentDaemon, taskId, message, messageId),
+    tell: async (taskId, notice) => {
+      const workspaceId = agentDaemon.getTask(taskId)?.workspaceId;
+      await deps.getNotifications()?.add({
+        type: notice.kind === "needs_you" ? "warning" : "info",
+        title: notice.title,
+        message: notice.message,
+        taskId,
+        ...(workspaceId ? { workspaceId } : {}),
+        // Only what waits for the person interrupts them; the rest stays in the inbox.
+        desktopAlert: notice.kind === "ready" || notice.kind === "needs_you",
+      });
+    },
+    changed: (watches) => {
+      const win = deps.getMainWindow();
+      if (win && !win.isDestroyed()) win.webContents.send(C.CHANGED, watches);
+    },
+    runGh,
+  });
+
+  function handle(channel: string, perform: (event: IpcMainInvokeEvent, raw: unknown) => unknown) {
+    rateLimiter.configure(
+      channel,
+      channel === C.LIST ? RATE_LIMIT_CONFIGS.frequent : RATE_LIMIT_CONFIGS.standard,
+    );
+    ipcMain.handle(channel, async (event, raw: unknown) => {
+      if (!deps.isOwner(event)) throw new Error("Open this in the owner's desktop app.");
+      if (!rateLimiter.check(channel)) throw new Error("Wait a moment, then try again.");
+      return perform(event, raw);
+    });
+  }
+  handle(C.LIST, () => service.list());
+  handle(C.START, async (event, raw) => {
+    const { taskId, url } = validateInput(pullRequestSchema, raw, "pull request watch");
+    await deps.authorizeTask(event, taskId, "manage");
+    return service.watch(taskId, url);
+  });
+  handle(C.STOP, async (event, raw) => {
+    const { taskId, url } = validateInput(pullRequestSchema, raw, "pull request watch");
+    await deps.authorizeTask(event, taskId, "manage");
+    return service.unwatch(url);
+  });
+  handle(C.MERGE, async (event, raw) => {
+    const { taskId, url, headSha } = validateInput(mergeSchema, raw, "pull request merge");
+    await deps.authorizeTask(event, taskId, "manage");
+    return service.merge(taskId, url, headSha);
+  });
+  service.start();
+  return service;
+}

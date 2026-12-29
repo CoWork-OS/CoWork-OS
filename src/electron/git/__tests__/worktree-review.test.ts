@@ -135,6 +135,7 @@ describe("reviewing a real Git worktree", { timeout: 30000 }, () => {
   it("keeps follow-ups on the assigned checkout and forks from the committed version only", async () => {
     const { base, branch, task, info, host, reviewer, write, git } = createReview();
     const manager = {
+      isClosing: () => false,
       getWorktreeInfo: async () => info,
       getWorktreeStoragePath: async () => path.join(base, ".cowork-worktrees"),
       inspectCandidate: () => reviewer.inspect(info),
@@ -179,6 +180,7 @@ describe("reviewing a real Git worktree", { timeout: 30000 }, () => {
   it("starts a rerun at the branch's last commit before the message, past pending edits", async () => {
     const { base, task, info, host, reviewer, write, git } = createReview();
     const manager = {
+      isClosing: () => false,
       getWorktreeInfo: async () => info,
       getWorktreeStoragePath: async () => path.join(base, ".cowork-worktrees"),
       inspectCandidate: () => reviewer.inspect(info),
@@ -581,7 +583,7 @@ describe("reviewing a real Git worktree", { timeout: 30000 }, () => {
   it("preserves ignored files on removal and defers binary or sensitive pending files to manual review", async () => {
     const { act, write, git, branch } = createReview();
     write("ignored.txt", "local preferences");
-    await expect(act("remove")).rejects.toThrow("ignored");
+    await expect(act("remove")).rejects.toThrow("exist only there: ignored.txt");
     expect(fs.readFileSync(path.join(branch, "ignored.txt"), "utf8")).toBe("local preferences");
     write(".env", "LOCAL_SETTING=sample\n");
     await expect(act("prepare")).rejects.toThrow("sensitive");

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- When a session's pull request is merged on GitHub, its checkout and local branch are removed, as after a merge in CoWork. A checkout with anything the pull request doesn't have stays, and the pull request's menu says what it is. **Start a new branch** then continues from the merged work, even before you pull. See [After the merge](worktrees.md#after-the-merge).
 - Run a session in another agent you already have on your computer: OpenCode, Hermes Agent or Factory Droid. Add it in **Settings > AI & Models > Agents**, then pick it in the model menu beside your providers. It works with its own sign-in and models, and CoWork shows its answers, commands, files and questions in the conversation, continues it after a restart and lets you move the session to another provider and back. An agent runs outside CoWork's sandbox and decides itself what to ask, so it needs Full access and works only on messages you send yourself. See [Running a session in another agent](connected-agents.md).
 - The first start is now one page. Connect an AI, press **Find my projects** to bring in the folders you already work in with Claude Code or Codex, and write a first task if you like; every part is optional. CoWork reads that history only after you press the button, and nothing leaves your computer. See [First-result onboarding](first-result-onboarding.md#find-my-projects).
 - The first screen lists the AI subscriptions already signed in on your computer: your own Claude Code, and ChatGPT when Codex is signed in with it. Each takes one step to use. CoWork asks those programs and never reads their credentials. See [Accounts found on this computer](first-result-onboarding.md#accounts-found-on-this-computer).
@@ -48,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In a narrow window, a pull request's details no longer run off the right edge, and its label no longer lies over the menu button beside it.
+- Installed packages such as `node_modules` no longer keep a merged worktree from being removed. Before, any file Git ignores did, so **Auto-Cleanup After Merge** rarely removed one in a project with dependencies.
 - Installing a ClawHub skill keeps to the author on its card or in the page address you paste. When several authors use one name, such as `pdf`, every card said "ClawHub skill not found", an address lost its author, and one author's installed skill counted as everyone's. Now the right one installs, only its card says **Installed**, and CoWork refuses when ClawHub answers with another author's skill. See [ClawHub](skill-store-and-external-skills.md#2-clawhub).
 - In a session with its own worktree, the line under the answer shows the lines added and removed again, and says **Review** and **Undo** instead of "Review 1 file" and "Undo 1 file".
 - On a Mac, a file that an outside agent makes in a session without a folder now counts as made. The session was reported as "Partly done", because the agent and CoWork wrote the temporary folder's path differently.

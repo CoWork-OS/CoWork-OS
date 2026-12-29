@@ -6,6 +6,7 @@ import {
 } from "../../shared/pull-request-watch";
 import type { AgentDaemon } from "../agent/daemon";
 import type { SecureSettingsRepository } from "../database/SecureSettingsRepository";
+import type { MergedCheckouts } from "../git/merged-checkouts";
 import { runGh, type PullRequestStatusReader } from "../git/pull-request-status";
 import { PullRequestWatchService } from "../git/pull-request-watch-service";
 import { askWatchedSession, watchedSession } from "../git/pull-request-watch-session";
@@ -23,12 +24,17 @@ const mergeSchema = pullRequestSchema.extend({
   headSha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
 });
 
-/** Watching and merging are the owner's, from the app's own window. */
+const removeCheckoutSchema = pullRequestSchema.extend({
+  removal: z.string().regex(/^[0-9a-f]{64}$/),
+});
+
+/** Watching, merging and clearing up are the owner's, from the app's own window. */
 export function setupPullRequestWatchHandlers(deps: {
   agentDaemon: AgentDaemon;
   settings: SecureSettingsRepository;
   reader: PullRequestStatusReader;
   pullRequests: TaskPullRequestIndex;
+  checkouts: Pick<MergedCheckouts, "settle" | "answer">;
   getNotifications: () => Pick<NotificationService, "add"> | null;
   getMainWindow: () => BrowserWindow | null;
   isOwner(event: IpcMainInvokeEvent): boolean;
@@ -38,7 +44,7 @@ export function setupPullRequestWatchHandlers(deps: {
     capability: "view" | "manage",
   ): Promise<unknown>;
 }): PullRequestWatchService {
-  const { agentDaemon, settings, reader, pullRequests } = deps;
+  const { agentDaemon, settings, reader, pullRequests, checkouts } = deps;
   const service = new PullRequestWatchService({
     load: () => settings.load<{ watches: PullRequestWatch[] }>(CATEGORY),
     save: (value) => settings.save(CATEGORY, value),
@@ -62,6 +68,7 @@ export function setupPullRequestWatchHandlers(deps: {
       const win = deps.getMainWindow();
       if (win && !win.isDestroyed()) win.webContents.send(C.CHANGED, watches);
     },
+    merged: (taskId, status) => void checkouts.settle(taskId, status),
     runGh,
   });
 
@@ -91,6 +98,13 @@ export function setupPullRequestWatchHandlers(deps: {
     const { taskId, url, headSha } = validateInput(mergeSchema, raw, "pull request merge");
     await deps.authorizeTask(event, taskId, "manage");
     return service.merge(taskId, url, headSha);
+  });
+  handle(C.REMOVE_CHECKOUT, async (event, raw) => {
+    const { taskId, url, removal } = validateInput(removeCheckoutSchema, raw, "checkout removal");
+    await deps.authorizeTask(event, taskId, "manage");
+    const result = await pullRequests.status(taskId, url, true);
+    if (!result.ok) throw new Error(result.message);
+    return checkouts.answer(taskId, result.status, removal);
   });
   service.start();
   return service;

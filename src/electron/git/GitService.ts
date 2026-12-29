@@ -2,7 +2,11 @@ import { dispatchExternal } from "../agent/runtime/external-action";
 import { execFile } from "child_process";
 import os from "node:os";
 import { MergeResult, PullRequestResult } from "../../shared/types";
+import { checkoutLeftovers, nameFiles } from "./checkout-leftovers";
 import { inspectHandoffGit } from "./handoff-read";
+
+const REMOVE_TIMEOUT_MS = 10 * 60_000;
+const FETCH_TIMEOUT_MS = 2 * 60_000;
 
 /**
  * Low-level git command wrapper. All git operations in the app go through this service.
@@ -559,18 +563,71 @@ export class GitService {
     await GitService.exec(["merge", "--no-edit", "--no-overwrite-ignore", target], folder);
   }
 
-  /** Git refuses to remove a checkout with edits. Never fall back to a recursive delete. */
-  static async removeCleanCheckout(repo: string, folder: string): Promise<void> {
-    // Worktree removal also discards ignored files, including local configuration. Keep them.
+  /** Ignored files that exist only in this checkout. Git doesn't count them as changes. */
+  static async checkoutLeftovers(repo: string, folder: string): Promise<string[]> {
     const { stdout } = await GitService.execRead(
       ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
       folder,
     );
-    if (stdout)
+    return checkoutLeftovers(repo, folder, stdout.split("\0").filter(Boolean));
+  }
+
+  /**
+   * Git refuses to remove a checkout with edits. Never fall back to a recursive delete.
+   * Removal also discards ignored files: any that exist only here must be in `accepted`.
+   */
+  static async removeCleanCheckout(
+    repo: string,
+    folder: string,
+    accepted: readonly string[] = [],
+  ): Promise<void> {
+    const left = (await GitService.checkoutLeftovers(repo, folder)).filter(
+      (file) => !accepted.includes(file),
+    );
+    if (left.length)
       throw new Error(
-        "This checkout contains ignored files. Keep it, or move those files before removing it.",
+        `This checkout has ignored files that exist only there: ${nameFiles(left)}. Move or delete them before removing it.`,
       );
-    await GitService.exec(["worktree", "remove", folder], repo);
+    // Installed packages can be a hundred thousand files. Stopped halfway, the checkout is broken.
+    await GitService.exec(["worktree", "remove", folder], repo, REMOVE_TIMEOUT_MS);
+  }
+
+  /** Whether a commit is part of a ref's history. False when this repository doesn't have it. */
+  static async containsCommit(repo: string, ref: string, commit: string): Promise<boolean> {
+    try {
+      await GitService.execRead(["merge-base", "--is-ancestor", commit, ref], repo);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * The target branch's commit with a pull request merged on GitHub in it: the local branch once
+   * it was pulled, else what GitHub has now. The local branch itself is never moved.
+   */
+  static async mergedTargetCommit(
+    repo: string,
+    branch: string,
+    mergeCommit?: string,
+  ): Promise<string> {
+    if (!/^[\p{L}\p{N}_][\p{L}\p{N}_./+#@-]*$/u.test(branch))
+      throw new Error("Cannot read the pull request's target branch.");
+    const local = `refs/heads/${branch}`;
+    const remote = `refs/remotes/origin/${branch}`;
+    const read = async (ref: string) =>
+      (await GitService.exec(["rev-parse", "--verify", `${ref}^{commit}`], repo)).stdout.trim();
+    if (mergeCommit && (await GitService.containsCommit(repo, local, mergeCommit)))
+      return read(local);
+    if (!mergeCommit || !(await GitService.containsCommit(repo, remote, mergeCommit)))
+      await GitService.exec(
+        ["fetch", "--no-tags", "origin", `+${local}:${remote}`],
+        repo,
+        FETCH_TIMEOUT_MS,
+      );
+    if (mergeCommit && !(await GitService.containsCommit(repo, remote, mergeCommit)))
+      throw new Error(`origin/${branch} doesn't have the merged pull request.`);
+    return read(remote);
   }
 
   static async deleteMergedBranch(repo: string, name: string, expected: string): Promise<void> {
@@ -768,8 +825,12 @@ export class GitService {
   /**
    * Internal helper: execute a git command.
    */
-  private static exec(args: string[], cwd: string): Promise<{ stdout: string; stderr: string }> {
-    return GitService.execExternal("git", args, cwd, `git ${args[0]} failed`);
+  private static exec(
+    args: string[],
+    cwd: string,
+    timeout?: number,
+  ): Promise<{ stdout: string; stderr: string }> {
+    return GitService.execExternal("git", args, cwd, `git ${args[0]} failed`, timeout);
   }
 
   /** Read-only inspections must not execute repository or environment helpers. */
@@ -911,13 +972,14 @@ export class GitService {
     args: string[],
     cwd: string,
     errorPrefix?: string,
+    timeout = 30_000,
   ): Promise<{ stdout: string; stderr: string }> {
     return new Promise((resolve, reject) => {
       dispatchExternal(() =>
         execFile(
           command,
           args,
-          { cwd, maxBuffer: 10 * 1024 * 1024, timeout: 30_000 },
+          { cwd, maxBuffer: 10 * 1024 * 1024, timeout },
           (error, stdout, stderr) => {
             if (error) {
               reject(

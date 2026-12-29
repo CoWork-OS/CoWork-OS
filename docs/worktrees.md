@@ -22,6 +22,29 @@ and the worktree APIs provide cleanup;
 **Settings → Git & Machines → Git → Worktrees** controls branch naming, automatic commits
 on completion, and cleanup after merging.
 
+## After the merge
+
+With **Auto-Cleanup After Merge** on, CoWork removes a session's checkout and its local branch
+once the branch was merged in CoWork, or once the pull request the session opened was merged on
+GitHub, by anyone. It notices a merge on GitHub while the session is open, while you
+[watch the pull request](getting-started.md), and otherwise with a look every six hours. The
+session and its conversation stay.
+
+Only what the merge has is removed. The checkout stays, and the pull request's menu in the
+session says why, when:
+
+- it has a commit that isn't in the pull request, or an uncommitted file;
+- a file that Git ignores exists only there, such as an export or an `.env` you changed.
+  Installed packages, tool caches and files that are the same in the project folder don't count.
+  **Remove checkout…** deletes it anyway, after you confirm;
+- the session still works in it or waits for you, or a terminal, a preview, another session or a
+  release review uses it. CoWork looks again later.
+
+CoWork doesn't pull for you. **Start a new branch** in such a session continues from the merged
+commit on GitHub, even when your local branch is older. Files of the session open from the
+project folder again once you pulled. With the setting off, nothing is removed by itself and the
+menu offers **Remove checkout…**. The live check is `scripts/qa/merged-checkout.mjs`.
+
 ## Setup for new worktrees
 
 A fresh worktree has only tracked files, so it misses things like `.env` and installed
@@ -152,7 +175,7 @@ Find text in a patch with **⌘F** on Mac or **Ctrl+F** elsewhere.
   again and fast-forwards only the selected local target. Publishing, sending and
   deploying remain separate. A failed, missing or historical check cannot approve a
   newer version. **Remove checkout, keep branch** requires a clean checkout and a
-  separate confirmation. It leaves the local branch available in Git.
+  separate confirmation; installed packages and caches don't stop it. It leaves the local branch available in Git.
 
 Build pages through eight tasks at a time. Shared paths are checked first across
 independent groups, including different pages. A pair of alternatives within one

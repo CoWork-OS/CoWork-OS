@@ -5,7 +5,9 @@ import { checkoutHold } from "../../shared/checkout-continuation";
 import { GitService } from "../git/GitService";
 import { continuationConfig } from "./handoff/route";
 import type { AgentDaemon } from "./daemon";
+import { createLogger } from "../utils/logger";
 
+const logger = createLogger("CheckoutContinuation");
 const missing =
   "This task’s checkout is unavailable or has switched branches. Restore the original checkout before continuing.";
 function matchesOwner(task: Task, info: WorktreeInfo | null | undefined): info is WorktreeInfo {
@@ -37,6 +39,7 @@ export async function assertContinuationCheckout(
   if (task.worktreeStatus !== "active" || !task.worktreePath || !task.worktreeBranch)
     throw new Error(missing);
   const manager = host.getWorktreeManager();
+  if (manager.isClosing(task.id)) throw new Error(checkoutHold({ worktreeStatus: "cleaned" })!);
   const info = await manager.getWorktreeInfo(task.id);
   if (!matchesOwner(task, info) || info.status !== "active") throw new Error(missing);
   const repo = info.repoPath || host.getBaseWorkspaceForTask(task.id).path;
@@ -94,8 +97,22 @@ export async function planForkCheckout(host: AgentDaemon, source: Task, before?:
   const closed = source.worktreeStatus === "merged" || source.worktreeStatus === "cleaned";
   if (closed && info.status !== "merged" && info.status !== "cleaned") throw new Error(missing);
   let commit: string;
+  let baseBranch = info.baseBranch;
   if (closed) {
-    commit = await GitService.getHeadCommit(repo, info.baseBranch);
+    const merged = info.mergeResult?.pullRequest;
+    if (merged) {
+      // The merge happened on GitHub, so the local target may not have this session's work yet.
+      if ((await GitService.getLocalBranches(repo)).includes(merged.baseBranch))
+        baseBranch = merged.baseBranch;
+      commit = await GitService.mergedTargetCommit(repo, merged.baseBranch, merged.mergeSha).catch(
+        (error: unknown) => {
+          logger.warn("Could not read the merged target from GitHub.", error);
+          throw new Error(
+            `Couldn't get the merged work from GitHub. Pull ${merged.baseBranch} in the project folder, then try again.`,
+          );
+        },
+      );
+    } else commit = await GitService.getHeadCommit(repo, baseBranch);
   } else {
     await assertContinuationCheckout(host, source);
     if (before === undefined) {
@@ -118,7 +135,7 @@ export async function planForkCheckout(host: AgentDaemon, source: Task, before?:
   const original = source.agentConfig;
   const config: AgentConfig = {
     ...continuationConfig(source, workspace, true),
-    worktreeBaseBranch: info.baseBranch,
+    worktreeBaseBranch: baseBranch,
     worktreeBaseCommit: commit,
     modelKey: original?.modelKey,
     providerType: original?.providerType,
@@ -139,7 +156,7 @@ export async function planForkCheckout(host: AgentDaemon, source: Task, before?:
         child.title,
         child.workspaceId,
         repo,
-        info.baseBranch,
+        baseBranch,
         commit,
         true,
       );

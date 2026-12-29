@@ -3559,6 +3559,16 @@ export interface MergeResult {
   checkedRevision?: WorktreeCheck;
   conflictFiles?: string[]; // List of files with conflicts
   error?: string;
+  /** Merged on GitHub, not here: `success` stays false, and the project folder may lack it. */
+  pullRequest?: MergedPullRequest;
+}
+
+export interface MergedPullRequest {
+  url: string;
+  number: number;
+  baseBranch: string;
+  /** The commit the merge made on `baseBranch`. */
+  mergeSha?: string;
 }
 
 export interface PullRequestResult {

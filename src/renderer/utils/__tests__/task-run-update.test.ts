@@ -3,7 +3,12 @@ import { stoppedRunCases } from "../../../shared/__tests__/run-outcome-cases";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import type { Task, TaskEvent } from "../../../shared/types";
 import { deriveReplayTaskSnapshot } from "../task-replay-state";
-import { changesTaskCheckout, projectTaskCheckout, projectTaskRunEvent } from "../task-run-update";
+import {
+  changesTaskCheckout,
+  checkoutMergedOnGitHub,
+  projectTaskCheckout,
+  projectTaskRunEvent,
+} from "../task-run-update";
 import { mergeSidebarInitialPageWithSelectedTask } from "../sidebar-task-summaries";
 
 const active = {
@@ -23,6 +28,16 @@ function event(
 ): TaskEvent {
   return { id: type, taskId: active.id, schemaVersion: 2, type, timestamp, payload };
 }
+
+it("tells a checkout closed by a merge on GitHub from one merged here", () => {
+  expect(checkoutMergedOnGitHub([])).toBe(false);
+  expect(checkoutMergedOnGitHub([event("worktree_merged", { sha: "a" })])).toBe(false);
+  const closed = event("worktree_cleaned", { pullRequest: 42 });
+  expect(checkoutMergedOnGitHub([closed, event("assistant_message", {})])).toBe(true);
+  expect(checkoutMergedOnGitHub([closed, event("worktree_merged", { pullRequest: 42 })])).toBe(
+    true,
+  );
+});
 
 describe("checkout updates after task completion", () => {
   const done: Task = {

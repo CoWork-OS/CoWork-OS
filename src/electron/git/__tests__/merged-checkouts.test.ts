@@ -122,7 +122,7 @@ describe.skipIf(!nativeSqliteAvailable)("after a merge on GitHub", { timeout: 30
         task_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, worktree_path TEXT NOT NULL,
         branch_name TEXT NOT NULL, base_branch TEXT NOT NULL, base_commit TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'creating', created_at INTEGER NOT NULL,
-        last_commit_sha TEXT, last_commit_message TEXT, merge_result TEXT, repo_path TEXT
+        last_commit_sha TEXT, last_commit_message TEXT, merge_result TEXT, repositories TEXT, repo_path TEXT
       );
       CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);

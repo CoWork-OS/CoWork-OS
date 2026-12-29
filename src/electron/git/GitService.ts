@@ -1,6 +1,8 @@
 import { dispatchExternal } from "../agent/runtime/external-action";
 import { execFile } from "child_process";
+import { promises as fs } from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import { MergeResult, PullRequestResult } from "../../shared/types";
 import { checkoutLeftovers, nameFiles } from "./checkout-leftovers";
 import { inspectHandoffGit } from "./handoff-read";
@@ -86,6 +88,12 @@ export class GitService {
   static async getRepoRoot(anyRepoPath: string): Promise<string> {
     const { stdout } = await GitService.exec(["rev-parse", "--show-toplevel"], anyRepoPath);
     return stdout.trim();
+  }
+
+  /** The folder all checkouts of one repository share. Two paths with the same one are the same. */
+  static async sharedFolder(repoPath: string): Promise<string> {
+    const { stdout } = await GitService.exec(["rev-parse", "--git-common-dir"], repoPath);
+    return fs.realpath(path.resolve(repoPath, stdout.trim()));
   }
 
   /**

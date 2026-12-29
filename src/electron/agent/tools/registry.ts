@@ -4512,10 +4512,12 @@ export class ToolRegistry {
         ),
       readParallelSchedulerSpec,
     );
-    register("git_status", async () => this.gitTools.gitStatus());
+    register("git_status", async ({ request }) => this.gitTools.gitStatus(request.input));
     register("git_diff", async ({ request }) => this.gitTools.gitDiff(request.input));
     register("git_commit", async ({ request }) => this.gitTools.gitCommit(request.input));
-    register("git_merge_to_base", async () => this.gitTools.gitMergeToBase());
+    register("git_merge_to_base", async ({ request }) =>
+      this.gitTools.gitMergeToBase(request.input),
+    );
     register("system_info", async () => this.systemTools.getSystemInfo());
     register("get_current_location", async ({ request }) =>
       this.systemTools.getCurrentLocation(request.input),
@@ -7098,10 +7100,10 @@ ${skillDescriptions}`;
       );
 
     // Git tools
-    if (name === "git_status") return await this.gitTools.gitStatus();
+    if (name === "git_status") return await this.gitTools.gitStatus(input);
     if (name === "git_diff") return await this.gitTools.gitDiff(input);
     if (name === "git_commit") return await this.gitTools.gitCommit(input);
-    if (name === "git_merge_to_base") return await this.gitTools.gitMergeToBase();
+    if (name === "git_merge_to_base") return await this.gitTools.gitMergeToBase(input);
 
     // Image tools
     if (name === "generate_image")

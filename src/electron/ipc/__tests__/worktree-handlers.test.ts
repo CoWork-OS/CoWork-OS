@@ -83,6 +83,41 @@ describe("Build worktree workspace inspection", () => {
     },
   );
 
+  it("merges only the named repository of a session in several, after checking its folder", async () => {
+    const mergeToBase = vi.fn().mockResolvedValue({ success: true, remaining: ["shop-web"] });
+    const session = vi.fn();
+    const base = vi.fn();
+    setupWorktreeHandlers(
+      {
+        getWorktreeManager: () => ({
+          getWorktreeInfo: async () => ({
+            workspaceId: workspace.id,
+            repoPath: "/project",
+            worktreePath: "/project/.cowork-worktrees/s",
+            repositories: ["shop-api", "shop-web"].map((path) => ({ path, baseBranch: "main" })),
+          }),
+          mergeToBase,
+        }),
+        getTask: (id: string) => ({ id, status: "completed", terminalStatus: "ok" }),
+        assertTaskWorkspaceFilesystemAccess: session,
+        assertTaskBaseWorkspaceFilesystemAccess: base,
+      } as unknown as AgentDaemon,
+      owner,
+    );
+    const merge = (...args: unknown[]) =>
+      handlers.get(IPC_CHANNELS.WORKTREE_MERGE)!(null, workspace.id, "f".repeat(64), ...args);
+    await expect(merge("shop-api")).resolves.toMatchObject({ remaining: ["shop-web"] });
+    expect(mergeToBase).toHaveBeenCalledWith(workspace.id, "f".repeat(64), "shop-api");
+    expect(session.mock.calls.flat()).toContain("/project/.cowork-worktrees/s/shop-api");
+    expect(base.mock.calls.flat()).toContain("/project/shop-api");
+    mergeToBase.mockClear();
+    await expect(merge()).resolves.toMatchObject({ success: false });
+    await expect(merge("elsewhere")).resolves.toMatchObject({ success: false });
+    for (const name of ["../shop-api", "/shop-api", ".git", "a/b/c", 7])
+      await expect(merge(name)).rejects.toThrow();
+    expect(mergeToBase).not.toHaveBeenCalled();
+  });
+
   it("keeps other sessions out of a workspace comparison", async () => {
     setupWorktreeHandlers({} as AgentDaemon, { ...owner, isOwner: () => false });
     await expect(

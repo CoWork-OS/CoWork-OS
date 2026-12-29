@@ -8447,6 +8447,7 @@ export function App() {
                 worktreeMode: taskOptions?.worktreeMode,
                 worktreeBaseBranch: taskOptions?.worktreeBaseBranch,
                 worktreeBaseCommit: taskOptions?.worktreeBaseCommit,
+                worktreeRepositories: taskOptions?.worktreeRepositories,
                 worktreeCheckCommand: taskOptions?.worktreeCheckCommand,
                 ...(taskOptions?.compareGroupId
                   ? {
@@ -11243,7 +11244,8 @@ export function App() {
           {directReview && (
             <Suspense fallback={null}>
               <OpenBranchReviewDialog
-                key={directReview.taskId}
+                key={reviewRowId(directReview)}
+                initialRepository={directReview.repository}
                 initialView={directReview.view}
                 initialReviewId={directReview.reviewId}
                 workspaceId={directReview.workspaceId}
@@ -11462,3 +11464,4 @@ export function App() {
     </div>
   );
 }
+import { reviewRowId } from "../shared/project-repositories";

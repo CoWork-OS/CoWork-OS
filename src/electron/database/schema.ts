@@ -5329,7 +5329,8 @@ export class DatabaseManager {
           created_at INTEGER NOT NULL,
           last_commit_sha TEXT,
           last_commit_message TEXT,
-          merge_result TEXT
+          merge_result TEXT,
+          repositories TEXT
         );
 
         CREATE INDEX IF NOT EXISTS idx_worktree_info_workspace ON worktree_info(workspace_id);
@@ -5340,6 +5341,12 @@ export class DatabaseManager {
 
     try {
       this.db.exec("ALTER TABLE worktree_info ADD COLUMN repo_path TEXT");
+    } catch {
+      // Column already exists
+    }
+
+    try {
+      this.db.exec("ALTER TABLE worktree_info ADD COLUMN repositories TEXT");
     } catch {
       // Column already exists
     }

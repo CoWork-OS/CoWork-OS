@@ -65,6 +65,7 @@ describeWithSqlite("WorktreeManager", () => {
         last_commit_sha TEXT,
         last_commit_message TEXT,
         merge_result TEXT,
+        repositories TEXT,
         repo_path TEXT
       );
     `);

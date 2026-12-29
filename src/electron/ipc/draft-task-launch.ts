@@ -79,7 +79,7 @@ export function draftComparisonCriteria(config?: AgentConfig): Pick<Task, "succe
       config?.compareVariant ||
       config?.compareCheckCommand ||
       config?.executionEnvironment ||
-      !config?.worktreeBaseCommit ||
+      !(config?.worktreeBaseCommit || config?.worktreeRepositories?.length) ||
       config.worktreeMode !== "worktree"
     )
       throw new Error(

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { DraftCheckout } from "../../../shared/draft-checkout";
-import type { WorktreeWorkspaceInfo } from "../../../shared/types";
+import type { WorktreeRepositoryStart, WorktreeWorkspaceInfo } from "../../../shared/types";
 import { hasHostMethod } from "../../host/browser-capabilities";
 import type { RepositoryPreview } from "./repository-launch";
 
@@ -16,6 +16,7 @@ interface BranchResolution {
   info: WorktreeWorkspaceInfo;
   branch: string;
   commit?: string;
+  repositories?: WorktreeRepositoryStart[];
   error?: string;
 }
 
@@ -27,8 +28,9 @@ export function currentRepositoryBase(
   refreshKey: number,
   branch: string | undefined,
   resolved?: BranchResolution,
-): Pick<BranchResolution, "commit" | "error"> | undefined {
+): Pick<BranchResolution, "commit" | "repositories" | "error"> | undefined {
   if (!state?.info || state.refreshKey !== refreshKey) return;
+  if (state.info.repositories) return { repositories: state.info.repositories };
   if (!branch) return { commit: state.info.headCommit };
   if (
     resolved?.info === state.info &&
@@ -86,8 +88,11 @@ export function useRepositoryPreview(
   const current = state?.workspaceId === workspaceId ? state : undefined;
   const info = current?.info;
   const freshInfo = current?.refreshKey === refreshKey ? info : undefined;
-  const mode = choice?.mode ?? (current?.isolatedByDefault ? "worktree" : "local");
-  const branch = mode === "local" ? undefined : choice?.branch;
+  // A session in several repositories leaves out the project's other folders, so it takes the
+  // person's own choice and never the general setting.
+  const several = Boolean(info?.repositories);
+  const mode = choice?.mode ?? (current?.isolatedByDefault && !several ? "worktree" : "local");
+  const branch = mode === "local" || several ? undefined : choice?.branch;
   useEffect(() => {
     if (
       !workspaceId ||
@@ -101,8 +106,8 @@ export function useRepositoryPreview(
     setResolved(undefined);
     void window.electronAPI
       .resolveWorktreeBaseCommit({ workspaceId, branch })
-      .then(({ commit }) => {
-        if (active) setResolved({ info: freshInfo, branch, commit });
+      .then((start) => {
+        if (active) setResolved({ info: freshInfo, branch, commit: start.commit });
       })
       .catch(() => {
         if (active)
@@ -121,13 +126,16 @@ export function useRepositoryPreview(
     if (!workspaceId || (!info?.available && (!choice || choice.mode === "local")))
       return undefined;
     const match = currentRepositoryBase(current, refreshKey, branch, resolved);
+    // A starting branch chosen in another folder has no menu here to change it.
+    const { branch: _elsewhere, ...anyFolder } = choice ?? {};
     return {
       workspaceId,
       info,
-      checkout: choice ?? { mode },
+      checkout: several ? { ...anyFolder, mode } : (choice ?? { mode }),
       commit: match?.commit,
+      ...(match?.repositories ? { repositories: match.repositories } : {}),
       error: current?.error ?? match?.error,
     };
-  }, [workspaceId, info, choice, resolved, branch, mode, current, refreshKey]);
+  }, [workspaceId, info, several, choice, resolved, branch, mode, current, refreshKey]);
   return { preview, refresh, info, error: current?.error };
 }

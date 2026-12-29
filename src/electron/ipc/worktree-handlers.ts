@@ -2,15 +2,23 @@ import { classifyRunOutcome } from "../../shared/run-outcome";
 import { describeOutcomeFollowUp } from "../../shared/run-outcome-presentation";
 import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import { normalizeRecipe, type WorktreeSetupRecipe } from "../../shared/worktree-recipe";
-import { IPC_CHANNELS, type MergeReview, type WorktreeWorkspaceInfo } from "../../shared/types";
+import {
+  IPC_CHANNELS,
+  type MergeReview,
+  type WorktreeStart,
+  type WorktreeWorkspaceInfo,
+} from "../../shared/types";
 import { GitService } from "../git/GitService";
 import { buildMergeReview, ReviewPairSession } from "../git/merge-review";
+import { repositoryCheckout } from "../git/repository-checkouts";
 import { ReviewListBatch } from "../git/worktree-review";
 import { z } from "zod";
 import { redactSecrets } from "../memory/sensitive-content";
 import { assertWorkspaceFilesystemAccess } from "../security/access-profile-paths";
 import type { AgentDaemon } from "../agent/daemon";
+import { workspaceRepositories } from "./workspace-repositories";
 import {
+  RepositoryPathSchema,
   validateInput,
   UUIDSchema,
   WorkspaceIdSchema,
@@ -25,6 +33,7 @@ const ActionSchema = z.discriminatedUnion("action", [
   z
     .object({
       taskId: UUIDSchema,
+      repository: RepositoryPathSchema.optional(),
       revision: RevisionSchema.optional(),
       action: z.literal("status"),
     })
@@ -32,6 +41,7 @@ const ActionSchema = z.discriminatedUnion("action", [
   z
     .object({
       taskId: UUIDSchema,
+      repository: RepositoryPathSchema.optional(),
       revision: RevisionSchema,
       action: z.literal("checkpoint"),
       commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
@@ -40,6 +50,7 @@ const ActionSchema = z.discriminatedUnion("action", [
   z
     .object({
       taskId: UUIDSchema,
+      repository: RepositoryPathSchema.optional(),
       revision: RevisionSchema,
       action: z.enum(["inspect", "check", "prepare", "update", "remove"]),
     })
@@ -99,7 +110,7 @@ export function setupWorktreeHandlers(
       if (!workspace.permissions.write) return unavailable("This workspace is read-only.");
       assertWorkspaceFilesystemAccess(workspace, workspace.path, "read", "worktree repository");
       if (!(await GitService.isGitRepo(workspace.path)))
-        return unavailable("Worktrees require a Git repository.");
+        return { ...(await workspaceRepositories(workspace)), workspaceId: id };
       let headCommit: string;
       try {
         headCommit = await GitService.getHeadCommit(workspace.path);
@@ -142,15 +153,19 @@ export function setupWorktreeHandlers(
     }
   });
 
-  ipcMain.handle(IPC_CHANNELS.WORKTREE_MERGE, async (event, taskId: unknown, revision: unknown) => {
+  type MergeArguments = [taskId: unknown, revision: unknown, repository?: unknown];
+  ipcMain.handle(IPC_CHANNELS.WORKTREE_MERGE, async (event, ...args: MergeArguments) => {
     owner(event);
     checkRateLimit(IPC_CHANNELS.WORKTREE_MERGE);
+    const [taskId, revision, name] = args;
     const validatedTaskId = validateInput(UUIDSchema, taskId, "task ID");
+    const repository = validateInput(RepositoryPathSchema.optional(), name, "repository");
     try {
       await access.authorizeTask(event, validatedTaskId);
       const worktreeManager = agentDaemon.getWorktreeManager();
-      const info = await worktreeManager.getWorktreeInfo(validatedTaskId);
-      if (info) {
+      const session = await worktreeManager.getWorktreeInfo(validatedTaskId);
+      if (session) {
+        const info = repositoryCheckout(session, repository);
         const baseRepoPath = info.repoPath || agentDaemon.getWorkspaceById(info.workspaceId)?.path;
         if (!baseRepoPath) {
           throw new Error("Cannot verify the base repository path for this worktree.");
@@ -183,7 +198,7 @@ export function setupWorktreeHandlers(
             .join(" · "),
         };
       const expected = validateInput(RevisionSchema, revision, "checked revision");
-      return await worktreeManager.mergeToBase(validatedTaskId, expected);
+      return await worktreeManager.mergeToBase(validatedTaskId, expected, repository);
     } catch (error: Any) {
       logger.error(`Merge failed for task ${validatedTaskId}:`, error);
       return { success: false, error: error.message || "Merge failed" };
@@ -200,7 +215,7 @@ export function setupWorktreeHandlers(
   // Build Compare: resolve the starting branch to one commit, so every variant starts from it.
   ipcMain.handle(
     IPC_CHANNELS.WORKTREE_RESOLVE_BASE_COMMIT,
-    async (event, data: unknown): Promise<{ commit: string }> => {
+    async (event, data: unknown): Promise<WorktreeStart> => {
       owner(event);
       checkRateLimit(IPC_CHANNELS.WORKTREE_RESOLVE_BASE_COMMIT);
       const input = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
@@ -212,6 +227,11 @@ export function setupWorktreeHandlers(
       const workspace = agentDaemon.getWorkspaceById(id);
       if (!workspace) throw new Error("Workspace not found");
       assertWorkspaceFilesystemAccess(workspace, workspace.path, "read", "worktree repository");
+      if (!(await GitService.isGitRepo(workspace.path))) {
+        const { repositories, reason } = await workspaceRepositories(workspace);
+        if (!repositories) throw new Error(reason);
+        return { repositories: repositories.map(({ dirtyFiles: _edits, ...start }) => start) };
+      }
       const repoPath = await GitService.getRepoRoot(workspace.path);
       if (branch && !(await GitService.getLocalBranches(repoPath)).includes(branch)) {
         throw new Error(`Starting branch "${branch}" is unavailable.`);

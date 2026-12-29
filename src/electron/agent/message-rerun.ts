@@ -31,6 +31,7 @@ import type {
   Task,
   TaskEvent,
   TaskPromptProvenance,
+  WorktreeRepositoryStart,
 } from "../../shared/types";
 import { parseUserMessageAttachmentMetadata } from "../../shared/user-message-attachments";
 
@@ -72,6 +73,13 @@ export interface NewRunParams {
   fromMainWindow: boolean;
 }
 
+interface BranchStart {
+  baseBranch: string;
+  baseCommit?: string;
+  /** Set instead of the two when the session works in several repositories. */
+  repositories?: WorktreeRepositoryStart[];
+}
+
 export interface MessageRerunHost {
   getTask(taskId: string): Task | undefined;
   getUserMessages(taskId: string): TaskEvent[];
@@ -80,9 +88,7 @@ export interface MessageRerunHost {
   stop(taskId: string): Promise<void>;
   listChanges(taskId: string, since: number): Promise<TurnChangeSet | null>;
   undoChanges(taskId: string, since: number): Promise<TurnChangesUndoResult>;
-  getBranch(
-    task: Task,
-  ): Promise<{ baseBranch: string; baseCommit?: string; uncommittedFiles: number } | null>;
+  getBranch(task: Task): Promise<(BranchStart & { uncommittedFiles: number }) | null>;
   fork(params: {
     taskId: string;
     fromEventId: string;
@@ -380,7 +386,7 @@ export class MessageRerunService {
   /** The settings the session began with, on a new branch when it had one. */
   private openingConfig(
     task: Task,
-    branch: { baseBranch: string; baseCommit?: string } | null,
+    branch: BranchStart | null,
     startNote: string | undefined,
   ): AgentConfig | undefined {
     const { secondOpinion: _review, startNote: _earlier, ...copied } = task.agentConfig ?? {};
@@ -390,8 +396,9 @@ export class MessageRerunService {
         ...config,
         worktreeMode: "worktree",
         requireWorktree: true,
-        worktreeBaseBranch: branch.baseBranch,
-        worktreeBaseCommit: branch.baseCommit,
+        ...(branch.repositories
+          ? { worktreeRepositories: branch.repositories }
+          : { worktreeBaseBranch: branch.baseBranch, worktreeBaseCommit: branch.baseCommit }),
       };
     return task.agentConfig || startNote ? config : undefined;
   }

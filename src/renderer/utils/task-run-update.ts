@@ -12,6 +12,7 @@ const checkoutEvents = new Set<TaskEvent["type"]>([
   "worktree_committed",
   "worktree_ready",
   "worktree_merged",
+  "worktree_repository_merged",
   "worktree_cleaned",
   "worktree_conflict",
 ]);

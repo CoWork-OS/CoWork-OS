@@ -82,6 +82,8 @@ export interface UseSessionTabsOptions<View extends string> {
   tasks: readonly Task[];
   /** Resolves true when a session no longer exists or was archived. */
   isTaskGone: (taskId: string) => Promise<boolean>;
+  /** False in a session's own window: the saved tabs are the main window's. */
+  saved?: boolean;
 }
 
 export interface SessionTabsController<View extends string> {
@@ -109,10 +111,11 @@ export function useSessionTabs<View extends string>({
   canLeave,
   tasks,
   isTaskGone,
+  saved = true,
 }: UseSessionTabsOptions<View>): SessionTabsController<View> {
   const [store] = useState(() =>
     createSessionTabsStore(
-      restoreSessionTabs(readStoredSessionTabs(), isKnownView, mainView) ??
+      (saved ? restoreSessionTabs(readStoredSessionTabs(), isKnownView, mainView) : null) ??
         createSessionTabs<View>({ view: mainView, taskId: null }),
     ),
   );
@@ -258,6 +261,7 @@ export function useSessionTabs<View extends string>({
 
   // Persist the open tabs and the active one.
   useEffect(() => {
+    if (!saved) return;
     let timer: number | null = null;
     const flush = () => {
       if (timer !== null) window.clearTimeout(timer);
@@ -274,7 +278,7 @@ export function useSessionTabs<View extends string>({
       window.removeEventListener("pagehide", flush);
       if (timer !== null) flush();
     };
-  }, [store]);
+  }, [saved, store]);
 
   const navigateHistory = useCallback(
     (delta: -1 | 1) => {

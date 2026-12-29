@@ -242,6 +242,12 @@ import {
   ChronicleSettingsManager,
 } from "./chronicle";
 import { revealWindow } from "./utils/window-visibility";
+import {
+  configureSessionWindows,
+  releaseSessionWindows,
+  sessionWindowIds,
+} from "./windows/session-windows";
+import { SESSION_WINDOW_PARAM } from "../shared/session-windows";
 import { StartupActionGate } from "./utils/startup-action-gate";
 import {
   showKeychainStartupNotice,
@@ -714,6 +720,8 @@ const MAIN_WINDOW_MIN_WIDTH = 680;
 const MAIN_WINDOW_MIN_HEIGHT = 560;
 const MAIN_WINDOW_DEFAULT_WIDTH = 1600;
 const MAIN_WINDOW_DEFAULT_HEIGHT = 1000;
+const SESSION_WINDOW_WIDTH = 960;
+const SESSION_WINDOW_HEIGHT = 780;
 let startupUserDataDir: string | null = null;
 
 interface MainWindowState {
@@ -2082,6 +2090,8 @@ if (isMacSafeStorageMigrationWorker) {
     });
     const startupActionGate = new StartupActionGate();
 
+    const hideWindowsForAcceptance = process.env.COWORK_TEST_HIDE_MAIN_WINDOW === "1";
+
     function ensureMainWindowVisible(): void {
       if (!revealWindow(mainWindow)) createWindow();
     }
@@ -2179,18 +2189,11 @@ if (isMacSafeStorageMigrationWorker) {
       app.exit(1);
     }
 
-    function createWindow() {
-      syncNativeThemeWithAppearance();
+    /** The look and the page settings the app's own windows share. */
+    function appWindowOptions(): Electron.BrowserWindowConstructorOptions {
       const isMac = process.platform === "darwin";
       const usesNativeWindowFrame = shouldUseNativeWindowFrame(process.platform);
       let useMacVibrancy = isMac && !nativeTheme.prefersReducedTransparency;
-      const {
-        isMaximized: shouldStartMaximized,
-        isFullScreen: shouldStartFullScreen,
-        ...initialWindowBounds
-      } = getInitialMainWindowBounds();
-      const hideMainWindowForAcceptance = process.env.COWORK_TEST_HIDE_MAIN_WINDOW === "1";
-      let rendererRecoveryAttempts = 0;
 
       // Determine initial background color when the window should be opaque.
       let windowBgColor = "#1a1a1c";
@@ -2207,12 +2210,10 @@ if (isMacSafeStorageMigrationWorker) {
         // Fallback to dark if settings aren't available yet
       }
 
-      mainWindow = new BrowserWindow({
-        show: !hideMainWindowForAcceptance,
-        ...initialWindowBounds,
+      return {
+        show: !hideWindowsForAcceptance,
         minWidth: MAIN_WINDOW_MIN_WIDTH,
         minHeight: MAIN_WINDOW_MIN_HEIGHT,
-        center: initialWindowBounds.x === undefined || initialWindowBounds.y === undefined,
         icon: getDesktopIconPath(),
         ...(usesNativeWindowFrame ? {} : { titleBarStyle: isMac ? "hiddenInset" : "hidden" }),
         ...(usesNativeWindowFrame ? { frame: true } : {}),
@@ -2236,11 +2237,27 @@ if (isMacSafeStorageMigrationWorker) {
           webviewTag: true, // Enable webview for canvas interactive mode
           preload: path.join(__dirname, "preload.js"),
         },
+      };
+    }
+
+    function createWindow() {
+      syncNativeThemeWithAppearance();
+      const {
+        isMaximized: shouldStartMaximized,
+        isFullScreen: shouldStartFullScreen,
+        ...initialWindowBounds
+      } = getInitialMainWindowBounds();
+      let rendererRecoveryAttempts = 0;
+
+      mainWindow = new BrowserWindow({
+        ...appWindowOptions(),
+        ...initialWindowBounds,
+        center: initialWindowBounds.x === undefined || initialWindowBounds.y === undefined,
       });
 
       // A native frame would show Electron's default menu bar. Its shortcuts keep working.
-      if (usesNativeWindowFrame) mainWindow.setMenuBarVisibility(false);
-      if (hideMainWindowForAcceptance) app.dock?.hide();
+      if (shouldUseNativeWindowFrame(process.platform)) mainWindow.setMenuBarVisibility(false);
+      if (hideWindowsForAcceptance) app.dock?.hide();
       // Reloading the app clears forms that could no longer acknowledge their dismissal.
       mainWindow.webContents.on("did-finish-load", () =>
         getBrowserCredentialService()?.dismissClosedPrompts(),
@@ -2260,7 +2277,7 @@ if (isMacSafeStorageMigrationWorker) {
         }
         if (process.env.NODE_ENV === "development") {
           void mainWindow.loadURL(getDevServerUrl());
-          if (!hideMainWindowForAcceptance) mainWindow.webContents.openDevTools();
+          if (!hideWindowsForAcceptance) mainWindow.webContents.openDevTools();
           return;
         }
 
@@ -2316,6 +2333,8 @@ if (isMacSafeStorageMigrationWorker) {
         browserTabViewHost?.closeAll();
         getBrowserWorkbenchService().setMainWindow(null);
         mainWindow = null;
+        // Outside macOS the app ends with its main window.
+        if (process.platform !== "darwin") app.quit();
       });
       getBrowserWorkbenchService().setMainWindow(mainWindow);
       attachBrowserWorkbenchWindowInput(mainWindow);
@@ -2361,8 +2380,13 @@ if (isMacSafeStorageMigrationWorker) {
         }
       });
 
+      guardAppWindowNavigation(mainWindow);
+    }
+
+    /** Keeps the app's own page in the window; links open in the system browser. */
+    function guardAppWindowNavigation(window: BrowserWindow): void {
       // Open external links in the system browser instead of inside the app
-      mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+      window.webContents.setWindowOpenHandler(({ url }) => {
         // Scheme-checked: renderer content includes unsanitized .docx hyperlink
         // targets (mammoth does no href validation), so an unfiltered
         // openExternal here would launch smb://, file://, or any registered
@@ -2371,7 +2395,7 @@ if (isMacSafeStorageMigrationWorker) {
         return { action: "deny" };
       });
 
-      mainWindow.webContents.on("will-navigate", (event, url) => {
+      window.webContents.on("will-navigate", (event, url) => {
         // Allow navigation to the app itself (dev server or file://), block external URLs
         if (!isAppOwnedUrl(url)) {
           event.preventDefault();
@@ -2381,8 +2405,8 @@ if (isMacSafeStorageMigrationWorker) {
 
       // Preview frames (inline HTML answers, artifact previews) may not navigate themselves
       // away from their page; see shouldBlockPreviewFrameNavigation.
-      mainWindow.webContents.on("will-frame-navigate", (details) => {
-        const appFrame = mainWindow?.webContents.mainFrame;
+      window.webContents.on("will-frame-navigate", (details) => {
+        const appFrame = window.webContents.mainFrame;
         const blocked = shouldBlockPreviewFrameNavigation({
           isMainFrame: details.isMainFrame,
           currentUrl: details.frame?.url,
@@ -2400,6 +2424,43 @@ if (isMacSafeStorageMigrationWorker) {
         }
       });
     }
+
+    let nextSessionWindowOffset = 0;
+    function createSessionWindow(taskId: string): BrowserWindow {
+      const offset = (nextSessionWindowOffset++ % 6) * 28;
+      const beside = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getNormalBounds() : null;
+      const placed = beside
+        ? { x: beside.x + 48 + offset, y: beside.y + 48 + offset }
+        : { x: undefined, y: undefined };
+      const size = { width: SESSION_WINDOW_WIDTH, height: SESSION_WINDOW_HEIGHT };
+      const onScreen =
+        placed.x !== undefined && isWindowBoundsOnScreen({ x: placed.x, y: placed.y, ...size });
+      const window = new BrowserWindow({
+        ...appWindowOptions(),
+        ...size,
+        ...(onScreen ? placed : { center: true }),
+      });
+      if (shouldUseNativeWindowFrame(process.platform)) window.setMenuBarVisibility(false);
+      guardAppWindowNavigation(window);
+      if (process.env.NODE_ENV === "development") {
+        const url = new URL(getDevServerUrl());
+        url.searchParams.set(SESSION_WINDOW_PARAM, taskId);
+        void window.loadURL(url.toString());
+      } else {
+        void window.loadFile(path.join(__dirname, "../../renderer/index.html"), {
+          query: { [SESSION_WINDOW_PARAM]: taskId },
+        });
+      }
+      return window;
+    }
+    configureSessionWindows({
+      create: createSessionWindow,
+      reveal: (window) => {
+        if (!hideWindowsForAcceptance) revealWindow(window);
+      },
+      getMainWindow: () => mainWindow,
+      openMain: createWindow,
+    });
 
     void app.whenReady().then(async () => {
       if (await primeMacSafeStorageContext()) {
@@ -5185,7 +5246,8 @@ if (isMacSafeStorageMigrationWorker) {
         if (revealWindow(mainWindow)) {
           return;
         }
-        if (BrowserWindow.getAllWindows().length === 0) {
+        // A session's own window does not stand in for the main one.
+        if (BrowserWindow.getAllWindows().length <= sessionWindowIds().length) {
           createWindow();
         }
       });
@@ -5248,6 +5310,7 @@ if (isMacSafeStorageMigrationWorker) {
           // that save hit a closed database and the latest draft text was lost.
           name: "windows",
           run: async () => {
+            releaseSessionWindows();
             await closeWindowsForShutdown(BrowserWindow.getAllWindows());
             await waitForComposerDraftWrites();
           },

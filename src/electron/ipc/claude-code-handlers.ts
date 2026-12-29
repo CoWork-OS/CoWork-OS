@@ -18,6 +18,7 @@ import { checkClaudeStatus, type ClaudeCodeAccountStatus } from "../agent/claude
 import { claudeCodeUsageLimits } from "../agent/claude-code/usage-limits";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
 import { validateInput } from "../utils/validation";
+import { sendToSessionViews, sessionOfWindowSender } from "../windows/session-windows";
 
 /** Opening the limits looks again who is signed in, unless that was just done. */
 const ACCOUNT_CHECK_INTERVAL_MS = 10 * 1000;
@@ -63,16 +64,21 @@ export interface ClaudeCodeIpcDeps {
   sendQueuedNow: (input: SendQueuedNowInput) => Promise<void>;
 }
 
-/** Whether a request came from the app's own window, not from a page or frame inside it. */
+/**
+ * Whether a request came from the app's own window, not from a page or frame inside it. A session
+ * the person opened in its own window counts: it is the same page, opened by the main process.
+ */
 export function isMainWindowSender(
   event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">,
   window: BrowserWindow | null,
 ): boolean {
-  return Boolean(
-    window &&
-    !window.isDestroyed() &&
-    window.webContents === event.sender &&
-    event.senderFrame === window.webContents.mainFrame,
+  return (
+    Boolean(
+      window &&
+      !window.isDestroyed() &&
+      window.webContents === event.sender &&
+      event.senderFrame === window.webContents.mainFrame,
+    ) || sessionOfWindowSender(event) !== null
   );
 }
 
@@ -127,10 +133,7 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
   };
 
   claudeCodeUsageLimits.setListener((limits) => {
-    const window = deps.getMainWindow();
-    if (window && !window.isDestroyed()) {
-      window.webContents.send(CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, limits);
-    }
+    sendToSessionViews(deps.getMainWindow(), CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, limits);
   });
 
   // Answers at once, with what is known, so the composer opens with the last choice. It asks for

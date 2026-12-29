@@ -275,6 +275,8 @@ import { TurnBookmarkButton } from "./TurnBookmarkButton";
 import { useTaskPullRequests } from "../../hooks/useTaskPullRequests";
 import { PullRequestChips } from "../PullRequestFollowUp/PullRequestChips";
 import { TaskBranchReviewButton, ReviewResultButton } from "../BranchReview/BranchReviewDialog";
+import { SessionWindowMenuItem } from "../SessionWindowMenuItem";
+import { ownSessionId } from "../../state/session-windows-store";
 import { DiffDockButton } from "../BranchReview/dock-controls";
 import { requestAgentHandoff } from "../AgentHandoff/open-handoff";
 import { workspaceFilePath } from "../../../shared/keep-file-current";
@@ -7989,6 +7991,8 @@ function MainContentComponent({
     closeTaskHeaderMenu();
     try {
       await window.electronAPI.archiveTask(task.id);
+      // A session's own window is closed by the main process.
+      if (ownSessionId) return;
       onSelectTask?.(null);
       await onTasksChanged?.();
       announceSessionArchived({ taskId: task.id, wasSelected: true });
@@ -10398,6 +10402,14 @@ function MainContentComponent({
                     aria-label={menuLabel}
                     onClick={(event) => event.stopPropagation()}
                   >
+                    {!remoteSession && !task.parentTaskId && !task.agentConfig?.temporary && (
+                      <SessionWindowMenuItem
+                        taskId={task.id}
+                        itemClassName="main-header-task-menu-item"
+                        iconSize={17}
+                        onDone={() => setShowTaskHeaderMenu(false)}
+                      />
+                    )}
                     {!isBotConversation &&
                       !remoteSession &&
                       !isBrowserHost &&

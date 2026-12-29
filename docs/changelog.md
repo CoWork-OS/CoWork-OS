@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A session in its own window**: choose **Open in own window** in a session's **…** menu to keep it beside your other work, for example on a second screen. It has the conversation, the message box and the files, without the sidebar. Its draft moves with it, and **Move to main window** brings it back. See [Getting Started](getting-started.md#a-session-in-its-own-window).
 - **Snooze a session** from its **…** menu: for an hour, until this evening, tomorrow or next week. It moves to **Snoozed** at the end of the sidebar and comes back under **Needs you** with a notification, or at once when it asks you something. See [Snoozing a Session](getting-started.md#snoozing-a-session).
 - **⌥↑** (**Alt+↑** on Windows and Linux) in the message box brings back earlier messages: this session's first, then those of the project and of other sessions. Type a word first to see only messages that contain it; **↓** brings your draft back. See [Keyboard shortcuts](keyboard-shortcuts.md#bringing-back-an-earlier-message).
 - When a session's pull request is merged on GitHub, its checkout and local branch are removed, as after a merge in CoWork. A checkout with anything the pull request doesn't have stays, and the pull request's menu says what it is. **Start a new branch** then continues from the merged work, even before you pull. See [After the merge](worktrees.md#after-the-merge).

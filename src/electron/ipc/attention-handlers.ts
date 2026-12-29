@@ -7,6 +7,7 @@
 import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { IPC_CHANNELS } from "../../shared/types";
 import { createDebouncedSignal, type AttentionService } from "../attention/AttentionService";
+import { sendToSessionViews } from "../windows/session-windows";
 
 /** Daemon events after which the queue may have changed. */
 export const ATTENTION_DAEMON_EVENTS = [
@@ -84,10 +85,7 @@ export function setupAttentionHandlers(deps: AttentionSetupDeps): { notifyChange
     });
   }
   const signal = createDebouncedSignal(() => {
-    const window = deps.getMainWindow();
-    if (window && !window.isDestroyed()) {
-      window.webContents.send(IPC_CHANNELS.ATTENTION_CHANGED);
-    }
+    sendToSessionViews(deps.getMainWindow(), IPC_CHANNELS.ATTENTION_CHANGED);
   });
   for (const event of ATTENTION_DAEMON_EVENTS) deps.events.on(event, signal.trigger);
   return { notifyChanged: signal.trigger };

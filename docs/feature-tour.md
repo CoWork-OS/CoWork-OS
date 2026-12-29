@@ -98,7 +98,7 @@ An optional **Calm** visual style (Settings > Appearance) next to Modern and Ter
   <br><em>Grouped notifications next to the session panel, and the Library of everything your tasks produced.</em>
 </p>
 
-The **Library** opens on the pictures, videos and documents your sessions saved, newest first, with a preview of each picture. Each row names the session and project that made the file: click the file to open it, or the session to return to the conversation. **Use in a new session**, in the row's **…** menu, attaches the file to an unsent draft and keeps any text or files already there. Show one project or all of them, and search by file name. **Project files** browses the project folders themselves, and connected Drive, OneDrive and Dropbox accounts have their own lists.
+The **Library** opens on what your sessions made, newest first, with a preview of each picture: documents, notes, spreadsheets, slides, PDFs, web pages, pictures, videos and audio. A file is listed once its session's turn ends, whichever tool wrote it; what a command made is listed when the answer names it. Source code, settings and working files stay in the project folder. Each row names the session and project that made the file: click the file to open it, or the session to return to the conversation. **Use in a new session**, in the row's **…** menu, attaches the file to an unsent draft and keeps any text or files already there. Show one project or all of them, and search by file name. **Project files** browses the project folders themselves, and connected Drive, OneDrive and Dropbox accounts have their own lists.
 
 ### Agent Runtime
 

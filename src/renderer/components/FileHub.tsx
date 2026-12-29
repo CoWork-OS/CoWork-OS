@@ -1,21 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
-import {
-  FolderOpen,
-  File,
-  Search,
-  Clock,
-  HardDrive,
-  Cloud,
-  Download,
-  FileSpreadsheet,
-  FileText,
-  Image,
-  Code,
-  Archive,
-  ChevronRight,
-  CornerLeftUp,
-  X,
-} from "lucide-react";
+import { ChevronRight, Download, FolderOpen, Search, X } from "lucide-react";
 import { isTempWorkspaceId, type Task } from "../../shared/types";
 import { sessionSourceLabels } from "../utils/session-source-labels";
 import { libraryPosition, mayRestoreFocus, type PaneNavigation } from "../hooks/usePaneNavigation";
@@ -25,6 +9,9 @@ import { triggerBrowserBlobDownload } from "../host/browser-download";
 import { DocumentAwareFileModal } from "./DocumentAwareFileModal";
 import { ModalDialog } from "./ModalDialog";
 import { formatSize, formatDate } from "./file-hub-format";
+import { LaunchMenu } from "./MainContent/LaunchMenu";
+import { LibraryFileTile } from "./library/LibraryFileTile";
+import { TruncatedText } from "./TruncatedText";
 import {
   LibraryArtifactList,
   LibraryArtifactControls,
@@ -37,31 +24,31 @@ import {
   type BrowserFileHubApi,
   type FileHubEntry,
 } from "./file-hub-browser";
+import "./file-hub.css";
 
+/** What sessions made comes first; the project folder is one step away. */
 const SOURCE_TABS = [
-  { key: "local", label: "Local", icon: HardDrive },
-  { key: "artifacts", label: "Artifacts", icon: Archive },
-  { key: "google_drive", label: "Drive", icon: Cloud },
-  { key: "onedrive", label: "OneDrive", icon: Cloud },
-  { key: "dropbox", label: "Dropbox", icon: Cloud },
+  { key: "artifacts", label: "Created" },
+  { key: "local", label: "Project files" },
 ] as const;
 
-function getFileIcon(mimeType: string, isDir?: boolean) {
-  if (isDir) return <FolderOpen size={16} style={{ color: "#f59e0b" }} />;
-  if (mimeType.startsWith("image/")) return <Image size={16} style={{ color: "#8b5cf6" }} />;
-  if (mimeType.includes("spreadsheet") || mimeType.includes("excel"))
-    return <FileSpreadsheet size={16} style={{ color: "#22c55e" }} />;
-  if (
-    mimeType.includes("javascript") ||
-    mimeType.includes("typescript") ||
-    mimeType.includes("python") ||
-    mimeType.includes("json")
-  )
-    return <Code size={16} style={{ color: "#3b82f6" }} />;
-  if (mimeType.includes("text") || mimeType.includes("markdown"))
-    return <FileText size={16} style={{ color: "#6b7280" }} />;
-  return <File size={16} style={{ color: "var(--text-tertiary, #666)" }} />;
-}
+const CONNECTED_TABS = [
+  { key: "google_drive", label: "Drive" },
+  { key: "onedrive", label: "OneDrive" },
+  { key: "dropbox", label: "Dropbox" },
+] as const;
+
+const ALL_PROJECTS = "all";
+
+const SOURCE_NAMES: Record<FileHubSource, string> = {
+  local: "Project files",
+  artifacts: "Created",
+  google_drive: "Drive",
+  onedrive: "OneDrive",
+  dropbox: "Dropbox",
+  box: "Box",
+  sharepoint: "SharePoint",
+};
 
 function lastPathSegment(filePath: string): string {
   return filePath.split(/[\\/]/).filter(Boolean).pop() || filePath;
@@ -101,6 +88,18 @@ export function resolveViewerWorkspacePath(
   return containing || parentFolderOf(file.path);
 }
 
+/** A created file is in its project folder too. Lists it once, as the one that names its session. */
+export function withoutRepeats(files: UnifiedFile[]): UnifiedFile[] {
+  const created = files.filter((file) => file.source === "artifacts");
+  const paths = new Set(created.map((file) => file.path));
+  return [
+    ...created,
+    ...files.filter(
+      (file) => file.source !== "artifacts" && !(file.source === "local" && paths.has(file.path)),
+    ),
+  ];
+}
+
 export interface FileHubProps extends LibraryArtifactActions {
   workspaceId?: string;
   workspaceName?: string;
@@ -123,14 +122,13 @@ function DesktopFileHub({
   onOpenSourceTask,
   onUseArtifact,
 }: FileHubProps) {
-  // With no folder chosen the app sits in a scratch workspace; list the default project instead.
-  const workspaceId =
-    selectedWorkspaceId && !isTempWorkspaceId(selectedWorkspaceId)
-      ? selectedWorkspaceId
-      : undefined;
   const [saved] = useState(() => libraryPosition(paneNavigation, selectedWorkspaceId));
-  const [activeSource, setActiveSource] = useState<FileHubSource>(saved?.source ?? "local");
-  const [artifactScope, setArtifactScope] = useState<"current" | "all">(saved?.scope ?? "all");
+  const [activeSource, setActiveSource] = useState<FileHubSource>(saved?.source ?? "artifacts");
+  const [project, setProject] = useState(saved?.project);
+  const [projects, setProjects] = useState<{ id: string; name: string; path: string }[]>([]);
+  // With no folder chosen the app sits in a scratch workspace; list the default project instead.
+  const openWorkspaceId = isTempWorkspaceId(selectedWorkspaceId) ? undefined : selectedWorkspaceId;
+  const workspaceId = project?.id ?? openWorkspaceId;
   const [searchQuery, setSearchQuery] = useState(saved?.query ?? "");
   const [recentFiles, setRecentFiles] = useState<UnifiedFile[]>([]);
   const [showRecent, setShowRecent] = useState(saved?.recent ?? false);
@@ -149,7 +147,7 @@ function DesktopFileHub({
   } | null>(null);
   // Local folders opened below the workspace root, outermost first; empty at the root.
   const [folderTrail, setFolderTrail] = useState<UnifiedFile[]>(saved?.folders ?? []);
-  const [workspaceRoots, setWorkspaceRoots] = useState<string[]>([]);
+  const workspaceRoots = projects.map((entry) => entry.path).filter(Boolean);
   // Root of the selected workspace as the main process resolved it for the Local listing.
   const [listedRoot, setListedRoot] = useState<string | null>(null);
   const currentFolder = folderTrail[folderTrail.length - 1];
@@ -160,11 +158,13 @@ function DesktopFileHub({
     typeof window !== "undefined" && typeof window.electronAPI?.listLibraryArtifacts === "function";
   const showingArtifactIndex = artifactTab && supportsArtifactIndex;
   const selectedSource = showRecent || (query && !artifactTab) ? null : activeSource;
-  const artifactWorkspaceId = artifactScope === "current" ? selectedWorkspaceId : undefined;
-  const destinationName = selectedWorkspaceId
-    ? workspaceName || "the current workspace"
-    : undefined;
+  const destinationName = !selectedWorkspaceId
+    ? undefined
+    : openWorkspaceId
+      ? workspaceName || "the open project"
+      : "";
   const browsingFolders = selectedSource === "local";
+  const searchingAll = !!query && !artifactTab;
   const request = useMemo(
     () => ({ activeSource, availableSources, query, currentFolderPath, workspaceId }),
     [activeSource, availableSources, query, currentFolderPath, workspaceId],
@@ -227,14 +227,14 @@ function DesktopFileHub({
     const sameList =
       previous &&
       previous.source === activeSource &&
-      previous.scope === artifactScope &&
+      previous.project?.id === project?.id &&
       previous.query === searchQuery &&
       previous.recent === showRecent &&
       previous.folders.at(-1)?.id === folderTrail.at(-1)?.id;
     paneNavigation.library = {
       workspaceId: selectedWorkspaceId,
       source: activeSource,
-      scope: artifactScope,
+      project,
       query: searchQuery,
       recent: showRecent,
       folders: folderTrail,
@@ -244,7 +244,7 @@ function DesktopFileHub({
     paneNavigation,
     selectedWorkspaceId,
     activeSource,
-    artifactScope,
+    project,
     searchQuery,
     showRecent,
     folderTrail,
@@ -294,9 +294,11 @@ function DesktopFileHub({
       } catch {
         // API not available yet
       }
+    })();
+    (async () => {
       try {
         const workspaces = await window.electronAPI.listWorkspaces();
-        setWorkspaceRoots((workspaces || []).map((workspace) => workspace.path).filter(Boolean));
+        setProjects((workspaces || []).map(({ id, name, path }) => ({ id, name, path })));
       } catch {
         // Without the list, files open under the root they were listed with or their folder.
       }
@@ -329,154 +331,189 @@ function DesktopFileHub({
 
   const currentListing = listing?.request === request ? listing : null;
   const previewArtifact = viewerTarget?.artifact;
-  const visibleFiles = showRecent ? recentFiles : (currentListing?.files ?? []);
+  const visibleFiles = showRecent
+    ? recentFiles
+    : searchingAll
+      ? withoutRepeats(currentListing?.files ?? [])
+      : (currentListing?.files ?? []);
   let emptyMessage = browsingFolders && currentFolder ? "This folder is empty" : "No files found";
   if (!showRecent) {
     if (!currentListing) emptyMessage = "Loading files…";
     else if (currentListing.failed) emptyMessage = "Files could not be loaded.";
-    else if (query) emptyMessage = "No files match your search";
-  }
-  const parentFolderName =
-    folderTrail.length > 1
-      ? folderTrail[folderTrail.length - 2].name
-      : lastPathSegment(String(currentFolder?.metadata?.workspacePath || "")) || "Workspace";
+    else if (query) emptyMessage = `No files match “${query}”`;
+  } else emptyMessage = "Files you open in the Library are listed here.";
+  // Known by its id, or by its folder when the main process chose the default project.
+  const listedProject = projects.find((entry) =>
+    workspaceId ? entry.id === workspaceId : entry.path === listedRoot,
+  );
+  const rootName = listedProject?.name || lastPathSegment(listedRoot ?? "") || "Project folder";
+  const connected = CONNECTED_TABS.filter((tab) => availableSources.includes(tab.key));
+
+  const showSource = (source: FileHubSource) => {
+    setActiveSource(source);
+    if (source !== "artifacts") setSearchQuery("");
+    setShowRecent(false);
+    setFolderTrail([]);
+  };
+  // The button that asks for this goes away with the list, so the search field takes the focus.
+  const searchEverywhere = () => {
+    setActiveSource("local");
+    searchRef.current?.focus();
+  };
+
+  const projectChoices = projects.map(({ id, name }) => ({ value: id, label: name }));
+  const chooseProject = (id: string) => {
+    const chosen = projects.find((entry) => entry.id === id);
+    setProject(chosen && { id: chosen.id, name: chosen.name });
+    setFolderTrail([]);
+  };
+
+  const row = (file: UnifiedFile) =>
+    supportsArtifactIndex && isLibraryArtifactFile(file) ? (
+      <LibraryArtifactRow
+        key={file.id}
+        sourceLabels={sourceLabels}
+        file={file}
+        // Only the created files stand under a day.
+        time={formatDate(file.modifiedAt)}
+        destinationName={destinationName}
+        onPreview={handleFileClick}
+        onOpenSourceTask={onOpenSourceTask}
+        onUseArtifact={onUseArtifact}
+      />
+    ) : (
+      <button
+        key={file.id}
+        data-library-row={file.id}
+        data-library-control="preview"
+        className="library-row"
+        type="button"
+        onClick={() => handleFileClick(file)}
+        aria-label={`${file.isDirectory ? "Open folder" : "Open file"} ${file.name}`}
+        title={file.path}
+      >
+        <LibraryFileTile file={file} />
+        <span className="library-row-text">
+          <TruncatedText className="library-row-name" text={file.name} mode="middle" title={null} />
+          <span className="library-row-detail">
+            {file.source !== "local" && <span>{SOURCE_NAMES[file.source]}</span>}
+            <span>{file.isDirectory ? "Folder" : formatSize(file.size)}</span>
+          </span>
+        </span>
+        <span className="library-row-time">{formatDate(file.modifiedAt)}</span>
+      </button>
+    );
 
   return (
-    <div className="file-hub" style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* Search bar */}
-      <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-color, #333)" }}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "6px 10px",
-            borderRadius: 6,
-            border: "1px solid var(--border-color, #333)",
-            background: "var(--surface-secondary, #1a1a1a)",
-          }}
-        >
-          <Search size={14} style={{ color: "var(--text-tertiary, #666)", flexShrink: 0 }} />
-          <input
-            ref={searchRef}
-            type="search"
-            aria-keyshortcuts="ArrowDown"
-            title="Press ↓ to browse results"
-            onKeyDown={(event) => {
-              if (
-                event.key !== "ArrowDown" ||
-                event.altKey ||
-                event.ctrlKey ||
-                event.metaKey ||
-                event.shiftKey
-              )
-                return;
-              const first = listRef.current?.querySelector<HTMLButtonElement>(
-                '[data-library-control="preview"]',
-              );
-              if (first) {
-                event.preventDefault();
-                first.focus();
-              }
+    <div className="file-hub">
+      <div className="file-hub-toolbar">
+        <div className="file-hub-tabs" role="group" aria-label="Files to show">
+          {SOURCE_TABS.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              className="file-hub-tab"
+              aria-pressed={selectedSource === tab.key}
+              onClick={() => showSource(tab.key)}
+            >
+              {tab.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="file-hub-tab"
+            aria-pressed={showRecent}
+            onClick={() => {
+              setSearchQuery("");
+              setShowRecent(true);
             }}
-            aria-label={
-              artifactTab ? "Search artifact filenames" : "Search files across all sources"
-            }
-            maxLength={1000}
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              if (showRecent && e.target.value.trim()) {
-                if (activeSource === "artifacts") setActiveSource("local");
-                setShowRecent(false);
-              }
-            }}
-            placeholder={
-              artifactTab ? "Search artifact filenames..." : "Search files across all sources..."
-            }
-            style={{
-              flex: 1,
-              minWidth: 0,
-              border: "none",
-              background: "none",
-              color: "var(--text-primary, #e5e5e5)",
-              fontSize: 13,
-              outline: "none",
-            }}
-          />
+          >
+            Recently opened
+          </button>
+          {connected.map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              className="file-hub-tab"
+              aria-pressed={selectedSource === tab.key}
+              onClick={() => showSource(tab.key)}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div className="file-hub-filters">
+          {projects.length > 1 && showingArtifactIndex && (
+            <LaunchMenu
+              name="Project"
+              label={project?.name ?? "All projects"}
+              icon={FolderOpen}
+              groups={[
+                {
+                  value: project?.id ?? ALL_PROJECTS,
+                  choices: [{ value: ALL_PROJECTS, label: "All projects" }, ...projectChoices],
+                  onSelect: chooseProject,
+                },
+              ]}
+            />
+          )}
+          {projects.length > 1 && (browsingFolders || searchingAll) && (
+            <LaunchMenu
+              name="Project"
+              label={rootName}
+              icon={FolderOpen}
+              groups={[
+                {
+                  value: listedProject?.id ?? "",
+                  choices: projectChoices,
+                  onSelect: chooseProject,
+                },
+              ]}
+            />
+          )}
+          <div className="file-hub-search">
+            <Search size={14} aria-hidden="true" />
+            <input
+              ref={searchRef}
+              type="search"
+              aria-keyshortcuts="ArrowDown"
+              title="Press ↓ to browse results"
+              onKeyDown={(event) => {
+                if (
+                  event.key !== "ArrowDown" ||
+                  event.altKey ||
+                  event.ctrlKey ||
+                  event.metaKey ||
+                  event.shiftKey
+                )
+                  return;
+                const first = listRef.current?.querySelector<HTMLButtonElement>(
+                  '[data-library-control="preview"]',
+                );
+                if (first) {
+                  event.preventDefault();
+                  first.focus();
+                }
+              }}
+              aria-label={artifactTab ? "Search created files" : "Search all files"}
+              // The selected tab says which files; the longer name is cut in the smallest window.
+              placeholder={artifactTab ? "Search files" : "Search all files"}
+              maxLength={1000}
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (showRecent && e.target.value.trim()) {
+                  if (activeSource === "artifacts") setActiveSource("local");
+                  setShowRecent(false);
+                }
+              }}
+            />
+          </div>
         </div>
       </div>
 
-      {/* Source tabs */}
-      <div
-        style={{
-          display: "flex",
-          gap: 2,
-          padding: "8px 16px",
-          borderBottom: "1px solid var(--border-color, #333)",
-          overflowX: "auto",
-        }}
-      >
-        <button
-          type="button"
-          aria-pressed={showRecent}
-          onClick={() => {
-            setSearchQuery("");
-            setShowRecent(!showRecent);
-          }}
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 4,
-            padding: "4px 10px",
-            borderRadius: 4,
-            border: "none",
-            background: showRecent ? "var(--accent-bg, #2563eb22)" : "none",
-            color: showRecent ? "var(--accent-color, #60a5fa)" : "var(--text-secondary, #999)",
-            cursor: "pointer",
-            fontSize: 12,
-            whiteSpace: "nowrap",
-          }}
-        >
-          <Clock size={12} /> Recent
-        </button>
-        {SOURCE_TABS.filter((t) => availableSources.includes(t.key)).map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            aria-pressed={selectedSource === tab.key}
-            onClick={() => {
-              setActiveSource(tab.key);
-              if (tab.key !== "artifacts") setSearchQuery("");
-              setShowRecent(false);
-              setFolderTrail([]);
-            }}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 4,
-              padding: "4px 10px",
-              borderRadius: 4,
-              border: "none",
-              background: selectedSource === tab.key ? "var(--accent-bg, #2563eb22)" : "none",
-              color:
-                selectedSource === tab.key
-                  ? "var(--accent-color, #60a5fa)"
-                  : "var(--text-secondary, #999)",
-              cursor: "pointer",
-              fontSize: 12,
-              whiteSpace: "nowrap",
-            }}
-          >
-            <tab.icon size={12} /> {tab.label}
-          </button>
-        ))}
-      </div>
-
-      {/* File list */}
       <div
         ref={listRef}
-        style={{ flex: 1, overflowY: "auto", padding: "8px 0" }}
         onFocusCapture={(event) => {
           const button = (event.target as Element).closest<HTMLElement>("[data-library-control]");
           const row = button?.closest<HTMLElement>("[data-library-row]");
@@ -522,158 +559,122 @@ function DesktopFileHub({
         }}
       >
         {artifactTab && !supportsArtifactIndex && (
-          <div className="library-output-scope" role="note">
-            This host lists the 50 newest artifacts. Filename search checks the 200 newest. Open a
-            result to preview it.
-          </div>
+          <p className="file-hub-note">
+            Shows the 50 newest files. Search looks through the 200 newest.
+          </p>
         )}
         {showingArtifactIndex && (
-          <>
-            <label className="library-output-scope">
-              Workspace
-              <select
-                value={selectedWorkspaceId ? artifactScope : "all"}
-                onChange={(event) =>
-                  setArtifactScope(event.target.value === "current" ? "current" : "all")
-                }
-              >
-                <option value="all">All local workspaces</option>
-                <option value="current" disabled={!selectedWorkspaceId}>
-                  Current workspace
-                </option>
-              </select>
-            </label>
-            <LibraryArtifactList
-              sourceLabels={sourceLabels}
-              returnTo={
-                paneNavigation?.library?.query === searchQuery
-                  ? paneNavigation.library.output
-                  : undefined
-              }
-              key={JSON.stringify([artifactWorkspaceId, query])}
-              workspaceId={artifactWorkspaceId}
-              query={query}
-              destinationName={destinationName}
-              onPreview={handleFileClick}
-              onOpenSourceTask={onOpenSourceTask}
-              onUseArtifact={onUseArtifact}
-            />
-          </>
+          <LibraryArtifactList
+            sourceLabels={sourceLabels}
+            returnTo={
+              paneNavigation?.library?.query === searchQuery
+                ? paneNavigation.library.output
+                : undefined
+            }
+            key={JSON.stringify([project?.id, query])}
+            workspaceId={project?.id}
+            query={query}
+            destinationName={destinationName}
+            onPreview={handleFileClick}
+            onOpenSourceTask={onOpenSourceTask}
+            onUseArtifact={onUseArtifact}
+            empty={
+              query ? (
+                <div className="library-empty" role="status">
+                  <strong>No created file is called “{query}”</strong>
+                  <p>
+                    It may be in the project folder
+                    {connected.length ? " or a connected source" : ""}.
+                  </p>
+                  <button type="button" className="library-quiet-button" onClick={searchEverywhere}>
+                    Search all files
+                  </button>
+                </div>
+              ) : (
+                <div className="library-empty" role="status">
+                  <strong>
+                    {project
+                      ? `Nothing saved from ${project.name} yet`
+                      : "What your sessions make shows up here"}
+                  </strong>
+                  <p>
+                    Pictures, videos, PDFs and documents are listed with the session that made them.
+                    Everything else is in the project folder.
+                  </p>
+                  <button
+                    type="button"
+                    className="library-quiet-button"
+                    onClick={() => showSource("local")}
+                  >
+                    Open project files
+                  </button>
+                </div>
+              )
+            }
+            footer={
+              query && (
+                <div className="library-status">
+                  <button type="button" className="library-quiet-button" onClick={searchEverywhere}>
+                    Search all files
+                  </button>
+                </div>
+              )
+            }
+          />
         )}
-        {query && !artifactTab && (
-          <div className="library-output-scope">
-            <span>
-              {supportsArtifactIndex
-                ? "Local and connected sources check up to 200 files each."
-                : "Search checks up to 200 files per source."}
-            </span>
-            {supportsArtifactIndex &&
-              visibleFiles.filter((file) => file.source === "artifacts").length >= 200 && (
+        {searchingAll && (
+          <p className="file-hub-note">
+            {/* The menu above chooses only whose project folder is searched. */}
+            Created files from every project{connected.length > 0 ? ", connected sources" : ""} and
+            the folder of {listedProject?.name ?? "the open project"}. Up to 200 files are checked
+            in each.
+          </p>
+        )}
+        {/* The menu above names the project already. */}
+        {browsingFolders && (folderTrail.length > 0 || projects.length < 2) && (
+          <nav className="file-hub-path" aria-label="Folder">
+            {[{ name: rootName }, ...folderTrail].map((folder, depth) => (
+              <React.Fragment key={depth}>
+                {depth > 0 && <ChevronRight size={13} aria-hidden="true" />}
                 <button
                   type="button"
-                  className="button-secondary button-small"
-                  onClick={() => {
-                    setActiveSource("artifacts");
-                    setArtifactScope("all");
-                  }}
+                  aria-current={depth === folderTrail.length ? "location" : undefined}
+                  title={depth ? folderTrail[depth - 1].path : (listedRoot ?? undefined)}
+                  onClick={() => setFolderTrail((trail) => trail.slice(0, depth))}
                 >
-                  View all matching artifacts
+                  {folder.name}
                 </button>
-              )}
-          </div>
-        )}
-        {browsingFolders && currentFolder && (
-          <button
-            type="button"
-            onClick={() => setFolderTrail((trail) => trail.slice(0, -1))}
-            title={`Back to ${parentFolderName}`}
-            style={{
-              width: "100%",
-              border: "none",
-              background: "transparent",
-              color: "inherit",
-              font: "inherit",
-              textAlign: "left",
-              ...desktopFileRowStyle,
-            }}
-            onMouseEnter={highlightDesktopRow}
-            onMouseLeave={clearDesktopRowHighlight}
-          >
-            <CornerLeftUp size={16} style={{ color: "var(--text-tertiary, #666)" }} />
-            <span style={{ flex: 1, minWidth: 0 }}>
-              <span style={{ ...desktopFileNameStyle, display: "block" }}>{parentFolderName}</span>
-              <span style={{ display: "block", fontSize: 11, color: "var(--text-tertiary, #666)" }}>
-                Up from {currentFolder.name}
-              </span>
-            </span>
-          </button>
+              </React.Fragment>
+            ))}
+          </nav>
         )}
         {!showingArtifactIndex &&
           (visibleFiles.length === 0 ? (
             <div
               role="status"
-              className={!showRecent && !currentListing ? "loading-note" : undefined}
-              style={{
-                textAlign: "center",
-                padding: 32,
-                color: "var(--text-tertiary, #666)",
-                fontSize: 13,
-              }}
+              className={`library-status${!showRecent && !currentListing ? " loading-note" : ""}`}
             >
               {emptyMessage}
             </div>
           ) : (
-            visibleFiles.map((file) =>
-              supportsArtifactIndex && isLibraryArtifactFile(file) ? (
-                <LibraryArtifactRow
-                  key={file.id}
-                  sourceLabels={sourceLabels}
-                  file={file}
-                  destinationName={destinationName}
-                  onPreview={handleFileClick}
-                  onOpenSourceTask={onOpenSourceTask}
-                  onUseArtifact={onUseArtifact}
-                />
-              ) : (
-                <button
-                  key={file.id}
-                  data-library-row={file.id}
-                  data-library-control="preview"
-                  type="button"
-                  onClick={() => handleFileClick(file)}
-                  aria-label={`${file.isDirectory ? "Open folder" : "Open file"} ${file.name}`}
-                  title={file.isDirectory ? `Open folder ${file.name}` : undefined}
-                  style={{
-                    ...desktopFileRowStyle,
-                    width: "100%",
-                    border: "none",
-                    background: "transparent",
-                    color: "inherit",
-                    font: "inherit",
-                    textAlign: "left",
-                  }}
-                  onMouseEnter={highlightDesktopRow}
-                  onMouseLeave={clearDesktopRowHighlight}
-                >
-                  {getFileIcon(file.mimeType, file.isDirectory)}
-
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={desktopFileNameStyle}>{file.name}</div>
-                    <div style={{ fontSize: 11, color: "var(--text-tertiary, #666)" }}>
-                      {file.source !== "local" && (
-                        <span style={{ marginRight: 8 }}>{file.source.replace("_", " ")}</span>
-                      )}
-                      {file.isDirectory ? "Folder" : formatSize(file.size)}
-                    </div>
-                  </div>
-
-                  <div style={{ fontSize: 11, color: "var(--text-tertiary, #666)", flexShrink: 0 }}>
-                    {formatDate(file.modifiedAt)}
-                  </div>
-                </button>
-              ),
-            )
+            visibleFiles.map(row)
           ))}
+        {searchingAll &&
+          supportsArtifactIndex &&
+          visibleFiles.filter((file) => file.source === "artifacts").length >= 200 && (
+            <div className="library-status">
+              <button
+                type="button"
+                className="library-quiet-button"
+                onClick={() => {
+                  setProject(undefined);
+                  setActiveSource("artifacts");
+                }}
+              >
+                Show every created file that matches
+              </button>
+            </div>
+          )}
       </div>
       {viewerTarget && (
         <DocumentAwareFileModal
@@ -687,8 +688,7 @@ function DesktopFileHub({
                   <div className="library-output-preview-tools">
                     <span title={previewArtifact.path}>
                       {showingOriginal ? "Current file on disk" : "Original output"} ·{" "}
-                      {previewArtifact.name} ·{" "}
-                      {previewArtifact.metadata.taskTitle || previewArtifact.metadata.taskId}
+                      {previewArtifact.metadata.taskTitle || "Untitled session"}
                     </span>
                     <LibraryArtifactControls
                       file={previewArtifact}
@@ -708,30 +708,6 @@ function DesktopFileHub({
   );
 }
 
-const desktopFileRowStyle: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 10,
-  padding: "8px 16px",
-  cursor: "pointer",
-  borderBottom: "1px solid var(--border-color, #1a1a1a)",
-};
-const desktopFileNameStyle: React.CSSProperties = {
-  fontSize: 13,
-  color: "var(--text-primary, #e5e5e5)",
-  whiteSpace: "nowrap",
-  overflow: "hidden",
-  textOverflow: "ellipsis",
-};
-
-function highlightDesktopRow(event: React.MouseEvent<HTMLElement>) {
-  event.currentTarget.style.background = "var(--surface-secondary, #1a1a1a)";
-}
-
-function clearDesktopRowHighlight(event: React.MouseEvent<HTMLElement>) {
-  event.currentTarget.style.background = "transparent";
-}
-
 type BrowserPreview = { name: string; mimeType: string; blob: Blob };
 
 function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
@@ -745,7 +721,9 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
   }, []);
   const canReadWorkspaceFiles = hasHostMethod("listBrowserWorkspaceFiles");
   const canReadArtifacts = hasHostMethod("listBrowserTaskArtifacts");
-  const [activeSource, setActiveSource] = useState<"local" | "artifacts">("local");
+  const [activeSource, setActiveSource] = useState<"local" | "artifacts">(
+    canReadArtifacts ? "artifacts" : "local",
+  );
   const [currentPath, setCurrentPath] = useState("");
   const [files, setFiles] = useState<FileHubEntry[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -772,7 +750,7 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
     async (signal: AbortSignal) => {
       if (!browserWorkspaceId) {
         setFiles([]);
-        setError("Choose a workspace to browse its files and task artifacts.");
+        setError("Choose a project to see its files.");
         setLoading(false);
         return;
       }
@@ -922,153 +900,105 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
 
   const pathParts = currentPath ? currentPath.split("/") : [];
   const visibleFiles = showRecent ? recentFiles : files;
-  const unavailableCloudSources =
-    "Drive, OneDrive and Dropbox aren't available in browser sessions.";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 320 }}>
-      <div style={{ padding: "12px 16px", borderBottom: "1px solid var(--border-color, #333)" }}>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "6px 10px",
-            borderRadius: 6,
-            border: "1px solid var(--border-color, #333)",
-            background: "var(--surface-secondary, #1a1a1a)",
-          }}
-        >
-          <Search size={14} style={{ color: "var(--text-tertiary, #666)", flexShrink: 0 }} />
-          <input
-            aria-label="Search workspace files"
-            value={searchQuery}
-            onChange={(event) => {
-              closePreview();
-              setSearchQuery(event.target.value);
-              if (event.target.value.trim()) setShowRecent(false);
+    <div className="file-hub">
+      <div className="file-hub-toolbar">
+        <div className="file-hub-tabs" role="group" aria-label="Files to show">
+          <button
+            type="button"
+            className="file-hub-tab"
+            aria-pressed={activeSource === "artifacts" && !showRecent}
+            onClick={() => {
+              if (activeSource !== "artifacts" || showRecent) closePreview();
+              setActiveSource("artifacts");
+              setShowRecent(false);
             }}
-            placeholder={
-              activeSource === "artifacts"
-                ? "Search task artifacts..."
-                : "Search workspace files..."
+            disabled={!canReadArtifacts}
+            title={
+              !canReadArtifacts
+                ? "Created files aren't available in this browser session."
+                : undefined
             }
-            style={{
-              flex: 1,
-              border: "none",
-              background: "none",
-              color: "var(--text-primary, #e5e5e5)",
-              fontSize: 13,
-              outline: "none",
+          >
+            Created
+          </button>
+          <button
+            type="button"
+            className="file-hub-tab"
+            aria-pressed={activeSource === "local" && !showRecent}
+            onClick={() => {
+              if (activeSource !== "local" || showRecent) closePreview();
+              setActiveSource("local");
+              setShowRecent(false);
             }}
-          />
-          {searchQuery && (
-            <button
-              aria-label="Clear search"
-              onClick={() => {
+            disabled={!canReadWorkspaceFiles}
+            title={
+              !canReadWorkspaceFiles
+                ? "Project files aren't available in this browser session."
+                : undefined
+            }
+          >
+            Project files
+          </button>
+          <button
+            type="button"
+            className="file-hub-tab"
+            aria-pressed={showRecent}
+            onClick={() => {
+              closePreview();
+              loadRequestRef.current?.abort();
+              setLoading(false);
+              setTruncated(false);
+              setError(null);
+              setSearchQuery("");
+              setShowRecent(true);
+            }}
+          >
+            Recently opened
+          </button>
+        </div>
+        <div className="file-hub-filters">
+          <div className="file-hub-search">
+            <Search size={14} aria-hidden="true" />
+            <input
+              type="search"
+              aria-label={
+                activeSource === "artifacts" ? "Search created files" : "Search project files"
+              }
+              placeholder={
+                activeSource === "artifacts" ? "Search created files" : "Search project files"
+              }
+              value={searchQuery}
+              onChange={(event) => {
                 closePreview();
-                setSearchQuery("");
+                setSearchQuery(event.target.value);
+                if (event.target.value.trim()) setShowRecent(false);
               }}
-              style={smallIconButton}
-            >
-              <X size={13} />
-            </button>
-          )}
+            />
+          </div>
         </div>
       </div>
 
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 4,
-          padding: "8px 16px",
-          borderBottom: "1px solid var(--border-color, #333)",
-          overflowX: "auto",
-        }}
-      >
-        <button
-          onClick={() => {
-            closePreview();
-            loadRequestRef.current?.abort();
-            setLoading(false);
-            setTruncated(false);
-            setError(null);
-            setSearchQuery("");
-            setShowRecent((value) => !value);
-          }}
-          style={tabStyle(showRecent)}
-        >
-          <Clock size={12} /> Recent
-        </button>
-        <button
-          onClick={() => {
-            if (activeSource !== "local" || showRecent) closePreview();
-            setActiveSource("local");
-            setShowRecent(false);
-          }}
-          disabled={!canReadWorkspaceFiles}
-          title={
-            !canReadWorkspaceFiles
-              ? "Workspace file access isn't available in this browser session."
-              : undefined
-          }
-          style={tabStyle(activeSource === "local" && !showRecent)}
-        >
-          <HardDrive size={12} /> Workspace
-        </button>
-        <button
-          onClick={() => {
-            if (activeSource !== "artifacts" || showRecent) closePreview();
-            setActiveSource("artifacts");
-            setShowRecent(false);
-          }}
-          disabled={!canReadArtifacts}
-          title={
-            !canReadArtifacts
-              ? "Task artifact access isn't available in this browser session."
-              : undefined
-          }
-          style={tabStyle(activeSource === "artifacts" && !showRecent)}
-        >
-          <Archive size={12} /> Task artifacts
-        </button>
-        <span
-          title={unavailableCloudSources}
-          style={{
-            marginLeft: "auto",
-            color: "var(--text-tertiary, #777)",
-            fontSize: 11,
-            whiteSpace: "nowrap",
-          }}
-        >
-          <Cloud size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />
-          Drive, OneDrive and Dropbox unavailable
-        </span>
-      </div>
-
       {!showRecent && activeSource === "local" && (
-        <nav
-          aria-label="Workspace folder"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 5,
-            padding: "7px 16px",
-            borderBottom: "1px solid var(--border-color, #252525)",
-            overflowX: "auto",
-            fontSize: 12,
-          }}
-        >
-          <button onClick={() => browseDirectory("")} style={breadcrumbButton}>
-            {workspaceName || "Workspace"}
+        <nav className="file-hub-path" aria-label="Folder">
+          <button
+            type="button"
+            aria-current={pathParts.length ? undefined : "location"}
+            onClick={() => browseDirectory("")}
+          >
+            {workspaceName || "Project folder"}
           </button>
           {pathParts.map((part, index) => {
             const path = pathParts.slice(0, index + 1).join("/");
             return (
               <React.Fragment key={path}>
-                <ChevronRight size={12} />
-                <button onClick={() => browseDirectory(path)} style={breadcrumbButton}>
+                <ChevronRight size={13} aria-hidden="true" />
+                <button
+                  type="button"
+                  aria-current={index === pathParts.length - 1 ? "location" : undefined}
+                  onClick={() => browseDirectory(path)}
+                >
                   {part}
                 </button>
               </React.Fragment>
@@ -1078,70 +1008,70 @@ function BrowserFileHub({ workspaceId }: { workspaceId?: string }) {
       )}
 
       {error && (
-        <div
-          role="alert"
-          style={{ padding: "10px 16px", color: "var(--error-color, #f87171)", fontSize: 12 }}
-        >
+        <div className="file-hub-note file-hub-error" role="alert">
           {error}
         </div>
       )}
       {truncated && (
-        <div
-          role="status"
-          style={{ padding: "6px 16px", color: "var(--text-tertiary, #999)", fontSize: 11 }}
-        >
-          Showing a limited result set. Refine the search to see more.
-        </div>
+        <p className="file-hub-note" role="status">
+          Not every file is shown. Search to find the others.
+        </p>
       )}
-      <div style={{ flex: 1, overflowY: "auto", padding: "8px 0" }}>
-        {loading ? (
-          <div role="status" style={emptyStateStyle}>
-            Loading {activeSource === "artifacts" ? "task artifacts" : "workspace files"}…
-          </div>
-        ) : visibleFiles.length === 0 ? (
-          <div style={emptyStateStyle}>
-            {error
-              ? ""
-              : showRecent
-                ? "Files opened or downloaded in this browser session will appear here."
-                : searchQuery
-                  ? "No files match your search."
-                  : activeSource === "artifacts"
-                    ? "No task artifacts found for this workspace."
-                    : "This folder is empty."}
-          </div>
-        ) : (
-          visibleFiles.map((entry) => (
-            <div key={entry.id} style={fileRowStyle}>
+      {loading ? (
+        <div className="library-status loading-note" role="status">
+          Loading files…
+        </div>
+      ) : visibleFiles.length === 0 ? (
+        <div className="library-status">
+          {error
+            ? ""
+            : showRecent
+              ? "Files you open or download in the Library are listed here."
+              : searchQuery
+                ? `No files match “${searchQuery.trim()}”`
+                : activeSource === "artifacts"
+                  ? "What sessions make in this project shows up here."
+                  : "This folder is empty."}
+        </div>
+      ) : (
+        visibleFiles.map((entry) => (
+          <div key={entry.id} className="library-row library-output-row">
+            <LibraryFileTile file={entry} />
+            <div className="library-row-text">
               <button
+                type="button"
+                className="library-row-open"
                 onClick={() => void openEntry(entry)}
-                style={fileOpenButton}
                 title={entry.isDirectory ? `Open folder ${entry.name}` : `Preview ${entry.name}`}
               >
-                {getFileIcon(entry.mimeType, entry.isDirectory)}
-                <span style={{ flex: 1, minWidth: 0, textAlign: "left" }}>
-                  <span style={fileNameStyle}>{entry.name}</span>
-                  <span style={fileMetaStyle}>
-                    {entry.source === "artifacts" ? "Task artifact · " : ""}
-                    {entry.isDirectory ? "Folder" : formatSize(entry.size)}
-                  </span>
-                </span>
-                {entry.modifiedAt && <span style={dateStyle}>{formatDate(entry.modifiedAt)}</span>}
+                <TruncatedText text={entry.name} mode="middle" title={null} />
               </button>
-              {!entry.isDirectory && (
-                <button
-                  aria-label={`Download ${entry.name}`}
-                  title="Download"
-                  onClick={() => void downloadEntry(entry)}
-                  style={smallIconButton}
-                >
-                  <Download size={14} />
-                </button>
-              )}
+              <span className="library-row-detail">
+                <span>{entry.isDirectory ? "Folder" : formatSize(entry.size)}</span>
+              </span>
             </div>
-          ))
-        )}
-      </div>
+            <span className="library-row-time">
+              {entry.modifiedAt ? formatDate(entry.modifiedAt) : ""}
+            </span>
+            {!entry.isDirectory && (
+              <button
+                type="button"
+                className="library-row-menu"
+                aria-label={`Download ${entry.name}`}
+                title="Download"
+                onClick={() => void downloadEntry(entry)}
+              >
+                <Download size={15} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        ))
+      )}
+      {!showRecent && !loading && (
+        <p className="file-hub-note file-hub-desktop-only">
+          Drive, OneDrive and Dropbox files are listed in the desktop app.
+        </p>
+      )}
       {preview && (
         <BrowserFilePreview
           preview={preview}
@@ -1304,19 +1234,6 @@ function triggerBlobDownload(blob: Blob, fileName: string) {
   triggerBrowserBlobDownload(blob, fileName);
 }
 
-const tabStyle = (active: boolean): React.CSSProperties => ({
-  display: "flex",
-  alignItems: "center",
-  gap: 4,
-  padding: "4px 10px",
-  borderRadius: 4,
-  border: "none",
-  background: active ? "var(--accent-bg, #2563eb22)" : "none",
-  color: active ? "var(--accent-color, #60a5fa)" : "var(--text-secondary, #999)",
-  cursor: "pointer",
-  fontSize: 12,
-  whiteSpace: "nowrap",
-});
 const smallIconButton: React.CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
@@ -1328,59 +1245,11 @@ const smallIconButton: React.CSSProperties = {
   padding: 5,
   cursor: "pointer",
 };
-const breadcrumbButton: React.CSSProperties = {
-  border: 0,
-  padding: 2,
-  background: "transparent",
-  color: "var(--text-secondary, #aaa)",
-  cursor: "pointer",
-  fontSize: 12,
-  whiteSpace: "nowrap",
-};
 const emptyStateStyle: React.CSSProperties = {
   textAlign: "center",
   padding: 32,
   color: "var(--text-tertiary, #777)",
   fontSize: 13,
-};
-const fileRowStyle: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 8,
-  padding: "4px 16px",
-  borderBottom: "1px solid var(--border-color, #1a1a1a)",
-};
-const fileOpenButton: React.CSSProperties = {
-  display: "flex",
-  alignItems: "center",
-  gap: 10,
-  flex: 1,
-  minWidth: 0,
-  border: 0,
-  background: "transparent",
-  color: "inherit",
-  padding: "4px 0",
-  cursor: "pointer",
-};
-const fileNameStyle: React.CSSProperties = {
-  display: "block",
-  overflow: "hidden",
-  textOverflow: "ellipsis",
-  whiteSpace: "nowrap",
-  color: "var(--text-primary, #e5e5e5)",
-  fontSize: 13,
-};
-const fileMetaStyle: React.CSSProperties = {
-  display: "block",
-  marginTop: 2,
-  color: "var(--text-tertiary, #777)",
-  fontSize: 11,
-};
-const dateStyle: React.CSSProperties = {
-  flexShrink: 0,
-  color: "var(--text-tertiary, #777)",
-  fontSize: 11,
-  padding: "0 8px",
 };
 const modalBackdropStyle: React.CSSProperties = {
   position: "fixed",

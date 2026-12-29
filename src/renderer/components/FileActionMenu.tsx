@@ -18,7 +18,30 @@ import {
 import { useKeepFileCurrent } from "./KeepFileCurrent/keep-file-current-context";
 import "./file-action-menu.css";
 
-type FileActionMenuState = { path: string; x: number; y: number; anchor?: HTMLElement };
+/** What a list adds to the menu of one of its files. */
+export interface FileActionMenuExtras {
+  /** Listed first, above the file actions. */
+  items?: {
+    label: string;
+    /** One short line under the label. */
+    detail?: string;
+    icon: ReactNode;
+    disabled?: boolean;
+    onSelect: () => void;
+  }[];
+  /** A saved output is opened through its record, which works from any workspace. */
+  artifactId?: string;
+  /** Shows why an action failed. Without it the reason is only logged. */
+  onError?: (error: unknown) => void;
+}
+
+type FileActionMenuState = {
+  path: string;
+  x: number;
+  y: number;
+  anchor?: HTMLElement;
+  extras?: FileActionMenuExtras;
+};
 
 const MENU_VIEWPORT_PADDING = 8;
 
@@ -35,7 +58,7 @@ function FileActionMenu({
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState({ top: state.y, left: state.x });
-  const { path } = state;
+  const { path, extras } = state;
   const scopedPath = taskFilePath(useContext(TaskFilePrefixContext), workspacePath, path);
   const opensInPanel = Boolean(getSidePanelViewerKind(path));
   const keepCurrent = useKeepFileCurrent();
@@ -107,7 +130,10 @@ function FileActionMenu({
     onClose();
     void Promise.resolve()
       .then(action)
-      .catch((error) => console.error("File action failed:", error));
+      .catch((error) => {
+        console.error("File action failed:", error);
+        extras?.onError?.(error);
+      });
   };
 
   return createPortal(
@@ -118,6 +144,26 @@ function FileActionMenu({
       aria-label={`Actions for ${path.split(/[\\/]/).pop() || path}`}
       style={{ top: position.top, left: position.left }}
     >
+      {extras?.items?.map((item) => (
+        <button
+          key={item.label}
+          type="button"
+          role="menuitem"
+          disabled={item.disabled}
+          onClick={() => run(item.onSelect)}
+        >
+          {item.icon}
+          {item.detail ? (
+            <span>
+              {item.label}
+              <small>{item.detail}</small>
+            </span>
+          ) : (
+            item.label
+          )}
+        </button>
+      ))}
+      {!!extras?.items?.length && <div className="file-action-menu-separator" role="separator" />}
       {onOpenInPanel && (
         <button type="button" role="menuitem" onClick={() => run(() => onOpenInPanel(path))}>
           <PanelRight size={14} aria-hidden="true" />
@@ -128,11 +174,16 @@ function FileActionMenu({
         type="button"
         role="menuitem"
         onClick={() =>
-          run(() =>
-            scopedPath
-              ? window.electronAPI.openFile(scopedPath, workspacePath)
-              : window.alert(UNAVAILABLE_TASK_FILE),
-          )
+          run(async () => {
+            if (!scopedPath) return window.alert(UNAVAILABLE_TASK_FILE);
+            const problem = await window.electronAPI.openFile(
+              scopedPath,
+              workspacePath,
+              extras?.artifactId,
+            );
+            // The system answers with the reason instead of failing.
+            if (problem) throw new Error(problem);
+          })
         }
       >
         <ExternalLink size={14} aria-hidden="true" />
@@ -144,7 +195,7 @@ function FileActionMenu({
         onClick={() =>
           run(() =>
             scopedPath
-              ? window.electronAPI.showInFinder(scopedPath, workspacePath)
+              ? window.electronAPI.showInFinder(scopedPath, workspacePath, extras?.artifactId)
               : window.alert(UNAVAILABLE_TASK_FILE),
           )
         }
@@ -183,8 +234,9 @@ export function useFileActionMenu(options: {
   openFileActionMenu: (
     event: { clientX: number; clientY: number; preventDefault(): void; stopPropagation(): void },
     path: string,
+    extras?: FileActionMenuExtras,
   ) => void;
-  openFileActionMenuAt: (anchor: HTMLElement, path: string) => void;
+  openFileActionMenuAt: (anchor: HTMLElement, path: string, extras?: FileActionMenuExtras) => void;
   menu: ReactNode;
 } {
   const [state, setState] = useState<FileActionMenuState | null>(null);
@@ -193,17 +245,21 @@ export function useFileActionMenu(options: {
     (
       event: { clientX: number; clientY: number; preventDefault(): void; stopPropagation(): void },
       path: string,
+      extras?: FileActionMenuExtras,
     ) => {
       event.preventDefault();
       event.stopPropagation();
-      setState({ path, x: event.clientX, y: event.clientY });
+      setState({ path, x: event.clientX, y: event.clientY, extras });
     },
     [],
   );
-  const openFileActionMenuAt = useCallback((anchor: HTMLElement, path: string) => {
-    const rect = anchor.getBoundingClientRect();
-    setState({ path, x: rect.left, y: rect.bottom + 4, anchor });
-  }, []);
+  const openFileActionMenuAt = useCallback(
+    (anchor: HTMLElement, path: string, extras?: FileActionMenuExtras) => {
+      const rect = anchor.getBoundingClientRect();
+      setState({ path, x: rect.left, y: rect.bottom + 4, anchor, extras });
+    },
+    [],
+  );
   const menu = state ? (
     <FileActionMenu
       state={state}

@@ -8,7 +8,8 @@ export type FileDisclosure = { open: boolean; all: boolean };
 export interface LibraryPosition {
   workspaceId?: string;
   source: FileHubSource;
-  scope: "current" | "all";
+  /** Lists only what this project's sessions made; every project without it. */
+  project?: { id: string; name: string };
   query: string;
   recent: boolean;
   folders: UnifiedFile[];
@@ -39,9 +40,8 @@ export function libraryPosition(pane: PaneNavigation | undefined, workspaceId?: 
   const saved = pane?.library;
   if (!saved) return;
   if (saved.workspaceId === workspaceId) return saved;
-  // An all-projects artifact may lead to a session in a different workspace.
-  if (saved.source === "artifacts" && saved.scope === "all" && !saved.recent)
-    return { ...saved, folders: [] };
+  // Created files don't depend on the open workspace: one may lead to a session in another.
+  if (saved.source === "artifacts" && !saved.recent) return { ...saved, folders: [] };
 }
 
 export function usePaneNavigation(tabs: SessionTabsStore): PaneNavigation {

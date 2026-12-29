@@ -314,7 +314,7 @@ export default async function ({ relaunch, seeded, profile, shot, model, checkNa
     .waitFor();
   await shot("05-next");
   await visit("Library");
-  await page.locator(".calm-library-card").waitFor();
+  await page.locator(".file-hub").waitFor();
   await layout();
   await shot("06-library");
   await visit("Build");

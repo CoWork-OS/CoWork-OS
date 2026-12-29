@@ -45,12 +45,11 @@ describe("returning to a session tab", () => {
     expect(tab.positions.get("0")).toEqual(saved);
   });
 
-  it("restores only all-workspace artifacts after following a source to another project", () => {
+  it("restores the created files after following one to a session in another project", () => {
     const tab = pane("left");
     const position = {
       workspaceId: "one",
       source: "artifacts",
-      scope: "all",
       query: "report.csv",
       recent: false,
       folders: [],
@@ -58,11 +57,14 @@ describe("returning to a session tab", () => {
     } as const;
     tab.library = { ...position, folders: [] };
     expect(libraryPosition(tab, "two")).toEqual(position);
-    tab.library.scope = "current";
-    expect(libraryPosition(tab, "two")).toBeUndefined();
+    tab.library.project = { id: "three", name: "Three" };
+    expect(libraryPosition(tab, "two")?.project?.id).toBe("three");
     expect(libraryPosition(tab, "one")?.output?.id).toBe("file-1");
-    tab.library.source = "local";
-    tab.library.scope = "all";
+    tab.library.recent = true;
     expect(libraryPosition(tab, "two")).toBeUndefined();
+    tab.library.recent = false;
+    tab.library.source = "local";
+    expect(libraryPosition(tab, "two")).toBeUndefined();
+    expect(libraryPosition(tab, "one")?.source).toBe("local");
   });
 });

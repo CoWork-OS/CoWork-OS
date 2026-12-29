@@ -89,10 +89,9 @@ async function checkNavigation({ app, page, visit, shot, outputTaskId, otherTask
   await checkDraft("After going forward to conversation");
   await settle();
   await visit("Library");
-  const library = page.locator(".calm-library-card");
+  const library = page.locator(".file-hub");
   const search = library.getByRole("searchbox");
   await assertFocus(search, "First entry to Library");
-  await library.getByRole("button", { name: "Artifacts", exact: true }).click();
   await search.fill("orders.csv");
   const preview = library.locator(".library-output-preview");
   await preview.waitFor();
@@ -109,8 +108,8 @@ async function checkNavigation({ app, page, visit, shot, outputTaskId, otherTask
   await modal.waitFor({ state: "detached" });
   await assertFocus(preview, "After dismissing preview");
   await page.keyboard.press("Tab");
-  const source = library.getByRole("button", { name: "Open source task", exact: true });
-  await assertFocus(source, "Open source task");
+  const source = library.getByRole("button", { name: /^Open session / });
+  await assertFocus(source, "Open session");
   await page.keyboard.press("Enter");
   await checkDraft("After choosing an artifact's source");
   await settle();

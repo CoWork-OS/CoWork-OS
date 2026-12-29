@@ -1316,18 +1316,9 @@ html:root .calm-view-subtitle {
   max-width: 620px;
 }
 
-html:root .calm-library-card {
-  height: calc(100vh - 220px);
-  min-height: 420px;
-  overflow: hidden;
-  /* FileHub uses its own inline tokens; point them at the calm palette. */
-  --border-color: var(--calm-border);
-  --surface-secondary: var(--calm-surface-muted);
-  --text-primary: var(--calm-text);
-  --text-secondary: var(--calm-text-secondary);
-  --text-tertiary: var(--calm-text-muted);
-  --accent-bg: var(--calm-surface-muted);
-  --accent-color: var(--calm-text);
+/* The toolbar brings its own space, and stays at the top while the page scrolls. */
+html:root .calm-library .calm-view-header {
+  margin-bottom: 8px;
 }
 
 /* Build follows the light/dark setting like the rest of calm, with a soft

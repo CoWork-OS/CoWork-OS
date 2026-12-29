@@ -11,6 +11,7 @@ import { resolveArtifactPreview } from "./resolve-artifact-preview";
 import {
   FILE_EVENTS,
   filesMadeBySession,
+  filesRenamedBySession,
   mayNameResult,
   resultsNamedInAnswer,
 } from "./session-outputs";
@@ -28,7 +29,7 @@ export interface SessionOutputHost {
   getWorkspace(taskId: string): Workspace | undefined;
   /** Oldest first; with a limit, the newest ones. */
   getEvents(taskId: string, types: string[], limit?: number): TaskEvent[];
-  artifacts: Pick<ArtifactRepository, "create" | "findByTaskId" | "findLatestByPath">;
+  artifacts: Pick<ArtifactRepository, "create" | "findByTaskId" | "findLatestByPath" | "move">;
 }
 
 export interface RecordedUntil {
@@ -54,6 +55,8 @@ export function mayEndTurn(type: string, payload: unknown): boolean {
  */
 export class SessionOutputRecorder {
   private readonly timers = new Map<string, NodeJS.Timeout>();
+  /** Sessions whose next turn began before this one was recorded: the start of the first such turn. */
+  private readonly unsearched = new Map<string, number>();
   /** One session at a time, so recording never competes with the work itself. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -62,18 +65,22 @@ export class SessionOutputRecorder {
   /** In the background, once the turn has settled. */
   recordSoon(taskId: string): void {
     if (this.timers.has(taskId)) return;
+    const endedAt = Date.now();
     const timer = setTimeout(() => {
       this.timers.delete(taskId);
-      void this.record(taskId, { commands: true });
+      void this.record(taskId, { turnEndedAt: endedAt });
     }, SETTLE_MS);
     timer.unref?.();
     this.timers.set(taskId, timer);
   }
 
-  /** False when the session is at work: the end of its turn records it. Never rejects. */
-  record(taskId: string, options: { commands?: boolean } = {}): Promise<boolean> {
+  /**
+   * False when the session is at work: the end of its turn records it. What commands made is
+   * included for a turn that just ended. Never rejects.
+   */
+  record(taskId: string, options: { turnEndedAt?: number } = {}): Promise<boolean> {
     const run = this.queue.then(() =>
-      this.recordNow(taskId, options.commands === true).catch((error: unknown) => {
+      this.recordNow(taskId, options.turnEndedAt).catch((error: unknown) => {
         logger.warn(`Could not save the files of session ${taskId} to the Library:`, error);
         return true;
       }),
@@ -99,9 +106,15 @@ export class SessionOutputRecorder {
     this.timers.clear();
   }
 
-  private async recordNow(taskId: string, commands: boolean): Promise<boolean> {
+  private async recordNow(taskId: string, turnEndedAt?: number): Promise<boolean> {
     const task = this.host.getTask(taskId);
     if (!task || task.agentConfig?.temporary) return true;
+    if (turnEndedAt !== undefined && !this.unsearched.has(taskId)) {
+      const began = this.host
+        .getEvents(taskId, ["user_message"], 20)
+        .findLast(({ timestamp }) => timestamp <= turnEndedAt);
+      this.unsearched.set(taskId, began?.timestamp ?? task.createdAt);
+    }
     // An idle bot conversation or fork is "pending", so that is not a session at work.
     if (["queued", "planning", "executing"].includes(task.status)) return false;
     // A chat channel is sent what was registered while the run was on (`sendTaskArtifacts`). These
@@ -117,15 +130,27 @@ export class SessionOutputRecorder {
       const other = saved.get(file);
       if (!other || artifact.createdAt > other.createdAt) saved.set(file, artifact);
     }
-    const made = filesMadeBySession(this.host.getEvents(taskId, FILE_EVENTS), workspace.path);
+    const events = this.host.getEvents(taskId, FILE_EVENTS);
+    for (const { from, to } of filesRenamedBySession(events, workspace.path)) {
+      const before = saved.get(from);
+      // Something else may have the old name by now.
+      if (!before || fs.existsSync(from)) continue;
+      await this.host.artifacts.move({ taskId, from: before.path, to });
+      saved.delete(from);
+      const other = saved.get(to);
+      if (!other || before.createdAt > other.createdAt) saved.set(to, { ...before, path: to });
+    }
+    const made = filesMadeBySession(events, workspace.path);
     const unsaved = made.filter(({ file, at }) => !((saved.get(file)?.createdAt ?? -1) >= at));
     for (const { file, at, event } of unsaved.slice(-MAX_FILES_AT_ONCE)) {
       await this.save(task, workspace, file, at, belongsToTaskRun(task, event), saved.get(file));
     }
 
-    if (commands) {
+    const since = this.unsearched.get(taskId);
+    if (turnEndedAt !== undefined && since !== undefined) {
+      this.unsearched.delete(taskId);
       const mentioned = new Set(made.map(({ file }) => file));
-      const { files, since } = await this.madeByCommands(task, workspace.path);
+      const files = await this.madeByCommands(task, workspace.path, since);
       for (const file of files.filter((name) => !mentioned.has(name)).slice(-MAX_FILES_AT_ONCE)) {
         // A sub-agent may have made it, and then it is listed with that session.
         const latest = await this.host.artifacts.findLatestByPath(file);
@@ -136,25 +161,24 @@ export class SessionOutputRecorder {
     return true;
   }
 
-  /** What the commands of the last turn made, as its answer presents it. */
-  private async madeByCommands(
-    task: Task,
-    root: string,
-  ): Promise<{ files: string[]; since: number }> {
+  /** What the commands made since a turn began, as the answers present it. */
+  private async madeByCommands(task: Task, root: string, since: number): Promise<string[]> {
     const { id } = task;
-    const since = this.host.getEvents(id, ["user_message"], 1).at(-1)?.timestamp ?? task.createdAt;
-    const inTurn = (event: TaskEvent) => event.timestamp >= since;
+    const inTime = (event: TaskEvent) => event.timestamp >= since;
     const ran = this.host
       .getEvents(id, ["tool_call"], 500)
-      .some((event) => inTurn(event) && COMMAND_TOOLS.has(String(event.payload?.tool)));
-    if (!ran) return { files: [], since };
-    const answer = this.host
-      .getEvents(id, ["assistant_message"], 20)
-      .filter((event) => inTurn(event) && event.payload?.internal !== true)
-      .at(-1)?.payload?.message;
-    const answers = [answer, task.resultSummary].filter((part) => typeof part === "string");
-    const said = answers.join("\n");
-    if (!mayNameResult(said)) return { files: [], since };
+      .some((event) => inTime(event) && COMMAND_TOOLS.has(String(event.payload?.tool)));
+    if (!ran) return [];
+    // The last message of each turn is its answer.
+    const answers = new Map<number, unknown>([[0, task.resultSummary]]);
+    let turn = 1;
+    for (const event of this.host.getEvents(id, ["user_message", "assistant_message"], 100)) {
+      if (!inTime(event)) continue;
+      if ((event.legacyType ?? event.type) === "user_message") turn += 1;
+      else if (event.payload?.internal !== true) answers.set(turn, event.payload?.message);
+    }
+    const said = [...answers.values()].filter((part) => typeof part === "string").join("\n");
+    if (!mayNameResult(said)) return [];
 
     const files: string[] = [];
     for (const file of resultsNamedInAnswer(said, await findChangedFiles(root, since), root)) {
@@ -162,7 +186,7 @@ export class SessionOutputRecorder {
       // Not a file from before the turn that a command changed. Some disks keep no such time.
       if (modifiedSince(birthtimeMs > 0 ? birthtimeMs : mtimeMs, since)) files.push(file);
     }
-    return { files, since };
+    return files;
   }
 
   private async save(

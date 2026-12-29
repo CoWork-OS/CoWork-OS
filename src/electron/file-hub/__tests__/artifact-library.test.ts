@@ -81,6 +81,20 @@ describe("Library task artifacts", () => {
     expect(files.map((file) => file.id)).toEqual(["artifact:a3", "artifact:a4", "artifact:a2"]);
   });
 
+  it("moves only this session's records of a renamed file", async () => {
+    db.exec(
+      "INSERT INTO artifacts VALUES ('a3', 't2', '/project/FÖRECAST_%.pdf', 'application/pdf', 'other', 1, 5)",
+    );
+    const from = "/project/FÖRECAST_%.pdf";
+    await new ArtifactRepository(db).move({ taskId: "t1", from, to: "/project/final.pdf" });
+    const { files } = await service.listLibraryArtifacts({});
+    expect(files.map((file) => file.name).sort()).toEqual([
+      "FÖRECAST_%.pdf",
+      "FÖRECAST_%.pdf",
+      "final.pdf",
+    ]);
+  });
+
   it("limits both returned rows and cursor to the server-authorized tasks", async () => {
     const single = await service.listLibraryArtifacts({ limit: 1 }, ["t1"]);
     expect(single.files.map((file) => file.id)).toEqual(["artifact:a1"]);

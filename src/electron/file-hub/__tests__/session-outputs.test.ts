@@ -37,6 +37,7 @@ describe("files the Library lists", () => {
     "node_modules/pkg/README.md",
     "tmp/draft.docx",
     "report",
+    "certs/server.key",
   ])("leaves out %s", (file) => expect(isLibraryOutput(file)).toBe(false));
 });
 

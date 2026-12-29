@@ -13,7 +13,8 @@ const RESULT_TYPES = [
   "mp4|mov|m4v|webm|mkv|avi|mpe?g",
   "mp3|wav|ogg|m4a|flac|aac|opus",
   "xlsx?|xlsm|ods|numbers|csv|tsv",
-  "pptx?|odp|key",
+  // Not Keynote's "key": private keys end that way too.
+  "pptx?|odp",
   "pdf|docx?|odt|rtf|pages|epub|html?|md|markdown|txt",
   "glb|gltf|obj|fbx|stl|usdz?|blend",
   "zip",
@@ -87,6 +88,20 @@ export function filesMadeBySession(events: TaskEvent[], root: string): SessionFi
     .filter(({ file, made }) => made && isPathStrictlyInside(root, file))
     .filter(({ file }) => isLibraryOutput(relativeTo(root, file)))
     .map(({ file, at, event }) => ({ file, at, event }));
+}
+
+/** The files a session renamed, oldest first. */
+export function filesRenamedBySession(
+  events: TaskEvent[],
+  root: string,
+): { from: string; to: string }[] {
+  return events
+    .filter(({ payload }) => payload?.action === "rename" && text(payload.from) && text(payload.to))
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .map(({ payload }) => ({
+      from: resolveInWorkspace(root, text(payload.from)),
+      to: resolveInWorkspace(root, text(payload.to)),
+    }));
 }
 
 /** Whether an answer can name a result at all, before the folder is searched for it. */

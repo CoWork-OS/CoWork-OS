@@ -44,6 +44,9 @@ describe("SessionOutputRecorder", () => {
           return created;
         },
         findByTaskId: async (id) => saved.filter(({ taskId }) => taskId === id),
+        move: async ({ from, to }) => {
+          for (const entry of saved) if (entry.path === from) entry.path = to;
+        },
         findLatestByPath: async (file) => saved.filter((entry) => entry.path === file).at(-1),
       },
     });
@@ -147,6 +150,31 @@ describe("SessionOutputRecorder", () => {
     expect(saved).toEqual([]);
   });
 
+  it("keeps a saved file that a later turn renames as one file", async () => {
+    await write("draft.docx");
+    say("file_created", { path: "draft.docx" });
+    await recorder.record("t1");
+    await fs.rename(path.join(root, "draft.docx"), path.join(root, "final.docx"));
+    const renamed = { action: "rename", from: "draft.docx", to: "final.docx" };
+    say("file_modified", renamed, STARTED + 40_000);
+    await recorder.record("t1");
+    expect(names()).toEqual(["final.docx"]);
+  });
+
+  it("finds what a command made in a turn that a queued message followed at once", async () => {
+    say("user_message", { message: "Export the venues" }, STARTED);
+    say("tool_call", { tool: "run_command" });
+    await write("out/venues.csv");
+    say("assistant_message", { message: "They are in `out/venues.csv`." }, STARTED + 2_000);
+    say("user_message", { message: "Now say hello" }, STARTED + 3_000);
+    task.status = "executing";
+    expect(await recorder.record("t1", { turnEndedAt: STARTED + 2_500 })).toBe(false);
+    say("assistant_message", { message: "Hello." }, STARTED + 4_000);
+    task.status = "completed";
+    await recorder.record("t1", { turnEndedAt: STARTED + 4_500 });
+    expect(names()).toEqual(["out/venues.csv"]);
+  });
+
   it("waits for a paused session only when a chat channel would be sent its files", async () => {
     await write("notes.md");
     say("file_created", { path: "notes.md" });
@@ -168,9 +196,9 @@ describe("SessionOutputRecorder", () => {
     say("assistant_message", { message: "The budget is in `out/budget.xlsx`." });
     await recorder.record("t1");
     expect(names()).toEqual([]);
-    await recorder.record("t1", { commands: true });
+    await recorder.record("t1", { turnEndedAt: Date.now() });
     expect(names()).toEqual([path.join("out", "budget.xlsx")]);
-    await recorder.record("t1", { commands: true });
+    await recorder.record("t1", { turnEndedAt: Date.now() });
     expect(saved).toHaveLength(1);
   });
 
@@ -180,10 +208,10 @@ describe("SessionOutputRecorder", () => {
     await fs.utimes(path.join(root, "old.pdf"), before, before);
     await write("new.pdf");
     say("assistant_message", { message: "See old.pdf and new.pdf." });
-    await recorder.record("t1", { commands: true });
+    await recorder.record("t1", { turnEndedAt: Date.now() });
     expect(saved).toEqual([]);
     say("tool_call", { tool: "run_command" });
-    await recorder.record("t1", { commands: true });
+    await recorder.record("t1", { turnEndedAt: Date.now() });
     expect(names()).toEqual(["new.pdf"]);
   });
 
@@ -193,7 +221,7 @@ describe("SessionOutputRecorder", () => {
     say("assistant_message", { message: "part.pdf is ready." });
     const child = { path: path.join(root, "part.pdf"), createdAt: STARTED + 5_000 };
     saved.push({ id: "child", taskId: "t2", ...child } as Artifact);
-    await recorder.record("t1", { commands: true });
+    await recorder.record("t1", { turnEndedAt: Date.now() });
     expect(saved).toHaveLength(1);
   });
 

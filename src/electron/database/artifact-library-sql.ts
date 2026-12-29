@@ -18,6 +18,14 @@ type LibraryArtifactRow = {
   task_title: string;
 };
 
+/** Keeps a session's records of a file it renamed with that file. */
+export function moveArtifacts(
+  db: Database.Database,
+  { taskId, from, to }: { taskId: string; from: string; to: string },
+): void {
+  db.prepare("UPDATE artifacts SET path = ? WHERE task_id = ? AND path = ?").run(to, taskId, from);
+}
+
 /**
  * The newest saved task artifacts across every workspace, one per file, with the
  * workspace folder each one belongs to, for the Library's Artifacts source.

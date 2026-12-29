@@ -343,6 +343,11 @@ export class SkillRegistry {
    * Fetch the static catalog.json and cache it.
    */
   private async fetchCatalog(): Promise<SkillRegistryEntry[]> {
+    return this.loadCatalog().catch(() => []);
+  }
+
+  /** Rejects when the catalog can't be reached and no earlier copy is at hand. */
+  private async loadCatalog(): Promise<SkillRegistryEntry[]> {
     if (this.catalogCache && Date.now() - this.catalogCache.fetchedAt < CATALOG_CACHE_TTL_MS) {
       return this.catalogCache.entries;
     }
@@ -364,7 +369,8 @@ export class SkillRegistry {
       return entries;
     } catch (error) {
       console.error("[SkillRegistry] Failed to fetch catalog:", error);
-      return this.catalogCache?.entries || [];
+      if (this.catalogCache) return this.catalogCache.entries;
+      throw error;
     }
   }
 
@@ -1302,6 +1308,7 @@ export class SkillRegistry {
         page,
         pageSize,
         results: [],
+        failed: true,
       };
     }
   }
@@ -1316,9 +1323,11 @@ export class SkillRegistry {
 
     try {
       let results: SkillRegistryEntry[] = [];
+      // The request answers null when ClawHub can't be reached or refuses it.
+      let value: unknown;
 
       if (!trimmed) {
-        const value = await this.fetchClawHubConvex("query", "skills:listPublicPageV4", {
+        value = await this.fetchClawHubConvex("query", "skills:listPublicPageV4", {
           numItems: pageSize,
           sort: "downloads",
           dir: "desc",
@@ -1339,7 +1348,7 @@ export class SkillRegistry {
           .map((item) => this.mapClawHubListItem(item))
           .filter((entry): entry is SkillRegistryEntry => Boolean(entry));
       } else {
-        const value = await this.fetchClawHubConvex("action", "search:searchSkills", {
+        value = await this.fetchClawHubConvex("action", "search:searchSkills", {
           query: trimmed,
           highlightedOnly: false,
           nonSuspiciousOnly: false,
@@ -1368,6 +1377,7 @@ export class SkillRegistry {
         page,
         pageSize,
         results: results.slice((page - 1) * pageSize, page * pageSize),
+        ...(value === null && results.length === 0 && { failed: true as const }),
       };
     } catch (error) {
       console.error("[SkillRegistry] ClawHub search failed:", error);
@@ -1377,6 +1387,7 @@ export class SkillRegistry {
         page,
         pageSize,
         results: [],
+        failed: true,
       };
     }
   }
@@ -1390,7 +1401,7 @@ export class SkillRegistry {
     pageSize: number,
   ): Promise<SkillSearchResult> {
     try {
-      const entries = await this.fetchCatalog();
+      const entries = await this.loadCatalog();
       const q = (query || "").toLowerCase().trim();
 
       const filtered = q
@@ -1416,7 +1427,7 @@ export class SkillRegistry {
       };
     } catch (error) {
       console.error("[SkillRegistry] Catalog search failed:", error);
-      return { query, total: 0, page, pageSize, results: [] };
+      return { query, total: 0, page, pageSize, results: [], failed: true };
     }
   }
 

@@ -260,14 +260,20 @@ export function SkillHubBrowser({
 
       let search: CatalogSearch;
       try {
-        const { results } =
+        const { results, failed } =
           catalog === "browse"
             ? await window.electronAPI.searchSkillRegistry(query)
             : await window.electronAPI.searchClawHubSkills(
                 query,
                 query ? undefined : { pageSize: 10 },
               );
-        search = { query, status: "done", results };
+        search = failed
+          ? {
+              query,
+              status: "error",
+              message: `Could not reach ${catalog === "browse" ? "the CoWork registry" : "ClawHub"}. Try again later.`,
+            }
+          : { query, status: "done", results };
       } catch (error: unknown) {
         search = {
           query,
@@ -281,9 +287,9 @@ export function SkillHubBrowser({
       setSearches((current) => ({ ...current, [catalog]: search }));
       if (targetId && search.status === "done") {
         setSelectedSkill(
-          search.results.find(
-            (skill) => skill.id === targetId || skill.name.toLowerCase() === query.toLowerCase(),
-          ) || null,
+          search.results.find((skill) => skill.id === targetId) ??
+            search.results.find((skill) => skill.name.toLowerCase() === query.toLowerCase()) ??
+            null,
         );
       }
     },
@@ -683,8 +689,7 @@ export function SkillHubBrowser({
           renderSearchResults(registrySearch.results, handleInstall)
         ) : (
           <div className="settings-empty">
-            No results were returned. The registry may have no matches or its search may be
-            unavailable; try another term or refresh.
+            Nothing found for “{registrySearch.query}”. Try another word.
           </div>
         )
       ) : registrySearch?.status === "error" ? (
@@ -761,8 +766,8 @@ export function SkillHubBrowser({
         </div>
       ) : clawHubSearch?.status === "done" && clawHubSearch.query ? (
         <div className="settings-empty">
-          No results were returned. ClawHub may have no matches or its search may be unavailable;
-          try the exact slug or paste a ClawHub page URL above.
+          Nothing found for “{clawHubSearch.query}”. Try the exact slug, or paste a ClawHub page URL
+          above.
         </div>
       ) : isSearchingClawHub ? (
         <div className="settings-empty">

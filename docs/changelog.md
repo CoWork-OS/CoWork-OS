@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A row in **Work** says how the work stands only when that matters: it needs you, runs, stopped or is partly done. Finished sessions show their title and time, without "Completed" or "Unverified" and the repeated "View result"; the panel beside the list still has all of it.
 - A session that is named after your request now has a title that ends on a whole word, up to 72 characters, instead of stopping after 50, often inside a word. Titles cut earlier are shown the new way too, in Work, the session list, the tabs, search and Home.
 - Every page title in the Calm style now has the same typeface and size. Work, Library, Team, Automations, Build, Devices and Mission Control used a serif one, while Home, Bots and Inbox did not.
+- **Add tools** starts with the apps and channels you can connect, and says plainly how each tool stands: **Connected**, **Account added**, **Off** or what a skill still needs. It used to say "readiness unknown" on nearly every card. A search puts tools with that name first, and a catalog that can't be reached is named instead of passing for no result, also in the Skill Store and the Feature Pack store.
 - The start screens are shorter. On Home a suggestion is one line that opens to the full card, and **Recent work** is folded until you open it; it then stays open. Build no longer explains the folder and keys on every visit, and **Build a personal app** is below the examples.
 
 ### Removed

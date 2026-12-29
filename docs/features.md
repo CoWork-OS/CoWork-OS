@@ -1450,7 +1450,7 @@ See [Remote Access](remote-access.md) for details.
 
 ## Enterprise MCP Connectors
 
-Pre-built connectors for enterprise integrations, local services, and creative workflows. Install from **Settings > Tools & Integrations > Connectors**, or browse everything in **Settings > Tools & Integrations > Add tools**. The [Connector Inventory](connector-inventory.md) lists every shipped connector, channel and skill with its actions and requirements. **Settings > Tools & Integrations > Add tools** searches available and installed packs, skills, native integrations, channels, and MCP servers before opening their setup surfaces; see [Add tools discovery](add-tools-discovery.md) for what its readiness states establish.
+Pre-built connectors for enterprise integrations, local services, and creative workflows. Install from **Settings > Tools & Integrations > Connectors**, or browse everything in **Settings > Tools & Integrations > Add tools**. The [Connector Inventory](connector-inventory.md) lists every shipped connector, channel and skill with its actions and requirements. **Settings > Tools & Integrations > Add tools** finds apps, channels, skills, Feature Packs and MCP servers, shows which are set up and opens the page where you finish; see [Add tools discovery](add-tools-discovery.md) for what its labels mean.
 
 <p align="center">
   <img src="../resources/branding/images/cowork-os-11.webp" alt="Connector catalog" width="700">

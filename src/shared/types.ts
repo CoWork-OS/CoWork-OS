@@ -11927,6 +11927,8 @@ export interface SkillSearchResult {
   page: number;
   pageSize: number;
   results: SkillRegistryEntry[];
+  /** The catalog could not be reached, so an empty list doesn't mean that nothing matches. */
+  failed?: true;
 }
 
 // Install progress event

@@ -103,7 +103,7 @@ export class UpdateWindow implements UpdateWindowView {
     this.window = win;
     this.height = INITIAL_HEIGHT;
 
-    const icon = getDesktopIconImage();
+    const icon = getDesktopIconImage(nativeTheme.shouldUseDarkColors ? "dark" : "light");
     const iconDataUrl =
       icon && !icon.isEmpty() ? icon.resize({ width: 128, height: 128 }).toDataURL() : undefined;
     const html = buildUpdateWindowHtml({

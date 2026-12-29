@@ -558,6 +558,11 @@ async function smokeMac({ releaseDir, expectedVersion, allowUnsigned, mockKeycha
         `Expected LSMinimumSystemVersion ${PLATFORM_SUPPORT.macos.minimumProductVersion}, found ${minimumSystemVersion}`,
       );
     }
+    // macOS reads the light and dark app icons from this catalog; without it every Mac shows one.
+    if (plistValue(plistPath, "CFBundleIconName") !== "AppIcon") {
+      throw new Error("Expected CFBundleIconName AppIcon in the packaged app");
+    }
+    await fs.access(path.join(appPath, "Contents", "Resources", "Assets.car"));
 
     const executablePath = path.join(appPath, "Contents", "MacOS", executableName);
     await fs.access(executablePath, fsConstants.X_OK);

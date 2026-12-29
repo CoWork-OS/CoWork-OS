@@ -45,7 +45,9 @@ describe.runIf(process.platform === "darwin")("brandElectronApp", () => {
     );
     const icon = path.join(root, "icon.icns");
     fs.writeFileSync(icon, "cowork-icon");
-    return { app, icon };
+    const catalog = path.join(root, "Assets.car");
+    fs.writeFileSync(catalog, "cowork-catalog");
+    return { app, icon, catalog };
   }
 
   function plistValue(app: string, key: string) {
@@ -59,27 +61,47 @@ describe.runIf(process.platform === "darwin")("brandElectronApp", () => {
   }
 
   it("replaces the stock Electron icon and identifier, then reports no change on a rerun", () => {
-    const { app, icon } = makeStockApp();
+    const { app, icon, catalog } = makeStockApp();
 
-    expect(brandElectronApp({ electronApp: app, iconPath: icon, env: {} }).changed).toBe(true);
+    expect(
+      brandElectronApp({ electronApp: app, iconPath: icon, catalogPath: catalog, env: {} }).changed,
+    ).toBe(true);
     expect(plistValue(app, "CFBundleIconFile")).toBe("cowork-os.icns");
+    expect(plistValue(app, "CFBundleIconName")).toBe("AppIcon");
     expect(plistValue(app, "CFBundleIdentifier")).toBe(DEFAULT_DEV_BUNDLE_ID);
     expect(plistValue(app, "CFBundleDisplayName")).toBe("CoWork OS");
     expect(fs.readFileSync(path.join(app, "Contents", "Resources", "cowork-os.icns"), "utf8")).toBe(
       "cowork-icon",
     );
 
-    expect(brandElectronApp({ electronApp: app, iconPath: icon, env: {} }).changed).toBe(false);
+    expect(
+      brandElectronApp({ electronApp: app, iconPath: icon, catalogPath: catalog, env: {} }).changed,
+    ).toBe(false);
   });
 
   it("copies the icon again when build/icon.icns changes", () => {
-    const { app, icon } = makeStockApp();
-    brandElectronApp({ electronApp: app, iconPath: icon, env: {} });
+    const { app, icon, catalog } = makeStockApp();
+    brandElectronApp({ electronApp: app, iconPath: icon, catalogPath: catalog, env: {} });
     fs.writeFileSync(icon, "new-cowork-icon");
 
-    expect(brandElectronApp({ electronApp: app, iconPath: icon, env: {} }).changed).toBe(true);
+    expect(
+      brandElectronApp({ electronApp: app, iconPath: icon, catalogPath: catalog, env: {} }).changed,
+    ).toBe(true);
     expect(fs.readFileSync(path.join(app, "Contents", "Resources", "cowork-os.icns"), "utf8")).toBe(
       "new-cowork-icon",
     );
+  });
+
+  it("copies the light and dark icon catalog, and again when it changes", () => {
+    const { app, icon, catalog } = makeStockApp();
+    const installed = path.join(app, "Contents", "Resources", "Assets.car");
+    brandElectronApp({ electronApp: app, iconPath: icon, catalogPath: catalog, env: {} });
+    expect(fs.readFileSync(installed, "utf8")).toBe("cowork-catalog");
+
+    fs.writeFileSync(catalog, "new-cowork-catalog");
+    expect(
+      brandElectronApp({ electronApp: app, iconPath: icon, catalogPath: catalog, env: {} }).changed,
+    ).toBe(true);
+    expect(fs.readFileSync(installed, "utf8")).toBe("new-cowork-catalog");
   });
 });

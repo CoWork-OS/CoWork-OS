@@ -1,6 +1,7 @@
 import { messageMenuRef } from "./message-menu-source";
 import { getFollowUpHold } from "../../utils/task-working-state";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
+import { useUsageLimitWait } from "../../state/usage-limit-store";
 import { createPortal, flushSync } from "react-dom";
 import { supersededAnswerSurfaceEvents } from "../../utils/superseded-answer-surfaces";
 import { useTranscriptSearchJump } from "./useTranscriptSearchJump";
@@ -1427,6 +1428,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const lastAssistantMessage = props.lastAssistantMessage;
   // Turns the person bookmarked, to jump back to from the session's "…" menu.
   const turnBookmarks = useTurnBookmarks(props.task?.id);
+  // Its card says how it goes on; calling the last answer "Failed" would contradict that.
+  const stoppedAtLimit =
+    useUsageLimitWait(props.task?.id) !== undefined && props.task?.status === "failed";
   // Replies redone from Retry: their versions, and which version each one shows.
   const replyVersions = useMemo(() => buildReplyVersions(events), [events]);
   const [shownReplyVersion, setShownReplyVersion] = useState<Record<string, number>>({});
@@ -3795,7 +3799,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 const memoryBelowRow =
                   isStepMessage || actionsFloat || event.payload?.generatedBy === "media_preview";
                 const assistantStatusLabel =
-                  isLastAssistant && !isConversationOnlySurface
+                  isLastAssistant && !isConversationOnlySurface && !stoppedAtLimit
                     ? getAssistantBubbleStatusLabel(
                         task,
                         agentContext.getMessage("taskBlocked") || "Needs approval",

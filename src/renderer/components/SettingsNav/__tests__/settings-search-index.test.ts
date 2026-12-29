@@ -19,7 +19,7 @@ const SOURCES: Record<string, readonly string[]> = {
   notifications: ["TraySettings.tsx"],
   shortcuts: ["ShortcutSettings.tsx", "TraySettings.tsx"],
   voice: ["VoiceSettings.tsx", "VoiceSettings/LiveSessionSettings.tsx"],
-  "aimodels:llm": ["Settings.tsx#const renderLLMPanel ="],
+  "aimodels:llm": ["Settings.tsx#const renderLLMPanel =", "UsageLimit/UsageLimitSetting.tsx"],
   "aimodels:claude": ["ClaudeCodeSettings.tsx"],
   "aimodels:agents": ["ConnectedAgentsSettings.tsx"],
   "aimodels:image": ["Settings.tsx#const renderImagePanel ="],

@@ -18,10 +18,7 @@ import {
   type PullRequestStatus,
   type PullRequestStatusResult,
 } from "./pull-request-follow-up";
-import { continuesAfterTurn } from "./automated-task-detection";
-import { isPersonalRuntime } from "./connected-agents";
 import { formatPullRequestNoticeMessage } from "./runtime-notice-message";
-import type { Task } from "./types";
 
 export const PULL_REQUEST_WATCH_CHANNELS = {
   LIST: "pull-request-watch:list",
@@ -228,19 +225,6 @@ const RESTARTABLE: readonly PullRequestWatchReason[] = [
 /** Whether "Keep going" can help. For any other reason the session itself has to move first. */
 export function canKeepGoing(watch: PullRequestWatch): boolean {
   return watch.phase === "needs_you" && !!watch.reason && RESTARTABLE.includes(watch.reason);
-}
-
-/**
- * Whether CoWork may ask this session to continue. Agents the person installed or added only take
- * messages the person sends (their admission checks refuse anything else), and a scheduled task or
- * a sub-agent doesn't continue after its turn. Those sessions are watched, never asked.
- */
-export function canAskWatchedSession(task: Task): boolean {
-  return (
-    continuesAfterTurn(task) &&
-    !isPersonalRuntime(task.agentConfig) &&
-    !task.agentConfig?.externalRuntime
-  );
 }
 
 /** What the watch is doing, in a few words, for the chip's details and the list in Work. */

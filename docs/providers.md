@@ -224,6 +224,20 @@ You can control when the primary route is tried again in **Settings > AI & Model
 - set it to `0` to retry the primary on the next route refresh
 - set a value up to `3600` seconds to keep the active fallback route longer before probing the primary again
 
+When the primary refuses because its plan is used up and says when the limit resets, the fallback stays in use until then, however short the cooldown is.
+
+### When a plan's usage limit is reached
+
+Without a fallback, a session that reaches its plan's usage limit stops at once instead of retrying. A card above the message box says so, with the time the limit resets when the provider states one:
+
+- **Continue when it resets** sends the session on with the same model one minute after that time. It works while the desktop app is open, and the wait survives a restart.
+- **Continue later…** appears when the provider doesn't state a time. You pick one; CoWork never guesses it.
+- **Choose another model** opens the session's model menu. Once you pick a model, **Continue now** goes on with it.
+
+It is off until you ask for it in a session. To do it for all of them, turn on **Settings > AI & Models > Continue sessions after a usage limit resets**; it applies when the provider states a time. The session waits its turn when several are due, stops trying after three refusals in a row, and isn't started if CoWork opens more than 12 hours after the chosen time: you get a notification instead. Access settings and approvals stay as they are, so a request for your approval still waits for you.
+
+A session in Claude Code, or in an agent you added, runs only on messages you send yourself. There the card offers **Remind me when it resets** instead. An account that is out of credits has no reset to wait for, and CoWork says to check billing.
+
 ---
 
 ## Mixture of Agents

@@ -3769,7 +3769,8 @@ export type RuntimeNotificationKind =
   | "background_process"
   | "agent_output"
   | "watchdog"
-  | "pull_request";
+  | "pull_request"
+  | "usage_limit";
 
 export interface TaskFollowUpInput {
   /** Captured user preference, applied at a turn boundary. */
@@ -3808,6 +3809,7 @@ export interface TaskFollowUpInput {
    * started with spawn_agent finished; its report is agent output, not user input.
    * "watchdog": a steering nudge from the watchdog control loop.
    * "pull_request": a pull request the person asked CoWork to watch needs work.
+   * "usage_limit": the usage limit that stopped the session is over.
    */
   notificationKind?: RuntimeNotificationKind;
   /** Stable ID used to correlate an agent message with its delivery event. */

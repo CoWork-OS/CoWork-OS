@@ -54,4 +54,14 @@ describe("formatProviderErrorForDisplay", () => {
     expect(formatProviderErrorForDisplay("")).toBe("Provider error");
     expect(formatProviderErrorForDisplay("   ")).toBe("Provider error");
   });
+
+  it("doesn't tell the person to wait a minute for a plan's limit", () => {
+    const text = "The plan's usage limit was reached, so this stopped before it was finished.";
+    expect(
+      formatProviderErrorForDisplay("You have hit your ChatGPT usage limit. Try again in ~94 min."),
+    ).toBe(text);
+    expect(
+      formatProviderErrorForDisplay("429 Try again in 2h3m", { providerReason: "usage_limit" }),
+    ).toBe(text);
+  });
 });

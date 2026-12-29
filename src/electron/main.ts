@@ -190,6 +190,7 @@ import { MCPClientManager } from "./mcp/client/MCPClientManager";
 import { MCPEventService } from "./mcp/events/MCPEventService";
 import { trayManager } from "./tray";
 import { attachCompletionAlerts } from "./notifications/completion-alerts";
+import { usageLimitAlert } from "./agent/usage-limit-service";
 import { KeepAwakeController, countWorkingTasks } from "./power/keep-awake";
 import { createQuitConfirmation, quitConfirmationText } from "./utils/quit-confirmation";
 import {
@@ -3028,6 +3029,7 @@ if (isMacSafeStorageMigrationWorker) {
                   })
                 ).enabled
               : false,
+          usageLimit: usageLimitAlert,
           notify: (notification) => getNotificationService()?.add(notification),
           reportError: (error) => logger.warn("Could not raise a completion alert:", error),
         });

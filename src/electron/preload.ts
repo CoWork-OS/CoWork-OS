@@ -85,6 +85,7 @@ import {
   type PullRequestMergeResult,
   type PullRequestWatch,
 } from "../shared/pull-request-watch";
+import { USAGE_LIMIT_CHANNELS, type UsageLimitState } from "../shared/usage-limit-wait";
 import { RELEASE_CHANNELS, type ReleaseReviewAPI } from "../shared/release-review";
 import type {
   RepositoryPreflightRequest,
@@ -3099,6 +3100,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
     const listener = (_: unknown, watches: PullRequestWatch[]) => callback(watches);
     ipcRenderer.on(PULL_REQUEST_WATCH_CHANNELS.CHANGED, listener);
     return () => ipcRenderer.removeListener(PULL_REQUEST_WATCH_CHANNELS.CHANGED, listener);
+  },
+  getUsageLimits: () => ipcRenderer.invoke(USAGE_LIMIT_CHANNELS.GET) as Promise<UsageLimitState>,
+  waitForUsageLimit: (taskId: string, at?: number) =>
+    ipcRenderer.invoke(USAGE_LIMIT_CHANNELS.WAIT, { taskId, at }) as Promise<UsageLimitState>,
+  cancelUsageLimitWait: (taskId: string) =>
+    ipcRenderer.invoke(USAGE_LIMIT_CHANNELS.CANCEL, { taskId }) as Promise<UsageLimitState>,
+  setAlwaysContinueAfterLimit: (always: boolean) =>
+    ipcRenderer.invoke(USAGE_LIMIT_CHANNELS.SET_ALWAYS, { always }) as Promise<UsageLimitState>,
+  onUsageLimitsChanged: (callback: (state: UsageLimitState) => void) => {
+    const listener = (_: unknown, state: UsageLimitState) => callback(state);
+    ipcRenderer.on(USAGE_LIMIT_CHANNELS.CHANGED, listener);
+    return () => ipcRenderer.removeListener(USAGE_LIMIT_CHANNELS.CHANGED, listener);
   },
 
   listTaskTraceRuns: (request?: import("../shared/types").ListTaskTraceRunsRequest) =>
@@ -7013,6 +7026,13 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     headSha: string,
   ) => Promise<PullRequestMergeResult>;
   onPullRequestWatchesChanged: (callback: (watches: PullRequestWatch[]) => void) => () => void;
+  /** Sessions stopped at a plan's usage limit, and whether they continue by themselves. */
+  getUsageLimits: () => Promise<UsageLimitState>;
+  /** Continue (or remind, for agents that only take the person's messages) after the reset or `at`. */
+  waitForUsageLimit: (taskId: string, at?: number) => Promise<UsageLimitState>;
+  cancelUsageLimitWait: (taskId: string) => Promise<UsageLimitState>;
+  setAlwaysContinueAfterLimit: (always: boolean) => Promise<UsageLimitState>;
+  onUsageLimitsChanged: (callback: (state: UsageLimitState) => void) => () => void;
   getQueuedTaskInputs: (
     taskId: string,
   ) => Promise<import("../shared/queued-task-input").QueuedTaskInput[]>;

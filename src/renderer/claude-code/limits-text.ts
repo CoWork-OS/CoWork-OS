@@ -4,18 +4,9 @@ import {
   type ClaudeCodeLimits,
   type ClaudeCodeLimitWindow,
 } from "../../shared/claude-code-runtime";
+import { formatLimitTime } from "../../shared/usage-limit-text";
 
-/** "3:40 PM" today, "Mon 9:00 AM" this week, "Jan 4, 9:00 AM" later. Local time. */
-export function formatLimitTime(at: number, now = Date.now(), locale?: string): string {
-  const date = new Date(at);
-  const time: Intl.DateTimeFormatOptions = { hour: "numeric", minute: "2-digit" };
-  if (date.toDateString() === new Date(now).toDateString()) {
-    return date.toLocaleTimeString(locale, time);
-  }
-  return Math.abs(at - now) < 6 * 24 * 60 * 60 * 1000
-    ? date.toLocaleString(locale, { weekday: "short", ...time })
-    : date.toLocaleString(locale, { month: "short", day: "numeric", ...time });
-}
+export { formatLimitTime };
 
 /** A notice about a window that has reset since says nothing about now. */
 export function currentLimitNotice(

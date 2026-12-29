@@ -66,6 +66,7 @@ import {
   EllipsisVertical,
   Ellipsis,
   SlidersHorizontal,
+  Hourglass,
   MessageSquare,
   SquarePen,
   Plus,
@@ -73,6 +74,8 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { describeUsageLimit } from "../../shared/usage-limit-text";
+import { useUsageLimits } from "../state/usage-limit-store";
 import { resolveTwinIcon } from "../utils/twin-icons";
 import { stripAllEmojis } from "../utils/emoji-replacer";
 import { Task, Workspace, UiDensity, isTempWorkspaceId } from "../../shared/types";
@@ -1077,6 +1080,11 @@ function SidebarComponent({
   // Keep the full session history visible by default. Users can still hide
   // failed/cancelled roots from the optional session filter panel.
   const [showFailedSessions, setShowFailedSessions] = useState(true);
+  const { waits: usageLimitWaits } = useUsageLimits();
+  const limitWaits = useMemo(
+    () => new Map(usageLimitWaits.map((wait) => [wait.taskId, wait])),
+    [usageLimitWaits],
+  );
   const [showSessionFilters, setShowSessionFilters] = useState(false);
   const [sessionStateFilter, setSessionStateFilter] = useState<SidebarSessionFilter>("all");
   const [pinActionError, setPinActionError] = useState<string | null>(null);
@@ -1637,8 +1645,11 @@ function SidebarComponent({
     // Get root tasks (no parent) and sort by creation time (newest first)
     let rootTasks = tasks
       .filter((t) => !t.parentTaskId && shouldShowTaskInSidebarSessions(t))
-      .filter((t) =>
-        shouldShowRootTaskInSidebar(t, uiDensity, showFailedSessions, hasPinnedDescendant(t.id)),
+      .filter(
+        (t) =>
+          // Stopped at a usage limit, it still goes on, so it stays in view.
+          limitWaits.has(t.id) ||
+          shouldShowRootTaskInSidebar(t, uiDensity, showFailedSessions, hasPinnedDescendant(t.id)),
       )
       .sort(compareTasksByPinAndRecency);
 
@@ -1692,7 +1703,7 @@ function SidebarComponent({
 
     const remainingNodes = rootTasks.filter((task) => !consumed.has(task.id)).map(buildNode);
     return [...groupedNodes, ...remainingNodes].sort(compareTaskTreeNodes);
-  }, [tasks, uiDensity, showFailedSessions]);
+  }, [tasks, uiDensity, showFailedSessions, limitWaits]);
 
   // Split root tasks into user-created vs automated sessions.
   // Automated sessions (improvement, cron, hook, api, heartbeat) are rendered
@@ -1715,8 +1726,11 @@ function SidebarComponent({
 
   // Count hidden failed sessions for the toggle label
   const failedSessionCount = useMemo(() => {
-    return countHiddenFailedSessions(tasks, uiDensity);
-  }, [tasks, uiDensity]);
+    return countHiddenFailedSessions(
+      tasks.filter((task) => !limitWaits.has(task.id)),
+      uiDensity,
+    );
+  }, [tasks, uiDensity, limitWaits]);
 
   const searchedTaskTree = useMemo(
     () => searchUserTasks(normalizedSessionSearch),
@@ -2744,6 +2758,7 @@ function SidebarComponent({
         : activity?.category === "running"
           ? "executing"
           : task.status;
+    const limitWait = rowStatus === "failed" ? limitWaits.get(task.id) : undefined;
     // The main process refuses to archive a session with running work (it would keep going unseen).
     const archiveBlockedByRunningWork =
       (isActiveTaskStatus(task.status) && !isIdleFork(task)) || activity?.category === "running";
@@ -2902,22 +2917,28 @@ function SidebarComponent({
         </span>
 
         <span
-          className={`cli-task-status ${getStatusClass(rowStatus, showCompletionAttention)}`}
+          className={`cli-task-status ${limitWait ? "" : getStatusClass(rowStatus, showCompletionAttention)}`}
           title={
             compactRunning
               ? "Running"
-              : rowStatus === "failed"
-                ? "Failed"
-                : rowStatus === "cancelled"
-                  ? "Cancelled"
-                  : undefined
+              : limitWait
+                ? describeUsageLimit(limitWait)
+                : rowStatus === "failed"
+                  ? "Failed"
+                  : rowStatus === "cancelled"
+                    ? "Cancelled"
+                    : undefined
           }
-          aria-hidden={compactRunning ? undefined : true}
-          role={compactRunning ? "img" : undefined}
-          aria-label={compactRunning ? "Running" : undefined}
+          aria-hidden={compactRunning || limitWait ? undefined : true}
+          role={compactRunning || limitWait ? "img" : undefined}
+          aria-label={
+            compactRunning ? "Running" : limitWait ? describeUsageLimit(limitWait) : undefined
+          }
         >
           {compactRunning ? (
             <span className="cli-session-indicator calm-running-ring" />
+          ) : limitWait ? (
+            <Hourglass className="calm-session-icon" size={14} strokeWidth={1.65} />
           ) : (
             getStatusIndicator(rowStatus, false)
           )}

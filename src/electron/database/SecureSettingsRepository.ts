@@ -134,6 +134,8 @@ export type SettingsCategory =
   | `release-review:${string}`
   // Pull requests CoWork keeps watching, with what it last saw and did (all sessions).
   | "pull-request-watches"
+  // Sessions that stopped at a plan's usage limit, and what happens after the reset.
+  | "usage-limits"
   | "release-review-recipes"
   // Tokens CoWork uses to read vault references (1Password, Bitwarden Secrets Manager).
   | "secret-sources"

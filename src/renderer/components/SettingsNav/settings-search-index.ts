@@ -163,6 +163,10 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
       anchor: "Profile-Based Routing",
     },
     {
+      title: "Continue sessions after a usage limit resets",
+      keywords: ["plan limit", "quota", "rate limit", "resume", "chatgpt limit"],
+    },
+    {
       title: "Provider Failover",
       keywords: ["backup provider", "fallback model", "outage", "retry"],
     },

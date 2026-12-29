@@ -604,6 +604,7 @@ const RUNTIME_NOTICE_TURN_TITLE: Record<RuntimeNoticeView["source"], string> = {
   agent: "Continued after a sub-agent's report",
   process: "Continued after a background command",
   pull_request: "Continued for the pull request",
+  usage_limit: "Continued after the usage limit",
 };
 
 export function renderEventTitle(

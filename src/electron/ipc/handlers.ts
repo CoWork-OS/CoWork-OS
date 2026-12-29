@@ -317,6 +317,7 @@ import { requirePreviewScript } from "../preview/checkout-manifest";
 import { setupVisualCheckHandlers } from "./visual-check-handlers";
 import { setupRelatedBranchHandlers } from "./related-branch-handlers";
 import { setupPullRequestWatchHandlers } from "./pull-request-watch-handlers";
+import { setupUsageLimitHandlers } from "./usage-limit-handlers";
 import { setupReleaseReviewHandlers } from "./release-review-handlers";
 import { setupRepositoryPreflight } from "./repository-preflight";
 import { assertTerminalShellAllowed } from "../terminal/terminal-shell-policy";
@@ -7013,6 +7014,15 @@ export async function setupIpcHandlers(
     authorizeTask: authorizeTaskForEvent,
   });
   _app.on("will-quit", () => pullRequestWatch.stop());
+  const usageLimits = setupUsageLimitHandlers({
+    agentDaemon,
+    settings: secureSettingsRepo,
+    getNotifications: getNotificationService,
+    getMainWindow: computerUseMainWindow,
+    isOwner: checkoutReview.isOwner,
+    authorizeTask: authorizeTaskForEvent,
+  });
+  _app.on("will-quit", () => usageLimits.stop());
   const loadSkillsConfig = (): SkillsConfig => {
     const stored = secureSettingsRepo.load<Partial<SkillsConfig>>("skills") || {};
     return {

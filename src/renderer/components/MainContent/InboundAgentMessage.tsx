@@ -7,7 +7,7 @@
  */
 
 import { type ReactNode } from "react";
-import { GitPullRequest, SquareTerminal } from "lucide-react";
+import { GitPullRequest, Hourglass, SquareTerminal } from "lucide-react";
 import type { AgentMessageReceipt } from "../../../shared/agent-message-receipt";
 import type { BotMascotId } from "../../../shared/bot-mascots";
 import { isLongMessage, parseRuntimeNoticeMessage } from "../../../shared/runtime-notice-message";
@@ -49,12 +49,15 @@ export function InboundAgentMessage({
   const notice = parseRuntimeNoticeMessage(message);
   const isProcess = notice?.source === "process";
   const isPullRequest = notice?.source === "pull_request";
+  const isUsageLimit = notice?.source === "usage_limit";
   const senderTaskId = notice?.taskId || receipt.senderTaskId;
   const name = isProcess
     ? "Background command"
     : isPullRequest
       ? "Pull request watch"
-      : stripAgentRoleSuffix(senderLabel);
+      : isUsageLimit
+        ? "Usage limit"
+        : stripAgentRoleSuffix(senderLabel);
   const openAgent =
     onOpenAgent && senderTaskId && glyphs.has(senderTaskId)
       ? () => onOpenAgent(senderTaskId)
@@ -84,6 +87,8 @@ export function InboundAgentMessage({
           <SquareTerminal size={16} />
         ) : isPullRequest ? (
           <GitPullRequest size={16} />
+        ) : isUsageLimit ? (
+          <Hourglass size={16} />
         ) : (
           <AgentGlyph
             glyph={

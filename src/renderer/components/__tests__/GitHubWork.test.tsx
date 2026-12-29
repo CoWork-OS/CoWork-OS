@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildComposerDraftKey } from "../../../shared/composer-drafts";
 import type { GitHubItem, GitHubProjectWork, GitHubWork } from "../../../shared/github-work";
 import { newPullRequestWatch } from "../../../shared/pull-request-watch";
 import { ComposerDraftStore } from "../../state/composer-draft-store";
@@ -89,6 +90,18 @@ describe("GitHub in Work", () => {
     });
   });
 
+  it("keeps a pull request that needs the person first, also when a session worked on it", () => {
+    const session = { taskId: "t", title: "Made it" };
+    const pulls = [
+      item(7, { kind: "pull_request", mine: true, forYou: "needs_work", session }),
+      item(8, { kind: "pull_request", forYou: "review_requested", session }),
+      item(9, { kind: "pull_request", session }),
+    ];
+    const found = numbers([project(pulls)], [], NO_GITHUB_FILTERS);
+    expect(found.for_you).toEqual(expect.arrayContaining([7, 8]));
+    expect(found.pull_request).toEqual([9]);
+  });
+
   it("sorts across projects, so started work comes last whatever project it is in", () => {
     const other = project([item(6, { repo: "gears", updatedAt: 1 })], { repo: "gears" });
     expect(numbers([project([items[4]]), other], [], NO_GITHUB_FILTERS)).toEqual({
@@ -170,6 +183,16 @@ describe("drafting a session from GitHub", () => {
     const draft = await store.load(owner);
     expect(draft?.text.match(/Work on issue #4/g)).toHaveLength(1);
     expect(draft?.checkout).toEqual({ mode: "worktree" });
+  });
+
+  it("writes nothing when the saved draft can't be read", async () => {
+    const upsert = vi.fn();
+    const store = new ComposerDraftStore({
+      transport: { get: () => Promise.reject(new Error("busy")), upsert } as never,
+    });
+    await expect(draftGitHubSession(store, "w1", item(4))).rejects.toThrow("busy");
+    expect(store.get(buildComposerDraftKey(owner))).toBeNull();
+    expect(upsert).not.toHaveBeenCalled();
   });
 
   it("keeps what the person was writing, and the checkout they chose", async () => {

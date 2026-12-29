@@ -8414,7 +8414,14 @@ export function App() {
       closeSidebarDrawer();
       clearRemoteTaskView();
       setCurrentView("main");
-      void draftGitHubSession(composerDraftStore, workspace.id, item);
+      draftGitHubSession(composerDraftStore, workspace.id, item).catch(() =>
+        addToast({
+          type: "error",
+          title: "Couldn't write the request",
+          message:
+            "Your draft in this project couldn't be read, so it was left as it is. Try again.",
+        }),
+      );
     });
   };
 

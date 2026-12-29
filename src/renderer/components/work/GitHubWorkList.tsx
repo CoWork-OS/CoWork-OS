@@ -53,7 +53,10 @@ export function gitHubSections(
             .includes(query)),
     )
     .sort(compareGitHubItems);
-  const forYou = (item: GitHubItem) => !!item.forYou && !item.session;
+  // A session takes over what was assigned. A review asked again, or a pull request that got
+  // stuck after its session finished, waits for the person all the same.
+  const forYou = (item: GitHubItem) =>
+    !!item.forYou && (!item.session || item.forYou !== "assigned");
   return [
     { id: "for_you" as const, label: "For you", items: items.filter(forYou) },
     {

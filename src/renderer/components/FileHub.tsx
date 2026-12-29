@@ -624,10 +624,10 @@ function DesktopFileHub({
         )}
         {searchingAll && (
           <p className="file-hub-note">
-            {connected.length > 0
-              ? "Results from created files, project files and connected sources."
-              : "Results from created files and project files."}{" "}
-            Up to 200 files are checked in each.
+            {/* The menu above chooses only whose project folder is searched. */}
+            Created files from every project{connected.length > 0 ? ", connected sources" : ""} and
+            the folder of {listedProject?.name ?? "the open project"}. Up to 200 files are checked
+            in each.
           </p>
         )}
         {/* The menu above names the project already. */}

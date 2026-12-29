@@ -77,5 +77,5 @@ it("opens the Library on what sessions made, not on the project folder", () => {
   const pressed = markup.match(/<button[^>]*aria-pressed="true"[^>]*>([^<]*)/g);
   expect(pressed).toHaveLength(1);
   expect(pressed?.[0]).toMatch(/Created$/);
-  expect(markup).toContain('placeholder="Search created files"');
+  expect(markup).toContain('aria-label="Search created files"');
 });

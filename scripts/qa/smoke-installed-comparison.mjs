@@ -12,6 +12,7 @@ import {
   setupAcpPrograms,
   verifyAcpBranches,
 } from "./installed-adapter-steps.mjs";
+import { chooseLaunch, launchButton, launchOffers, launchValue } from "./launch-line-steps.mjs";
 
 const req = createRequire(path.join(process.cwd(), "package.json"));
 const { DatabaseManager } = req("./dist/electron/electron/database/schema.js");
@@ -129,13 +130,9 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
     const previous = () => page.locator('[data-task-id="' + seeded.task.id + '"]').first();
     const button = (name) =>
       page.getByRole("button", { name, exact: typeof name === "string" }).first();
-    const checkout = () => page.getByLabel(build ? "Build location" : "Repository checkout");
     const input = () =>
       build ? page.getByLabel("Describe what to build") : page.locator(".welcome-input").first();
-    const sharedCheck = () =>
-      page.getByLabel(
-        build ? "Check command for every variant" : "Check command for both approaches",
-      );
+    const sharedCheck = () => page.getByLabel("Check command for both approaches");
     const start = () => button(build ? "Start building" : "Start comparison");
     const picker = (label) =>
       button(
@@ -145,12 +142,7 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
             (label === "A" && noProvider ? "|^Connect AI$" : ""),
         ),
       );
-    const access = () =>
-      page
-        .locator(
-          (build ? ".calm-build-access" : ".welcome-input-container") + " .permission-access-btn",
-        )
-        .first();
+    const access = () => button(/^(Access|Permission access mode):/);
     const open = async () => {
       page.setDefaultTimeout(10500);
       await previous().click();
@@ -167,8 +159,9 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
         await button("New session").click();
       }
       await input().waitFor();
+      await launchButton(page, "Where to work").waitFor();
       await wait(
-        async () => await checkout().locator('option[value="compare"]').isEnabled(),
+        async () => await launchOffers(page, "Where to work", "compare"),
         "Compare unavailable",
       );
     };
@@ -226,8 +219,8 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
     await edits.locator("pre").filter({ hasText: "+local edit to keep" }).waitFor();
     await shot("preflight");
     await button("Close existing edits").press("Enter");
-    await checkout().selectOption("compare");
-    await page.getByLabel("Starting branch").selectOption("release");
+    await chooseLaunch(page, "Where to work", "compare");
+    await chooseLaunch(page, "Starting branch", "release");
     await input().fill(marker);
     await select("A", first, adapterPair ? /Birch Small/ : /Sonnet/);
     await select("B", second, mixed ? /Review A/ : /Birch Large/);
@@ -243,7 +236,7 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
       ({ page } = await relaunch());
       await open();
       await wait(
-        async () => (await checkout().inputValue()) === "compare",
+        async () => (await launchValue(page, "Where to work")) === "compare",
         "Comparison draft missing after restart",
       );
       assert.equal(await sharedCheck().inputValue(), check);
@@ -252,8 +245,7 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
       assert.equal(await start().isDisabled(), true);
       await access().click();
       await page
-        .locator(".permission-access-option")
-        .filter({ hasText: /Full access/ })
+        .getByRole("menuitemradio", { name: /Full access/ })
         .first()
         .click();
       await page.getByRole("heading", { name: "Turn on Full access?" }).waitFor();

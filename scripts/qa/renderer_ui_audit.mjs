@@ -1188,7 +1188,7 @@ try {
     results.push(
       "Actual app: Calm homepage loads with desktop preload in a disposable profile; narrow-window content stays within viewport",
     );
-    const composerFolder = actualPage.locator(".welcome-view .calm-folder-button");
+    const composerFolder = actualPage.locator(".welcome-view .launch-folder .launch-menu-button");
     await composerFolder.press("Enter");
     const composerFolderPicker = actualPage.getByRole("dialog", {
       name: "Choose a folder",

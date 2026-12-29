@@ -84,19 +84,6 @@ html.visual-oblivion .work-home .welcome-input-footer {
   padding: 2px 0 0;
   background: transparent;
 }
-html.visual-oblivion .work-home .welcome-input-status {
-  min-height: 32px;
-  padding: 0 4px;
-  margin-top: 8px;
-  flex-wrap: wrap;
-  gap: 2px 10px;
-}
-.work-home .welcome-input-status .input-status-left {
-  min-width: 0;
-}
-.work-home .welcome-input-status .input-status-right {
-  flex-wrap: wrap;
-}
 .work-home .work-home-activity {
   display: grid;
   gap: 28px;
@@ -307,12 +294,4 @@ html.density-full.visual-oblivion .work-home .input-right-actions .model-label-t
 html.density-full.visual-oblivion .work-home .input-left-actions > * {
   flex: 0 0 auto;
   max-width: 100%;
-}
-html.density-full.visual-oblivion .work-home .input-left-actions .folder-selector {
-  max-width: min(185px, 42cqi);
-}
-html.density-full.visual-oblivion .work-home .input-left-actions .folder-selector > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }

@@ -8,7 +8,7 @@ import {
 } from "../../../../shared/claude-code-runtime";
 import { comparisonProgramAccess, comparisonProgramProblem } from "../comparison-programs";
 import { BUILTIN_ACCESS_PROFILES } from "../../../../shared/access-profiles";
-import { comparisonBudget, RepositoryLaunchControls } from "../RepositoryLaunchControls";
+import { comparisonBudget, LaunchOptions } from "../RepositoryLaunchControls";
 import { ExistingEdits, editStatus } from "../ExistingEdits";
 import { currentRepositoryBase } from "../useRepositoryPreview";
 import {
@@ -147,20 +147,73 @@ describe("Repository launch", () => {
       expect(repositoryShortcut({ ...mac, ...change }, true)).toBeUndefined();
   });
 
-  it("renders a compact local row, with the branch, machine and existing edits before sending", () => {
-    const render = (snapshot: RepositoryPreview, manualCheck = false) =>
+  it("asks only for what a new branch or a comparison still needs", () => {
+    const render = (
+      snapshot: RepositoryPreview,
+      options: Partial<Parameters<typeof LaunchOptions>[0]> = {},
+    ) =>
       renderToStaticMarkup(
-        <RepositoryLaunchControls
+        <LaunchOptions
           preview={snapshot}
-          manualCheck={manualCheck}
-          shortcuts={{
-            mac: true,
-            models: vi.fn(),
-            checkoutRef: { current: null },
-            returnToPrompt: vi.fn(),
-          }}
-          project="Orders"
-          access="Ask for approval"
+          checkRequired
+          firstModel={firstModel}
+          models={[]}
+          onCheckout={vi.fn()}
+          onRefresh={vi.fn()}
+          onSubmit={vi.fn()}
+          busy={false}
+          {...options}
+        />,
+      );
+    expect(render({ ...preview, checkout: { mode: "local" } })).toBe("");
+
+    const branch = { ...preview, checkout: { mode: "worktree" as const } };
+    const solo = render(branch);
+    expect(solo).toContain("Check command for this branch");
+    expect(solo).toContain(`Starting commit ${commit}`);
+    expect(solo).toContain("Your existing edits stay in the folder.");
+    expect(solo).not.toContain("Approach B");
+    expect(solo).not.toContain("budget");
+    expect(render(branch, { offerCheck: false })).not.toContain("<input");
+
+    const program = render(branch, { manualCheck: true });
+    expect(program).toContain("Manual check command for Branch review");
+    expect(program).toContain("select Run checks");
+    expect(program).not.toContain("Check before finishing");
+
+    const compare = render(preview);
+    expect(compare).toContain(commit);
+    expect(compare).toContain("Approach B");
+    expect(compare).toContain("Check command for both approaches");
+    expect(compare).toContain("2 runs");
+    expect(compare).toContain("A · OpenAI");
+    expect(compare).toContain("B · Azure");
+    expect(compare).toContain("Cost unknown");
+    expect(compare).not.toContain("versions");
+
+    const three = { ...preview, checkout: { ...preview.checkout, variants: 3 as const } };
+    const build = render(three, { offerThirdRun: true, checkRequired: false });
+    expect(build).toContain('aria-label="Number of versions: 3 versions"');
+    expect(build).toContain("Check command for all versions");
+    expect(build).toContain("3 runs");
+    expect(build).not.toContain('required=""');
+
+    // A program allows only two versions, so three already chosen can still be changed.
+    expect(render(three, { offerThirdRun: false })).toContain("Number of versions: 3 versions");
+
+    const subfolder = { ...preview, info: { ...preview.info!, isSubfolder: true } };
+    for (const mode of ["local", "worktree", "compare"] as const)
+      expect(render({ ...subfolder, checkout: { mode } })).toContain(
+        "Git actions can also affect files outside",
+      );
+  });
+
+  it("shows what stops a launch in place of the commit, with a way to read the folder again", () => {
+    const render = (error?: string) =>
+      renderToStaticMarkup(
+        <LaunchOptions
+          preview={{ ...preview, checkout: { mode: "worktree" }, error }}
+          problem="This branch is unavailable."
           firstModel={firstModel}
           models={[]}
           onCheckout={vi.fn()}
@@ -169,40 +222,10 @@ describe("Repository launch", () => {
           busy={false}
         />,
       );
-    const local = render({ ...preview, checkout: { mode: "local" } });
-    expect(local).toContain("This computer");
-    expect(local).toContain("OpenAI");
-    expect(local).toContain("Cost unknown");
-    expect(local).toContain('aria-keyshortcuts="Meta+Shift+M"');
-    expect(local).toContain('aria-keyshortcuts="Meta+Shift+O"');
-    expect(local).toContain("Ask for approval");
-    expect(local).not.toContain("Check command");
-    const solo = render({ ...preview, checkout: { mode: "worktree" } });
-    expect(solo).toContain("Check command for this branch");
-    expect(solo).not.toContain("Approach B");
-    const program = render({ ...preview, checkout: { mode: "worktree" } }, true);
-    expect(program).toContain("Manual check command for Branch review");
-    expect(program).toContain("Installed program");
-    expect(program).not.toContain("Checking budget");
-    expect(program).toContain("select Run checks");
-    expect(program).not.toContain("Check before finishing");
-    expect(local).toContain("main");
-    expect(local).toContain("1 existing edit");
-    expect(render({ ...preview, info: { ...preview.info!, isSubfolder: true } })).toContain(
-      "Git actions can also affect files outside",
-    );
-    expect(local).toContain('aria-label="Repository checkout"');
-    expect(local).not.toContain('aria-label="Starting branch"');
-    const compare = render(preview);
-    expect(compare).toContain('aria-label="Starting branch"');
-    expect(compare).toContain(commit);
-    expect(compare).toContain("Approach B");
-    expect(compare).toContain("Ask for approval");
-    expect(compare).toContain("Check command for both approaches");
-    expect(compare).toContain("2 runs");
-    expect(compare).toContain("A · OpenAI");
-    expect(compare).toContain("B · Azure");
-    expect(compare).toContain("Cost unknown");
+    expect(render()).toContain("This branch is unavailable.");
+    expect(render()).not.toContain(commit);
+    expect(render()).not.toContain("Refresh");
+    expect(render("Could not read Git")).toContain("Refresh");
   });
 
   it("makes local inspection discoverable only with a supported host and pending changes", () => {

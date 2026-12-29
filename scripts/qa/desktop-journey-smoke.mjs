@@ -575,7 +575,7 @@ try {
   if (scenario === "edges") await verifyTextPreviews();
   if (scenario === "edges" && visualTheme === "calm") {
     const folderMenu = page.locator(".workspace-dropdown");
-    const trigger = page.locator(".calm-folder-button");
+    const trigger = page.locator(".launch-folder .launch-menu-button");
     await trigger.click();
     await folderMenu.waitFor();
     await page.keyboard.press("ArrowDown");

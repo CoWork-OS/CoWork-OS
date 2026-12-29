@@ -12,6 +12,13 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import {
+  chooseLaunch,
+  closeLaunchMenu,
+  launchButton,
+  launchValue,
+  openLaunchMenu,
+} from "./launch-line-steps.mjs";
 import { startLocalOllama } from "./local-ollama-fixture.mjs";
 
 const req = createRequire(path.join(process.cwd(), "package.json"));
@@ -245,8 +252,8 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
     await choose(picker(), "Review A");
     await choose(picker(), labelB);
     if (!memo) {
-      await page.getByLabel("Build location").selectOption("worktree");
-      await page.getByLabel("Starting branch").selectOption("release");
+      await chooseLaunch(page, "Where to work", "worktree");
+      await chooseLaunch(page, "Starting branch", "release");
       await page.getByLabel("Check command for this branch").fill(check);
     }
     await verify();
@@ -299,10 +306,10 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
     );
     assert.equal(await page.getByLabel("Describe what to build").inputValue(), buildMarker);
     if (!memo) {
-      assert.equal(await page.getByLabel("Build location").inputValue(), "worktree");
+      assert.equal(await launchValue(page, "Where to work"), "worktree");
       assert.equal(await page.getByLabel("Check command for this branch").inputValue(), check);
       await waitUntil(
-        async () => (await page.getByLabel("Starting branch").inputValue()) === "release",
+        async () => (await launchValue(page, "Starting branch")) === "release",
         "Build lost branch",
       );
     }
@@ -338,7 +345,7 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
       await page.getByRole("button", { name: "New session", exact: true }).first().press("Enter");
       const input = page.locator(".welcome-input").first();
       await input.waitFor();
-      assert.equal(await page.locator(".repository-launch").count(), 0);
+      assert.equal(await launchButton(page, "Where to work").count(), 0);
       const modelPicker = page
         .locator(".welcome-input-container")
         .getByRole("button", { name: /Change model source/ })
@@ -368,7 +375,7 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
     }
   }
   await newSession();
-  const checkout = () => page.getByLabel("Repository checkout");
+  const checkout = () => launchButton(page, "Where to work");
   const first = () =>
     page
       .locator(".welcome-input-container")
@@ -397,19 +404,15 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
     async () => (await first().getAttribute("aria-label"))?.includes("Review A"),
     "New session inherited a different model",
   );
-  const launch = page.locator(".repository-launch");
+  const launch = page.locator(".launch-line");
   await waitUntil(
-    async () => /budget per run/.test(await launch.innerText()),
-    "Missing the initial task budget",
+    async () => /1 existing edit/.test(await launch.innerText()),
+    "Missing the existing edit",
   );
   const location = await launch.innerText();
   assert.match(location, /main/);
-  assert.match(location, /1 existing edit/);
   assert.match(location, /workspace/i);
-  assert.match(location, /OpenAI.*Compatible/i);
-  assert.match(location, /Gateway/);
-  assert.match(location, /Cost unknown/);
-  assert.match(location, /Ask for approval/);
+  assert.equal(await page.locator(".repository-launch").count(), 0, "Local work needs no options");
   assert.match(await first().innerText(), /Default effort/);
   assert.equal(
     await page
@@ -431,10 +434,16 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
   await search.press("Escape");
   assert.ok(await focused(message()), "Closing search should restore the prompt");
   await message().press(key + "+Shift+o");
-  assert.ok(await focused(checkout()), "Checkout should take focus");
-  await checkout().press("Escape");
-  assert.ok(await focused(message()), "Closing checkout should restore the prompt");
-  assert.equal(await checkout().inputValue(), "local");
+  const chosen = page.getByRole("menuitemradio", { name: /^In this folder/ });
+  await waitUntil(async () => await focused(chosen), "The current place should take focus");
+  await inViewport(page.locator(".launch-menu"));
+  await shot("repository-keyboard-place");
+  await closeLaunchMenu(page);
+  await waitUntil(
+    async () => await focused(message()),
+    "Closing the place menu should restore the prompt",
+  );
+  assert.equal(await launchValue(page, "Where to work"), "local");
   await folder.press("Enter");
   await waitUntil(
     async () => (await folder.getAttribute("aria-expanded")) === "true",
@@ -583,8 +592,8 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
     return;
   }
   await message().fill(marker);
-  await checkout().selectOption("worktree");
-  await page.getByLabel("Starting branch").selectOption("release");
+  await chooseLaunch(page, "Where to work", "worktree");
+  await chooseLaunch(page, "Starting branch", "release");
   await page.locator(".repository-launch code").waitFor();
   assert.equal(await page.locator(".repository-launch code").getAttribute("title"), base);
   if (process.env.QA_LAUNCH === "solo") {
@@ -630,7 +639,14 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
     return;
   }
   await shot("repository-isolated");
-  await checkout().selectOption("compare");
+  await chooseLaunch(page, "Where to work", "compare");
+  await waitUntil(
+    async () =>
+      /2 runs.*budget per run.*Cost unknown/.test(
+        await page.locator(".repository-launch").innerText(),
+      ),
+    "Missing what the comparison costs",
+  );
   await choose(first(), labelB);
   assert.match(await second().getAttribute("aria-label"), /Review A/);
   const start = () => page.getByRole("button", { name: "Start comparison", exact: true });
@@ -672,7 +688,7 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
   await open(stale ? { whileClosed: () => changeCatalog(true) } : undefined);
   await newSession();
   await waitUntil(
-    async () => (await checkout().inputValue()) === "compare",
+    async () => (await launchValue(page, "Where to work")) === "compare",
     "Comparison lost on restart",
   );
   if (stale) {
@@ -690,13 +706,13 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
     await open({ whileClosed: () => changeCatalog(false) });
     await newSession();
     await waitUntil(
-      async () => (await checkout().inputValue()) === "compare",
+      async () => (await launchValue(page, "Where to work")) === "compare",
       "Missing saved pair",
     );
     assert.equal(await message().evaluate((node) => node.value ?? node.innerText), marker);
   }
   assert.equal(await page.getByLabel("Check command for both approaches").inputValue(), check);
-  assert.equal(await page.getByLabel("Starting branch").inputValue(), "release");
+  assert.equal(await launchValue(page, "Starting branch"), "release");
   assert.match(await first().getAttribute("aria-label"), /Review A/);
   await first().press("ArrowDown");
   await effort().waitFor();
@@ -719,14 +735,16 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
     );
   }
   git("branch", "-m", "release", "paused-release");
-  await page.getByRole("button", { name: "Refresh repository" }).press("Enter");
+  await openLaunchMenu(page, "Starting branch");
+  await closeLaunchMenu(page);
   await page.getByText("This branch is unavailable. Choose a starting branch.").first().waitFor();
   assert.equal(await start().isDisabled(), true);
   assert.equal((await readTasks(marker)).length, 0);
   assert.equal(await message().evaluate((field) => field.value ?? field.innerText), marker);
   await shot("repository-branch-unavailable");
   git("branch", "-m", "paused-release", "release");
-  await page.getByRole("button", { name: "Refresh repository" }).press("Enter");
+  await openLaunchMenu(page, "Starting branch");
+  await closeLaunchMenu(page);
   await waitUntil(
     async () => await start().isEnabled(),
     "Comparison blocked after branch returned",

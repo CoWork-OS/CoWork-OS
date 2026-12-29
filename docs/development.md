@@ -308,6 +308,63 @@ npm run build:react
 See [Access Profiles](access-profiles.md) for the user/API contract and [Security Model](security/security-model.md)
 for the defense-layer view.
 
+## Interface text and languages
+
+CoWork OS ships in English. Settings > General, Appearance, Notifications and the global keys under
+Keyboard shortcuts read their text from catalogs in `src/renderer/i18n/`, so they can be translated.
+Every other screen still has its English in the component.
+
+- `en/<screen>.ts` is the English text of one screen. It loads with that screen.
+- `translations/<language>/<screen>.ts` holds the same keys in another language. It loads only when
+  that language is chosen. There are none yet.
+
+### Add or change a string
+
+Add the message to the screen's file in `en/`, then use it:
+
+```tsx
+const t = useText(general);
+
+t("codeEditor");
+t("codeEditorLastUsedNow", { editor: editor.name });
+t("developerLoggingHint", { command: <code>npm run dev</code>, folder: <code>logs/</code> });
+```
+
+- Write one message per sentence. Don't join pieces in code: word order differs between languages.
+  When a sentence differs by platform or state, write each version in full.
+- For a number that changes the words, give each plural form and pass `count`:
+  `{ one: "{count} file", other: "{count} files" }`. Numbers are formatted for you.
+- Format a date with `t.locale`, not with the system's language.
+- Write the key in the call: `t("open")`, `t(busy ? "stop" : "start")` or ``t(`density.${density}`)``.
+  `npm run lint` finds messages that nothing uses this way, and `npm run type-check` finds wrong
+  keys and missing values.
+
+To see what a screen still has to move, choose **Settings > General > Language > Test language**. It
+is only in development builds (`npm run dev`). It turns "Show Dock icon" into "[Šhöw Döçk içöñ~~~~~]":
+text without brackets is not in a catalog yet, and a cut-off bracket has no room for a longer
+translation. Moving one more screen makes a good pull request of its own.
+
+### Add a language
+
+A language is added only when someone fluent can review it, so say who that is in the pull request.
+
+1. Add its code and its own name to `LANGUAGE_NAMES` in `src/renderer/i18n/language.ts`, for example
+   `de: "Deutsch"`. The picker appears once there is a language besides English.
+2. Add `translations/de/general.ts`, and more screens as they are ready:
+
+   ```ts
+   import type { general } from "../../en/general";
+   import type { TranslationOf } from "../../messages";
+
+   export default {
+     codeEditor: "Code-Editor",
+     codeEditorLastUsedNow: "Zuletzt verwendet ({editor})",
+   } satisfies TranslationOf<typeof general>;
+   ```
+
+Leave out what isn't translated yet: it shows in English. Settings search, menus, notifications and
+what the agent writes don't follow this setting yet.
+
 ## Renderer Bundle Size
 
 The renderer startup bundle is intentionally kept separate from secondary product surfaces and heavyweight renderers.

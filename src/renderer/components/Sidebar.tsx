@@ -76,6 +76,7 @@ import {
 } from "lucide-react";
 import { describeUsageLimit } from "../../shared/usage-limit-text";
 import { useUsageLimits } from "../state/usage-limit-store";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import { resolveTwinIcon } from "../utils/twin-icons";
 import { stripAllEmojis } from "../utils/emoji-replacer";
 import { Task, Workspace, UiDensity, isTempWorkspaceId } from "../../shared/types";
@@ -3194,7 +3195,7 @@ function SidebarComponent({
           onClick={() => void handleRevealWorkspace(candidate)}
         >
           <FolderOpen size={16} />
-          <span>Reveal in Finder</span>
+          <span>{showInFileManagerLabel()}</span>
         </button>
         <button
           type="button"

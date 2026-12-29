@@ -21764,11 +21764,11 @@ a,
 }
 
 /* ============================================
-   Windows Platform Overrides
-   On Windows, vibrancy/transparency is not available.
+   Windows and Linux Overrides
+   On Windows and Linux, vibrancy/transparency is not available.
    Use fully opaque backgrounds — no alpha channels.
    ============================================ */
-html.platform-win32 {
+html:is(.platform-win32, .platform-linux) {
   --color-bg: #1a1a1c;
   --color-bg-primary: #1e1e1e;
   --color-bg-darker: #0f0f0f;
@@ -21782,7 +21782,7 @@ html.platform-win32 {
   --color-bg-glass-hover: #2a2a2a;
 }
 
-html.platform-win32.theme-light {
+html:is(.platform-win32, .platform-linux).theme-light {
   --color-bg: #f0f0f2;
   --color-bg-primary: #ffffff;
   --color-bg-darker: #f5f5f7;
@@ -21795,19 +21795,19 @@ html.platform-win32.theme-light {
   --color-bg-glass-hover: #eeeeee;
 }
 
-/* Windows: body and app container must be opaque (no vibrancy) */
-html.platform-win32 body {
+/* Body and app container must be opaque (no vibrancy) */
+html:is(.platform-win32, .platform-linux) body {
   background-color: var(--color-bg);
 }
 
-html.platform-win32 .app {
+html:is(.platform-win32, .platform-linux) .app {
   background: var(--color-bg);
 }
 
-/* Windows: disable backdrop-filter (nothing to blur without vibrancy) */
-html.platform-win32 .sidebar,
-html.platform-win32 .main-content,
-html.platform-win32 .right-panel {
+/* Disable backdrop-filter (nothing to blur without vibrancy) */
+html:is(.platform-win32, .platform-linux) .sidebar,
+html:is(.platform-win32, .platform-linux) .main-content,
+html:is(.platform-win32, .platform-linux) .right-panel {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }

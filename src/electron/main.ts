@@ -60,7 +60,6 @@ import {
 } from "./database/repository-facades";
 import path from "path";
 import { isPathInside } from "./utils/path-containment";
-import os from "os";
 import * as fs from "fs/promises";
 import * as fsSync from "fs";
 import { randomUUID } from "crypto";
@@ -2182,11 +2181,7 @@ if (isMacSafeStorageMigrationWorker) {
     function createWindow() {
       syncNativeThemeWithAppearance();
       const isMac = process.platform === "darwin";
-      const usesNativeWindowFrame = shouldUseNativeWindowFrame({
-        platform: process.platform,
-        wslDistroName: process.env.WSL_DISTRO_NAME,
-        osRelease: os.release(),
-      });
+      const usesNativeWindowFrame = shouldUseNativeWindowFrame(process.platform);
       let useMacVibrancy = isMac && !nativeTheme.prefersReducedTransparency;
       const {
         isMaximized: shouldStartMaximized,
@@ -2242,6 +2237,8 @@ if (isMacSafeStorageMigrationWorker) {
         },
       });
 
+      // A native frame would show Electron's default menu bar. Its shortcuts keep working.
+      if (usesNativeWindowFrame) mainWindow.setMenuBarVisibility(false);
       if (hideMainWindowForAcceptance) app.dock?.hide();
       // Reloading the app clears forms that could no longer acknowledge their dismissal.
       mainWindow.webContents.on("did-finish-load", () =>
@@ -5158,10 +5155,8 @@ if (isMacSafeStorageMigrationWorker) {
           }
         });
 
-        // Initialize system tray (macOS menu bar / Windows system tray)
-        if (process.platform === "darwin" || process.platform === "win32") {
-          await trayManager.initialize(mainWindow, channelGateway, dbManager, agentDaemon);
-        }
+        // The menu bar or system tray icon, notification settings and the quick task shortcut.
+        await trayManager.initialize(mainWindow, channelGateway, dbManager, agentDaemon);
 
         // Show migration notification after window is ready
         if (migrationResult.migrated && migrationResult.migratedKeys.length > 0) {

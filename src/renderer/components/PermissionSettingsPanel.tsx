@@ -1,3 +1,4 @@
+import { CommandSandboxNotice } from "./CommandSandboxNotice";
 import { useFullAccessConfirmation } from "./FullAccessConfirmationDialog";
 import { RecurringApprovalsSettings } from "./RecurringApprovalsSettings";
 import {
@@ -726,6 +727,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
           legacy approval queue for a diagnostic run. Custom profiles can narrow the command-tool
           surface further.
         </p>
+        <CommandSandboxNotice />
       </div>
 
       <div className="settings-subsection">

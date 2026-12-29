@@ -273,6 +273,8 @@ export class TrayManager {
   private liveSessionHostReady: LiveSessionHost | null = null;
   private connectedChannels: number = 0;
   private contextMenuSequence = 0;
+  /** The menu the tray holds now, as text, or null for none. */
+  private shownContextMenu: string | null = null;
   private activeTaskCount: number = 0;
   private quickInputWindow: QuickInputWindow | null = null;
   private currentQuickTaskId: string | null = null;
@@ -1029,14 +1031,16 @@ export class TrayManager {
 
     try {
       this.tray = new Tray(getTrayIconImage());
+      this.shownContextMenu = null;
       this.tray.setToolTip("CoWork OS");
 
       // Build and set context menu
       this.updateContextMenu();
 
-      // Handle click events - always show context menu on click
+      // Linux desktops open the menu themselves and leave the click to the app.
       this.tray.on("click", () => {
-        this.tray?.popUpContextMenu();
+        if (process.platform === "linux") this.showMainWindow();
+        else this.tray?.popUpContextMenu();
       });
     } catch (error) {
       console.error("[TrayManager] Failed to create tray:", error);
@@ -1154,6 +1158,10 @@ export class TrayManager {
       },
     ];
 
+    // Linux desktops close an open menu when it is replaced, and this runs every few seconds.
+    const shown = JSON.stringify([menuTemplate, workspaces.map((workspace) => workspace.id)]);
+    if (process.platform === "linux" && shown === this.shownContextMenu) return;
+    this.shownContextMenu = shown;
     const contextMenu = Menu.buildFromTemplate(menuTemplate);
     this.tray.setContextMenu(contextMenu);
   }

@@ -211,12 +211,13 @@ test("verifyEvidence accepts an in-progress origin run with all required jobs su
         );
       return new Response(
         JSON.stringify({
-          total_count: 5,
+          total_count: 6,
           jobs: [
             "Prepare registry packages",
             "Hardening Release Gate",
             "Release (macos-latest)",
             "Release (windows-latest)",
+            "Release (ubuntu-latest)",
             "Release Linux server package",
           ].map((name) => ({
             name,
@@ -457,6 +458,7 @@ for (const scenario of [
           "Hardening Release Gate",
           "Release (macos-latest)",
           "Release (windows-latest)",
+          "Release (ubuntu-latest)",
           "Release Linux server package",
           "Prepare registry packages",
         ].map((name) => ({
@@ -479,7 +481,7 @@ for (const scenario of [
         else if (href.includes("/releases/tags/"))
           body = { id: 4, tag_name: "v1.2.3", draft: true, assets: [] };
         else if (href.includes("/jobs?"))
-          body = { total_count: 5, jobs: jobs(href.includes("/attempts/1/") ? 1 : 2) };
+          body = { total_count: 6, jobs: jobs(href.includes("/attempts/1/") ? 1 : 2) };
         else body = run;
         return new Response(JSON.stringify(body));
       };

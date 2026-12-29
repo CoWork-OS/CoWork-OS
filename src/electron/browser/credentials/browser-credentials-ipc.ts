@@ -51,7 +51,7 @@ export interface CredentialsIpcDeps {
   pickCookiesFile?: () => Promise<string | null>;
   /** Native yes/no confirmation. */
   confirm: (options: { message: string; detail: string; confirmLabel: string }) => Promise<boolean>;
-  /** Touch ID when available; null when this Mac cannot do it. */
+  /** Touch ID when available; null when this computer cannot do it. */
   promptBiometric: ((reason: string) => Promise<boolean>) | null;
   /** Overwrite then remove a file. */
   shredFile: (file: string) => Promise<void>;
@@ -161,7 +161,9 @@ export function registerBrowserCredentialsIpc(deps: CredentialsIpcDeps): void {
     }
     const sites = [...new Set(cookies.map((cookie) => hostOf(cookie.url)))];
     const destinations = [
-      saveToVault ? "saved encrypted with this Mac's secure storage for the Camofox browser" : "",
+      saveToVault
+        ? "saved encrypted with this computer's secure storage for the Camofox browser"
+        : "",
       applyToBrowser ? "added to the in-app browser" : "",
     ].filter(Boolean);
     const approved = await deps.confirm({
@@ -369,7 +371,7 @@ export function registerBrowserCredentialsIpc(deps: CredentialsIpcDeps): void {
           message: `Import ${parts.join(" and ")} from ${staged.source}?`,
           detail:
             `Including ${[...new Set([...logins.map((l) => hostOf(l.origin)), ...cookies.map((c) => hostOf(c.url))])].slice(0, 6).join(", ")}.\n\n` +
-            "Passwords are encrypted with this Mac's secure storage and are only ever filled into the " +
+            "Passwords are encrypted with this computer's secure storage and are only ever filled into the " +
             "exact site they belong to when you ask. Cookies can sign you in to those sites.",
           confirmLabel: "Import",
         });

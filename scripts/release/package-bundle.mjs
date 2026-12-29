@@ -594,6 +594,7 @@ const PLATFORM_JOBS = [
   "Hardening Release Gate",
   "Release (macos-latest)",
   "Release (windows-latest)",
+  "Release (ubuntu-latest)",
   "Release Linux server package",
 ];
 

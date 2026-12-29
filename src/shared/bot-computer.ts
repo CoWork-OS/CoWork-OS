@@ -3,7 +3,7 @@ import { COMPUTER_USE_TOOL_NAMES } from "./computer-use-contract";
 /**
  * Where a bot works: which computer its tasks may drive.
  * - auto: decided per task (today: this computer or the in-app browser)
- * - this_computer: this Mac's apps and screen, plus the in-app browser
+ * - this_computer: this computer's apps and screen, plus the in-app browser
  * - own_desktop: a separate desktop on this computer that only this bot uses (a container)
  * - browser: only the in-app browser
  * - off: no computer at all (files, commands and connectors still work)
@@ -30,7 +30,7 @@ export const BOT_WORKS_ON_OPTIONS: ReadonlyArray<{
   {
     value: "this_computer",
     label: "This computer",
-    description: "Can use apps on this Mac and the browser. Actions still ask for approval.",
+    description: "Can use apps on this computer and the browser. Actions still ask for approval.",
   },
   {
     value: "own_desktop",
@@ -61,7 +61,7 @@ export const BOT_DESKTOP_NETWORK_OPTIONS: ReadonlyArray<{
     value: "internet",
     label: "Internet only",
     description:
-      "Websites and online services, but not this Mac, apps running on it, or devices on your local network.",
+      "Websites and online services, but not this computer, apps running on it, or devices on your local network.",
   },
   {
     value: "off",

@@ -1,0 +1,73 @@
+name: Linux desktop package
+
+# Builds the desktop packages for Linux (docs/linux-installation.md), then installs, starts and
+# removes the .deb on Ubuntu and the .rpm on Fedora. Only changes that can break a package
+# trigger it; it can also be run by hand to get the packages of any branch.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "package.json"
+      - "package-lock.json"
+      - "scripts/smoke-desktop-artifacts.mjs"
+      - "scripts/release-artifact-names.mjs"
+      - "scripts/run_electron_builder.mjs"
+      - "scripts/ci/smoke-linux-rpm.sh"
+      - ".github/workflows/linux-desktop-package.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-desktop-package-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    name: Package and smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm xvfb
+
+      - name: Package the desktop app
+        run: npm run package
+
+      # With Ubuntu's own limit on user namespaces, so the packaged AppArmor profile is tested.
+      - name: Smoke test the .deb on Ubuntu
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          npm run package:linux:smoke
+
+      - name: Smoke test the .rpm on Fedora
+        run: bash scripts/ci/smoke-linux-rpm.sh
+
+      - name: Upload the packages
+        if: success() || failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: cowork-os-linux-desktop
+          path: |
+            release/*.deb
+            release/*.rpm
+            release/latest-linux.yml
+          retention-days: 7
+          compression-level: 0

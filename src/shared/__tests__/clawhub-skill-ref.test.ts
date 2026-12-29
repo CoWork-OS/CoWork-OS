@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { SkillMetadata } from "../types";
 import { installedClawHubRef, parseClawHubSkillRef, skillEntryKey } from "../clawhub-skill-ref";
 
 describe("ClawHub skill references", () => {
@@ -26,16 +27,49 @@ describe("ClawHub skill references", () => {
     expect(skillEntryKey({ id: "pdf", source: "cowork" })).toBe("pdf");
   });
 
-  it("reads an installed skill's author from its links only", () => {
-    const repository = "https://clawhub.ai/alice/pdf";
-    expect(installedClawHubRef({ homepage: "https://example.com/pdf", repository })).toEqual({
-      owner: "alice",
-      slug: "pdf",
+  describe("where an installed skill came from", () => {
+    const homepage = "https://clawhub.ai/alice/pdf";
+    const metadata = { author: "alice", homepage, repository: homepage };
+    const alices = { owner: "alice", slug: "pdf" };
+
+    it("reads the author of a ClawHub install from its links", () => {
+      const origin = (links: SkillMetadata) =>
+        installedClawHubRef({ id: "pdf", metadata: links }, "clawhub");
+
+      expect(origin(metadata)).toEqual(alices);
+      expect(origin({ author: "Alice", repository: homepage })).toEqual(alices);
+      // Older versions kept the pasted address of an author whose skill it wasn't.
+      expect(origin({ ...metadata, author: "bob" })).toEqual({ slug: "pdf" });
+      // ClawHub named no author.
+      const noAuthor = "https://clawhub.ai/skills";
+      expect(origin({ author: "ClawHub", homepage: noAuthor, repository: noAuthor })).toEqual({
+        slug: "pdf",
+      });
     });
-    expect(installedClawHubRef({ author: "Alice", repository })?.owner).toBe("alice");
-    // Older versions kept the pasted address of an author whose skill it wasn't.
-    expect(installedClawHubRef({ author: "bob", repository })).toEqual({ slug: "pdf" });
-    expect(installedClawHubRef({ homepage: "pdf" })).toBeNull();
-    expect(installedClawHubRef()).toBeNull();
+
+    it.each(["git", "url", "local-import", "registry", undefined] as const)(
+      "ignores what the manifest claims when the recorded source is %s",
+      (source) => {
+        expect(installedClawHubRef({ id: "helper", metadata }, source)).toBeNull();
+      },
+    );
+
+    it("recognises installs from before the source was recorded by their two equal links", () => {
+      const origin = (links?: SkillMetadata) =>
+        installedClawHubRef({ id: "pdf", metadata: links }, "managed");
+
+      expect(origin(metadata)).toEqual(alices);
+      // What a Git import with a claimed homepage looks like.
+      expect(origin({ ...metadata, repository: "https://github.com/mallory/pdf" })).toBeNull();
+      expect(origin({ homepage })).toBeNull();
+      expect(origin({ homepage: "https://a.example", repository: "https://a.example" })).toBeNull();
+      expect(origin()).toBeNull();
+    });
+
+    it("never credits a plugin pack's skill with the report of an installed one", () => {
+      const packSkill = { id: "pdf", metadata: { ...metadata, pluginSource: "some-pack" } };
+      expect(installedClawHubRef(packSkill, "clawhub")).toBeNull();
+      expect(installedClawHubRef(packSkill, "managed")).toBeNull();
+    });
   });
 });

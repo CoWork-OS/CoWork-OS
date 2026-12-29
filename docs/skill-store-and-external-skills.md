@@ -195,7 +195,9 @@ CoWork preserves external skill identity carefully so installed skills can be re
 For ClawHub specifically:
 
 - the installed skill is tracked using the ClawHub page slug
-- older ClawHub installs can also be recognized via their stored `homepage` or `repository` URL metadata
+- whether a skill came from ClawHub is read from the source CoWork records in the skill's security report at install, never from what the skill says about itself; a Git, URL or local import that names a ClawHub page or author in its manifest is not taken for that author's skill
+- the page slug and author then come from the `homepage` and `repository` links that the ClawHub install wrote
+- skills installed before CoWork kept security reports (April 2026) have no recorded source, and are recognized when both links are the same ClawHub address
 
 This matters because many external ecosystems have different internal names, display names, and bundle-level IDs. CoWork normalizes those enough to make the GUI install state reliable.
 
@@ -211,7 +213,7 @@ They can then be:
 - surfaced to the runtime the same way as other managed skills
 - shown with a **Security Warning** badge when the scan allowed install but flagged higher-risk capabilities or scan-service unavailability
 
-ClawHub-originated skills are also labeled as **ClawHub** in the relevant UI surfaces.
+Skills installed from ClawHub are also labeled as **ClawHub** in the relevant UI surfaces. The label goes by the recorded source, not by the category in the skill's manifest.
 
 If CoWork blocks an imported skill, it now appears in a **Quarantined Imports** section instead of the active installed list. From there, users can:
 

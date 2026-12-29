@@ -1490,10 +1490,12 @@ export class CapabilityBundleSecurityService {
       if (bundleDir && fs.existsSync(bundleDir)) {
         copyPath(bundleDir, path.join(stageDir, "bundle"));
       }
+      // Keeps where the skill came from: a skill restored from quarantine goes by this record.
+      const source = storedReport?.source ?? "managed";
       const report = await this.scanSkillStage({
         bundleId: skillId,
         displayName,
-        source: "managed",
+        source,
         managed: true,
         stageDir,
       });
@@ -1514,7 +1516,7 @@ export class CapabilityBundleSecurityService {
           report.findings,
           report.intelligenceUnavailable,
         );
-        this.quarantineManagedSkill(managedSkillsDir, skillId, displayName, "managed", report);
+        this.quarantineManagedSkill(managedSkillsDir, skillId, displayName, source, report);
         return { allowed: false, report };
       }
 

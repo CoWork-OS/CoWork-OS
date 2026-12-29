@@ -541,10 +541,18 @@ describe("CapabilityBundleSecurityService", () => {
     );
 
     expect(result.allowed).toBe(false);
-    expect(
-      service.listQuarantinedImports().some((record) => record.bundleId === "managed-skill"),
-    ).toBe(true);
+    const record = service
+      .listQuarantinedImports()
+      .find((entry) => entry.bundleId === "managed-skill");
+    expect(record).toBeDefined();
     expect(fs.existsSync(activeManifestPath)).toBe(false);
+
+    // Restoring it keeps the record of where it was installed from.
+    const restored = await service.retryQuarantinedImport(record!.id);
+    expect(restored.success).toBe(true);
+    expect(service.readActiveSkillReport(managedSkillsDir, "managed-skill")?.source).toBe(
+      "registry",
+    );
   });
 
   describe("credential-exfiltration", () => {

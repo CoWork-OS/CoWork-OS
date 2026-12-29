@@ -1,4 +1,4 @@
-import type { SkillRegistryEntry } from "./types";
+import type { CapabilitySecurityImportSource, CustomSkill, SkillRegistryEntry } from "./types";
 
 /**
  * Which ClawHub skill is meant. Several authors can publish a skill under one slug, so the slug
@@ -11,6 +11,7 @@ export interface ClawHubSkillRef {
 }
 
 const CLAWHUB_WEB_URL = "https://clawhub.ai";
+const CLAWHUB_ADDRESS = /^\s*(?:clawhub:|https?:\/\/(?:www\.)?clawhub\.ai\/)/i;
 // The rule ClawHub applies to handles (PUBLISHER_HANDLE_PATTERN in its source).
 const OWNER_HANDLE = /^[a-z0-9](?:[a-z0-9._-]{0,38}[a-z0-9])?$/;
 
@@ -82,24 +83,38 @@ export function clawHubSkillUrl(ref: ClawHubSkillRef): string {
 }
 
 /**
- * The ClawHub skill an installed skill came from, as its stored links say. Older versions stored a
- * pasted address even when the skill was someone else's, so an author who is recorded separately
- * and differs from the link leaves the author unknown.
+ * The ClawHub skill an installed skill came from, or null when it came from somewhere else.
+ *
+ * A skill's manifest can claim any links and author, so they count only when `recordedSource`, the
+ * source CoWork wrote in the skill's security report, says it came from ClawHub. Skills installed
+ * before CoWork kept reports (April 2026) have one that says "managed". Every ClawHub install wrote
+ * the same address into both links, so those are recognised by that; a manifest imported from a URL
+ * back then could claim the same and can't be told apart.
  */
-export function installedClawHubRef(metadata?: {
-  author?: unknown;
-  homepage?: unknown;
-  repository?: unknown;
-}): ClawHubSkillRef | null {
-  for (const link of [metadata?.homepage, metadata?.repository]) {
-    if (typeof link !== "string" || !/^(?:clawhub:|https?:\/\/)/i.test(link.trim())) continue;
+export function installedClawHubRef(
+  skill: Pick<CustomSkill, "id" | "metadata">,
+  recordedSource: CapabilitySecurityImportSource | undefined,
+): ClawHubSkillRef | null {
+  const metadata = skill.metadata;
+  // A plugin pack's skill can share its id, and so its report, with an installed one.
+  if (metadata?.pluginSource) return null;
+  const links = [metadata?.homepage, metadata?.repository].filter(
+    (link): link is string => typeof link === "string" && CLAWHUB_ADDRESS.test(link),
+  );
+  const isOlderInstall =
+    recordedSource === "managed" && links.length === 2 && links[0] === links[1];
+  if (recordedSource !== "clawhub" && !isOlderInstall) return null;
+
+  for (const link of links) {
     const ref = parseClawHubSkillRef(link);
     if (!ref) continue;
+    // Older versions stored a pasted address even when the skill was someone else's, so an author
+    // who is recorded separately and differs from the link leaves the author unknown.
     const sameAuthor =
       typeof metadata?.author !== "string" || normalizeClawHubOwner(metadata.author) === ref.owner;
     return sameAuthor ? ref : { slug: ref.slug };
   }
-  return null;
+  return { slug: skill.id };
 }
 
 /** Tells catalog skills apart. Two ClawHub authors' skills can share an id. */

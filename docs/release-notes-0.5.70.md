@@ -5,7 +5,7 @@
 ## The agents you already have
 
 - **Claude Code.** Run a session in the Claude Code installed on your computer, with its own sign-in. You approve writes, commands and web requests, see your plan limits, and can steer it while it works. It is off until you turn it on. See [Running a session in your own Claude Code](claude-code-runtime.md).
-- **Other agents.** OpenCode, Hermes Agent and Factory Droid can run a session too. Add them in **Settings > AI & Models > Agents**. See [Connected agents](connected-agents.md).
+- **Other agents.** Codex (through its ACP adapter), Antigravity, OpenCode, Hermes Agent, Factory Droid and, as an experiment, Muse Code can run a session too. They work outside CoWork's sandbox and need **Full access**. Add them in **Settings > AI & Models > Agents**. See [Connected agents](connected-agents.md).
 - **Second opinion.** Ask another model to review a reply, then send back the points you agree with. See [Second opinion](second-opinion.md).
 - **Plan limits.** When a session reaches your plan's limit, it can go on by itself after the reset, or on another model now. See [When a plan's usage limit is reached](providers.md#when-a-plans-usage-limit-is-reached).
 - **A one-page first start.** It offers the AI subscriptions already signed in on your computer, and **Find my projects** brings in the folders you work in. See [First-result onboarding](first-result-onboarding.md).
@@ -54,7 +54,7 @@ The [changelog](changelog.md) lists everything, including fixes.
 
 - **Claude subscription tokens.** CoWork no longer accepts `sk-ant-oat...` tokens and deletes a saved one. Revoke it in your Anthropic account, then add an API key or turn on Claude Code. See [Claude subscription tokens](providers.md#claude-subscription-tokens).
 - **Moved settings.** Your settings are unchanged, but many are on another page. Type a name in the Settings search to find them. **Add tools** is now the first tab of **Settings > Tools & Integrations**.
-- **Bots.** Schedules that were stuck since 0.5.65 run again after the update. Check **Automations** first if you no longer want some of them.
+- **Bots.** Schedules that did nothing since 0.5.65 run again from their next time, so turn off the ones you no longer want in **Automations**. Runs that already got stuck are not started again: start them yourself or cancel them.
 - **Unattended runs.** If a script relied on the wording of its request to run commands without asking, turn that on yourself with `cowork tools auto-approve run_command on`. See the [CLI guide](cli.md).
 - **Removed tools.** `scrape_page` and the other scraping tools, which never worked, are gone. Skills that named them use `web_fetch` and the browser.
 - **Groq.** `llama-3.1-8b-instant` and `llama-3.3-70b-versatile` were shut down for free and developer accounts. Settings offers a replacement if you saved one of them.

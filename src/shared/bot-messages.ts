@@ -178,8 +178,10 @@ export function botMessageDedupeKey(event: TaskEvent, message: BotMessage): stri
 export function botQuestionTakenUpAt(value: unknown, sentAt: number): number | null {
   const payload = asRecord(value);
   if (payload.messageSource === "agent" || payload.hidden === true) return null;
+  // A message deleted while it waited keeps its row but not its text.
+  if (typeof payload.message !== "string") return null;
   if (typeof payload.startedAt === "number") return payload.startedAt;
-  // Still waiting, deleted before its turn, or sent without an id, which records no start.
+  // Still waiting, or sent without an id, which records no start.
   if (payload.deliveryStatus === "queued" || typeof payload.queuedAt === "number") return Infinity;
   return sentAt;
 }

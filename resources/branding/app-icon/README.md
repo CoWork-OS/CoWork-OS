@@ -1,13 +1,14 @@
 # App icon
 
-The snow leopard's head, back and tail form the C of CoWork. These are Icon Composer documents;
-open them in Icon Composer (part of Xcode) to edit.
+The sitting snow leopard in silver on a near-black tile. Its shape is the one in
+`../cowork-os-sl-mark-ink.svg`; keep the paths identical. These are Icon Composer documents; open
+them in Icon Composer (part of Xcode) to edit.
 
 | Document | Used for |
 | --- | --- |
 | `app-icon.icon` | 128 px and larger |
-| `app-icon-64.icon` | 48 and 64 px: three spots, no mouth |
-| `app-icon-32.icon` | 16 and 32 px in `build/icon.ico`: no spots |
+| `app-icon-64.icon` | 48 and 64 px, with the leopard slightly larger |
+| `app-icon-32.icon` | 16 and 32 px in `build/icon.ico`, larger again |
 
 To rebuild `build/icon.icns`, `build/icon.png` and `build/icon.ico`:
 

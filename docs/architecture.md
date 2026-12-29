@@ -154,6 +154,14 @@ normal application entry point or opens the user's database.
 
 Desktop and browser production builds share feature loading boundaries. First-run
 setup, Library, Build, Git changes, web access and bot details load when needed.
+The screens in `IDLE_PREFETCHED_SCREENS` (`src/renderer/App.tsx`) also load one by
+one while the app is idle, and Settings loads its panels the same way once it is
+open. They use `preloadableLazy`, so a screen that has loaded shows at once: a plain
+`lazy` one keeps its placeholder for about 300 ms even when its code is in memory.
+A screen or pane that isn't ready shows the fading app mark. Words such as
+"Loading files…" take the `loading-note` class, which shows them only after 0.4
+seconds, so a short load doesn't flash them.
+
 Task conversation history loads separately from `MainContent`, so its composer
 and task-scoped unsent drafts keep their existing owner during history loading.
 React, React DOM and the scheduler share one cached runtime chunk.

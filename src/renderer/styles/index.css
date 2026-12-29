@@ -2269,6 +2269,30 @@ a,
   filter: drop-shadow(0 18px 28px rgba(20, 31, 52, 0.14));
 }
 
+.pane-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  background: var(--color-bg-primary);
+}
+
+/* Words that say something still loads. Most loads end before they can be read, so they wait a
+   moment and don't flash. */
+.loading-note {
+  animation: loading-note-in 160ms ease-out 400ms both;
+}
+
+@keyframes loading-note-in {
+  from {
+    opacity: 0;
+  }
+}
+
 @keyframes task-view-logo-fade {
   0% {
     opacity: 0;
@@ -23327,7 +23351,6 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
   color: var(--color-text-muted);
   font-size: 14px;
   font-family: var(--font-ui);
-  animation: sc-fade-in 0.24s var(--ease-out);
 }
 
 /* ==================== CRITICAL TASK COMPOSER STARTUP STYLES ==================== */

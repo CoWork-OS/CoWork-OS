@@ -376,7 +376,9 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
             aria-busy={Boolean(profileId && history === undefined)}
           >
             {!history?.length && (
-              <li className="browser-settings-empty">
+              <li
+                className={`browser-settings-empty${history === undefined && profileId ? " loading-note" : ""}`}
+              >
                 {history === null
                   ? "Could not load browsing history."
                   : history === undefined && profileId

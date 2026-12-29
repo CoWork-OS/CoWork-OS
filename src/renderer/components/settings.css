@@ -99,6 +99,8 @@
   text-align: center;
   padding: 40px;
   color: var(--color-text-muted);
+  /* Shown late, as .loading-note is. */
+  animation: loading-note-in 160ms ease-out 400ms both;
 }
 
 .settings-section {

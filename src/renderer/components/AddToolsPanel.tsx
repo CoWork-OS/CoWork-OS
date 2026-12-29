@@ -468,7 +468,11 @@ export function AddToolsPanel({ onNavigate }: AddToolsPanelProps) {
             Labels reflect catalog or setup state. They do not confirm that an action will succeed.
           </p>
         </div>
-        {loading && <span role="status">Loading…</span>}
+        {loading && (
+          <span className="loading-note" role="status">
+            Loading…
+          </span>
+        )}
       </div>
       {results.length === 0 && !loading ? (
         <p className="add-tools-empty">

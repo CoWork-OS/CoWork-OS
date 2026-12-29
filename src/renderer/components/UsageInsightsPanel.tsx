@@ -573,7 +573,7 @@ export function UsageInsightsPanel({
     return (
       <div className="settings-panel insights-panel">
         <h2>Usage Insights</h2>
-        <p className="settings-description">Loading workspaces\u2026</p>
+        <p className="settings-description loading-note">Loading workspaces…</p>
       </div>
     );
   }
@@ -638,7 +638,9 @@ export function UsageInsightsPanel({
         />
       )}
       {!overview && overviewLoading && (
-        <div className="insights-overview-status">Loading 12-month token activity...</div>
+        <div className="insights-overview-status loading-note">
+          Loading 12-month token activity...
+        </div>
       )}
       {overviewError && !activeOverviewData && (
         <div className="insights-overview-status">
@@ -754,7 +756,7 @@ export function UsageInsightsPanel({
       </div>
 
       {reportKey !== null && (!activeReport || activeReport.status === "loading") && (
-        <p className="settings-description" role="status">
+        <p className="settings-description loading-note" role="status">
           Loading usage report…
         </p>
       )}

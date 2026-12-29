@@ -1234,7 +1234,7 @@ export function PermissionSettingsPanel({ workspaceId }: PermissionSettingsPanel
         {!workspaceId ? (
           <p className="settings-hint">Open a workspace to manage its local rules.</p>
         ) : !workspaceListing || workspaceListing.state === "loading" ? (
-          <p className="settings-hint" role="status">
+          <p className="settings-hint loading-note" role="status">
             {deletingRuleId ? "Removing workspace rule..." : "Loading workspace rules..."}
           </p>
         ) : workspaceListing.state === "error" ? (

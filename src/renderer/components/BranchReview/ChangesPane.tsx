@@ -162,7 +162,7 @@ function IsolatedChanges({
             onCheckpoint={setCheckpoint}
           />
         ) : (
-          <p role="status">
+          <p role="status" className={reading || patch ? undefined : "loading-note"}>
             {reading && !reading.result.success
               ? reading.result.message
               : patch && !patch.success
@@ -266,7 +266,7 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
           </label>
         )}
         {snapshot?.limited && <p>Some paths are hidden for privacy, access or size.</p>}
-        <p role="status">
+        <p role="status" className={pending ? "loading-note" : undefined}>
           {pending
             ? "Reading project changes…"
             : error

@@ -1,7 +1,7 @@
 name: Linux desktop package
 
 # Builds the desktop packages for Linux (docs/linux-installation.md), then installs, starts and
-# removes the .deb on Ubuntu and the .rpm on Fedora. Only changes that can break a package
+# removes the .deb on three Ubuntu versions and the .rpm on Fedora. Only changes that can break a package
 # trigger it; it can also be run by hand to get the packages of any branch.
 on:
   pull_request:
@@ -12,7 +12,7 @@ on:
       - "scripts/smoke-desktop-artifacts.mjs"
       - "scripts/release-artifact-names.mjs"
       - "scripts/run_electron_builder.mjs"
-      - "scripts/ci/smoke-linux-rpm.sh"
+      - "scripts/ci/smoke-linux-containers.sh"
       - ".github/workflows/linux-desktop-package.yml"
   workflow_dispatch:
 
@@ -26,7 +26,8 @@ concurrency:
 jobs:
   package:
     name: Package and smoke test
-    runs-on: ubuntu-latest
+    # 24.04, not latest: native modules built on a newer Ubuntu don't load on older systems.
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       NODE_OPTIONS: --max-old-space-size=4096
@@ -57,8 +58,8 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
           npm run package:linux:smoke
 
-      - name: Smoke test the .rpm on Fedora
-        run: bash scripts/ci/smoke-linux-rpm.sh
+      - name: Smoke test on the oldest and newest Ubuntu LTS and Fedora
+        run: bash scripts/ci/smoke-linux-containers.sh
 
       - name: Upload the packages
         if: success() || failure()

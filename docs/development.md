@@ -56,7 +56,7 @@ npm run package        # package desktop installers (.dmg on macOS, .exe on Wind
 
 If a globally installed `cowork-os` command is linked to this source checkout, its runtime dependency repair preserves the checkout's development dependencies. Packaged npm installs continue to omit development-only packages.
 
-CI does not package macOS or Windows installers for pull requests. The Linux desktop package workflow (`.github/workflows/linux-desktop-package.yml`) builds, installs, starts and removes the `.deb` on Ubuntu and the `.rpm` on Fedora when a pull request changes the packaging or the dependencies. The Installers workflow (`.github/workflows/installers.yml`) builds all of them after each merge to `main`. For a change that could break packaging, such as a dependency or `electron-builder` update, start that workflow by hand on the branch before merging.
+CI does not package macOS or Windows installers for pull requests. The Linux desktop package workflow (`.github/workflows/linux-desktop-package.yml`) builds, installs, starts and removes the `.deb` on three Ubuntu versions and the `.rpm` on Fedora when a pull request changes the packaging or the dependencies. The Installers workflow (`.github/workflows/installers.yml`) builds all of them after each merge to `main`. For a change that could break packaging, such as a dependency or `electron-builder` update, start that workflow by hand on the branch before merging.
 
 Once complete, the packaged app will be in the `release/` folder:
 

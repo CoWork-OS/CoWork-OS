@@ -238,8 +238,6 @@ async function launch({ electron, root, home, profile, size, notifications, onPa
       // Linux only: the screen to draw on.
       ...(process.env.DISPLAY && { DISPLAY: process.env.DISPLAY }),
       ...(process.env.XAUTHORITY && { XAUTHORITY: process.env.XAUTHORITY }),
-      DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS || "",
-      XDG_CURRENT_DESKTOP: "XFCE",
       NODE_ENV: "production",
       COWORK_USER_DATA_DIR: profile,
       COWORK_DISABLE_OS_KEYCHAIN: "1",

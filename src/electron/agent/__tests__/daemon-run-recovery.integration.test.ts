@@ -491,6 +491,17 @@ describe("daemon run decisions on a disposable SQLite profile", () => {
     expect(next.providerStop).toBeUndefined();
   });
 
+  it("stores a follow-up's own answer, or none, but never the one already saved", async () => {
+    for (const answer of ["Paris.", undefined]) {
+      const task = create(false);
+      daemon.updateTask(task.id, { resultSummary: "Berlin is the capital of Germany." });
+      await daemon.completeTask(task.id, answer, { followUp: { message: "Follow-up completed" } });
+      expect(tasks.findById(task.id)).toMatchObject({ status: "completed", terminalStatus: "ok" });
+      expect(tasks.findById(task.id)!.resultSummary).toBe(answer);
+      expect(events(task, "task_completed").at(-1)?.resultSummary).toBe(answer);
+    }
+  });
+
   it("keeps history visible while excluding previous and late work from a new turn", async () => {
     const first = create(false);
     daemon.logEvent(first.id, "file_created", { path: "old.md" });
@@ -499,13 +510,20 @@ describe("daemon run decisions on a disposable SQLite profile", () => {
       await gate.promise;
       daemon.logEvent(first.id, "file_created", { path: "late.md" });
     });
-    await daemon.completeTask(first.id, "Earlier output.", { semanticSummary: "Previous answer." });
+    await daemon.completeTask(first.id, "Earlier output.", {
+      semanticSummary: "Previous answer.",
+      verificationVerdict: "PASS",
+      verificationReport: "The earlier output was checked.",
+    });
     const before = tasks.findById(first.id)!;
     expect(before.resultSummary).toBe("Earlier output.");
+    expect(before.verificationReport).toBe("The earlier output was checked.");
     const current = daemon.beginFollowUpRun(first.id, before)!;
     expect(current.runId).not.toBe(first.runId);
     expect(current.resultSummary).toBeUndefined();
     expect(current.semanticSummary).toBeUndefined();
+    expect(current.verificationVerdict).toBeUndefined();
+    expect(current.verificationReport).toBeUndefined();
     gate.resolve();
     await late;
     daemon.logEvent(first.id, "file_created", {

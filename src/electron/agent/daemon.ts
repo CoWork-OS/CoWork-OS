@@ -16934,6 +16934,8 @@ export class AgentDaemon extends EventEmitter {
           resultSummary: undefined,
           bestKnownOutcome: undefined,
           semanticSummary: undefined,
+          verificationVerdict: undefined,
+          verificationReport: undefined,
           terminalStatus: undefined,
           failureClass: undefined,
           awaitingUserInputReasonCode: undefined,
@@ -20852,7 +20854,8 @@ export class AgentDaemon extends EventEmitter {
       !existingTask.parentTaskId &&
       terminalStatus === "ok"
         ? { resultSummary: undefined }
-        : finalSummary
+        : // A follow-up that said nothing must not keep the answer of the turn before it.
+          finalSummary || metadata?.followUp
           ? { resultSummary: finalSummary }
           : {}),
       ...(typeof metadata?.semanticSummary === "string" &&

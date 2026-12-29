@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A follow-up answered in a few words, such as "Paris.", shows that answer. Before, the session, its alert and the reply to another bot or a channel could carry an answer from an earlier turn instead.
 - The agent settings show the right command to set up Hermes Agent in a terminal, `hermes acp --setup`. Before, they showed one that doesn't exist.
 - A link in a reply to a line of a file, such as `app.ts:42`, opens the file. Before, the preview looked for a file with that whole name, and a file at the top of the project gave a link that did nothing.
 - In a small window, a session's **…** menu no longer runs off the right side, and scrolls when it is too long.

@@ -332,6 +332,14 @@ describe("task event visibility helpers", () => {
         ...answer(1_500, "a2"),
       ];
       expect(shown(events)).toEqual(["q1", "a1", "q2", "a2"]);
+
+      // The second question was deleted before the bot got to it.
+      const deleted = { queuedAt: 1_210, startedAt: undefined, deliveryStatus: "failed" };
+      expect(shown([question(1_000, "q1"), a1, question(1_210, "q2", deleted), a1Done])).toEqual([
+        "q1",
+        "a1",
+        "q2",
+      ]);
     });
 
     it("still shows a coordinator's waiting text once around a teammate's reply", () => {

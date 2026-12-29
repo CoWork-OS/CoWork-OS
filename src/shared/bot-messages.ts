@@ -171,15 +171,17 @@ export function botMessageDedupeKey(event: TaskEvent, message: BotMessage): stri
  * When the bot took up a user message as a question of the person, or null when it is none. Two
  * questions can get the same answer, so an answer repeats an earlier one only if no question was
  * taken up in between. A question sent while the bot works waits: this is then later than the
- * message, and Infinity until the bot gets to it. A teammate's message is no such question, because
+ * message, and Infinity while no start is known. A teammate's message is no such question, because
  * a coordinator repeats its waiting text around handoffs, and neither is one the app wrote to wake
  * the bot.
  */
 export function botQuestionTakenUpAt(value: unknown, sentAt: number): number | null {
   const payload = asRecord(value);
   if (payload.messageSource === "agent" || payload.hidden === true) return null;
-  if (payload.deliveryStatus === "queued") return Infinity;
-  return typeof payload.startedAt === "number" ? payload.startedAt : sentAt;
+  if (typeof payload.startedAt === "number") return payload.startedAt;
+  // Still waiting, deleted before its turn, or sent without an id, which records no start.
+  if (payload.deliveryStatus === "queued" || typeof payload.queuedAt === "number") return Infinity;
+  return sentAt;
 }
 
 /** Repeats of one message are written within this window of each other. */

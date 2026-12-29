@@ -2382,6 +2382,8 @@ export const StringIdSchema = z.string().min(1).max(100);
 export const TargetKeySchema = z.string().trim().min(1).max(1024);
 export const ProviderApiKeySchema = z.string().max(4000).optional();
 export const ProviderBaseUrlSchema = z.string().url().max(500).optional();
+/** A ClawHub slug, `clawhub:<owner>/<slug>` or page address; the skill registry parses it. */
+export const ClawHubSkillIdentifierSchema = z.string().trim().min(1).max(2048);
 export const CoreFailureCategorySchema = z.enum([
   "wake_timing",
   "dispatch_overreach",

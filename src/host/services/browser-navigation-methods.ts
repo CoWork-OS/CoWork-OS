@@ -1,4 +1,5 @@
 import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
+import { normalizeClawHubOwner } from "../../shared/clawhub-skill-ref";
 import type Database from "better-sqlite3";
 import { PluginRegistry } from "../../electron/extensions/registry";
 import {
@@ -379,6 +380,8 @@ function safeSkillRegistryEntry(value: unknown): RecordLike | null {
     version: safeDiscoveryText(entry.version, 80) || "",
   };
   if (source) metadata.source = source;
+  const ownerHandle = source === "clawhub" && normalizeClawHubOwner(entry.ownerHandle);
+  if (ownerHandle) metadata.ownerHandle = ownerHandle;
   for (const key of ["author", "category", "updatedAt", "icon"] as const) {
     const text = safeDiscoveryText(entry[key], key === "icon" ? 80 : 160);
     if (text) metadata[key] = text;

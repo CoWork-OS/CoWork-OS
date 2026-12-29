@@ -5,6 +5,7 @@ import type {
   SkillRegistryEntry,
   SkillStatusEntry,
 } from "../../shared/types";
+import { skillEntryKey } from "../../shared/clawhub-skill-ref";
 import { NATIVE_INTEGRATIONS, type NativeIntegrationKey } from "./native-integration-catalog";
 
 export type AddToolsRoute = {
@@ -301,8 +302,8 @@ export function registryPackEntry(pack: {
 export function registrySkillEntry(skill: SkillRegistryEntry): ToolEntry {
   const clawHub = skill.source === "clawhub";
   return {
-    id: `registry-skill:${skill.source || "registry"}:${skill.id}`,
-    targetId: skill.id,
+    id: `registry-skill:${skill.source || "registry"}:${skillEntryKey(skill)}`,
+    targetId: skillEntryKey(skill),
     name: skill.name,
     description: skill.description,
     kind: "skill",
@@ -335,10 +336,7 @@ export function registryMcpEntry(server: {
   };
 }
 
-/**
- * On ClawHub several authors use one id, and one author publishes a skill under several. An id
- * keeps its first entry, which is the one the Skill Store opens, and an author one of the copies.
- */
+/** One author can publish a skill under several ids. Only the first of the copies stays. */
 export function withoutCopies(entries: ToolEntry[]): ToolEntry[] {
   const seen = new Set<string>();
   return entries.filter((entry) => {

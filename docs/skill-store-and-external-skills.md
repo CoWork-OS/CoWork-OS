@@ -44,7 +44,7 @@ Supported ClawHub flows:
   - all-time installs
 - Install directly from a search result card.
 - Install by pasting a ClawHub page URL such as `https://clawhub.ai/owner/skill`.
-- Import using a `clawhub:slug`-style identifier internally.
+- Import with an identifier such as `@owner/skill` or `clawhub:owner/skill`. A plain slug works while only one author uses it.
 
 How ClawHub installs work:
 
@@ -53,6 +53,8 @@ How ClawHub installs work:
 - It downloads the skill ZIP bundle from ClawHub.
 - It extracts `SKILL.md` and bundled support files such as `references/` and `scripts/`.
 - It stages the bundle, scans it, and either installs it into CoWork’s managed skills directory or quarantines it with a stored report.
+
+Several authors can publish a skill under one slug. An install keeps to the author on the card or in the page URL: CoWork names that author in the metadata, version and download requests, and installs nothing when ClawHub answers with someone else's skill. A plain slug that several authors use is refused with the list of authors. Skills are stored by slug, so to switch to another author's skill of the same name, uninstall the first one.
 
 ClawHub installs are treated as managed skills after import, not as a separate runtime type.
 

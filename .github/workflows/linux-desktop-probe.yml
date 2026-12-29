@@ -29,4 +29,13 @@ jobs:
           path: release
           run-id: 52503737660
           github-token: ${{ github.token }}
-      - run: ls -lR release && ${{ matrix.run }}
+      # The packages were built before package.json named every library; the .deb gets its list here.
+      - run: |
+          deb=$(ls release/*.deb)
+          sudo dpkg-deb -R "$deb" /tmp/deb
+          list=$(node -p 'require("./package.json").build.deb.depends.join(", ")')
+          sudo sed -i "s/^Depends:.*/Depends: $list/" /tmp/deb/DEBIAN/control
+          cat /tmp/deb/DEBIAN/control
+          sudo dpkg-deb -Zgzip -z1 -b /tmp/deb "$deb" > /dev/null
+          sed -i 's/sudo xorg-x11-server-Xvfb xauth/sudo xorg-x11-server-Xvfb xauth mesa-libgbm alsa-lib/' scripts/ci/smoke-linux-containers.sh
+      - run: ${{ matrix.run }}

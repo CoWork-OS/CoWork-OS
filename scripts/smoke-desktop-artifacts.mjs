@@ -831,9 +831,13 @@ async function exists(filePath) {
   );
 }
 
-/** The versions of the C and C++ libraries the installed native files ask for. */
-async function assertLinuxLibraryVersions(installDir) {
+/**
+ * The installed native files find every library they link to, so the package names all it needs,
+ * and ask for no newer C or C++ library than the oldest supported system has.
+ */
+async function assertLinuxLibraries(installDir) {
   const tooNew = [];
+  const missing = [];
   let checked = 0;
   const entries = await fs.readdir(installDir, { recursive: true, withFileTypes: true });
   for (const entry of entries) {
@@ -845,6 +849,10 @@ async function assertLinuxLibraryVersions(installDir) {
     await handle.close();
     if (!magic.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) continue;
     checked += 1;
+    const linked = runStatus("ldd", [filePath], { shell: false });
+    for (const match of linked.stdout.matchAll(/^\s*(\S+) => not found/gm)) {
+      missing.push(`${filePath} needs ${match[1]}`);
+    }
     const text = (await fs.readFile(filePath)).toString("latin1");
     for (const [library, newest] of Object.entries(LINUX_MAX_VERSIONS)) {
       for (const match of text.matchAll(new RegExp(`\\0${library}_(\\d+(?:\\.\\d+)+)(?=\\0)`, "g"))) {
@@ -857,6 +865,9 @@ async function assertLinuxLibraryVersions(installDir) {
     }
   }
   if (checked === 0) throw new Error(`No native files found in ${installDir}`);
+  if (missing.length > 0) {
+    throw new Error(`The package doesn't bring every library it needs:\n${missing.join("\n")}`);
+  }
   if (tooNew.length > 0) {
     throw new Error(`Too new for the oldest supported Linux:\n${[...new Set(tooNew)].join("\n")}`);
   }
@@ -955,7 +966,7 @@ async function smokeLinux({ releaseDir, expectedVersion, skipLaunch }) {
     await validateNumbatRuntime(resources, `linux-${process.arch}`);
     await validateDatabaseWorkerAssets(resources, `linux-${process.arch}`);
     await assertNoRetiredHealthBridge(resources);
-    await assertLinuxLibraryVersions(LINUX_INSTALL_DIR);
+    await assertLinuxLibraries(LINUX_INSTALL_DIR);
 
     if (!skipLaunch) {
       await launchToFirstWindow(

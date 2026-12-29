@@ -55,7 +55,7 @@ import { useWorkReviewNavigation } from "./useWorkReviewNavigation";
 import { usePullRequestWatches } from "../../state/pull-request-watch-store";
 import { useUsageLimits } from "../../state/usage-limit-store";
 import { planName } from "../../../shared/usage-limit-text";
-import { gitHubItemKey, type GitHubItem } from "../../../shared/github-work";
+import { gitHubItemKey, type GitHubItem, type GitHubProject } from "../../../shared/github-work";
 import type { PullRequestPage, PullRequestTarget } from "../../../shared/pull-request-review";
 import { preloadableLazy } from "../../utils/preloadable-lazy";
 import {
@@ -118,7 +118,7 @@ interface WorkViewProps {
   onNextAttentionSession: () => void;
   onOpenTask: (taskId: string) => void;
   /** Writes the request for a pull request or issue in a new session of its project. */
-  onStartGitHubItem: (workspaceId: string, item: GitHubItem) => void;
+  onStartGitHubItem: (project: GitHubProject, item: GitHubItem) => void;
   /** Reloads the app's task lists after sessions were archived here. */
   onTasksChanged: () => void | Promise<void>;
   hasMoreTasks?: boolean;
@@ -611,7 +611,7 @@ function WorkPane({
           const taskId = sessionOn(page);
           const project = gitHubProjectOf(page.status);
           if (taskId) onOpenTask(taskId);
-          else if (project) onStartGitHubItem(project.workspaceId, gitHubItemOf(page));
+          else if (project) onStartGitHubItem(project, gitHubItemOf(page));
         }}
         onBack={() => setPullRequest(undefined)}
       />

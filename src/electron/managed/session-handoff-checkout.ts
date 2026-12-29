@@ -4,6 +4,7 @@ import { HandoffCheckoutSchema, type HandoffCheckout } from "../../shared/manage
 import type { HandoffCheckoutSummary, Task, Workspace } from "../../shared/types";
 import type { AgentDaemon } from "../agent/daemon";
 import { GitService } from "../git/GitService";
+import { SEVERAL_REPOSITORIES } from "../git/repository-checkouts";
 import { assertWorkspaceFilesystemAccess } from "../security/access-profile-paths";
 import { isPathStrictlyInside } from "../utils/path-containment";
 import {
@@ -181,6 +182,7 @@ export async function inspectHandoffSource(
 ) {
   const info = await daemon.getWorktreeManager().getWorktreeInfo(task.id);
   const effective = daemon.getEffectiveWorkspaceForTask(task.id);
+  if (info?.repositories) throw new Error(SEVERAL_REPOSITORIES);
   if (
     !info ||
     !effective ||

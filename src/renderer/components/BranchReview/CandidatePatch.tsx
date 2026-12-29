@@ -211,6 +211,7 @@ export function CandidatePatch({
 }: {
   row: {
     taskId: string;
+    repository?: string;
     candidate?: { revision: string; pending: { length: number } };
     diff: { files: number };
     changedFiles: string[];
@@ -539,7 +540,7 @@ export function CandidatePatch({
                   const lines = selectedLines(event.currentTarget);
                   void openInCodeEditor({
                     taskId: row.taskId,
-                    path: part.title,
+                    path: row.repository ? `${row.repository}/${part.title}` : part.title,
                     line: lines && !lines.removed ? lines.start : firstChangedLine(part.content),
                   });
                 }}

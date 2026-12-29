@@ -1,8 +1,10 @@
 import type { ReviewAttention } from "../../shared/review-attention";
 import type { ReleaseBoard, ReleaseReviewStamp } from "../../shared/release-review";
-import type { WorktreeCheck } from "../../shared/types";
+import type { WorktreeCandidate, WorktreeCheck, WorktreeInfo } from "../../shared/types";
 import type { AgentDaemon } from "../agent/daemon";
 import type { TaskEventReplayRepository } from "../database/repository-facades";
+import { repositoryCheckouts } from "../git/repository-checkouts";
+import type { WorktreeManager } from "../git/WorktreeManager";
 import type { Access } from "./service";
 import { releaseReviews } from "./code";
 
@@ -99,6 +101,26 @@ function opinionAlerts(
   });
 }
 
+/**
+ * The repository of a session in several that its alert is about: one whose check no longer holds,
+ * else one that is ready. Those with nothing to merge, or merged already, have no say.
+ */
+async function openRepository(manager: WorktreeManager, session: WorktreeInfo) {
+  const open = (
+    await Promise.all(
+      repositoryCheckouts(session).map(async (info, index) => {
+        const { candidate } = await manager.inspectCandidate(info);
+        const merged =
+          !candidate.pending.length && candidate.head === session.repositories![index].mergedHead;
+        return merged || candidate.state === "empty" ? [] : [candidate];
+      }),
+    )
+  ).flat();
+  const holds = (candidate: WorktreeCandidate) =>
+    candidate.state === "passed" && candidate.history[0]?.revision === candidate.revision;
+  return open.find((candidate) => !holds(candidate)) ?? open[0];
+}
+
 export async function reviewAttention(
   ids: string[],
   sources: { host: AgentDaemon; events: TaskEventReplayRepository },
@@ -120,12 +142,17 @@ export async function reviewAttention(
       // Only inspect an unchecked checkout when someone requested a patch review.
       const check = (await events.findByTaskIdAndTypes(taskId, ["worktree_checked"], 1))[0]?.payload
         ?.worktreeCheck as WorktreeCheck | undefined;
-      const last = check?.taskId === taskId ? check : undefined;
+      let last = check?.taskId === taskId ? check : undefined;
       if (!last && !board && !host.getSecondOpinions().hasPatchReviews(taskId)) return rows;
       const manager = host.getWorktreeManager();
       const info = board ? undefined : await manager.getWorktreeInfo(taskId);
-      const current =
-        board?.patch ?? (info ? (await manager.inspectCandidate(info)).candidate : undefined);
+      let current: { revision: string; state: string } | undefined = board?.patch;
+      if (info?.repositories) {
+        const waiting = await openRepository(manager, info);
+        if (!waiting) return rows;
+        current = waiting;
+        last = waiting.history[0] ?? last;
+      } else if (info) current = (await manager.inspectCandidate(info)).candidate;
       const open = !board?.accepted || board.accepted.withdrawn;
       if (current && open) {
         opinionAlerts(

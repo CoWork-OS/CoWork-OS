@@ -8,6 +8,7 @@ import type { Task, WorktreeInfo } from "../../shared/types";
 import { hashText, summaryText } from "../agent/handoff/snapshot";
 import type { AgentDaemon } from "../agent/daemon";
 import { GitService } from "../git/GitService";
+import { SEVERAL_REPOSITORIES } from "../git/repository-checkouts";
 import { mergedReviewFingerprint } from "../git/worktree-review";
 import { canonicalizeAccessPath } from "../security/access-profile-paths";
 import { redactSecrets } from "../memory/sensitive-content";
@@ -112,6 +113,7 @@ export async function inspectPatch(
     info.branchName !== task.worktreeBranch
   )
     throw new Error("Open an isolated branch to review its changes.");
+  if (info.repositories) throw new Error(SEVERAL_REPOSITORIES);
   if (info.mergeResult?.pullRequest)
     throw new Error(
       `Pull request #${info.mergeResult.pullRequest.number} was merged on GitHub. Release review covers branches merged on this computer.`,

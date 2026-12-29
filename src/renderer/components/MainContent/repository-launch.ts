@@ -14,8 +14,11 @@ import type {
   LLMModelInfo,
   LLMProviderInfo,
   LLMProviderType,
+  WorktreeRepositoryStart,
+  WorktreeStart,
   WorktreeWorkspaceInfo,
 } from "../../../shared/types";
+import { COMPARE_ONE_REPOSITORY, sameStarts } from "../../../shared/project-repositories";
 import type { CreateTaskOptions } from "./main-content-types";
 
 export interface RepositoryPreview {
@@ -23,6 +26,8 @@ export interface RepositoryPreview {
   info?: WorktreeWorkspaceInfo;
   checkout: DraftCheckout;
   commit?: string;
+  /** Instead of `commit`, in a folder that holds several repositories. */
+  repositories?: WorktreeRepositoryStart[];
   error?: string;
 }
 
@@ -57,7 +62,7 @@ export function previewProblem(
   access?: AccessProfileDefinition,
   executionMode?: CreateTaskOptions["executionMode"],
 ): string | undefined {
-  const { checkout, info, commit, error } = preview;
+  const { checkout, info, commit, repositories, error } = preview;
   if (checkout.mode === "local") return;
   if (!info?.available || info.workspaceId !== preview.workspaceId)
     return error || info?.reason || "Checking the repository…";
@@ -70,7 +75,10 @@ export function previewProblem(
     return "This branch is unavailable. Choose a starting branch.";
   }
   if (error) return error;
-  if (!commit || !/^[0-9a-f]{40}$/i.test(commit)) return "Checking the starting commit…";
+  if (info.repositories) {
+    if (checkout.mode === "compare") return `Compare approaches: ${COMPARE_ONE_REPOSITORY}.`;
+    if (!repositories?.length) return "Checking the starting commit…";
+  } else if (!commit || !/^[0-9a-f]{40}$/i.test(commit)) return "Checking the starting commit…";
   if (checkout.mode !== "compare" && !checkout.check?.trim()) return;
   if (access?.shellAccess === false)
     return "This access profile cannot run checks. Change access or use a single branch without a command.";
@@ -149,7 +157,7 @@ export interface LaunchRepositoryRequest {
     getProviderModels: (provider: LLMProviderType) => Promise<readonly LLMModelInfo[]>;
   };
   isCurrent: () => boolean;
-  resolveBase: (input: { workspaceId: string; branch?: string }) => Promise<{ commit: string }>;
+  resolveBase: (input: { workspaceId: string; branch?: string }) => Promise<WorktreeStart>;
   create: (title: string, options: CreateTaskOptions) => Promise<boolean | void>;
   groupId: () => string;
   onPartial: (firstTaskId?: string, reason?: string) => void;
@@ -235,17 +243,17 @@ export async function launchRepositoryTask(input: LaunchRepositoryRequest): Prom
     );
     if (!isCurrent()) return false;
   }
-  const { commit } = await input.resolveBase({
+  const { commit, repositories } = await input.resolveBase({
     workspaceId,
     ...(checkout.branch ? { branch: checkout.branch } : {}),
   });
   if (!isCurrent()) return false;
-  if (commit !== preview.commit)
+  if (commit !== preview.commit || !sameStarts(repositories, preview.repositories))
     throw new Error("The starting commit changed. Review the refreshed branch before sending.");
   const config = {
     ...options?.agentConfig,
     worktreeMode: "worktree" as const,
-    worktreeBaseCommit: commit,
+    ...(repositories ? { worktreeRepositories: repositories } : { worktreeBaseCommit: commit }),
     ...(!compare && checkout.check?.trim() ? { worktreeCheckCommand: checkout.check.trim() } : {}),
     ...(checkout.branch ? { worktreeBaseBranch: checkout.branch } : {}),
   };

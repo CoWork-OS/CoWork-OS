@@ -7,6 +7,7 @@ import type {
   RepositoryPreflight,
   RepositoryPreflightRequest,
 } from "../../shared/repository-preflight";
+import { splitRepositoryPath } from "../../shared/project-repositories";
 import { IPC_CHANNELS, type Workspace } from "../../shared/types";
 import type { AgentDaemon } from "../agent/daemon";
 import { GitService } from "../git/GitService";
@@ -20,6 +21,7 @@ import { isSecretLikePath } from "../turn-changes/turn-change-journal";
 import { isPathStrictlyInside } from "../utils/path-containment";
 import { rateLimiter, RATE_LIMIT_CONFIGS } from "../utils/rate-limiter";
 import { validateInput, WorkspaceIdSchema } from "../utils/validation";
+import { workspaceRepositories } from "./workspace-repositories";
 
 const requestSchema = z
   .object({
@@ -55,7 +57,6 @@ async function newFilePreview(workspace: Workspace, root: string, file: string):
   }
 }
 
-/** The workspace may be a subdirectory. Porcelain -z always returns repository-relative names. */
 export async function inspectExistingChanges(
   workspace: Workspace,
   request: RepositoryPreflightRequest,
@@ -64,6 +65,52 @@ export async function inspectExistingChanges(
     throw new Error("Select a readable Git project.");
   assertWorkspaceFilesystemAccess(workspace, workspace.path, "read", "review project");
   const root = await realpath(workspace.path);
+  if (await GitService.isGitRepo(root)) return inspectRepositoryChanges(workspace, root, request);
+  const { repositories = [] } = await workspaceRepositories(workspace);
+  if (!repositories.length) throw new Error("Select a readable Git project.");
+  const names = repositories.map((item) => item.path);
+  const wanted = request.path ? splitRepositoryPath(request.path, names) : undefined;
+  if (request.path && !wanted?.path)
+    throw new Error("This file is no longer available for preview. Refresh the list.");
+  const result: RepositoryPreflight = {
+    workspaceId: workspace.id,
+    headCommit: "",
+    repositories: repositories.map(({ dirtyFiles: _edits, ...start }) => start),
+    paths: [],
+    statuses: [],
+    limited: false,
+  };
+  for (const { path: name, branch, commit } of repositories) {
+    const folder = path.join(root, ...name.split("/"));
+    const part = await inspectRepositoryChanges(workspace, folder, {
+      workspaceId: workspace.id,
+      ...(wanted?.repository === name ? { path: wanted.path } : {}),
+    });
+    if (part.headCommit !== commit || part.branch !== redactSecrets(branch).text)
+      throw new Error("The checkout changed. Refresh and review the file again.");
+    result.limited ||= part.limited;
+    part.paths.forEach((file, index) => {
+      if (result.paths.length === MAX_FILES) result.limited = true;
+      else {
+        result.paths.push(`${name}/${file}`);
+        result.statuses.push(part.statuses[index]);
+      }
+    });
+    if (part.path) {
+      result.path = `${name}/${part.path}`;
+      result.diff = part.diff;
+      result.notice = part.notice;
+    }
+  }
+  return result;
+}
+
+/** The folder may be part of a repository. Porcelain -z always returns repository-relative names. */
+async function inspectRepositoryChanges(
+  workspace: Workspace,
+  root: string,
+  request: RepositoryPreflightRequest,
+): Promise<RepositoryPreflight> {
   const [{ repo, headCommit }, entries, branch] = await Promise.all([
     GitService.localCheckoutBase(root),
     GitService.pendingEntries(root, { localFolderOnly: true }),

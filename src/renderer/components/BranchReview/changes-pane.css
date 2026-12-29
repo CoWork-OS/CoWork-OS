@@ -53,6 +53,43 @@
   border-bottom: 1px solid var(--br-border);
   font-size: 12px;
 }
+/* One repository at a time: their changes are reviewed and merged apart. */
+.br-pane-repositories {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 12px 2px;
+}
+.br-pane .br-pane-repositories button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: none;
+  background: none;
+  color: var(--br-dim);
+  font-size: 12px;
+}
+.br-pane .br-pane-repositories button[aria-pressed="true"] {
+  background: var(--br-accent-bg);
+  color: var(--br-text);
+}
+.br-pane-repositories span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.br-pane-repositories small {
+  color: var(--br-dim);
+  font-size: 11px;
+}
+.br-pane-source b {
+  flex-shrink: 0;
+  color: var(--br-text);
+  font-weight: 600;
+}
 .br-pane-source span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -75,6 +112,7 @@
   min-height: 0;
 }
 .br-pane-state,
+.br-pane-beside,
 .br-pane-message {
   font-size: 12px;
   line-height: 1.55;
@@ -94,6 +132,10 @@
 .br-pane-state[data-warn="true"] {
   font-weight: 600;
   color: var(--color-warning);
+}
+.br-pane-beside {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 .br-pane-message {
   color: var(--br-good);

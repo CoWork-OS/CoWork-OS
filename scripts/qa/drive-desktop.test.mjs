@@ -27,6 +27,8 @@ test("answers a planning request with one step and scripts every other reply", (
   const planning = { messages: [{ role: "user", content: "Create an execution plan." }] };
   const plan = JSON.parse(answer(planning, () => assert.fail("not a scripted reply")).content);
   assert.equal(plan.steps.length, 1);
+  const named = JSON.parse(answer(planning, () => "", "Edit a.js").content);
+  assert.equal(named.steps[0].description, "Edit a.js");
 
   const work = {
     messages: [{ role: "user", content: "Hello" }],

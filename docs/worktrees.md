@@ -7,7 +7,8 @@ your local work. The **from** menu can start it at the current checkout's HEAD o
 existing local branch. **Compare approaches** runs the same request on separate branches. The checkout starts from committed code; uncommitted and untracked local
 files are not copied.
 
-Worktree requires a writable, non-temporary Git workspace with at least one commit.
+Worktree requires a writable, non-temporary Git workspace with at least one commit, or a folder
+that [holds several repositories](#several-repositories-in-one-project-folder).
 Unsupported folders and hosts show the reason in the menu. Build's explicit
 choice overrides the global automatic-isolation setting, without changing it.
 Required-isolation tasks still require worktrees even if their configuration also
@@ -21,6 +22,47 @@ task's worktree path. Existing agent Git tools provide commit and merge operatio
 and the worktree APIs provide cleanup;
 **Settings → Git & Machines → Git → Worktrees** controls branch naming, automatic commits
 on completion, and cleanup after merging.
+
+## Several repositories in one project folder
+
+A project folder can hold several repositories without being one itself, such as `shop/` with
+`shop-web/` and `shop-api/`. **On a new branch** then starts one session in all of them: the
+session's checkout has the same layout, with every repository on a branch of the same name. The
+note under the message box says which repositories take part and where each one starts.
+
+- CoWork looks for repositories up to two folders deep, never in hidden folders, installed
+  packages or through links, and a session can work in up to 10. One that has no commit yet,
+  isn't on a branch or that the access profile closes is left out and named with the reason.
+- Files that lie directly in the project folder, such as `docker-compose.yml`, `AGENTS.md` or a
+  script, are copied into the session so commands work there. Private files such as `.env`, large
+  files and other folders are not. Edits to the copies are never committed or merged; the session
+  keeps them until you delete them. **Changes** and the merge message name them and say where they
+  are, so you can copy what you need to the project.
+- Because other folders aren't there, such a session starts only when you choose it. The setting
+  for new branches by default doesn't apply to these folders.
+- **Work > GitHub** lists the open pull requests and issues of each repository. **Start**,
+  **Review** or **Continue** writes the request with the repository's folder in it and chooses
+  **New branch** for you, as for any project; nothing runs until you send it. When a repository is
+  also a project of its own, the session starts there instead.
+- Commits are made in each repository. If one can't be committed, the others still are, and the
+  session says which one is waiting.
+
+**Diff** has a tab for each repository that changed, and **Merge review** lists each of them as a
+branch of its own. A check command runs once, in the session's folder, and answers for all
+repositories together; an edit in any of them asks for a new check. **Merge** brings one repository
+into its own branch. The session stays open until every repository with changes is merged, and
+merged pull requests count the same way. **Remove checkout, keep branch** removes the checkouts of
+all repositories, and only while none has a file that exists nowhere else.
+
+The agent's Git tools cover every repository, or one that it names; `git_merge_to_base` needs the
+name. Editing an earlier message and starting a new branch from a session continue from each
+repository's own commit. **Compare approaches**, [Second opinion](second-opinion.md) on a branch,
+**Repositories**, [Release review](release-review.md) and **Continue with another agent** work with
+one repository at a time and say so.
+
+The tests are `src/electron/git/__tests__/several-repositories.test.ts` and
+`src/electron/ipc/__tests__/workspace-repositories.test.ts`; the live check is
+`scripts/qa/several-repositories.mjs`.
 
 ## After the merge
 
@@ -66,7 +108,9 @@ repository can't set one. A follow-up that reuses a worktree doesn't run it agai
 
 ## Testing a client and API together
 
-Use the desktop app to start a separate worktree task in each repository. The API
+When both lie in one project folder, [one session](#several-repositories-in-one-project-folder) can
+change them together. For repositories in different places, use the desktop app to start a separate
+worktree task in each repository. The API
 needs a root `package.json` with a `dev` script that accepts a loopback host and
 port. The client needs a tracked root `package.json` with a `test:integration`
 script. That script must read the `--api-url` argument, exercise the API, check

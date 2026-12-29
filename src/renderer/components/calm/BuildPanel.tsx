@@ -15,7 +15,9 @@ import {
   type AgentConfig,
   type TaskStatus,
   type Workspace,
+  WorktreeStart,
 } from "../../../shared/types";
+import { COMPARE_ONE_REPOSITORY } from "../../../shared/project-repositories";
 import { getWorkspaceStatusFolderLabel } from "../MainContent/welcome-suggestions";
 import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import { ModelDropdown, type ModelDropdownProps } from "../MainContent/ModelDropdown";
@@ -73,6 +75,7 @@ export type BuildCheckoutOptions = Pick<
   | "worktreeMode"
   | "worktreeBaseBranch"
   | "worktreeBaseCommit"
+  | "worktreeRepositories"
   | "worktreeCheckCommand"
   | "compareGroupId"
   | "compareVariant"
@@ -191,9 +194,7 @@ export async function submitBuildCompare(
     expectedCommit?: string;
     isCurrent?: () => boolean;
     onPartial?: (started: number, firstTaskId?: string) => void;
-    resolveBaseCommit: (input: { workspaceId: string; branch?: string }) => Promise<{
-      commit: string;
-    }>;
+    resolveBaseCommit: (input: { workspaceId: string; branch?: string }) => Promise<WorktreeStart>;
     newGroupId: () => string;
   },
 ): Promise<boolean> {
@@ -201,6 +202,7 @@ export async function submitBuildCompare(
     workspaceId: options.workspaceId,
     ...(options.branch ? { branch: options.branch } : {}),
   });
+  if (!commit) throw new Error("Comparing approaches works in one repository at a time.");
   if (options.expectedCommit && commit !== options.expectedCommit)
     throw new Error("The starting commit changed. Review the refreshed branch before building.");
   const compareGroupId = options.newGroupId();
@@ -296,7 +298,6 @@ export function BuildPanel({
   const computerInputs = checkout.inputPaths ?? "";
   const computerOutputs = checkout.outputPaths ?? "";
   const checkoutMode = checkout.mode;
-  const startingBranch = checkout.branch ?? "";
   const compareCount = checkout.variants ?? 2;
   const compareCheck = checkout.check ?? "";
   const [draftError, setDraftError] = useState<string | null>(null);
@@ -330,6 +331,9 @@ export function BuildPanel({
         }
       : undefined,
   );
+  const several = Boolean(worktreeWorkspace?.repositories);
+  // Several repositories each start at their own branch, whatever was chosen in another folder.
+  const startingBranch = (!several && checkout.branch) || "";
   const worktreeAvailable =
     worktreeWorkspace?.workspaceId === workspace?.id && worktreeWorkspace?.available === true;
   const worktreeReason = !project
@@ -429,7 +433,9 @@ export function BuildPanel({
     ? worktreeReason
     : missingBranch
       ? "This branch is unavailable. Choose a starting branch."
-      : (preview?.error ?? (waitingForCommit ? "Checking the starting commit…" : undefined));
+      : comparing && several
+        ? `Compare approaches: ${COMPARE_ONE_REPOSITORY}.`
+        : (preview?.error ?? (waitingForCommit ? "Checking the starting commit…" : undefined));
   const firstModel =
     draft.draft?.model ??
     modelFromPicker(
@@ -542,7 +548,9 @@ export function BuildPanel({
               worktreeMode: checkoutMode,
               ...(singleBase
                 ? {
-                    worktreeBaseCommit: singleBase.commit,
+                    ...(singleBase.repositories
+                      ? { worktreeRepositories: singleBase.repositories }
+                      : { worktreeBaseCommit: singleBase.commit }),
                     ...(compareCheck.trim() ? { worktreeCheckCommand: compareCheck.trim() } : {}),
                   }
                 : {}),

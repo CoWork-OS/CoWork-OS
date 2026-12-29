@@ -27,6 +27,7 @@ import {
   projectTaskRoutingPrompt,
 } from "../../shared/workspace-project";
 import { hasProjectEvidence } from "../../shared/project-delivery";
+import { joinNames } from "../../shared/project-repositories";
 import {
   applicationReceipt,
   captureProjectFileWrite,
@@ -329,6 +330,7 @@ import {
   QueueStatus,
   Workspace,
   WorkspacePermissions,
+  WorktreeRepositoryStart,
   AgentConfig,
   CliTaskOwnership,
   AgentType,
@@ -548,6 +550,8 @@ import {
 import { PermissionEngine } from "./runtime/PermissionEngine";
 import { WorktreeManager } from "../git/WorktreeManager";
 import { commitOutputs } from "../git/commit-outputs";
+import { GitService } from "../git/GitService";
+import { repositoryCheckouts } from "../git/repository-checkouts";
 import { excludeResumeCheckpoints } from "./workspace-private-paths";
 import { assertContinuationCheckout, planForkCheckout } from "./checkout-continuation";
 import { ForkSendError, holdsTurn, MessageRerunService, type ForkRerun } from "./message-rerun";
@@ -1672,6 +1676,8 @@ export class AgentDaemon extends EventEmitter {
     sha?: string,
     /** Merged on GitHub: once its checkout is removed, and again once the project was pulled. */
     pullRequest?: number,
+    /** Says what was merged when that isn't the session's only checkout. */
+    message?: string,
   ): void {
     // Removing the checkout after a merge does not undo the merge. The session still needs
     // to know that its files are in the project folder.
@@ -1684,7 +1690,8 @@ export class AgentDaemon extends EventEmitter {
         pullRequest,
         message: pullRequest
           ? `The project folder has pull request #${pullRequest} now.`
-          : `Merged the checked commit${sha ? " " + sha.slice(0, 7) : ""} into the target branch.`,
+          : message ||
+            `Merged the checked commit${sha ? " " + sha.slice(0, 7) : ""} into the target branch.`,
       });
     } else {
       this.logEvent(taskId, "worktree_cleaned", {
@@ -4610,12 +4617,19 @@ export class AgentDaemon extends EventEmitter {
         executionTask.agentConfig?.requireWorktree === true ||
         executionTask.agentConfig?.worktreeMode === "worktree" ||
         Boolean(executionTask.worktreePath && executionTask.worktreeStatus === "active");
-      const canUseWorktree = await this.worktreeManager.shouldUseWorktree(
-        workspace.path,
-        workspace.isTemp,
-        requiresWorktree,
-        executionTask.agentConfig?.worktreeMode,
-      );
+      // A session that has its checkouts in several repositories goes on in them. What happened to
+      // the project's own branches since then is no reason to stop it.
+      const ownCheckouts = executionTask.worktreePath
+        ? await this.worktreeManager.getRepositoryCheckouts(executionTask.id)
+        : undefined;
+      const canUseWorktree =
+        Boolean(ownCheckouts) ||
+        (await this.worktreeManager.shouldUseWorktree(
+          workspace.path,
+          workspace.isTemp,
+          requiresWorktree,
+          executionTask.agentConfig?.worktreeMode,
+        ));
       if (stale()) return false;
       if (requiresWorktree && (!canUseWorktree || effectiveWorkspace.permissions.write !== true)) {
         const errorMessage =
@@ -4649,6 +4663,33 @@ export class AgentDaemon extends EventEmitter {
             "write",
             "worktree gitignore",
           );
+          // In a folder of several repositories, one the access settings close is left out. The
+          // person's own choice of repositories is never narrowed: the session then doesn't start.
+          const assertRepository = (folder: string) =>
+            this.assertTaskBaseWorkspaceFilesystemAccess(
+              executionTask.id,
+              folder,
+              "write",
+              "project repository",
+            );
+          for (const { repoPath } of ownCheckouts ?? []) assertRepository(repoPath!);
+          const starts = ownCheckouts
+            ? undefined
+            : await this.worktreeManager.getProjectStarts(
+                workspace.path,
+                executionTask.agentConfig?.worktreeRepositories,
+                (folder) => {
+                  try {
+                    assertRepository(folder);
+                    return true;
+                  } catch {
+                    return false;
+                  }
+                },
+              );
+          if (starts && executionTask.agentConfig?.compareGroupId)
+            throw new Error("Comparing approaches works in one repository at a time.");
+          if (stale()) return false;
           const worktreeInfo = await this.worktreeManager.createForTask(
             executionTask.id,
             executionTask.title,
@@ -4656,6 +4697,8 @@ export class AgentDaemon extends EventEmitter {
             workspace.path,
             executionTask.agentConfig?.worktreeBaseBranch,
             executionTask.agentConfig?.worktreeBaseCommit,
+            false,
+            starts,
           );
 
           if (stale()) return false;
@@ -4666,12 +4709,31 @@ export class AgentDaemon extends EventEmitter {
             worktreeInfo.worktreePath,
           );
 
+          // Which repositories this turned out to be, for a rerun or a fork, and for the screens.
+          const repositories = worktreeInfo.repositories?.map((item) => ({
+            path: item.path,
+            branch: item.baseBranch,
+            commit: item.baseCommit,
+          }));
           // Update task record with worktree metadata
           this.taskRepo.update(executionTask.id, {
             worktreePath: worktreeInfo.worktreePath,
             worktreeBranch: worktreeInfo.branchName,
             worktreeStatus: "active",
+            ...(repositories
+              ? {
+                  agentConfig: {
+                    ...this.taskRepo.findById(executionTask.id)?.agentConfig,
+                    worktreeRepositories: repositories,
+                  },
+                }
+              : {}),
           });
+          if (repositories)
+            executionTask.agentConfig = {
+              ...executionTask.agentConfig,
+              worktreeRepositories: repositories,
+            };
           executionTask.worktreePath = worktreeInfo.worktreePath;
           executionTask.worktreeBranch = worktreeInfo.branchName;
           executionTask.worktreeStatus = "active";
@@ -4680,7 +4742,10 @@ export class AgentDaemon extends EventEmitter {
             branch: worktreeInfo.branchName,
             path: worktreeInfo.worktreePath,
             baseBranch: worktreeInfo.baseBranch,
-            message: `Working on branch "${worktreeInfo.branchName}" in isolated worktree.`,
+            ...(repositories ? { repositories: repositories.map((item) => item.path) } : {}),
+            message: repositories
+              ? `Working on branch "${worktreeInfo.branchName}" in ${joinNames(repositories.map((item) => item.path))}.`
+              : `Working on branch "${worktreeInfo.branchName}" in isolated worktree.`,
             ...(worktreeInfo.recipeCopy
               ? {
                   setupCopiedFiles: worktreeInfo.recipeCopy.copied,
@@ -5763,6 +5828,7 @@ export class AgentDaemon extends EventEmitter {
           requireWorktree: false,
           worktreeMode: "local",
           worktreeBaseBranch: undefined,
+          worktreeRepositories: undefined,
           allowUserInput: true,
           humanInputPolicy: "hard_blockers",
           toolRestrictions: ["*"],
@@ -5813,7 +5879,7 @@ export class AgentDaemon extends EventEmitter {
           baseBranch: forkPlan.config.worktreeBaseBranch,
           message:
             "New branch from " +
-            forkPlan.commit.slice(0, 8) +
+            forkPlan.startsAt +
             ". Uncommitted edits and earlier approvals stayed behind.",
         });
       } catch (error) {
@@ -5915,13 +5981,27 @@ export class AgentDaemon extends EventEmitter {
         const info = await this.worktreeManager.getWorktreeInfo(task.id);
         if (!info) return null;
         const open = info.status === "active" || info.status === "conflict";
+        let uncommittedFiles = 0;
+        const repositories: WorktreeRepositoryStart[] = [];
+        for (const checkout of repositoryCheckouts(info)) {
+          if (open)
+            uncommittedFiles += (await this.worktreeManager.inspectCandidate(checkout)).candidate
+              .pending.length;
+          if (checkout.repository)
+            repositories.push({
+              path: checkout.repository,
+              branch: checkout.baseBranch,
+              commit: open
+                ? checkout.baseCommit
+                : await GitService.getHeadCommit(checkout.repoPath!, checkout.baseBranch),
+            });
+        }
         return {
           baseBranch: info.baseBranch,
           // A merged branch's work is in the base by now, so a new one starts from there.
           baseCommit: open ? info.baseCommit : undefined,
-          uncommittedFiles: open
-            ? (await this.worktreeManager.inspectCandidate(info)).candidate.pending.length
-            : 0,
+          ...(info.repositories ? { repositories } : {}),
+          uncommittedFiles,
         };
       },
       fork: (params) => this.forkTaskSession(params),
@@ -21112,23 +21192,37 @@ export class AgentDaemon extends EventEmitter {
               "write",
               "worktree auto-commit",
             );
-            const commitResult = await this.worktreeManager.commitTaskChanges(
+            const saved = await this.worktreeManager.commitCheckouts(
               taskId,
               `${worktreeSettings.commitMessagePrefix}${existingTask.title}`,
             );
             // The renderer reads the durable state when it receives the event.
             this.taskRepo.update(taskId, { worktreeStatus: "active" });
-            if (commitResult) {
+            for (const { repository, commit } of saved) {
+              if (!commit) continue;
+              const paths = repository
+                ? commit.paths.map((file) => `${repository}/${file}`)
+                : commit.paths;
               this.logEvent(taskId, "worktree_committed", {
-                sha: commitResult.sha,
+                ...(repository ? { repository } : {}),
+                sha: commit.sha,
                 commitSource: "run",
-                filesChanged: commitResult.filesChanged,
-                committedPaths: commitOutputs(this, taskId, worktreePath, commitResult.paths),
-                message: `Auto-committed ${commitResult.filesChanged} changed file(s) (${commitResult.sha.slice(0, 7)}).`,
+                filesChanged: commit.filesChanged,
+                committedPaths: commitOutputs(this, taskId, worktreePath, paths),
+                message: `Auto-committed ${commit.filesChanged} changed file(s)${repository ? ` in ${repository}` : ""} (${commit.sha.slice(0, 7)}).`,
               });
-            } else {
-              this.logEvent(taskId, "worktree_ready", { message: "No new changes to commit." });
             }
+            const failed = saved.filter((item) => item.error);
+            if (failed.length)
+              throw new Error(
+                failed
+                  .map(({ repository, error }) =>
+                    repository ? `${repository}: ${error!.message}` : error!.message,
+                  )
+                  .join(" "),
+              );
+            if (!saved.some((item) => item.commit))
+              this.logEvent(taskId, "worktree_ready", { message: "No new changes to commit." });
             return true;
           } catch (error) {
             log.error(`Auto-commit failed for task ${taskId}`, error);

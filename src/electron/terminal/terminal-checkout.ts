@@ -3,6 +3,7 @@ import * as path from "node:path";
 import type { ShellSessionInfo, Task, TerminalCheckout, Workspace } from "../../shared/types";
 import type { AgentDaemon } from "../agent/daemon";
 import { GitService } from "../git/GitService";
+import { isRegisteredCheckout, repositoryCheckouts } from "../git/repository-checkouts";
 import { assertWorkspaceFilesystemAccess } from "../security/access-profile-paths";
 import { isPathInside, isPathStrictlyInside } from "../utils/path-containment";
 
@@ -93,6 +94,18 @@ async function verifyWorktree(
     info.worktreePath !== owner.worktreePath
   ) {
     throw new Error(unavailable);
+  }
+
+  if (info.repositories) {
+    const linked = await Promise.all(repositoryCheckouts(info).map(isRegisteredCheckout));
+    if (
+      !linked.length ||
+      linked.includes(false) ||
+      (await fs.realpath(info.worktreePath)) !== root ||
+      !isPathStrictlyInside(await fs.realpath(workspace.path), root)
+    )
+      throw new Error(unavailable);
+    return;
   }
 
   // A directory may still exist after the linked checkout was removed. Running Git

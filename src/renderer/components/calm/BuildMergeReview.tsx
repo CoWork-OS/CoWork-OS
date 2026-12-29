@@ -4,6 +4,8 @@ import { BranchReviewDialog, Coverage, Verdict } from "../BranchReview/BranchRev
 import { useBranchReview } from "../BranchReview/use-branch-review";
 import { ReadTime } from "../BranchReview/ReadTime";
 import { reviewVerdict } from "../BranchReview/verdict";
+import { reviewRowId } from "../../../shared/project-repositories";
+import type { MergeReviewTask } from "../../../shared/types";
 
 const PAGE_SIZE = 8;
 
@@ -16,7 +18,7 @@ export function BuildMergeReview({
   onOpenBuild?: (taskId: string) => void;
 }) {
   const { review, load, loading, readAt, error } = useBranchReview(workspaceId);
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState<Pick<MergeReviewTask, "taskId" | "repository">>();
   const [page, setPage] = useState(0);
   const rows = review?.groups.flatMap((g) => g.tasks.map((task) => ({ task, group: g }))) ?? [];
   const pageCount = Math.ceil(rows.length / PAGE_SIZE);
@@ -43,7 +45,7 @@ export function BuildMergeReview({
       </header>
       {error && <p role="alert">{error}</p>}
       {visible.map(({ task, group }, i) => (
-        <div key={task.taskId}>
+        <div key={reviewRowId(task)}>
           {visible[i - 1]?.group !== group && (
             <div className="br-group">
               {group.compareGroupId ? `Compare · ${group.tasks.length} variants · ` : ""}
@@ -54,11 +56,11 @@ export function BuildMergeReview({
             <button
               type="button"
               className="br-row-name"
-              onClick={() => (onOpenBuild ? onOpenBuild(task.taskId) : setSelected(task.taskId))}
+              onClick={() => (onOpenBuild ? onOpenBuild(task.taskId) : setSelected(task))}
               title="Open session"
             >
               <GitBranch size={13} />
-              {task.branch}
+              {task.repository ? `${task.repository} · ${task.branch}` : task.branch}
             </button>
             {!task.inspecting && !task.unavailable && (
               <span className="br-stat">
@@ -74,7 +76,7 @@ export function BuildMergeReview({
                   : "calm-build-review-action"
               }
               title={reviewVerdict(task).reason}
-              onClick={() => setSelected(task.taskId)}
+              onClick={() => setSelected(task)}
             >
               {reviewVerdict(task).ready ? "Review and merge" : "Inspect"}
             </button>
@@ -101,9 +103,10 @@ export function BuildMergeReview({
         <BranchReviewDialog
           key={workspaceId}
           workspaceId={workspaceId}
-          initialTaskId={selected}
+          initialTaskId={selected.taskId}
+          initialRepository={selected.repository}
           onClose={() => {
-            setSelected("");
+            setSelected(undefined);
             void load();
           }}
           onSelectTask={onOpenBuild}

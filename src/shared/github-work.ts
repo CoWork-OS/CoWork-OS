@@ -11,8 +11,10 @@ export const GITHUB_WORK_CHANNELS = {
 
 /** Read per project and kind, the ones updated last. */
 export const GITHUB_WORK_LIMIT = 50;
-/** Projects asked about, the ones used last. */
+/** Project folders asked about, the ones used last. */
 export const MAX_GITHUB_PROJECTS = 12;
+/** Repositories asked about in all: one folder can hold several. */
+export const MAX_GITHUB_REPOSITORIES = 24;
 
 export interface GitHubProject {
   owner: string;
@@ -20,6 +22,8 @@ export interface GitHubProject {
   /** The folder a session on this repository starts in. */
   workspaceId: string;
   name: string;
+  /** Where the repository is in that folder, when the folder is none itself but holds several. */
+  folder?: string;
 }
 
 export type GitHubItemKind = "pull_request" | "issue";
@@ -222,15 +226,20 @@ export function gitHubItemAction(item: GitHubItem): "Start" | "Review" | "Contin
  * The request that waits in the message box. Fixed text plus the address: nothing that somebody
  * wrote on GitHub is quoted in. The agent reads that itself, as tool output.
  */
-export function gitHubStartMessage(item: GitHubItem): string {
+export function gitHubStartMessage(item: GitHubItem, folder?: string): string {
   const { number, url } = item;
+  // Which of the project's repositories it is about. An odd folder name stays out of the request.
+  const where =
+    folder && /^[\p{L}\p{N}_.@+/-]{1,100}$/u.test(folder)
+      ? `, whose repository is in \`${folder}\``
+      : "";
   switch (gitHubItemAction(item)) {
     case "Start":
-      return `Work on issue #${number} (${url}). Read it and its comments with \`gh\` first. Then make the change, test it, and show me the result before you open a pull request.`;
+      return `Work on issue #${number} (${url})${where}. Read it and its comments with \`gh\` first. Then make the change, test it, and show me the result before you open a pull request.`;
     case "Continue":
-      return `Continue my pull request #${number} (${url}). Check it out with \`gh\`, read its comments, reviews and checks, and tell me what still stands between it and merging. Then fix that, test it, and push to the same branch.`;
+      return `Continue my pull request #${number} (${url})${where}. Check it out with \`gh\`, read its comments, reviews and checks, and tell me what still stands between it and merging. Then fix that, test it, and push to the same branch.`;
     case "Review":
-      return `Review pull request #${number} (${url}). Read its description, discussion and changes with \`gh\`. Tell me what it does, the problems you found, the most serious first, and whether you would merge it. Don't post anything on GitHub.`;
+      return `Review pull request #${number} (${url})${where}. Read its description, discussion and changes with \`gh\`. Tell me what it does, the problems you found, the most serious first, and whether you would merge it. Don't post anything on GitHub.`;
   }
 }
 

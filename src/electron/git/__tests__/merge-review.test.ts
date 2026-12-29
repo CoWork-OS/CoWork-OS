@@ -176,6 +176,68 @@ describe("merge review", () => {
     expect(review.checks.coverage?.inspected).toBe(0);
     expect(review.checks.conflictCheckAvailable).toBe(false);
   });
+  it("gives each changed repository of a session its own row, and never compares across them", async () => {
+    const repositories = ["shop-api", "shop-web"].map((name) => ({
+      path: name,
+      baseBranch: "main",
+      baseCommit: "a".repeat(40),
+    }));
+    const compared: string[] = [];
+    const input = sources({
+      worktrees: [
+        worktree("t1", "first", { repositories }),
+        worktree("t2", "second", { repositories }),
+        worktree("t3", "third", { repositories }),
+      ],
+      tasks: { t1: { title: "One" }, t2: { title: "Two" }, t3: { title: "Three" } },
+      files: {},
+      conflicts: () => ["app.ts"],
+    });
+    const changed: Record<string, string[]> = {
+      "t1:shop-api": ["app.ts"],
+      "t1:shop-web": ["app.ts"],
+      "t2:shop-web": ["app.ts"],
+    };
+    input.inspect = async (info) => {
+      const paths = changed[`${info.taskId}:${info.repository}`] ?? [];
+      return {
+        candidate: {
+          head: info.branchName,
+          revision: `${info.taskId}${info.repository}`,
+          state: paths.length ? "unchecked" : "empty",
+          pending: [],
+          history: [],
+        } as unknown as WorktreeCandidate,
+        paths,
+      };
+    };
+    const conflicts = input.mergeConflicts;
+    input.mergeConflicts = async (repo, a, b) => {
+      compared.push(repo);
+      return conflicts(repo, a, b);
+    };
+    const result = await buildMergeReview("ws-1", input);
+    const rows = result.groups.flatMap((group) => group.tasks);
+    // The third session changed nothing: one row stands for it.
+    expect(rows.map((row) => `${row.taskId}:${row.repository}`).sort()).toEqual([
+      "t1:shop-api",
+      "t1:shop-web",
+      "t2:shop-web",
+      "t3:shop-api",
+    ]);
+    expect(new Set(compared)).toEqual(new Set(["/repo/shop-web", "/repo/shop-api"]));
+    expect(result.checks.overlaps).toEqual([
+      { path: "shop-web/app.ts", repository: "shop-web", taskIds: ["t1", "t2"] },
+    ]);
+    expect(result.checks.conflicts).toContainEqual({
+      taskIds: ["t1", "t2"],
+      files: ["shop-web/app.ts"],
+      repository: "shop-web",
+    });
+    // api: t1+t3, web: t1+t2. Never api against web.
+    expect(result.checks.coverage).toMatchObject({ pairs: 2, compared: 2 });
+  });
+
   it("groups Compare variants as one intent and checks only across intents", async () => {
     const review = await buildMergeReview(
       "ws-1",

@@ -8,6 +8,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { launchValue } from "./launch-line-steps.mjs";
 
 const OWNER = "cowork-local-fixture";
 const ago = (hours) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -161,8 +162,10 @@ export default async function githubWork({ app, model, page, profile, seeded, sh
   await openWork();
   await page.getByRole("button", { name: "Start issue #7" }).click();
   await until(async () => /Work on issue #7/.test(await written()), "the request");
-  const place = page.getByRole("combobox", { name: "Repository checkout" });
-  await until(async () => (await place.inputValue()) === "worktree", "an isolated branch");
+  await until(
+    async () => (await launchValue(page, "Where to work")) === "worktree",
+    "a branch of its own",
+  );
   await shot("2-draft");
 
   // Coming back for another one keeps the unsent request.

@@ -7,6 +7,7 @@ export const SESSION_WINDOW_CHANNELS = {
   TAKE_TARGET: "sessionWindow:takeTarget",
   CLOSE_ANSWER: "sessionWindow:closeAnswer",
   CHANGED: "sessionWindow:changed",
+  APPEARANCE_CHANGED: "sessionWindow:appearanceChanged",
   CLOSE_REQUESTED: "sessionWindow:closeRequested",
   MAIN_TARGET: "sessionWindow:mainTarget",
 } as const;
@@ -34,6 +35,8 @@ export interface SessionWindowsApi {
   takeTarget: () => Promise<MainWindowTarget | null>;
   answerClose: (close: boolean) => Promise<void>;
   onChanged: (listener: (taskIds: string[]) => void) => () => void;
+  /** The look was changed in Settings, which only the main window shows. */
+  onAppearanceChanged: (listener: () => void) => () => void;
   onCloseRequested: (listener: () => void) => () => void;
   onMainTarget: (listener: (target: MainWindowTarget) => void) => () => void;
 }

@@ -273,6 +273,7 @@ import { useTaskPullRequests } from "../../hooks/useTaskPullRequests";
 import { PullRequestChips } from "../PullRequestFollowUp/PullRequestChips";
 import { TaskBranchReviewButton, ReviewResultButton } from "../BranchReview/BranchReviewDialog";
 import { SessionWindowMenuItem } from "../SessionWindowMenuItem";
+import { ownSessionId } from "../../state/session-windows-store";
 import { DiffDockButton } from "../BranchReview/dock-controls";
 import { requestAgentHandoff } from "../AgentHandoff/open-handoff";
 import { workspaceFilePath } from "../../../shared/keep-file-current";
@@ -7965,6 +7966,8 @@ function MainContentComponent({
     closeTaskHeaderMenu();
     try {
       await window.electronAPI.archiveTask(task.id);
+      // A session's own window is closed by the main process.
+      if (ownSessionId) return;
       onSelectTask?.(null);
       await onTasksChanged?.();
       announceSessionArchived({ taskId: task.id, wasSelected: true });

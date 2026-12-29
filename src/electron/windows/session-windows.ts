@@ -122,9 +122,9 @@ export function answerSessionWindowClose(taskId: string, close: boolean): void {
   entry.window.close();
 }
 
-/** Closes the window of a session that was archived or deleted; there is nothing left to save. */
+/** Closes the window of a session that was archived or deleted. Its page asks about unsaved files. */
 export function closeEndedSessionWindow(taskId: string): void {
-  windows.get(taskId)?.window.destroy();
+  windows.get(taskId)?.window.close();
 }
 
 /** Closes a session's window, so the main one can show it. False when it stayed open. */

@@ -4567,7 +4567,9 @@ export function App() {
         setOnboardingCompletedAt(undefined);
       }
     };
-    loadAppearanceSettings();
+    void loadAppearanceSettings();
+    if (!ownSessionId) return;
+    return sessionWindowsApi()?.onAppearanceChanged(() => void loadAppearanceSettings());
   }, []);
 
   // Check for migration status and show one-time notification if needed
@@ -5671,7 +5673,12 @@ export function App() {
         });
       }
 
-      if (event.type === "approval_requested" && !isAutoApprovalRequested) {
+      // A session's own window asks only for its session and the sub-agents of it.
+      const asksHere =
+        !ownSessionId ||
+        event.taskId === ownSessionId ||
+        tasksRef.current.find((t) => t.id === event.taskId)?.parentTaskId === ownSessionId;
+      if (event.type === "approval_requested" && !isAutoApprovalRequested && asksHere) {
         const approval = event.payload?.approval as ApprovalRequest | undefined;
         if (approval?.id) {
           pendingApprovalsRef.current.set(approval.id, approval);
@@ -5710,7 +5717,8 @@ export function App() {
             event.payload,
             event.type === "approval_granted",
           );
-          if (approvalFeedback) {
+          // Every window hears this; the main one tells it once.
+          if (approvalFeedback && !ownSessionId) {
             void (async () => {
               try {
                 const traySettings = await window.electronAPI.getTraySettings();
@@ -5915,7 +5923,11 @@ export function App() {
         const isMainView = currentViewRef.current === "main";
         const isSelectedTask = selectedTaskIdRef.current === event.taskId;
         const speculative = isSpeculativeTask(tasksRef.current.find((t) => t.id === event.taskId));
-        if (!speculative && shouldTrackUnseenCompletion({ isMainView, isSelectedTask })) {
+        if (
+          !speculative &&
+          !isOpenElsewhere(event.taskId) &&
+          shouldTrackUnseenCompletion({ isMainView, isSelectedTask })
+        ) {
           setUnseenCompletedTaskIds((prev) => addUniqueTaskId(prev, event.taskId));
         }
         const fallbackEventsForTask =
@@ -9380,6 +9392,12 @@ export function App() {
       currentViewRef.current === sourceView;
     if (!isCurrent()) return;
     try {
+      // The message is shown here, so the session leaves its own window for it.
+      if (
+        isOpenElsewhere(target.taskId) &&
+        !(await sessionWindowsApi()?.returnToMain(target.taskId))
+      )
+        return;
       const task = (await window.electronAPI.getTask(target.taskId)) as Task | null;
       if (!isCurrent()) return;
       if (!task || task.id !== target.taskId || task.workspaceId !== target.workspaceId) {
@@ -9901,6 +9919,12 @@ export function App() {
     // What a window that closed did to its session, such as archiving it, shows in the list.
     if (!ownSessionId && sessionWindows.size < openWindowsRef.current) void refreshTaskLists();
     openWindowsRef.current = sessionWindows.size;
+    // Its own window shows what a session finished.
+    setUnseenCompletedTaskIds((prev) =>
+      prev.some((id) => sessionWindows.has(id))
+        ? prev.filter((id) => !sessionWindows.has(id))
+        : prev,
+    );
   }, [refreshTaskLists, sessionWindows]);
   useEffect(() => {
     if (ownSessionId || !selectedTaskId || !sessionWindows.has(selectedTaskId)) return;
@@ -9933,8 +9957,17 @@ export function App() {
     if (!api) return;
     if (ownSessionId) {
       return api.onCloseRequested(async () => {
-        const close = canLeaveWorkbench();
-        if (close) await composerDraftStore.flushAll();
+        let close = canLeaveWorkbench();
+        if (close) {
+          try {
+            await composerDraftStore.flushAll();
+          } catch {
+            // Nothing is lost with a session that was deleted.
+            close =
+              (await isSessionGone(ownSessionId!).catch(() => false)) ||
+              window.confirm("The text you typed couldn't be saved. Close the window anyway?");
+          }
+        }
         await api.answerClose(close);
       });
     }

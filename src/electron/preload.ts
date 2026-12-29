@@ -2998,6 +2998,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.on(SESSION_WINDOW_CHANNELS.CHANGED, heard);
       return () => ipcRenderer.removeListener(SESSION_WINDOW_CHANNELS.CHANGED, heard);
     },
+    onAppearanceChanged: (listener) => {
+      const heard = () => listener();
+      ipcRenderer.on(SESSION_WINDOW_CHANNELS.APPEARANCE_CHANGED, heard);
+      return () => ipcRenderer.removeListener(SESSION_WINDOW_CHANNELS.APPEARANCE_CHANGED, heard);
+    },
     onCloseRequested: (listener) => {
       const heard = () => listener();
       ipcRenderer.on(SESSION_WINDOW_CHANNELS.CLOSE_REQUESTED, heard);

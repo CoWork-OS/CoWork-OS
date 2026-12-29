@@ -107,10 +107,13 @@ describe("session windows", () => {
     expect(sessionWindowIds()).toEqual([]);
   });
 
-  it("closes at once when its session was archived or deleted", () => {
+  it("asks about unsaved files before it closes for an archived or deleted session", () => {
     const window = open("a");
-    closeEndedSessionWindow("a");
     closeEndedSessionWindow("other");
+    closeEndedSessionWindow("a");
+    expect(window.destroyed).toBe(false);
+    expect(window.webContents.send).toHaveBeenCalledWith(C.CLOSE_REQUESTED);
+    answerSessionWindowClose("a", true);
     expect(window.destroyed).toBe(true);
     expect(main.webContents.send).toHaveBeenLastCalledWith(C.CHANGED, []);
   });

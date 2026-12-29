@@ -67,6 +67,19 @@ export default async function run({ app, page, shot, seeded }) {
   assert.equal(own.isClosed(), false);
   await page.keyboard.press("Escape");
 
+  // A new look from Settings shows there too.
+  const isLight = () =>
+    own.evaluate(() => document.documentElement.classList.contains("theme-light"));
+  const light = await isLight();
+  await page.evaluate(
+    (themeMode) => window.electronAPI.saveAppearanceSettings({ themeMode }),
+    light ? "dark" : "light",
+  );
+  await own.waitForFunction(
+    (was) => document.documentElement.classList.contains("theme-light") !== was,
+    light,
+  );
+
   // Back to the main window with what was typed last, without waiting for a save.
   await composer(own).fill("Typed just before closing");
   const gone = closed(own);

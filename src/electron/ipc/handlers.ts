@@ -733,7 +733,12 @@ import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
 import { setupGpuMachineHandlers } from "./gpu-machine-handlers";
 import { isMainWindowSender, setupClaudeCodeHandlers } from "./claude-code-handlers";
-import { closeEndedSessionWindow, sendToSessionViews } from "../windows/session-windows";
+import {
+  closeEndedSessionWindow,
+  sendToSessionViews,
+  sessionWindowIds,
+} from "../windows/session-windows";
+import { SESSION_WINDOW_CHANNELS } from "../../shared/session-windows";
 import { setupSessionWindowHandlers } from "./session-window-handlers";
 import { setupOnboardingHandlers } from "./onboarding-handlers";
 import { setupSecondOpinionHandlers } from "./second-opinion-handlers";
@@ -5770,9 +5775,16 @@ export async function setupIpcHandlers(
     async (_, rawWorkspaceId: unknown) => {
       const workspaceId = validateInput(WorkspaceIdSchema, rawWorkspaceId, "workspace ID");
       // Same session set the main sidebar lists for a project.
-      return sessionRetentionService.archiveWorkspaceSessions(workspaceId, {
+      const result = sessionRetentionService.archiveWorkspaceSessions(workspaceId, {
         excludeSources: ["managed_agent_panel", "side_chat"],
       });
+      const sessions = new TaskSessionMetadataRepository(db);
+      for (const id of sessionWindowIds()) {
+        const task = await taskRepo.findById(id);
+        if (task && (await sessions.findBySessionId(task.sessionId || task.id))?.archivedAt)
+          closeEndedSessionWindow(id);
+      }
+      return result;
     },
   );
 
@@ -9709,6 +9721,10 @@ export async function setupIpcHandlers(
     AppearanceManager.saveSettings(settings);
     return { success: true };
   });
+
+  AppearanceManager.onChange(() =>
+    sendToSessionViews(null, SESSION_WINDOW_CHANNELS.APPEARANCE_CHANGED),
+  );
 
   // Personality Settings handlers
   // Subscribe to PersonalityManager events to broadcast changes to UI
@@ -14734,53 +14750,38 @@ function setupMemoryHandlers(
 
   // Forward voice events to renderer
   voiceService.on("stateChange", (state) => {
-    const mainWindow = getMainWindow();
-    if (mainWindow) {
-      mainWindow.webContents.send(IPC_CHANNELS.VOICE_EVENT, {
-        type: "voice:state-changed",
-        data: state,
-      });
-    }
+    sendToSessionViews(getMainWindow(), IPC_CHANNELS.VOICE_EVENT, {
+      type: "voice:state-changed",
+      data: state,
+    });
   });
 
   voiceService.on("speakingStart", (text) => {
-    const mainWindow = getMainWindow();
-    if (mainWindow) {
-      mainWindow.webContents.send(IPC_CHANNELS.VOICE_EVENT, {
-        type: "voice:speaking-start",
-        data: text,
-      });
-    }
+    sendToSessionViews(getMainWindow(), IPC_CHANNELS.VOICE_EVENT, {
+      type: "voice:speaking-start",
+      data: text,
+    });
   });
 
   voiceService.on("speakingEnd", () => {
-    const mainWindow = getMainWindow();
-    if (mainWindow) {
-      mainWindow.webContents.send(IPC_CHANNELS.VOICE_EVENT, {
-        type: "voice:speaking-end",
-        data: null,
-      });
-    }
+    sendToSessionViews(getMainWindow(), IPC_CHANNELS.VOICE_EVENT, {
+      type: "voice:speaking-end",
+      data: null,
+    });
   });
 
   voiceService.on("transcript", (text) => {
-    const mainWindow = getMainWindow();
-    if (mainWindow) {
-      mainWindow.webContents.send(IPC_CHANNELS.VOICE_EVENT, {
-        type: "voice:transcript",
-        data: text,
-      });
-    }
+    sendToSessionViews(getMainWindow(), IPC_CHANNELS.VOICE_EVENT, {
+      type: "voice:transcript",
+      data: text,
+    });
   });
 
   voiceService.on("error", (error) => {
-    const mainWindow = getMainWindow();
-    if (mainWindow) {
-      mainWindow.webContents.send(IPC_CHANNELS.VOICE_EVENT, {
-        type: "voice:error",
-        data: { message: error.message },
-      });
-    }
+    sendToSessionViews(getMainWindow(), IPC_CHANNELS.VOICE_EVENT, {
+      type: "voice:error",
+      data: { message: error.message },
+    });
   });
 
   // Initialize voice service

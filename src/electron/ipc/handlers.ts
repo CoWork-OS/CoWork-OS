@@ -2235,7 +2235,9 @@ export async function setupIpcHandlers(
         );
         const task = info ? await agentDaemon.getTaskById(info.taskId) : undefined;
         if (!task) throw new Error("This worktree is no longer active. Select a current task.");
-        const { checkout } = await resolveTerminalCheckout(agentDaemon, workspace, task);
+        const { checkout } = await resolveTerminalCheckout(agentDaemon, workspace, task, {
+          whileCommitting: !options?.exactPath,
+        });
         if (
           checkout.kind !== "worktree" ||
           checkout.root !== root ||

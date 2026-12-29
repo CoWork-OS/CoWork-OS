@@ -23,8 +23,15 @@ export function needsWorktree(task: Task): boolean {
   );
 }
 
-/** Read identity from the task store. A second opinion borrows the reviewed task's checkout. */
-export async function terminalOwner(daemon: CheckoutDaemon, workspace: Workspace, task?: Task) {
+/** Read identity from the task store. A second opinion borrows the reviewed task's checkout.
+ * `whileCommitting` also accepts a checkout whose finished run is being committed. Only a
+ * caller that reads a file passes it; a shell waits for the commit. */
+export async function terminalOwner(
+  daemon: CheckoutDaemon,
+  workspace: Workspace,
+  task?: Task,
+  whileCommitting = false,
+) {
   if (!task) return undefined;
   if (task.workspaceId !== workspace.id) {
     throw new Error("Terminal task does not belong to the selected workspace.");
@@ -35,7 +42,9 @@ export async function terminalOwner(daemon: CheckoutDaemon, workspace: Workspace
       : task;
   if (!owner || owner.workspaceId !== workspace.id) throw new Error(unavailable);
   if (!needsWorktree(owner)) return undefined;
-  if (owner.worktreeStatus !== "active" || !owner.worktreePath || !owner.worktreeBranch) {
+  const open =
+    owner.worktreeStatus === "active" || (whileCommitting && owner.worktreeStatus === "committing");
+  if (!open || !owner.worktreePath || !owner.worktreeBranch) {
     throw new Error(unavailable);
   }
   return owner;
@@ -108,9 +117,9 @@ export async function resolveTerminalCheckout(
   daemon: CheckoutDaemon,
   workspace: Workspace,
   task?: Task,
-  options: { cwd?: string; includeStatus?: boolean } = {},
+  options: { cwd?: string; includeStatus?: boolean; whileCommitting?: boolean } = {},
 ): Promise<{ checkout: TerminalCheckout; cwd: string }> {
-  const owner = await terminalOwner(daemon, workspace, task);
+  const owner = await terminalOwner(daemon, workspace, task, options.whileCommitting);
   const effective = task ? daemon.getEffectiveWorkspaceForTask(task.id) : workspace;
   if (!effective || effective.id !== workspace.id) throw new Error(unavailable);
   const root = await fs.realpath(effective.path).catch(() => {

@@ -25,6 +25,7 @@ function storedEvents(turns: Array<[question: string, answer: string]>): TaskEve
         ? "timeline_step_finished"
         : "timeline_step_updated") as EventType,
       payload: { ...payload, legacyType: type },
+      schemaVersion: 2,
     });
     const sentToSession = { deliveryMode: "follow_up", messageId: `message-${turn + 1}` };
     return [

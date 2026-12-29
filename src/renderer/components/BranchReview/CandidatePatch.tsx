@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -19,6 +19,7 @@ import { splitPatch } from "../../../shared/review-patch";
 import { changedLines } from "./verdict";
 import { usePatchColors } from "./patch-colors";
 import { patchLineText } from "./patch-header";
+import type { PatchSide } from "../../../shared/pull-request-review";
 import type { WorktreeReviewResult } from "../../../shared/types";
 import { openInCodeEditor, useCodeEditors } from "../../state/code-editor-store";
 import { opensInCodeEditor } from "../../../shared/code-editors";
@@ -52,6 +53,13 @@ function linesFor(text: string, whitespace: boolean) {
   return lines.filter((_, i) => !excluded.has(i));
 }
 
+/** What a review adds to the lines: a button that starts a comment, and what stands below one. */
+export interface LineNotes {
+  onAdd: (side: PatchSide, line: number) => void;
+  /** An element with a key, or nothing. */
+  below: (side: PatchSide, line: number) => ReactNode;
+}
+
 export function PatchLines({
   text,
   path,
@@ -59,6 +67,7 @@ export function PatchLines({
   hideSpace,
   query,
   line,
+  notes,
 }: {
   text: string;
   path?: string;
@@ -66,6 +75,7 @@ export function PatchLines({
   hideSpace: boolean;
   query: string;
   line?: number;
+  notes?: LineNotes;
 }) {
   const lines = useMemo(() => linesFor(text, hideSpace), [text, hideSpace]);
   const colored = usePatchColors(lines, path);
@@ -107,6 +117,34 @@ export function PatchLines({
     );
   };
   const visible = Math.max(limit, targetIndex + 1);
+  // One stop for the Tab key per file. The arrow keys go from line to line.
+  const firstNumbered = notes
+    ? rows.findIndex((row) => row.some((l) => l?.before || l?.after))
+    : -1;
+  /** On a removed line the comment is about the old file, on every other one about the new. */
+  const addNote = (row: (typeof lines)[number] | undefined, i: number, cell?: PatchSide) => {
+    const side = row?.tone === "delete" ? "LEFT" : "RIGHT";
+    const number = Number(side === "LEFT" ? row?.before : row?.after);
+    if (!notes || !number || (cell && cell !== side)) return null;
+    return (
+      <button
+        type="button"
+        className="br-add-note"
+        tabIndex={i === firstNumbered ? 0 : -1}
+        data-side={side}
+        data-line={number}
+        aria-label={`Comment on ${side === "LEFT" ? "old " : ""}line ${number}`}
+        onClick={() => notes.onAdd(side, number)}
+      />
+    );
+  };
+  const below = ([left, right]: (typeof rows)[number]) => {
+    const found = [
+      left?.before && notes?.below("LEFT", Number(left.before)),
+      right?.after && notes?.below("RIGHT", Number(right.after)),
+    ].filter(Boolean);
+    return found.length > 0 && <div className="br-below">{found}</div>;
+  };
   return (
     <div className={`br-lines${split ? " br-split" : ""}`}>
       {line && targetIndex === -1 && (
@@ -114,28 +152,34 @@ export function PatchLines({
           Line {line} is outside this diff. Showing the changed lines for this file.
         </p>
       )}
-      {rows.slice(0, visible).map(([left, right], i) =>
-        split ? (
-          <div className="br-line" key={i} data-focus={targetIndex === i}>
-            <span data-tone={left?.tone}>
+      {rows.slice(0, visible).map(([left, right], i) => (
+        <Fragment key={i}>
+          {split ? (
+            <div className="br-line" data-focus={targetIndex === i}>
+              <span data-tone={left?.tone}>
+                <i>{left?.before}</i>
+                {addNote(left, i, "LEFT")}
+                <code data-before={left?.before}>{labels(left)}</code>
+              </span>
+              <span data-tone={right?.tone}>
+                <i>{right?.after}</i>
+                {addNote(right, i, "RIGHT")}
+                <code data-after={right?.after}>{labels(right)}</code>
+              </span>
+            </div>
+          ) : (
+            <div className="br-line" data-tone={left?.tone} data-focus={targetIndex === i}>
               <i>{left?.before}</i>
-              <code data-before={left?.before}>{labels(left)}</code>
-            </span>
-            <span data-tone={right?.tone}>
-              <i>{right?.after}</i>
-              <code data-after={right?.after}>{labels(right)}</code>
-            </span>
-          </div>
-        ) : (
-          <div className="br-line" key={i} data-tone={left?.tone} data-focus={targetIndex === i}>
-            <i>{left?.before}</i>
-            <i>{left?.after}</i>
-            <code data-before={left?.before} data-after={left?.after}>
-              {labels(left)}
-            </code>
-          </div>
-        ),
-      )}
+              <i>{left?.after}</i>
+              {addNote(left, i)}
+              <code data-before={left?.before} data-after={left?.after}>
+                {labels(left)}
+              </code>
+            </div>
+          )}
+          {notes && below([left, right])}
+        </Fragment>
+      ))}
       {rows.length > visible && (
         <button type="button" className="br-next-lines" onClick={() => setLimit(visible + 2500)}>
           Show {Math.min(rows.length - visible, 2500).toLocaleString()} more lines ·{" "}

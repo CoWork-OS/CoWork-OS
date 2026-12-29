@@ -1,6 +1,8 @@
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import type { MergeReviewTask } from "../../../shared/types";
 
+export { changedLines } from "../../../shared/review-patch";
+
 export function reviewVerdict(row: MergeReviewTask) {
   const c = row.candidate;
   const proof = c?.history[0];
@@ -55,37 +57,4 @@ export function reviewVerdict(row: MergeReviewTask) {
         ? "attention"
         : "muted";
   return { label, ready, tone, reason: row.unavailable || c?.targetBlock || c?.reason };
-}
-
-export function changedLines(text: string) {
-  let left = 0;
-  let right = 0;
-  return text
-    .replace(/\n$/, "")
-    .split("\n")
-    .map((line) => {
-      const location = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-      if (location) {
-        left = Number(location[1]);
-        right = Number(location[2]);
-        return { line, tone: "hunk", before: "", after: "" };
-      }
-      if (line.startsWith("diff --git")) {
-        left = 0;
-        right = 0;
-      }
-      const inside = left || right;
-      return {
-        line,
-        tone: !inside
-          ? "info"
-          : line.startsWith("+")
-            ? "add"
-            : line.startsWith("-")
-              ? "delete"
-              : "",
-        before: inside && /^[ -]/.test(line) ? String(left++) : "",
-        after: inside && /^[ +]/.test(line) ? String(right++) : "",
-      };
-    });
 }

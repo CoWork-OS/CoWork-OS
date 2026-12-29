@@ -9,7 +9,7 @@ import {
   type GitHubProjectWork,
   type GitHubWork,
 } from "../../shared/github-work";
-import { toPullRequestRef } from "../../shared/pull-request-follow-up";
+import { toPullRequestRef, type PullRequestRef } from "../../shared/pull-request-follow-up";
 import type { Workspace } from "../../shared/types";
 import type { GitHubSessionRow } from "../database/github-sessions-sql";
 import { describeRemote, readRepository } from "../onboarding/project-history";
@@ -143,6 +143,25 @@ export class GitHubWorkReader {
   /** The projects that have a repository on GitHub. Reads their Git settings, asks nobody. */
   async projects(): Promise<GitHubProject[]> {
     return (await this.repositories()).projects;
+  }
+
+  /**
+   * Sessions that may have opened a pull request, the last used first: they name its address, or
+   * work on its branch. Who really opened it is in the session's own events.
+   */
+  async sessionsOn(pr: PullRequestRef, branch?: string): Promise<string[]> {
+    const { repositoryOf } = await this.repositories();
+    const key = gitHubItemKey(pr);
+    return (await this.deps.sessions())
+      .filter(
+        (session) =>
+          gitHubItemsIn(session.result).includes(key) ||
+          gitHubItemsIn(session.prompt).includes(key) ||
+          (!!branch &&
+            session.branch === branch &&
+            repositoryOf.get(session.workspaceId) === repositoryKey(pr)),
+      )
+      .map((session) => session.id);
   }
 
   async read(force = false): Promise<GitHubWork> {

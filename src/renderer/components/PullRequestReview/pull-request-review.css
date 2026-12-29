@@ -1,0 +1,799 @@
+/* One pull request in Work: its head, the discussion, the changes and the person's review. */
+
+html:root .prr {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+  color: var(--calm-text);
+  font: 400 14px/1.55 var(--font-ui);
+  container-type: inline-size;
+}
+
+html:root .prr :is(h1, h2, p, ul, fieldset) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+html:root .prr h2 {
+  color: var(--calm-text);
+  font: 600 15px/1.3 var(--font-ui);
+}
+
+html:root .prr :is(h1, h2):focus,
+html:root .prr article:focus {
+  outline: none;
+}
+
+html:root .prr :is(button, input, select, textarea, summary, a, article):focus-visible {
+  outline: 2px solid var(--calm-accent);
+  outline-offset: 1px;
+}
+
+html:root .prr [aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+html:root .prr .spinning {
+  animation: spin 1s linear infinite;
+}
+
+html:root .prr-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+html:root .prr-quiet {
+  color: var(--calm-text-muted);
+  font: 400 13px/1.45 var(--font-ui);
+}
+
+html:root .prr-problem {
+  color: var(--color-error);
+  font: 400 13px/1.45 var(--font-ui);
+}
+
+/* ---------- Buttons ---------- */
+
+html:root .prr-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-pill);
+  background: var(--calm-surface);
+  color: var(--calm-text);
+  font: 500 13px/1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+html:root .prr-button:hover:not([aria-disabled="true"]) {
+  background: var(--calm-surface-muted);
+}
+
+html:root .prr-button.primary {
+  border-color: transparent;
+  background: var(--calm-ink);
+  color: var(--calm-ink-contrast);
+}
+
+html:root .prr-button.primary:hover:not([aria-disabled="true"]) {
+  background: var(--calm-ink);
+  opacity: 0.86;
+}
+
+html:root .prr-button.icon {
+  padding: 0 8px;
+}
+
+html:root .prr-link,
+html:root .prr-icon,
+html:root .prr-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--calm-accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+html:root .prr-link:hover {
+  text-decoration: underline;
+}
+
+html:root .prr-icon {
+  padding: 3px;
+  border-radius: 6px;
+  color: var(--calm-text-muted);
+}
+
+html:root .prr-icon:hover {
+  background: var(--calm-surface-muted);
+  color: var(--calm-text);
+}
+
+/* ---------- Head ---------- */
+
+html:root .prr-top,
+html:root .prr-top-actions,
+html:root .prr-meta,
+html:root .prr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+html:root .prr-top {
+  justify-content: space-between;
+}
+
+html:root .prr-back {
+  height: 30px;
+  padding: 0 10px 0 6px;
+  margin-inline-start: -6px;
+  border-radius: var(--calm-radius-pill);
+  color: var(--calm-text-secondary);
+  font: 500 13px/1 var(--font-ui);
+}
+
+html:root .prr-back:hover {
+  background: var(--calm-surface-muted);
+  color: var(--calm-text);
+}
+
+html:root .prr-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+html:root .prr-head h1 {
+  font: 600 22px/1.3 var(--font-ui);
+  letter-spacing: -0.015em;
+  overflow-wrap: anywhere;
+}
+
+html:root .prr-meta {
+  gap: 4px 12px;
+  color: var(--calm-text-muted);
+  font-size: 13px;
+}
+
+html:root .prr-state {
+  padding: 2px 9px;
+  border-radius: var(--calm-radius-pill);
+  background: var(--calm-surface-muted);
+  color: var(--calm-text-secondary);
+  font: 600 12px/1.5 var(--font-ui);
+}
+
+html:root .prr-state.tone-good {
+  background: color-mix(in srgb, var(--calm-success) 16%, transparent);
+  color: var(--calm-success);
+}
+
+html:root .prr-state.tone-bad {
+  background: color-mix(in srgb, var(--color-error) 14%, transparent);
+  color: var(--color-error);
+}
+
+html:root .prr-branches {
+  overflow-wrap: anywhere;
+}
+
+html:root .prr-counts {
+  font: 400 12px/1.5 var(--font-mono);
+  white-space: nowrap;
+}
+
+html:root .prr-counts .add {
+  color: var(--calm-success);
+}
+
+html:root .prr-counts .remove {
+  color: var(--color-error);
+}
+
+html:root .prr-head .prfu-merge {
+  font: 400 13px/1.45 var(--font-ui);
+}
+
+html:root .prr-head .prfu-merge-confirm {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+html:root .prr-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border-radius: var(--calm-radius-item);
+  background: var(--calm-warning-bg);
+  color: var(--calm-warning-text);
+  font-size: 13px;
+}
+
+/* ---------- Text from GitHub ---------- */
+
+html:root .prr :is(.prr-text, .prr-notice, .prr-meta, .prr-problem, .prfu-merge) code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--calm-surface-muted);
+  color: inherit;
+  font: 400 0.88em/1.5 var(--font-mono);
+}
+
+html:root .prr-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+html:root .prr .prr-text :is(p, ul, ol, pre, blockquote, table) {
+  margin: 0 0 10px;
+}
+
+html:root .prr .prr-text :is(ul, ol) {
+  padding-inline-start: 22px;
+}
+
+html:root .prr .prr-text :is(h1, h2, h3, h4, h5, h6) {
+  margin: 16px 0 6px;
+  font: 600 14.5px/1.4 var(--font-ui);
+}
+
+html:root .prr-text a {
+  color: var(--calm-accent);
+}
+
+html:root .prr .prr-text blockquote {
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--calm-border-strong);
+  color: var(--calm-text-secondary);
+}
+
+html:root .prr-text pre {
+  overflow-x: auto;
+  padding: 10px 12px;
+  border-radius: var(--calm-radius-item);
+  background: var(--calm-surface-muted);
+}
+
+html:root .prr .prr-text pre code {
+  padding: 0;
+  background: none;
+  font-size: 12px;
+}
+
+html:root .prr-text table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+html:root .prr-text :is(th, td) {
+  padding: 4px 10px;
+  border: 1px solid var(--calm-border);
+  text-align: start;
+}
+
+html:root .prr-text hr {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--calm-border);
+}
+
+html:root .prr .prr-text > :first-child {
+  margin-top: 0;
+}
+
+html:root .prr .prr-text > :last-child {
+  margin-bottom: 0;
+}
+
+/* ---------- Discussion ---------- */
+
+html:root .prr-discussion,
+html:root .prr-section,
+html:root .prr-lost {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+html:root .prr-discussion {
+  gap: 26px;
+}
+
+html:root .prr-checks {
+  list-style: none;
+}
+
+html:root .prr-checks li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 13px;
+}
+
+html:root .prr-checks svg {
+  flex: none;
+  align-self: center;
+  color: var(--calm-text-muted);
+}
+
+html:root .prr-checks [data-outcome="failed"] > svg {
+  color: var(--color-error);
+}
+
+html:root .prr-checks [data-outcome="passed"] > svg {
+  color: var(--calm-success);
+}
+
+html:root .prr-checks .prr-link {
+  color: var(--calm-text);
+  overflow-wrap: anywhere;
+}
+
+html:root .prr-passed summary {
+  width: fit-content;
+  color: var(--calm-text-secondary);
+  font-size: 13px;
+}
+
+/* ---------- Cards: comments, conversations, drafts ---------- */
+
+html:root .prr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--calm-border);
+  border-radius: 12px;
+  background: var(--calm-surface);
+  font: 400 14px/1.55 var(--font-ui);
+}
+
+html:root .prr-card[data-outcome="approved"] {
+  border-inline-start: 3px solid var(--calm-success);
+}
+
+html:root .prr-card[data-outcome="changes_requested"] {
+  border-inline-start: 3px solid var(--color-error);
+}
+
+html:root .prr-note-head,
+html:root .prr-thread-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  color: var(--calm-text-secondary);
+  font: 400 13px/1.45 var(--font-ui);
+}
+
+html:root .prr-note-head b {
+  color: var(--calm-text);
+  font-weight: 600;
+}
+
+html:root .prr-note-head time {
+  color: var(--calm-text-muted);
+}
+
+html:root .prr-note-head .prr-icon {
+  opacity: 0;
+}
+
+html:root :is(.prr-card:hover, .prr-note:hover) > .prr-note-head .prr-icon,
+html:root .prr-note-head .prr-icon:focus-visible {
+  opacity: 1;
+}
+
+html:root .prr-thread-head:empty {
+  display: none;
+}
+
+html:root .prr-note + .prr-note {
+  padding-top: 10px;
+  border-top: 1px solid var(--calm-border);
+}
+
+html:root .prr-path,
+html:root .prr-was {
+  font: 400 12px/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+html:root .prr-was {
+  padding: 0 0 0 10px;
+  border-inline-start: 3px solid var(--calm-border-strong);
+  border-radius: 0;
+  background: transparent;
+  color: var(--calm-text-muted);
+  white-space: pre-wrap;
+}
+
+html:root .prr-snippet {
+  flex: 1 1 0;
+  min-width: 80px;
+  overflow: hidden;
+  color: var(--calm-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html:root .prr-tag {
+  padding: 1px 8px;
+  border-radius: var(--calm-radius-pill);
+  background: var(--calm-surface-muted);
+  color: var(--calm-text-secondary);
+  font: 500 11.5px/1.5 var(--font-ui);
+  white-space: nowrap;
+}
+
+html:root .prr-tag.waiting {
+  background: var(--calm-warning-bg);
+  color: var(--calm-warning-text);
+}
+
+html:root .prr-fold svg {
+  transition: transform 0.15s ease;
+}
+
+html:root .prr-fold[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+
+html:root .prr-excerpt {
+  overflow: hidden;
+  border: 1px solid var(--calm-border);
+  border-radius: 8px;
+}
+
+html:root .prr-excerpt .br-lines {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+html:root .prr-excerpt [data-tone="hunk"] {
+  display: none;
+}
+
+html:root .prr-draft {
+  border-color: var(--calm-border-strong);
+}
+
+html:root .prr textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 64px;
+  padding: 9px 11px;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: 9px;
+  background: var(--calm-page);
+  color: var(--calm-text);
+  font: 400 14px/1.5 var(--font-ui);
+  field-sizing: content;
+  max-height: 40vh;
+  resize: vertical;
+}
+
+html:root .prr-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+/* ---------- Changes ---------- */
+
+html:root .prr-changes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+html:root .prr-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+html:root .prr-pick {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(420px, 100%);
+  height: 30px;
+  padding: 0 10px;
+  margin-inline-end: auto;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-item);
+  color: var(--calm-text-secondary);
+}
+
+html:root .prr-pick:focus-within {
+  outline: 2px solid var(--calm-accent);
+  outline-offset: 1px;
+}
+
+html:root .prr .prr-pick select {
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  outline: none;
+  appearance: none;
+  background: transparent;
+  color: var(--calm-text);
+  font: 400 13px/1.3 var(--font-ui);
+  text-overflow: ellipsis;
+}
+
+html:root .prr-pick svg {
+  flex: none;
+}
+
+html:root .prr-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--calm-radius-item);
+  background: transparent;
+  color: var(--calm-text-secondary);
+  font: 500 13px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+html:root .prr-toggle:hover,
+html:root .prr-toggle[aria-pressed="true"] {
+  background: var(--calm-surface-muted);
+  color: var(--calm-text);
+}
+
+html:root .prr-file {
+  margin-top: 0;
+  /* Shows the comment buttons that stand out of the numbers. */
+  overflow: clip;
+}
+
+/* One arrow for everything that folds. */
+html:root :is(.prr-file, .prr-passed) > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  list-style: none;
+  cursor: pointer;
+}
+
+html:root :is(.prr-file, .prr-passed) > summary::-webkit-details-marker {
+  display: none;
+}
+
+html:root :is(.prr-file, .prr-passed) > summary::before {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin: 0 2px;
+  border: solid var(--calm-text-muted);
+  border-width: 0 1.5px 1.5px 0;
+  content: "";
+  transform: rotate(-45deg);
+}
+
+html:root :is(.prr-file, .prr-passed)[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+html:root .prr-file > summary:focus-visible {
+  outline-offset: -2px;
+}
+
+html:root .prr-file-name {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+html:root .prr-no-lines {
+  padding: 12px 14px !important;
+  color: var(--calm-text-secondary);
+  font-size: 13px;
+}
+
+html:root .prr-file-notes,
+html:root .prr-below {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+html:root .prr .br-code {
+  container-type: inline-size;
+}
+
+/* As wide as what is visible, also when long lines scroll sideways. */
+html:root .prr .br-below {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  width: 100cqi;
+  border-block: 1px solid var(--calm-border);
+  background: var(--calm-page);
+  white-space: normal;
+}
+
+html:root .prr .br-below .prr-card {
+  max-width: 760px;
+}
+
+html:root .prr .br-line code {
+  flex: 1 1 0;
+  /* Room for the comment button before the sign. */
+  padding-left: 17px;
+  background: transparent;
+}
+
+html:root .prr .br-code:not(.wrap) .br-line code {
+  flex: 1 0 auto;
+}
+
+/* Its margins take its width back, so a line looks the same with and without it. */
+html:root .prr .br-add-note {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 16px;
+  height: 16px;
+  margin: 2px -15px 2px -1px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--calm-ink);
+  color: var(--calm-ink-contrast);
+  font: 500 14px/15px var(--font-ui);
+  text-align: center;
+  cursor: pointer;
+  opacity: 0;
+}
+
+html:root .prr .br-add-note::before {
+  content: "+";
+}
+
+html:root .prr .br-lines:not(.br-split) .br-line:hover .br-add-note,
+html:root .prr .br-split .br-line > span:hover > .br-add-note,
+html:root .prr .br-add-note:focus-visible {
+  opacity: 1;
+}
+
+/* ---------- Finish your review ---------- */
+
+html:root .prr-finish {
+  position: sticky;
+  z-index: 5;
+  bottom: 12px;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: 16px;
+  /* The raised surface lets some light through in the older themes, and code runs behind this. */
+  background: linear-gradient(var(--calm-surface-raised), var(--calm-surface-raised))
+    var(--calm-surface);
+  box-shadow: var(--calm-shadow-pop);
+}
+
+html:root .prr-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 8px 8px 16px;
+  color: var(--calm-text-secondary);
+  font-size: 13px;
+}
+
+html:root .prr-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 16px;
+  border-bottom: 1px solid var(--calm-border);
+}
+
+html:root .prr-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+
+html:root .prr-choices label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--calm-border);
+  border-radius: 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+html:root .prr-choices label[data-checked="true"] {
+  border-color: var(--calm-ink);
+}
+
+html:root .prr-choices input {
+  /* The system's own circle stays white in the dark theme, and then looks chosen. */
+  flex: 0 0 14px;
+  height: 14px;
+  margin: 3px 0 0;
+  border: 1px solid var(--calm-text-muted);
+  border-radius: 50%;
+  background: transparent;
+  appearance: none;
+}
+
+html:root .prr-choices input:checked {
+  border: 4px solid var(--calm-ink);
+}
+
+html:root .prr-choices b {
+  display: block;
+  font-weight: 600;
+}
+
+html:root .prr-choices small {
+  color: var(--calm-text-muted);
+  font-size: 12.5px;
+}
+
+/* Beside each other there is room for a comment on its own side. */
+@container (min-width: 900px) {
+  html:root .prr .br-split .prr-below[data-side="RIGHT"] {
+    margin-inline-start: 50%;
+  }
+
+  html:root .prr .br-split .prr-below[data-side="LEFT"] {
+    margin-inline-end: 50%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:root .prr .spinning {
+    animation: none;
+  }
+
+  html:root .prr-fold svg {
+    transition: none;
+  }
+}

@@ -32,6 +32,7 @@ import {
 import { isClaudeCodeRuntime } from "../shared/claude-code-runtime";
 import { isPersonalRuntime } from "../shared/connected-agents";
 import { listenForHandoff, type HandoffAction } from "./components/AgentHandoff/open-handoff";
+import { listenForPullRequest } from "./components/PullRequestReview/open-pull-request";
 import { showProjectsInSidebar } from "./utils/sidebar-shown-projects";
 import {
   canContinueChats,
@@ -8597,6 +8598,8 @@ export function App() {
   const [directReview, setDirectReview] = useState<OpenReview>();
   useEffect(() => listenForBranchReview(setDirectReview), []);
   useEffect(() => listenForHandoff(setHandoff), []);
+  // Work takes the pull request itself, also when it opens only now.
+  useEffect(() => listenForPullRequest(() => setCurrentView("work")), []);
   const [continueChat, setContinueChat] = useState<ContinueChatRequest>();
   useEffect(() => listenForContinueChat(setContinueChat), []);
   const handleModelChange = async (

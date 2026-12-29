@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { GitMerge } from "lucide-react";
 import { isReadyToMerge, type PullRequestStatus } from "../../../shared/pull-request-follow-up";
+import type { PullRequestMergeResult } from "../../../shared/pull-request-watch";
 import { hasHostMethod } from "../../host/browser-capabilities";
 import "./pull-request-follow-up.css";
 
@@ -8,10 +9,13 @@ import "./pull-request-follow-up.css";
 export function PullRequestMerge({
   taskId,
   status,
+  onMerge,
   onChanged,
 }: {
-  taskId: string;
+  /** The session that opened it. Without one, `onMerge` merges it. */
+  taskId?: string;
   status: PullRequestStatus;
+  onMerge?: (headSha: string) => Promise<PullRequestMergeResult>;
   /** Merged, or refused for something the shown status doesn't say yet. */
   onChanged?: () => void;
 }) {
@@ -32,14 +36,19 @@ export function PullRequestMerge({
     if (asking) confirmRef.current?.focus();
   }, [asking]);
 
-  const merge = window.electronAPI?.mergePullRequest;
-  if (!hasHostMethod("mergePullRequest") || typeof merge !== "function") return null;
+  const mergeOpened = window.electronAPI?.mergePullRequest;
+  const merge =
+    onMerge ??
+    (taskId && hasHostMethod("mergePullRequest") && typeof mergeOpened === "function"
+      ? (headSha: string) => mergeOpened(taskId, status.url, headSha)
+      : null);
+  if (!merge) return null;
   if (!isReadyToMerge(status) && !message) return null;
 
   const confirm = () => {
     setMerging(true);
     setMessage(null);
-    void Promise.resolve(merge(taskId, status.url, head))
+    void Promise.resolve(merge(head))
       .then((result) => {
         newerCommit.current = !result.merged && result.newerCommit === true;
         setMessage(result.merged ? "Merged." : result.message);

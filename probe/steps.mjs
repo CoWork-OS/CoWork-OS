@@ -81,7 +81,7 @@ export default async ({ page, app, shot, seeded, model }) => {
       await tray.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => console.log("no tray setting"));
       await shot("settings-tray");
     }
-    const notice = page.getByText(/No sandbox for shell commands|run in a Docker container/);
+    const notice = page.getByText(/No sandbox for shell commands|go to a Docker container/);
     if (await notice.count()) {
       await notice.first().scrollIntoViewIfNeeded();
       console.log("notice on", id, "|", await notice.first().evaluate((el) => el.closest("p").innerText));
@@ -98,47 +98,66 @@ export default async ({ page, app, shot, seeded, model }) => {
   await page.getByRole("button", { name: "Home", exact: true }).first().click();
   await page.waitForTimeout(500);
 
-  let asked = false;
-  model.reply = ({ messages, tools }) => {
-    if (!asked && tools.includes("run_command")) {
-      asked = true;
-      return { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function", function: { name: "run_command", arguments: JSON.stringify({ command: "uname -s > made-by-command.txt" }) } }] };
+  const docker = process.env.LX_DOCKER === "1";
+  // Starts a task that runs one command, answers its approval, and says what happened.
+  const runCommand = async (name) => {
+    let asked = false;
+    model.reply = ({ tools }) => {
+      if (!asked && tools.includes("run_command")) {
+        asked = true;
+        return { role: "assistant", content: "", tool_calls: [{ id: `c-${name}`, type: "function", function: { name: "run_command", arguments: JSON.stringify({ command: `uname -s > ${name}.txt` }) } }] };
+      }
+      return "The file is ready.";
+    };
+    const id = await page.evaluate(
+      ([workspaceId, name]) => window.electronAPI.createTask({ title: `Write the system name (${name})`, prompt: `Run the shell command \`uname -s > ${name}.txt\` in this folder with run_command.`, workspaceId }).then((t) => t.id),
+      [seeded.workspace.id, name],
+    );
+    const row = page.locator(`[data-task-id="${id}"]`).first();
+    await row.waitFor({ timeout: 10_000 });
+    await row.click();
+    let approvals = 0;
+    let task;
+    const end = Date.now() + 70_000;
+    while (Date.now() < end) {
+      task = await page.evaluate((taskId) => window.electronAPI.getTask(taskId), id);
+      if (["completed", "failed", "cancelled"].includes(task.status)) break;
+      const allow = page.getByRole("button", { name: /^(Allow once|Approve once|Approve|Allow)$/i }).first();
+      if (await allow.isVisible().catch(() => false)) {
+        approvals += 1;
+        console.log("approval |", (await allow.evaluate((el) => (el.closest(".input-request-card") ?? el.parentElement).innerText)).slice(0, 500));
+        await shot(`${name}-approval`);
+        await allow.click();
+      }
+      await page.waitForTimeout(400);
     }
-    return "The file is ready.";
+    await shot(`${name}-finished`);
+    for (const request of model.requests)
+      for (const message of request.messages ?? [])
+        if (message.role === "tool" && message.tool_call_id === `c-${name}`) { console.log("tool result", name, "|", String(message.content).slice(0, 700)); }
+    const made = path.join(seeded.workspace.path, `${name}.txt`);
+    const file = fs.existsSync(made) && fs.readFileSync(made, "utf8").trim();
+    console.log(name, "task", task?.status, "approvals", approvals, "asked", asked, "file", file);
+    assert(asked, "the model was never offered run_command");
+    return { approvals, file };
   };
-  const id = await page.evaluate(
-    (workspaceId) => window.electronAPI.createTask({ title: "Write the system name", prompt: "Run the shell command `uname -s > made-by-command.txt` in this folder with run_command.", workspaceId }).then((t) => t.id),
-    seeded.workspace.id,
-  );
-  const row = page.locator(`[data-task-id="${id}"]`).first();
-  await row.waitFor({ timeout: 10_000 }).catch(async () => {
-    await page.getByRole("button", { name: /show sidebar|open sidebar|expand sidebar/i }).first().click();
-  });
-  await row.click();
-  let approvals = 0;
-  const end = Date.now() + 70_000;
-  let task;
-  while (Date.now() < end) {
-    task = await page.evaluate((taskId) => window.electronAPI.getTask(taskId), id);
-    if (["completed", "failed", "cancelled"].includes(task.status)) break;
-    const allow = page.getByRole("button", { name: /^(Allow once|Approve once|Approve|Allow)$/i }).first();
-    if (await allow.isVisible().catch(() => false)) {
-      approvals += 1;
-      console.log("approval |", (await allow.evaluate((el) => (el.closest(".input-request-card") ?? el.closest("[role=dialog]") ?? el.parentElement).innerText)).slice(0, 700));
-      await shot("command-approval");
-      await screen("command-approval");
-      await allow.click();
-    }
-    await page.waitForTimeout(400);
+
+  if (docker) {
+    const refused = await runCommand("with-docker");
+    assert(refused.file === false, "the container took a folder CoWork can change");
+    execFileSync("sudo", ["systemctl", "stop", "docker.socket", "docker"]);
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
+    await page.locator('.settings-nav-item[data-tab="security"]').first().click();
+    await page.waitForTimeout(700);
+    await page.getByRole("button", { name: "Check again", exact: true }).click();
+    const none = page.getByText("No sandbox for shell commands on this computer.");
+    await none.waitFor({ timeout: 15_000 });
+    await none.scrollIntoViewIfNeeded();
+    await shot("docker-stopped");
+    await page.getByRole("button", { name: "Home", exact: true }).first().click();
+    await page.waitForTimeout(500);
   }
-  await shot("command-finished");
-  console.log("last model messages:", JSON.stringify(model.requests.at(-1)?.messages?.slice(-2)).slice(0, 1200));
-  const made = path.join(seeded.workspace.path, "made-by-command.txt");
-  console.log("task", task?.status, "approvals", approvals, "asked", asked, "file", fs.existsSync(made) && fs.readFileSync(made, "utf8").trim());
-  assert(asked, "the model was never offered run_command");
-  assert(fs.existsSync(made), "the command did not run");
-  if (linux) {
-    const docker = process.env.LX_DOCKER === "1";
-    assert(docker ? true : approvals >= 1, "a command ran without a sandbox and without asking");
-  }
+  const ran = await runCommand("without-docker");
+  assert(ran.file === "Linux", "the command did not run");
+  assert(ran.approvals >= 1, "a command ran without a sandbox and without asking");
 };

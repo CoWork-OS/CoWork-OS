@@ -10,7 +10,8 @@ describe("CommandSandboxText", () => {
     expect(html).toContain("No sandbox for shell commands on this computer.");
     expect(html).toContain("asks before each command");
     expect(html).toContain("full user permissions");
-    expect(html).toContain("Docker");
+    // Docker refuses the folders ordinary sessions work in, so it is no advice.
+    expect(html).not.toContain("Docker");
   });
 
   it("says commands are refused when the administrator requires a sandbox", () => {
@@ -21,11 +22,20 @@ describe("CommandSandboxText", () => {
     expect(html).not.toContain("asks before each command");
   });
 
-  it("names the Docker container without a warning", () => {
+  it("says that the Docker container refuses folders CoWork can change", () => {
     const html = renderToStaticMarkup(
       <CommandSandboxText status={{ type: "docker", unsandboxedAllowed: true }} />,
     );
     expect(html).toContain("Docker container");
-    expect(html).not.toContain("warning");
+    expect(html).toContain("only folders CoWork can read but not change");
+    expect(html).toContain("With Docker stopped, CoWork asks before each command");
+  });
+
+  it("offers no way around Docker when the administrator requires a sandbox", () => {
+    const html = renderToStaticMarkup(
+      <CommandSandboxText status={{ type: "docker", unsandboxedAllowed: false }} />,
+    );
+    expect(html).toContain("commands are refused");
+    expect(html).not.toContain("With Docker stopped");
   });
 });

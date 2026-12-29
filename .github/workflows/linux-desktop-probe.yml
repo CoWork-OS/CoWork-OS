@@ -30,12 +30,7 @@ jobs:
           npm rebuild node-pty --ignore-scripts=false
       - name: Build the branch and what it started from
         run: |
-          git worktree add --detach ../before "$(git merge-base origin/main HEAD)"
-          ln -s "$PWD/node_modules" ../before/node_modules
-          build() { cd "$1" && npm run build:electron && npm run build:react; }
-          (build "$PWD") & first=$!
-          (build "$PWD/../before") & second=$!
-          wait $first && wait $second
+          npm run build:electron && npm run build:react
       - name: Screens
         run: |
           cat > /tmp/one.sh <<'SH'
@@ -48,14 +43,12 @@ jobs:
           SH
           go() { name=$1; mkdir -p "shots/$name"; HOME="$(mktemp -d)" xvfb-run -a -s "-screen 0 1440x940x24" dbus-run-session -- bash /tmp/one.sh "$@" || echo "$name" >> failed; }
           docker pull -q node:24-bookworm
-          LX_BEFORE=1 go before --theme=calm --app=../before & 
-          LX_DOCKER=1 go docker --theme=calm &
-          wait
-          sudo systemctl stop docker.socket docker
+          LX_DOCKER=1 go docker --theme=calm
+          sudo systemctl stop docker.socket docker || true
           LX_TRAY=1 go after --theme=calm &
           go dark --theme=warm --mode=dark &
           wait
-          for n in before docker after dark; do echo "== $n"; tail -40 "shots/$n/log.txt"; done
+          for n in docker after dark; do echo "== $n"; tail -40 "shots/$n/log.txt"; done
           if [ -f failed ]; then cat failed; exit 1; fi
       - if: always()
         uses: actions/upload-artifact@v6

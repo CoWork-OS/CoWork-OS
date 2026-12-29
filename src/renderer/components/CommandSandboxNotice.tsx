@@ -5,8 +5,19 @@ import { hasHostMethod } from "../host/browser-capabilities";
 /** What a computer without the macOS sandbox does with shell commands. macOS needs no notice. */
 export function CommandSandboxText({ status }: { status: CommandSandboxStatus }) {
   if (status.type === "docker") {
+    // The container can't protect a writable folder's Git and policy files, so DockerSandbox
+    // refuses to mount one (assertMountPolicy).
     return (
-      <p className="settings-hint">Shell commands run in a Docker container on this computer.</p>
+      <p className="settings-hint warning">
+        <strong>
+          Outside Full access, shell commands on this computer go to a Docker container.
+        </strong>{" "}
+        It takes only folders CoWork can read but not change, so in other sessions commands are
+        refused.{" "}
+        {status.unsandboxedAllowed
+          ? "With Docker stopped, CoWork asks before each command instead, and an approved command runs with your full user permissions."
+          : "Your administrator doesn't allow commands without a sandbox."}
+      </p>
     );
   }
   return (
@@ -14,8 +25,7 @@ export function CommandSandboxText({ status }: { status: CommandSandboxStatus })
       <strong>No sandbox for shell commands on this computer.</strong>{" "}
       {status.unsandboxedAllowed
         ? "Outside Full access, CoWork asks before each command, an approved command runs with your full user permissions, and unattended tasks can't run commands."
-        : "Your administrator doesn't allow commands without one, so CoWork refuses them outside Full access."}{" "}
-      Install and start Docker to run commands in a container instead.
+        : "Your administrator doesn't allow commands without one, so CoWork refuses them outside Full access."}
     </p>
   );
 }
@@ -45,7 +55,7 @@ export function CommandSandboxNotice() {
   return (
     <>
       <CommandSandboxText status={status} />
-      {status.type === "none" && (
+      {status.type === "docker" && (
         <button
           type="button"
           className="button-small button-secondary"

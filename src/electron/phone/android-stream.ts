@@ -21,6 +21,8 @@ const MAX_BEHIND = 120;
 const TURN_CHECK_MS = 700;
 const MAX_FAILURES = 3;
 const FAILURES_WITHIN_MS = 15_000;
+/** The most time that lifting a finger may take when the screen closes. */
+const LIFT_MS = 1_000;
 const WAKE_UP = "input keyevent 224";
 
 /** What the phone can do, asked in one go. The `input` and `screenrecord` help texts say it. */
@@ -130,7 +132,15 @@ export class AndroidStream implements PhoneStream {
     this.over = true;
     clearInterval(this.turnTimer);
     this.stopRecording();
-    this.shell.close();
+    const lifted = this.keys?.lift();
+    if (!lifted) return this.shell.close();
+    // The phone would go on seeing a finger that never lifts.
+    const close = () => {
+      clearTimeout(timer);
+      this.shell.close();
+    };
+    const timer = setTimeout(close, LIFT_MS);
+    lifted.then(close, close);
   }
 
   private end(end: StreamEnd): void {

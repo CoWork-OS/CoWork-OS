@@ -1,5 +1,10 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import type { PhoneInput, PhoneInputResult, PhoneOrientation } from "../../shared/phone-screen";
+import type {
+  PhoneInput,
+  PhoneInputResult,
+  PhoneOrientation,
+  PhonePoint,
+} from "../../shared/phone-screen";
 import { createLogger } from "../utils/logger";
 import type { PhoneStream, StreamEnd, StreamListener } from "./phone-stream";
 import { killPhoneProcess, runPhoneTool, startPhoneTool } from "./phone-tools";
@@ -11,6 +16,8 @@ const logger = createLogger("PhoneScreen");
 /** Pictures on their way at once: one is drawn while the next is made. */
 const FRAMES_AHEAD = 2;
 const PICTURE_TIMEOUT_MS = 15_000;
+/** What the viewer gets to lift a finger when the screen closes. */
+const LIFT_MS = 150;
 /** Pasting is faster than typing for more than this. */
 const MAX_TYPED = 40;
 
@@ -32,6 +39,8 @@ export class SimulatorStream implements PhoneStream {
   private pictures: Array<(png: Buffer | null) => void> = [];
   private typing: Promise<unknown> = Promise.resolve();
   private readonly canceled = new AbortController();
+  /** The fingers that are on the screen now. */
+  private pressed?: PhonePoint[];
   private over = false;
 
   constructor(
@@ -67,6 +76,7 @@ export class SimulatorStream implements PhoneStream {
 
   async input(input: PhoneInput): Promise<PhoneInputResult> {
     if (input.kind === "touch") {
+      this.pressed = input.phase === "up" ? undefined : input.points;
       this.order({ do: "touch", phase: input.phase, points: input.points });
     } else if (input.kind === "key") {
       await this.inTurn(() => this.press([SIMULATOR_KEYS[input.key]]));
@@ -96,10 +106,15 @@ export class SimulatorStream implements PhoneStream {
   }
 
   stop(): void {
+    if (this.over) return;
+    // The phone would go on seeing a finger that never lifts.
+    const { pressed } = this;
+    if (pressed) this.order({ do: "touch", phase: "up", points: pressed });
     this.over = true;
     this.canceled.abort();
     for (const answer of this.pictures) answer(null);
-    killPhoneProcess(this.child);
+    if (pressed) setTimeout(() => killPhoneProcess(this.child), LIFT_MS);
+    else killPhoneProcess(this.child);
   }
 
   private end(end: StreamEnd): void {

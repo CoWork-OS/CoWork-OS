@@ -60,6 +60,8 @@ export class PhoneHost implements Phones {
   private serials = new Map<string, string>();
   /** What CoWork turned on and turns off when it quits: simulators by UDID, emulators by id. */
   private readonly simulatorsOn = new Set<string>();
+  /** Still off in a list, though CoWork is starting them. */
+  private readonly simulatorsStarting = new Set<string>();
   private readonly emulatorsOn = new Map<string, RunningEmulator & { ready: boolean }>();
   private lastXcode?: string;
   private listing?: Promise<PhoneList>;
@@ -102,7 +104,12 @@ export class PhoneHost implements Phones {
     const xcode = await xcodeFolder();
     if (!xcode) return [];
     const printed = await runPhoneTool(simctl(xcode), ["list", "devices", "-j", "available"]);
-    return parseSimulators(printed.toString("utf8"));
+    const found = parseSimulators(printed.toString("utf8"));
+    // One that was turned off elsewhere is no longer CoWork's to turn off.
+    for (const device of found)
+      if (device.state === "off" && !this.simulatorsStarting.has(udidOf(device)))
+        this.simulatorsOn.delete(udidOf(device));
+    return found;
   }
 
   private async androids(): Promise<PhoneDevice[]> {
@@ -155,8 +162,14 @@ export class PhoneHost implements Phones {
   async start(device: PhoneDevice, signal: AbortSignal): Promise<void> {
     if (device.kind === "simulator") {
       const xcode = await this.xcode();
-      if (device.state === "off") this.simulatorsOn.add(udidOf(device));
-      return startSimulator(simctl(xcode), udidOf(device), signal);
+      const udid = udidOf(device);
+      if (device.state === "off") this.simulatorsOn.add(udid);
+      this.simulatorsStarting.add(udid);
+      try {
+        return await startSimulator(simctl(xcode), udid, signal);
+      } finally {
+        this.simulatorsStarting.delete(udid);
+      }
     }
     const adb = installedPhoneTool("adb");
     const emulator = installedPhoneTool("emulator");
@@ -206,7 +219,13 @@ export class PhoneHost implements Phones {
           udid: udidOf(device),
           side,
         },
-        listener,
+        {
+          frame: listener.frame,
+          ended: (end) => {
+            if (end.kind === "off") this.simulatorsOn.delete(udidOf(device));
+            listener.ended(end);
+          },
+        },
       );
     }
     const { adb, serial } = this.android(device);

@@ -87,6 +87,17 @@ describe("an Android screen's stream", () => {
     expect(tools.running()).toEqual([]);
   });
 
+  it("lifts a finger that is still down before it ends", async () => {
+    const { commands, stream } = phone();
+    await wait(1);
+    void stream.input({ kind: "touch", phase: "down", points: [[0.5, 0.5]] });
+    void stream.input({ kind: "touch", phase: "move", points: [[0.5, 0.25]] });
+    stream.stop();
+    await wait(20);
+    expect(commands.at(-1)).toBe("input motionevent UP 540 555");
+    expect(tools.running()).toEqual([]);
+  });
+
   it("records again when a recording ends, and in the new shape when the phone turned", async () => {
     const { state, recordings, frames, ends } = phone({ unlimited: 0 });
     await wait(1);

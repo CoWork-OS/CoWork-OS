@@ -81,6 +81,15 @@ describe("a simulator's stream", () => {
     ]);
   });
 
+  it("lifts a finger that is still down before it ends", async () => {
+    const { stream, viewer, orders } = open();
+    await orders();
+    await stream.input({ kind: "touch", phase: "down", points: [[0.5, 0.5]] });
+    stream.stop();
+    expect((await orders()).at(-1)).toEqual({ do: "touch", phase: "up", points: [[0.5, 0.5]] });
+    await vi.waitFor(() => expect(viewer.running).toBe(false));
+  });
+
   it("answers with the full picture, or says that there was none", async () => {
     const { stream, viewer } = open();
     const first = stream.picture();

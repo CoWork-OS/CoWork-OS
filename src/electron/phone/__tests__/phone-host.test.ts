@@ -133,6 +133,42 @@ describe("the phones of this computer", () => {
     expect(started()).toHaveLength(1);
   });
 
+  it.skipIf(process.platform !== "darwin")(
+    "leaves a simulator on that was turned off and on again outside CoWork",
+    async () => {
+      const xcode = path.join(folder, "Xcode");
+      fs.mkdirSync(path.join(xcode, "usr/bin"), { recursive: true });
+      fs.writeFileSync(path.join(xcode, "usr/bin/simctl"), "");
+      const udid = "11111111-2222-3333-4444-555555555555";
+      let state = "Shutdown";
+      tools.answer = (file, args) => {
+        if (file.includes("xcode-select")) return `${xcode}\n`;
+        if (args[0] === "list")
+          return JSON.stringify({
+            devices: { "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [{ udid, state }] },
+          });
+        return "";
+      };
+      const shutdowns = () => started().filter((one) => one === `simctl shutdown ${udid}`);
+      const host = new PhoneHost();
+      const start = async () => {
+        await host.start(await pick(host, `simulator:${udid}`), new AbortController().signal);
+        state = "Booted";
+        await host.list();
+      };
+      await start();
+      host.quit();
+      expect(shutdowns()).toHaveLength(1);
+      state = "Shutdown";
+      await start();
+      state = "Shutdown";
+      await host.list();
+      state = "Booted";
+      host.quit();
+      expect(shutdowns()).toHaveLength(1);
+    },
+  );
+
   it("goes on starting when the view closed, and tells why an emulator ended early", async () => {
     const host = new PhoneHost();
     booted = "";

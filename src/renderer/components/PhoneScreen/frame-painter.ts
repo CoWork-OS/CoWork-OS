@@ -15,15 +15,15 @@ interface PainterOptions {
 export class FramePainter {
   private decoder?: VideoDecoder;
   private shape?: PhoneShape;
-  /** The newest JPEG on the screen. Two are read at once, and the later one can be ready first. */
-  private newest = -1;
+  /** The JPEG before. Two are read at once, and the later one can be ready first. */
+  private before: Promise<void> = Promise.resolve();
   private closed = false;
 
   constructor(private readonly options: PainterOptions) {}
 
   paint(frame: PhoneFrame): void {
     if (this.closed) return;
-    if (frame.kind === "jpeg") void this.paintJpeg(frame);
+    if (frame.kind === "jpeg") this.before = this.paintJpeg(frame, this.before);
     else this.decode(frame);
   }
 
@@ -32,15 +32,18 @@ export class FramePainter {
     this.stopDecoder();
   }
 
-  private async paintJpeg(frame: Extract<PhoneFrame, { kind: "jpeg" }>): Promise<void> {
+  private async paintJpeg(
+    frame: Extract<PhoneFrame, { kind: "jpeg" }>,
+    before: Promise<void>,
+  ): Promise<void> {
     try {
-      const picture = await createImageBitmap(
-        new Blob([frame.data as Uint8Array<ArrayBuffer>], { type: "image/jpeg" }),
-      );
-      if (frame.id > this.newest) {
-        this.newest = frame.id;
-        this.draw(picture, picture.width, picture.height, frame.orientation);
-      }
+      const [picture] = await Promise.all([
+        createImageBitmap(
+          new Blob([frame.data as Uint8Array<ArrayBuffer>], { type: "image/jpeg" }),
+        ),
+        before,
+      ]);
+      this.draw(picture, picture.width, picture.height, frame.orientation);
       picture.close();
       this.drawn(frame.id, false);
     } catch {

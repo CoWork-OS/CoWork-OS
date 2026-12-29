@@ -120,7 +120,7 @@ describe("drawing a phone's pictures", () => {
     expect(drawn).not.toHaveBeenCalled();
   });
 
-  it("never draws an older picture over a newer one that was ready first", async () => {
+  it("draws pictures in their order, also when the later one is ready first", async () => {
     const ready: Array<(picture: unknown) => void> = [];
     createImageBitmap.mockImplementation(() => new Promise((resolve) => ready.push(resolve)));
     const jpeg = (id: number): PhoneFrame => ({
@@ -134,10 +134,13 @@ describe("drawing a phone's pictures", () => {
     painter.paint(jpeg(1));
     painter.paint(jpeg(2));
     ready[1](newer);
-    await vi.waitFor(() => expect(drawn).toHaveBeenCalledWith(2, false));
     ready[0](older);
-    await vi.waitFor(() => expect(drawn).toHaveBeenCalledWith(1, false));
-    expect(context.drawImage.mock.calls.map(([shown]) => shown)).toEqual([newer]);
-    expect(older.close).toHaveBeenCalled();
+    await vi.waitFor(() => expect(drawn).toHaveBeenCalledTimes(2));
+    expect(context.drawImage.mock.calls.map(([shown]) => shown)).toEqual([older, newer]);
+    // A window that was hidden gets a new stream, which counts from the start again.
+    const again = picture();
+    painter.paint(jpeg(1));
+    ready[2](again);
+    await vi.waitFor(() => expect(context.drawImage).toHaveBeenLastCalledWith(again, 0, 0));
   });
 });

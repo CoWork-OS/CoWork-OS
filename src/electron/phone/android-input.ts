@@ -42,6 +42,9 @@ export class AndroidInput {
   private open?: { move: PhonePoint } | { text: string };
   private down?: { point: PhonePoint; last: PhonePoint; at: number };
 
+  /** Where a finger is on the screen now. */
+  private pressed?: PhonePoint;
+
   constructor(
     private readonly shell: Pick<AndroidShell, "run">,
     private readonly size: () => ScreenSize,
@@ -59,6 +62,14 @@ export class AndroidInput {
     if (input.kind === "key") return this.press(KEYS[input.key]);
     if (input.button === "turn") return {};
     return this.press(BUTTONS[input.button]);
+  }
+
+  /** Lifts a finger that is still down; undefined when there is none. */
+  lift(): Promise<unknown> | undefined {
+    const point = this.pressed;
+    if (!point) return undefined;
+    this.pressed = undefined;
+    return this.shell.run(`input motionevent UP ${onScreen(point, this.size())}`);
   }
 
   private run(command: string | (() => string)): void {
@@ -96,6 +107,7 @@ export class AndroidInput {
 
   private touch(phase: "down" | "move" | "up", point: PhonePoint): void {
     if (!this.fingers) return this.swipe(phase, point);
+    this.pressed = phase === "up" ? undefined : point;
     const event = (name: string, at: PhonePoint) =>
       `input motionevent ${name} ${onScreen(at, this.size())}`;
     if (phase !== "move") {

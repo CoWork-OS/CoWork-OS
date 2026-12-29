@@ -11,6 +11,7 @@ import {
 } from "../../shared/github-work";
 import { toPullRequestRef } from "../../shared/pull-request-follow-up";
 import type { Workspace } from "../../shared/types";
+import type { GitHubSessionRow } from "../database/github-sessions-sql";
 import { describeRemote, readRepository } from "../onboarding/project-history";
 import { ghProblem, type RunGh } from "./pull-request-status";
 
@@ -19,16 +20,6 @@ export const GITHUB_WORK_FRESH_MS = 60_000;
 /** Refresh asks GitHub again at most this often. */
 const REFRESH_MIN_MS = 5_000;
 const CONCURRENCY = 4;
-
-/** What a session says about the work it is on. */
-export interface GitHubSession {
-  id: string;
-  title: string;
-  workspaceId: string;
-  prompt: string;
-  result: string;
-  branch?: string;
-}
 
 const NAME = /^[A-Za-z0-9][\w.-]{0,99}$/;
 
@@ -77,11 +68,11 @@ const repositoryKey = (project: Pick<GitHubProject, "owner" | "repo">) =>
 
 /** Which session is on which item: by the address in its request, or by its own branch. */
 function sessionsByItem(
-  sessions: readonly GitHubSession[],
+  sessions: readonly GitHubSessionRow[],
   repositoryOf: ReadonlyMap<string, string>,
 ) {
-  const byItem = new Map<string, GitHubSession>();
-  const byBranch = new Map<string, GitHubSession>();
+  const byItem = new Map<string, GitHubSessionRow>();
+  const byBranch = new Map<string, GitHubSessionRow>();
   // Newest first, so the first one found is the one worked in last.
   for (const session of sessions) {
     const asked = gitHubItemsIn(session.prompt);
@@ -109,7 +100,7 @@ export class GitHubWorkReader {
   constructor(
     private readonly deps: {
       workspaces(): Promise<Workspace[]> | Workspace[];
-      sessions(): Promise<GitHubSession[]> | GitHubSession[];
+      sessions(): Promise<GitHubSessionRow[]> | GitHubSessionRow[];
       run: RunGh;
       configOf?: (folder: string) => Promise<string | undefined>;
       now?: () => number;

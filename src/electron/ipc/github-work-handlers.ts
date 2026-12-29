@@ -2,7 +2,8 @@ import { ipcMain, type IpcMainInvokeEvent } from "electron";
 import { z } from "zod";
 import { GITHUB_WORK_CHANNELS as C } from "../../shared/github-work";
 import type { Workspace } from "../../shared/types";
-import { GitHubWorkReader, type GitHubSession } from "../git/github-work";
+import type { GitHubSessionRow } from "../database/github-sessions-sql";
+import { GitHubWorkReader } from "../git/github-work";
 import { runGh } from "../git/pull-request-status";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
 import { validateInput } from "../utils/validation";
@@ -12,7 +13,7 @@ const readSchema = z.object({ force: z.boolean().optional() }).strict();
 /** The list covers every project and is read with the owner's GitHub sign-in, so it is theirs. */
 export function setupGitHubWorkHandlers(deps: {
   workspaces(): Promise<Workspace[]>;
-  sessions(): Promise<GitHubSession[]>;
+  sessions(): Promise<GitHubSessionRow[]>;
   isOwner(event: IpcMainInvokeEvent): boolean;
 }): void {
   const reader = new GitHubWorkReader({

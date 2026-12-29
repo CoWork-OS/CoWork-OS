@@ -5,12 +5,8 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../shared/types";
 import { readRepository } from "../../onboarding/project-history";
-import {
-  GITHUB_WORK_FRESH_MS,
-  GitHubWorkReader,
-  gitHubRepositoryOf,
-  type GitHubSession,
-} from "../github-work";
+import { GITHUB_WORK_FRESH_MS, GitHubWorkReader, gitHubRepositoryOf } from "../github-work";
+import type { GitHubSessionRow } from "../../database/github-sessions-sql";
 import type { RunGh } from "../pull-request-status";
 
 const remote = (name: string, url: string, extra = "") =>
@@ -87,7 +83,7 @@ const answer = (pulls: unknown[], refused = false) => ({
     },
   }),
 });
-const session = (id: string, body: Partial<GitHubSession>): GitHubSession => ({
+const session = (id: string, body: Partial<GitHubSessionRow>): GitHubSessionRow => ({
   id,
   title: id,
   workspaceId: "widgets",

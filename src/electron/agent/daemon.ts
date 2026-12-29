@@ -10625,6 +10625,11 @@ export class AgentDaemon extends EventEmitter {
     return result.evaluation;
   }
 
+  /** Whether the task's access profile refuses what it would otherwise ask the person about. */
+  neverAsksPerson(taskId: string): boolean {
+    return this.getEffectiveAccessProfile(taskId).definition.approval === "never";
+  }
+
   /** Whether a saved rule could allow some call to this tool, such as one browser domain. */
   async couldRuleAllowTool(taskId: string, toolName: string): Promise<boolean> {
     const task = this.getTaskWithTransientAgentConfig(this.taskRepo.findById(taskId));
@@ -10656,9 +10661,16 @@ export class AgentDaemon extends EventEmitter {
   }
 
   /** Current execution authority for a delayed adapter call; never grants permission. */
-  async getToolEffectAuthority(taskId: string, details: Any): Promise<string | null> {
+  async getToolEffectAuthority(
+    taskId: string,
+    details: Any,
+    /** The person uses a connector's screen, which outlives the run that showed it. */
+    options: { finishedRunToo?: boolean } = {},
+  ): Promise<string | null> {
+    const ended = (task: Task) =>
+      !options.finishedRunToo && isTerminalTaskStatus(deriveCanonicalTaskStatus(task));
     const task = this.taskRepo.findById(taskId);
-    if (!task || isTerminalTaskStatus(deriveCanonicalTaskStatus(task))) return null;
+    if (!task || ended(task)) return null;
     const permission = await this.evaluatePermissionRequest(
       taskId,
       "external_service",
@@ -10666,11 +10678,7 @@ export class AgentDaemon extends EventEmitter {
       false,
     );
     const currentTask = this.taskRepo.findById(taskId);
-    if (
-      !currentTask ||
-      isTerminalTaskStatus(deriveCanonicalTaskStatus(currentTask)) ||
-      permission.evaluation.decision === "deny"
-    )
+    if (!currentTask || ended(currentTask) || permission.evaluation.decision === "deny")
       return null;
     const profile = this.getEffectiveAccessProfile(
       taskId,

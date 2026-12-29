@@ -4,6 +4,7 @@ import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import {
   domainMatches,
   evaluateNetworkPolicy,
+  isAnyNameBelowDenied,
   assertNetworkDestinationAllowed,
 } from "../network-policy";
 
@@ -51,6 +52,33 @@ describe("evaluateNetworkPolicy", () => {
       },
     });
     vi.spyOn(GuardrailManager, "isDomainAllowed").mockReturnValue(true);
+  });
+
+  it("finds a denied name below a wildcard", () => {
+    const deny = (pattern: string) => [{ pattern, access: "deny" as const }];
+    for (const pattern of [
+      "files.example.com",
+      "*.files.example.com",
+      "**.a.b.example.com",
+      "*.example.com",
+      "**.com",
+      "*",
+    ])
+      expect(isAnyNameBelowDenied("example.com", deny(pattern)), pattern).toBe(true);
+    for (const pattern of ["example.com", "badexample.com", "files.example.org"])
+      expect(isAnyNameBelowDenied("example.com", deny(pattern)), pattern).toBe(false);
+    expect(
+      isAnyNameBelowDenied("example.com", [{ pattern: "files.example.com", access: "allow" }]),
+    ).toBe(false);
+    const policies = loadPolicies();
+    vi.mocked(loadPolicies).mockReturnValueOnce({
+      ...policies,
+      runtime: {
+        ...policies.runtime,
+        network: { ...policies.runtime.network, blockedDomains: ["files.example.com"] },
+      },
+    });
+    expect(isAnyNameBelowDenied("example.com")).toBe(true);
   });
 
   it("denies admin-blocked domains before legacy guardrails", () => {

@@ -47,5 +47,16 @@ export function redactMcpCallResult(result: MCPCallResult): MCPCallResult {
       structuredContent = JSON.parse(redacted);
     }
   }
-  return changed ? { ...result, content, structuredContent } : result;
+  let meta = result._meta;
+  if (meta !== undefined) {
+    const serialized = JSON.stringify(meta);
+    const redacted = redactResolvedSecrets(serialized);
+    if (redacted !== serialized) {
+      changed = true;
+      meta = JSON.parse(redacted);
+    }
+  }
+  return changed
+    ? { ...result, content, structuredContent, ...(meta !== undefined ? { _meta: meta } : {}) }
+    : result;
 }

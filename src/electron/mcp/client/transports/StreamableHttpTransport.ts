@@ -17,6 +17,7 @@ import {
   JSONRPCResponse,
   JSONRPCNotification,
 } from "../../types";
+import { screenCapabilities } from "../screen-capability";
 import { MCPSettingsManager } from "../../settings";
 import { BoxSettingsManager } from "../../../settings/box-manager";
 import { BOX_TOKEN_URL, getBoxAccessToken } from "../../../utils/box-api";
@@ -235,7 +236,7 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
                 ...params?._meta,
                 "io.modelcontextprotocol/protocolVersion": this.protocolVersion,
                 "io.modelcontextprotocol/clientInfo": { name: "CoWork-OS", version: "1.0.0" },
-                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientCapabilities": screenCapabilities(this.config),
               },
             },
           }

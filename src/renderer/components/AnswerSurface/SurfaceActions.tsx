@@ -161,19 +161,21 @@ function SurfaceActionConfirm({
   }, []);
 
   const isPrompt = request.kind === "prompt";
-  const fromPage = origin === "page";
+  const fromPage = origin === "page" || origin === "connector_screen";
   const copy = useMemo(
     () => ({
       title: isPrompt ? "Send this message?" : "Open this link?",
       source: fromPage
-        ? "An interactive page in this answer is asking. Pages can't send anything or open links without your OK."
+        ? origin === "connector_screen"
+          ? "A connector's screen in this conversation is asking. Screens can't send anything or open links without your OK."
+          : "An interactive page in this answer is asking. Pages can't send anything or open links without your OK."
         : "From a button in this answer.",
       note: isPrompt
         ? "It will be sent as your message, and the agent will act on it."
         : "It opens in your web browser.",
       confirm: isPrompt ? "Send message" : "Open link",
     }),
-    [fromPage, isPrompt],
+    [fromPage, isPrompt, origin],
   );
 
   return (

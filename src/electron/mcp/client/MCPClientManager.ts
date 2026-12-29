@@ -22,6 +22,8 @@ import {
 } from "../types";
 import { MCPSettingsManager } from "../settings";
 import { MCPServerConnection } from "./MCPServerConnection";
+import type { ConnectorScreenPage } from "./screen-page";
+import { readToolScreenLink } from "../../../shared/connector-screens";
 import type { ConnectorObjectManifest } from "../object-manifest";
 import { LEGACY_ONLY_SERVERS_FILE, legacyOnlyServers } from "./legacy-only-servers";
 import { IPC_CHANNELS } from "../../../shared/types";
@@ -67,6 +69,8 @@ export class MCPClientManager extends EventEmitter {
   private toolServerMap: Map<string, string> = new Map(); // exposed tool name -> server id
   private toolServerNames: Map<string, string> = new Map(); // exposed tool name -> server's tool name
   private ambiguousToolNames: Map<string, string[]> = new Map(); // plain name -> namespaced names
+  /** Tools meant for a connector's own screens, by exposed name; never in the catalog below. */
+  private screenOnlyTools: Map<string, MCPTool> = new Map();
   private toolCatalogSnapshot: { version: number; tools: MCPTool[] } = { version: 0, tools: [] };
   private initialized = false;
   private initializationPromise: Promise<void> | null = null;
@@ -270,6 +274,7 @@ export class MCPClientManager extends EventEmitter {
     this.connections.clear();
     this.toolServerMap.clear();
     this.toolServerNames.clear();
+    this.screenOnlyTools.clear();
     this.ambiguousToolNames = new Map();
     this.toolCatalogSnapshot = {
       version: this.toolCatalogSnapshot.version + 1,
@@ -534,10 +539,35 @@ export class MCPClientManager extends EventEmitter {
   }
 
   /**
-   * Check if a tool exists (by name)
+   * Check if a tool exists (by name). A tool kept for a connector's screens does not, unless a
+   * screen is asking.
    */
-  hasTool(toolName: string): boolean {
-    return this.toolServerMap.has(toolName);
+  hasTool(toolName: string, options: { fromScreen?: boolean } = {}): boolean {
+    return (
+      this.toolServerMap.has(toolName) &&
+      (options.fromScreen === true || !this.screenOnlyTools.has(toolName))
+    );
+  }
+
+  /** The definition behind an exposed name when only a connector's screens may call it. */
+  findScreenOnlyTool(toolName: string): MCPTool | undefined {
+    return this.screenOnlyTools.get(toolName);
+  }
+
+  /** The tools of one server its own screens may call, by exposed name. */
+  listScreenTools(serverId: string): MCPTool[] {
+    return [...this.toolCatalogSnapshot.tools, ...this.screenOnlyTools.values()].filter(
+      (tool) =>
+        this.toolServerMap.get(tool.name) === serverId && readToolScreenLink(tool._meta).forScreen,
+    );
+  }
+
+  /** The page a connected server shows a tool's result on. */
+  async readScreenPage(serverId: string, uri: string): Promise<ConnectorScreenPage> {
+    this.assertServerNotBlocked(serverId);
+    const connection = this.connections.get(serverId);
+    if (!connection) throw new Error(`Server ${serverId} not connected`);
+    return connection.readScreenPage(uri, { beforeSend: this.policyCheckedBeforeSend(serverId) });
   }
 
   /**
@@ -548,7 +578,7 @@ export class MCPClientManager extends EventEmitter {
     args: Record<string, Any> = {},
     options?: MCPToolCallOptions,
   ): Promise<MCPCallResult> {
-    const serverId = this.toolServerMap.get(toolName);
+    const serverId = this.hasTool(toolName, options) ? this.toolServerMap.get(toolName) : undefined;
     if (!serverId) {
       const namespaced = this.ambiguousToolNames.get(toolName);
       if (namespaced)
@@ -945,7 +975,12 @@ export class MCPClientManager extends EventEmitter {
       } catch {
         /* Settings unavailable: the id still yields a stable prefix. */
       }
-      catalogs.push({ serverId, serverName, qualify, tools: connection.getTools() });
+      catalogs.push({
+        serverId,
+        serverName,
+        qualify,
+        tools: [...connection.getTools(), ...connection.getScreenOnlyTools()],
+      });
     }
     // Names are given with every tool, so turning one off never renames another server's tool;
     // then the tools the person turned off are left out: never offered, and a call finds none.
@@ -961,7 +996,10 @@ export class MCPClientManager extends EventEmitter {
 
     this.toolServerMap.clear();
     this.toolServerNames.clear();
+    this.screenOnlyTools.clear();
     for (const entry of tools) {
+      if (!readToolScreenLink(entry.tool._meta).forModel)
+        this.screenOnlyTools.set(entry.exposedName, entry.tool);
       this.toolServerMap.set(entry.exposedName, entry.serverId);
       if (entry.exposedName !== entry.serverToolName)
         this.toolServerNames.set(entry.exposedName, entry.serverToolName);
@@ -969,7 +1007,9 @@ export class MCPClientManager extends EventEmitter {
     this.ambiguousToolNames = ambiguous;
     this.toolCatalogSnapshot = {
       version: this.toolCatalogSnapshot.version + 1,
-      tools: tools.map((entry) => entry.tool),
+      tools: tools
+        .filter((entry) => !this.screenOnlyTools.has(entry.exposedName))
+        .map((entry) => entry.tool),
     };
 
     logger.debug(`Tool map rebuilt: ${this.toolServerMap.size} tools`);

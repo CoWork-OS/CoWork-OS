@@ -85,6 +85,10 @@ vi.mock("../client/MCPServerConnection", () => {
         return this.tls;
       }
 
+      getScreenOnlyTools() {
+        return [];
+      }
+
       setTools(tools: Any[]) {
         this.tls = tools;
         this.emit("tools_changed", tools);

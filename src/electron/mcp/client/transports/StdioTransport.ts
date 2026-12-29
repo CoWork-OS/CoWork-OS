@@ -19,6 +19,7 @@ import {
   JSONRPCResponse,
   JSONRPCNotification,
 } from "../../types";
+import { screenCapabilities } from "../screen-capability";
 import { createLogger } from "../../../utils/logger";
 import { Utf8LineBuffer } from "../../../utils/utf8-line-buffer";
 import { withoutVaultTokens } from "../../../security/secret-references/secret-cli";
@@ -433,7 +434,7 @@ export class StdioTransport extends EventEmitter implements MCPTransport {
                 ...params?._meta,
                 "io.modelcontextprotocol/protocolVersion": this.protocolVersion,
                 "io.modelcontextprotocol/clientInfo": { name: "CoWork-OS", version: "1.0.0" },
-                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientCapabilities": screenCapabilities(this.config),
               },
             }
           : params,

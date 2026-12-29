@@ -186,6 +186,7 @@ import { AppearanceManager } from "./settings/appearance-manager";
 import { MemoryFeaturesManager } from "./settings/memory-features-manager";
 import { PersonalityManager } from "./settings/personality-manager";
 import { MCPClientManager } from "./mcp/client/MCPClientManager";
+import { setConnectorScreensDrawable } from "./mcp/client/screen-capability";
 import { MCPEventService } from "./mcp/events/MCPEventService";
 import { trayManager } from "./tray";
 import { attachCompletionAlerts } from "./notifications/completion-alerts";
@@ -1865,6 +1866,8 @@ app.commandLine.appendSwitch("ignore-gpu-blocklist");
 registerCanvasScheme();
 registerMediaScheme();
 registerWebPreviewScheme();
+// Connectors may offer interactive screens only where a window can draw them.
+setConnectorScreensDrawable(!HEADLESS);
 registerLocationProbeScheme();
 registerTaskDeeplinkProtocol();
 

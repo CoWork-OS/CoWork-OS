@@ -168,6 +168,34 @@ describe("a GPU machine allowed for the task", () => {
   });
 });
 
+describe("a connector's screen after its run ended", () => {
+  const details = { tool: "mcp_close_ticket", params: { id: "T-1" } };
+
+  it("keeps authority only for the screen, and never past a deny", async () => {
+    tasks.main.status = "completed";
+    expect(await daemon.getToolEffectAuthority("main", details)).toBeNull();
+    expect(
+      await daemon.getToolEffectAuthority("main", details, { finishedRunToo: true }),
+    ).toBeTruthy();
+    save("deny", { kind: "tool", toolName: "mcp_close_ticket" });
+    expect(
+      await daemon.getToolEffectAuthority("main", details, { finishedRunToo: true }),
+    ).toBeNull();
+    delete tasks.main;
+    expect(
+      await daemon.getToolEffectAuthority("main", details, { finishedRunToo: true }),
+    ).toBeNull();
+  });
+
+  it("knows a profile that never asks the person", () => {
+    expect(daemon.neverAsksPerson("main")).toBe(false);
+    vi.spyOn(daemon, "getEffectiveAccessProfile").mockReturnValue({
+      definition: { approval: "never" },
+    });
+    expect(daemon.neverAsksPerson("main")).toBe(true);
+  });
+});
+
 describe("checks bound to one exact action", () => {
   it("still see every rule", async () => {
     const details = { tool: "http_request", params: { url: "https://example.com" } };

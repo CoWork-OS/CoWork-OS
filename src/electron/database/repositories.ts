@@ -11,6 +11,7 @@ import { ToolAttemptStore, UnresolvedEffectsError } from "./tool-attempt-sql";
 import { isAssistantApprovalInputRequest } from "../agent/assistant-approval";
 import { deleteAnswerSurfaceStateForTask } from "../answer-surfaces/answer-surface-state-sql";
 import { deleteAnswerToolDataForTask } from "../answer-surfaces/tool-data-sql";
+import { deleteConnectorScreensForTask } from "../connector-screens/screen-sql";
 import { deleteTaskProposalsForTask } from "../task-proposals/task-proposal-sql";
 import {
   assertApprovalDraftsCurrent,
@@ -2350,6 +2351,8 @@ export class TaskStore {
       deleteAnswerToolDataForTask(this.db, taskId);
       // Tasks this task's agent proposed (suggested tasks).
       deleteTaskProposalsForTask(this.db, taskId);
+      // Interactive screens its connectors showed.
+      deleteConnectorScreensForTask(this.db, taskId);
 
       // Delete hook_sessions (task_id NOT NULL)
       const deleteHookSessions = this.db.prepare("DELETE FROM hook_sessions WHERE task_id = ?");

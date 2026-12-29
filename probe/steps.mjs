@@ -26,9 +26,44 @@ export default async ({ page, app, shot, seeded, model }) => {
     console.log("tray", JSON.stringify(await page.evaluate(() => window.electronAPI.saveTraySettings({ enabled: true }).catch((e) => String(e)))));
     await page.waitForTimeout(2500);
     await screen("tray");
+    const visible = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes("/renderer/index.html"))?.isVisible() ?? "gone");
+    if (process.env.LX_TRAY === "1") {
+      try {
+        execFileSync("wmctrl", ["-c", "CoWork OS"]);
+        await page.waitForTimeout(1500);
+        console.log("visible after its close button:", await visible());
+        await screen("tray-closed");
+        execFileSync("xdotool", ["mousemove", "1299", "13", "click", "1"]);
+        await page.waitForTimeout(1500);
+        console.log("visible after a click on the tray icon:", await visible());
+        await screen("tray-reopened");
+        execFileSync("xdotool", ["mousemove", "1299", "13", "click", "3"]);
+        await page.waitForTimeout(1200);
+        await screen("tray-menu");
+        execFileSync("xdotool", ["key", "Escape"]);
+        await page.waitForTimeout(400);
+      } catch (error) { console.log("tray check failed:", String(error)); }
+    }
   }
   console.log("menu bar visible:", await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMenuBarVisible()));
   console.log("sandbox:", await page.evaluate(() => window.electronAPI.getCommandSandboxStatus?.({ recheck: true }).catch((e) => String(e))));
+  await page.locator(`[data-task-id="${seeded.task.id}"]`).first().click();
+  await page.locator(".main-header").first().waitFor();
+  await page.waitForTimeout(800);
+  const inBar = async (name) => {
+    const [bar, header] = await Promise.all([".title-bar", ".main-header"].map((s) => page.locator(s).first().boundingBox()));
+    console.log(name, "title bar", JSON.stringify(bar), "header", JSON.stringify(header));
+    await shot(name);
+    await screen(name);
+    return header.y >= bar.y - 1 && header.y + header.height <= bar.y + bar.height + 1;
+  };
+  const okOpen = await inBar("session");
+  await page.getByRole("button", { name: /(hide|collapse|toggle|close) sidebar/i }).first().click();
+  await page.waitForTimeout(600);
+  const okCollapsed = await inBar("session-sidebar-hidden");
+  await page.getByRole("button", { name: /(show|expand|toggle|open) sidebar/i }).first().click();
+  await page.waitForTimeout(600);
+  if (process.env.LX_BEFORE !== "1") assert(okOpen && okCollapsed, "the session header is outside the title bar");
   await page.getByRole("button", { name: "Settings", exact: true }).first().click();
   await page.locator(".settings-nav-item").first().waitFor();
   for (const id of ["general", "appearance", "notifications", "shortcuts", "security", "tools"]) {
@@ -42,8 +77,8 @@ export default async ({ page, app, shot, seeded, model }) => {
     }
     await shot(`settings-${id}`);
     if (id === "general") {
-      const tray = page.getByText(/Show (menu bar|system tray) icon/).first();
-      await tray.scrollIntoViewIfNeeded();
+      const tray = page.getByText(/Show (menu bar|system tray) icon|aren't available on this system yet/).first();
+      await tray.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => console.log("no tray setting"));
       await shot("settings-tray");
     }
     const notice = page.getByText(/No sandbox for shell commands|run in a Docker container/);

@@ -24,7 +24,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xfwm4 xfce4-panel xdotool imagemagick dbus-x11 fonts-inter
+          sudo apt-get install -y xvfb xfwm4 xfce4-panel xdotool wmctrl imagemagick dbus-x11 fonts-inter
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           node node_modules/electron/install.js
           npm rebuild node-pty --ignore-scripts=false
@@ -32,31 +32,31 @@ jobs:
         run: |
           git worktree add --detach ../before "$(git merge-base origin/main HEAD)"
           ln -s "$PWD/node_modules" ../before/node_modules
-          npm run build:electron
-          npm run build:react
-          cd ../before
-          npm run build:electron
-          npm run build:react
+          build() { cd "$1" && npm run build:electron && npm run build:react; }
+          (build "$PWD") & first=$!
+          (build "$PWD/../before") & second=$!
+          wait $first && wait $second
       - name: Screens
         run: |
-          cat > /tmp/run.sh <<'SH'
+          cat > /tmp/one.sh <<'SH'
           set -u
-          xfwm4 --compositor=off >/tmp/xfwm4.log 2>&1 &
-          XFCE_PANEL_MIGRATE_DEFAULT=1 xfce4-panel >/tmp/panel.log 2>&1 &
+          name=$1; shift
+          xfwm4 --compositor=off >/tmp/xfwm4-$name.log 2>&1 &
+          XFCE_PANEL_MIGRATE_DEFAULT=1 xfce4-panel >/tmp/panel-$name.log 2>&1 &
           sleep 5
-          status=0
-          go() { name=$1; shift; mkdir -p "shots/$name"; LX_SCREEN="$PWD/shots/$name" timeout 240 "$@" > "shots/$name/log.txt" 2>&1 || { echo "FAILED $name"; status=1; }; tail -60 "shots/$name/log.txt"; }
-          go before node scripts/qa/drive-desktop.mjs probe/steps.mjs --theme=calm --size=1200x760 --shots=shots/before --app=../before
-          export LX_DOCKER=1
-          go docker node scripts/qa/drive-desktop.mjs probe/steps.mjs --theme=calm --size=1200x760 --shots=shots/docker
-          sudo systemctl stop docker.socket docker
-          export LX_DOCKER=0
-          go after node scripts/qa/drive-desktop.mjs probe/steps.mjs --theme=calm --size=1200x760 --shots=shots/after
-          go dark node scripts/qa/drive-desktop.mjs probe/steps.mjs --theme=warm --mode=dark --size=1200x760 --shots=shots/dark
-          exit $status
+          LX_SCREEN="$PWD/shots/$name" timeout 240 node scripts/qa/drive-desktop.mjs probe/steps.mjs --size=1200x760 --shots=shots/$name "$@" > "shots/$name/log.txt" 2>&1
           SH
+          go() { name=$1; mkdir -p "shots/$name"; HOME="$(mktemp -d)" xvfb-run -a -s "-screen 0 1440x940x24" dbus-run-session -- bash /tmp/one.sh "$@" || echo "$name" >> failed; }
           docker pull -q node:24-bookworm
-          xvfb-run -a -s "-screen 0 1440x940x24" dbus-run-session -- bash /tmp/run.sh
+          LX_BEFORE=1 go before --theme=calm --app=../before & 
+          LX_DOCKER=1 go docker --theme=calm &
+          wait
+          sudo systemctl stop docker.socket docker
+          LX_TRAY=1 go after --theme=calm &
+          go dark --theme=warm --mode=dark &
+          wait
+          for n in before docker after dark; do echo "== $n"; tail -40 "shots/$n/log.txt"; done
+          if [ -f failed ]; then cat failed; exit 1; fi
       - if: always()
         uses: actions/upload-artifact@v6
         with:

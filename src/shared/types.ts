@@ -11908,6 +11908,8 @@ export interface SkillRegistryEntry {
   version: string;
   source?: "cowork" | "clawhub";
   author?: string;
+  /** ClawHub only: the author's handle. An id is unique only together with it. */
+  ownerHandle?: string;
   downloads?: number;
   stars?: number;
   installsCurrent?: number;

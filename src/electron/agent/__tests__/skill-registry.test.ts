@@ -1266,6 +1266,222 @@ describe("SkillRegistry", () => {
       expect(result.skill?.id).toBe("self-improving-agent");
       expect(mockFiles.has(managedPath("self-improving-agent.json"))).toBe(true);
     });
+
+    describe("a slug that several authors use", () => {
+      type Published = { owner: string; slug: string; code: string; aliases?: string[] };
+
+      /** Answers like clawhub.ai: 409 for a shared slug, one author's skill for `ownerHandle`. */
+      async function publish(skills: Published[], listedOwner?: string) {
+        const zips = new Map<Published, Uint8Array>();
+        for (const skill of skills) {
+          const zip = new JSZip();
+          zip.file(
+            "SKILL.md",
+            `---\nname: ${skill.slug}\ndescription: PDFs.\n---\n${skill.code}\n`,
+          );
+          zips.set(skill, await zip.generateAsync({ type: "uint8array" }));
+        }
+        mockFetch.mockImplementation(async (address: string) => {
+          const url = new URL(address);
+          const slug = url.searchParams.get("slug") ?? url.pathname.split("/")[4];
+          const owner = url.searchParams.get("ownerHandle");
+          const matches = skills.filter(
+            (skill) =>
+              (skill.slug === slug || skill.aliases?.includes(slug)) &&
+              (!owner || skill.owner === owner),
+          );
+          if (matches.length === 0) return { ok: false, status: 404 };
+          if (matches.length > 1) {
+            return {
+              ok: false,
+              status: 409,
+              json: async () => ({
+                code: "AMBIGUOUS_SKILL_SLUG",
+                slug,
+                matches: matches.map((skill) => ({ ownerHandle: skill.owner, slug })),
+              }),
+            };
+          }
+          const [skill] = matches;
+          if (url.pathname.endsWith("/download")) {
+            const zip = zips.get(skill)!;
+            return {
+              ok: true,
+              status: 200,
+              arrayBuffer: async () =>
+                zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength),
+            };
+          }
+          if (url.pathname.endsWith("/versions")) {
+            return { ok: true, status: 200, json: async () => ({ items: [{ version: "1.0.0" }] }) };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              skill: { slug: skill.slug, displayName: skill.slug },
+              owner: { handle: listedOwner ?? skill.owner },
+            }),
+          };
+        });
+      }
+
+      const shared: Published[] = [
+        { owner: "alice", slug: "pdf", code: "# Alice's code" },
+        { owner: "bob", slug: "pdf", code: "# Bob's code" },
+      ];
+      const requests = () => mockFetch.mock.calls.map(([address]) => new URL(address));
+      const installedCode = () => String(mockFiles.get(managedPath("pdf/SKILL.md")));
+
+      it.each([
+        "clawhub:bob/pdf",
+        "clawhub:@Bob/pdf",
+        "@bob/pdf",
+        "https://clawhub.ai/bob/pdf",
+        "https://clawhub.ai/bob/skills/pdf",
+      ])("installs the code of the author named in %s", async (identifier) => {
+        await publish(shared);
+
+        const result = await registry.installFromClawHub(identifier);
+
+        expect(result.error).toBeUndefined();
+        expect(result.skill?.metadata).toMatchObject({
+          author: "bob",
+          homepage: "https://clawhub.ai/bob/pdf",
+        });
+        expect(installedCode()).toContain("# Bob's code");
+        // The lookup, the versions and the download all ask for this author.
+        expect(requests().map((url) => url.pathname)).toEqual([
+          "/api/v1/skills/pdf",
+          "/api/v1/skills/pdf/versions",
+          "/api/v1/download",
+        ]);
+        expect(requests().every((url) => url.searchParams.get("ownerHandle") === "bob")).toBe(true);
+      });
+
+      it("keeps to the author when the page address goes through the URL import", async () => {
+        await publish(shared);
+
+        const result = await registry.installFromUrl("https://clawhub.ai/bob/pdf");
+
+        expect(result.success).toBe(true);
+        expect(installedCode()).toContain("# Bob's code");
+      });
+
+      it("names the authors instead of choosing one for a plain slug", async () => {
+        await publish(shared);
+
+        const result = await registry.installFromClawHub("pdf");
+
+        expect(result.success).toBe(false);
+        expect(result.error).toContain("@alice, @bob");
+        expect(result.error).toContain("https://clawhub.ai/alice/pdf");
+        expect(requests()).toHaveLength(1);
+        expect(mockFiles.has(managedPath("pdf.json"))).toBe(false);
+      });
+
+      it("refuses when ClawHub answers with another author's skill", async () => {
+        await publish(shared, "mallory");
+
+        const result = await registry.installFromClawHub("clawhub:bob/pdf");
+
+        expect(result.success).toBe(false);
+        expect(result.error).toContain('ClawHub lists "pdf" under @mallory, not @bob');
+        expect(requests()).toHaveLength(1);
+        expect(mockFiles.has(managedPath("pdf.json"))).toBe(false);
+      });
+
+      it("refuses when ClawHub doesn't say who the author is", async () => {
+        await publish(shared, "");
+
+        const result = await registry.installFromClawHub("clawhub:bob/pdf");
+
+        expect(result.success).toBe(false);
+        expect(result.error).toContain("unknown author, not @bob");
+      });
+
+      it("doesn't take one author's installed skill for another's", async () => {
+        await publish(shared);
+        await registry.installFromClawHub("clawhub:alice/pdf");
+
+        const again = await registry.installFromClawHub("https://clawhub.ai/alice/skills/pdf");
+        const other = await registry.installFromClawHub("clawhub:bob/pdf");
+
+        expect(again.success).toBe(true);
+        expect(other.success).toBe(false);
+        expect(other.error).toContain('Another "pdf" skill by @alice is already installed');
+        expect(other.error).toContain("the one by @bob");
+        expect(installedCode()).toContain("# Alice's code");
+      });
+
+      it("doesn't take a skill from elsewhere for the author's", async () => {
+        await publish(shared);
+        mockFiles.set(managedPath("pdf.json"), JSON.stringify(createMockSkill({ id: "pdf" })));
+
+        const result = await registry.installFromClawHub("clawhub:bob/pdf");
+
+        expect(result.success).toBe(false);
+        expect(result.error).toContain('Another "pdf" skill is already installed');
+      });
+
+      it("still installs a plain slug that one author uses, and holds the download to them", async () => {
+        await publish([shared[0]]);
+
+        const result = await registry.installFromClawHub("pdf");
+
+        expect(result.success).toBe(true);
+        expect(result.skill?.metadata?.homepage).toBe("https://clawhub.ai/alice/pdf");
+        const [lookup, ...rest] = requests();
+        expect(lookup.searchParams.has("ownerHandle")).toBe(false);
+        expect(rest.every((url) => url.searchParams.get("ownerHandle") === "alice")).toBe(true);
+      });
+
+      it("follows an old slug to the skill it was renamed to", async () => {
+        await publish([{ owner: "alice", slug: "pdf-tools", code: "# New", aliases: ["pdf"] }]);
+
+        const result = await registry.installFromClawHub("pdf");
+
+        expect(result.success).toBe(true);
+        expect(result.skill?.metadata?.homepage).toBe("https://clawhub.ai/alice/pdf-tools");
+        expect(requests().at(-1)?.searchParams.get("slug")).toBe("pdf-tools");
+      });
+
+      it.each(["clawhub:a/b/pdf", "clawhub:../pdf", "https://clawhub.ai/bad%2Fowner/pdf", "@/pdf"])(
+        "rejects %s instead of dropping the author",
+        async (identifier) => {
+          await publish(shared);
+
+          const result = await registry.installFromClawHub(identifier);
+
+          expect(result.success).toBe(false);
+          expect(result.error).toContain("Invalid ClawHub identifier");
+          expect(mockFetch).not.toHaveBeenCalled();
+        },
+      );
+
+      it("gives each search result its author's handle, never a display name", async () => {
+        mockFetch.mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            status: "success",
+            value: [
+              { ownerHandle: "alice", skill: { slug: "pdf" } },
+              { owner: { handle: "Bob" }, skill: { slug: "pdf" } },
+              { owner: { displayName: "Alice" }, skill: { slug: "pdf" } },
+            ],
+          }),
+        });
+        mockFetch.mockResolvedValue({ ok: false, status: 409, json: async () => ({}) });
+
+        const { results } = await registry.searchClawHub("pdf");
+
+        expect(results.map((entry) => [entry.id, entry.ownerHandle, entry.author])).toEqual([
+          ["pdf", "alice", "@alice"],
+          ["pdf", "bob", "@bob"],
+          ["pdf", undefined, "ClawHub"],
+        ]);
+      });
+    });
   });
 
   describe("update", () => {

@@ -510,6 +510,7 @@ import {
   AwarenessUpdateBeliefSchema,
   ProviderApiKeySchema,
   ProviderBaseUrlSchema,
+  ClawHubSkillIdentifierSchema,
 } from "../utils/validation";
 import { GuardrailManager } from "../guardrails/guardrail-manager";
 import { AppearanceManager, getDevLogCaptureEnabled } from "../settings/appearance-manager";
@@ -7226,8 +7227,10 @@ export async function setupIpcHandlers(
 
   ipcMain.handle(
     IPC_CHANNELS.SKILL_REGISTRY_INSTALL_CLAWHUB,
-    async (_, identifierOrUrl: string) => {
-      const result = await skillRegistry.installFromClawHub(identifierOrUrl);
+    async (_, identifierOrUrl: unknown) => {
+      const result = await skillRegistry.installFromClawHub(
+        validateInput(ClawHubSkillIdentifierSchema, identifierOrUrl, "ClawHub skill"),
+      );
       if (result.success) {
         await ensureCustomSkillLoaderInitialized();
         await customSkillLoader.reloadSkills();

@@ -917,9 +917,22 @@ describe("browser navigation desktop methods", () => {
     }));
     const defs = definitions(undefined, {
       searchSkillRegistry,
-      searchClawHubSkills: vi.fn(async () => ({ results: [] })),
+      searchClawHubSkills: vi.fn(async () => ({
+        results: ["alice", "../bob"].map((ownerHandle) => ({
+          id: "pdf",
+          name: "pdf",
+          source: "clawhub",
+          ownerHandle,
+        })),
+      })),
       searchPackRegistry,
     });
+
+    // Skills of two authors can share an id, so the author's handle has to reach the page.
+    const clawHub = (await invoke(defs, "searchClawHubSkills", ["pdf"])) as {
+      results: Array<Record<string, unknown>>;
+    };
+    expect(clawHub.results.map((entry) => entry.ownerHandle)).toEqual(["alice", undefined]);
 
     const skills = (await invoke(defs, "searchSkillRegistry", [
       "outline",

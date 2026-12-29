@@ -47,7 +47,15 @@ const pack = (over: Partial<Parameters<typeof packEntry>[0]> = {}) =>
   });
 const server = { id: "files", name: "Files", enabled: true };
 const clawHub = (id: string, name: string, author?: string, description = "") =>
-  registrySkillEntry({ id, name, description, version: "1.0.0", source: "clawhub", author });
+  registrySkillEntry({
+    id,
+    name,
+    description,
+    version: "1.0.0",
+    source: "clawhub",
+    author,
+    ownerHandle: author?.replace("@", ""),
+  });
 const named = (entries: ToolEntry[], name: string) => entries.find((entry) => entry.name === name)!;
 
 describe("what Add tools says about a tool", () => {
@@ -225,7 +233,7 @@ describe("the order of Add tools", () => {
     expect(searchTools([entry, ...channelEntries([])], "retention")).toEqual([entry]);
   });
 
-  it("shows an id once, and one of an author's copies", () => {
+  it("shows one of an author's copies, and every author's skill with the same id", () => {
     const entries = [
       clawHub("1", "pdf", "@one", "Edit PDFs"),
       clawHub("2", "pdf", "@one", "Edit PDFs"),
@@ -233,8 +241,9 @@ describe("the order of Add tools", () => {
       clawHub("1", "Pdf tools", "@three", "Merge PDFs"),
     ];
     expect(withoutCopies(entries).map((entry) => [entry.targetId, entry.detail])).toEqual([
-      ["1", "By @one"],
-      ["3", "By @two"],
+      ["clawhub:one/1", "By @one"],
+      ["clawhub:two/3", "By @two"],
+      ["clawhub:three/1", "By @three"],
     ]);
   });
 });

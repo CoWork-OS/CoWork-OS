@@ -562,6 +562,19 @@ export class ComposerDraftStore {
     }
   }
 
+  /**
+   * Drops a session's saved drafts from memory, because another window edits them from now on.
+   * The next load reads them again. An edit that is not saved yet stays.
+   */
+  forgetTask(taskId: string): void {
+    for (const [key, draft] of this.drafts) {
+      if (draft.taskId !== taskId || this.dirtyRevisions.has(key)) continue;
+      this.drafts.delete(key);
+      this.loadGenerations.set(key, (this.loadGenerations.get(key) ?? 0) + 1);
+      this.emit(key, null);
+    }
+  }
+
   async flushAll(): Promise<void> {
     await Promise.all([...this.drafts.keys()].map((key) => this.flush(key)));
   }

@@ -207,6 +207,15 @@ import {
 } from "./components/NotificationPanel";
 import type { NavigationEntry } from "./utils/navigation-history";
 import { useSessionTabs } from "./hooks/useSessionTabs";
+import {
+  isOpenElsewhere,
+  ownSessionId,
+  sessionWindowsApi,
+  useSessionWindows,
+} from "./state/session-windows-store";
+import type { MainWindowTarget } from "../shared/session-windows";
+import { listenForSessionWindow } from "./utils/session-window-events";
+import "./components/session-window.css";
 
 import { approvalResponseDisposition } from "./utils/approval-response-result";
 import {
@@ -2989,8 +2998,14 @@ export function App() {
     [],
   );
   const [currentView, setView] = useState<AppView>("main");
+  /** A screen this session's own window asked the main one for. */
+  const [mainWindowView, setMainWindowView] = useState<{ view: AppView } | null>(null);
   const setCurrentView = useCallback(
     (view: AppView) => {
+      if (ownSessionId) {
+        if (view !== "main") setMainWindowView({ view });
+        return;
+      }
       // All non-session views unmount the file editor, including Settings and Library.
       if (view === "main" || canLeaveWorkbench()) setView(view);
     },
@@ -3298,7 +3313,11 @@ export function App() {
 
   // Sidebar collapse state. Collapsing hides the panel; the rail stays and lists the panel's
   // projects and sessions as icons. Kept after a restart.
-  const leftSidebar = useLeftSidebar(`${currentView}:${selectedTaskId ?? ""}`);
+  const sidebarState = useLeftSidebar(`${currentView}:${selectedTaskId ?? ""}`);
+  // A session's own window has no sidebar to show.
+  const leftSidebar = ownSessionId
+    ? { ...sidebarState, collapsed: true, drawerOpen: false }
+    : sidebarState;
   const {
     collapsed: leftSidebarCollapsed,
     closeDrawer: closeSidebarDrawer,
@@ -3477,6 +3496,16 @@ export function App() {
   });
   const selectTaskAfterDraftFlush = useCallback(
     async (nextTaskId: string | null, valid?: () => boolean): Promise<boolean> => {
+      if (ownSessionId && nextTaskId !== ownSessionId) {
+        // This window stays on its session. The main process closes it when that ends.
+        if (nextTaskId) void sessionWindowsApi()?.showInMain({ taskId: nextTaskId });
+        else void sessionWindowsApi()?.showInMain({ view: "main" });
+        return false;
+      }
+      if (nextTaskId && isOpenElsewhere(nextTaskId)) {
+        void sessionWindowsApi()?.open(nextTaskId);
+        return false;
+      }
       if (nextTaskId !== selectedTaskIdRef.current && !canLeaveWorkbench()) {
         return false;
       }
@@ -4545,7 +4574,9 @@ export function App() {
         setOnboardingCompletedAt(undefined);
       }
     };
-    loadAppearanceSettings();
+    void loadAppearanceSettings();
+    if (!ownSessionId) return;
+    return sessionWindowsApi()?.onAppearanceChanged(() => void loadAppearanceSettings());
   }, []);
 
   // Check for migration status and show one-time notification if needed
@@ -4553,7 +4584,7 @@ export function App() {
   // and encrypted credentials (API keys) need to be re-entered
   const migrationCheckDone = useRef(false);
   useEffect(() => {
-    if (!window.electronAPI?.getMigrationStatus) return;
+    if (ownSessionId || !window.electronAPI?.getMigrationStatus) return;
 
     // Prevent double execution in React StrictMode
     if (migrationCheckDone.current) return;
@@ -4621,7 +4652,7 @@ export function App() {
 
   // Check for updates on mount
   useEffect(() => {
-    if (!window.electronAPI?.checkForUpdates) return;
+    if (ownSessionId || !window.electronAPI?.checkForUpdates) return;
 
     const checkUpdates = async () => {
       try {
@@ -4864,6 +4895,8 @@ export function App() {
 
   // Toast helper functions
   const addToast = (toast: Omit<ToastNotification, "id"> & { id?: string }) => {
+    // News about other sessions belongs in the main window.
+    if (ownSessionId && toast.taskId && toast.taskId !== ownSessionId) return toast.id ?? "";
     const id = toast.id || `toast-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     const newToast: ToastNotification = { ...toast, id };
     setToasts((prev) => (prev.some((t) => t.id === id) ? prev : [...prev, newToast]));
@@ -5228,7 +5261,12 @@ export function App() {
   useEffect(() => {
     if (!window.electronAPI?.onBrowserWorkbenchOpenRequest) return;
     return window.electronAPI.onBrowserWorkbenchOpenRequest(async (request) => {
-      if (!request?.taskId || !(await selectTaskAfterDraftFlush(request.taskId))) return;
+      if (!request?.taskId) return;
+      // Browser tabs are drawn in this window, so the session comes back for them.
+      if (isOpenElsewhere(request.taskId)) {
+        await sessionWindowsApi()?.returnToMain(request.taskId);
+      }
+      if (!(await selectTaskAfterDraftFlush(request.taskId))) return;
       setCurrentView("main");
       setRemoteTaskView(null);
       setBrowserWorkbenchRequest(request);
@@ -5651,7 +5689,12 @@ export function App() {
         });
       }
 
-      if (event.type === "approval_requested" && !isAutoApprovalRequested) {
+      // A session's own window asks only for its session and the sub-agents of it.
+      const asksHere =
+        !ownSessionId ||
+        event.taskId === ownSessionId ||
+        tasksRef.current.find((t) => t.id === event.taskId)?.parentTaskId === ownSessionId;
+      if (event.type === "approval_requested" && !isAutoApprovalRequested && asksHere) {
         const approval = event.payload?.approval as ApprovalRequest | undefined;
         if (approval?.id) {
           pendingApprovalsRef.current.set(approval.id, approval);
@@ -5690,7 +5733,8 @@ export function App() {
             event.payload,
             event.type === "approval_granted",
           );
-          if (approvalFeedback) {
+          // Every window hears this; the main one tells it once.
+          if (approvalFeedback && !ownSessionId) {
             void (async () => {
               try {
                 const traySettings = await window.electronAPI.getTraySettings();
@@ -5895,7 +5939,11 @@ export function App() {
         const isMainView = currentViewRef.current === "main";
         const isSelectedTask = selectedTaskIdRef.current === event.taskId;
         const speculative = isSpeculativeTask(tasksRef.current.find((t) => t.id === event.taskId));
-        if (!speculative && shouldTrackUnseenCompletion({ isMainView, isSelectedTask })) {
+        if (
+          !speculative &&
+          !isOpenElsewhere(event.taskId) &&
+          shouldTrackUnseenCompletion({ isMainView, isSelectedTask })
+        ) {
           setUnseenCompletedTaskIds((prev) => addUniqueTaskId(prev, event.taskId));
         }
         const fallbackEventsForTask =
@@ -7098,7 +7146,7 @@ export function App() {
   // page has settled.  The task may be outside that page, so hydrate it via
   // the point lookup without making the sidebar load unbounded.
   useEffect(() => {
-    if (!currentWorkspace || remoteTaskView || isInitialTaskListLoading) return;
+    if (ownSessionId || !currentWorkspace || remoteTaskView || isInitialTaskListLoading) return;
     const workspaceId = currentWorkspace.id;
     if (restoredSelectionWorkspaceRef.current === workspaceId) return;
     restoredSelectionWorkspaceRef.current = workspaceId;
@@ -7176,6 +7224,7 @@ export function App() {
     // still settling.  Restoration runs after that load and needs the value
     // that was written by the previous renderer session.
     if (
+      ownSessionId ||
       !currentWorkspace ||
       remoteTaskView ||
       isInitialTaskListLoading ||
@@ -9361,6 +9410,12 @@ export function App() {
       currentViewRef.current === sourceView;
     if (!isCurrent()) return;
     try {
+      // The message is shown here, so the session leaves its own window for it.
+      if (
+        isOpenElsewhere(target.taskId) &&
+        !(await sessionWindowsApi()?.returnToMain(target.taskId))
+      )
+        return;
       const task = (await window.electronAPI.getTask(target.taskId)) as Task | null;
       if (!isCurrent()) return;
       if (!task || task.id !== target.taskId || task.workspaceId !== target.workspaceId) {
@@ -9895,6 +9950,101 @@ export function App() {
     });
   }, [completedTaskIdsSignature]);
 
+  // A session is open in one window at a time: its own, or this one.
+  const sessionWindows = useSessionWindows();
+  const openWindowsRef = useRef(0);
+  useEffect(() => {
+    if (ownSessionId) void openTaskByIdRef.current?.(ownSessionId);
+  }, []);
+  useEffect(() => {
+    // What a window that closed did to its session, such as archiving it, shows in the list.
+    if (!ownSessionId && sessionWindows.size < openWindowsRef.current) void refreshTaskLists();
+    openWindowsRef.current = sessionWindows.size;
+    // Its own window shows what a session finished.
+    setUnseenCompletedTaskIds((prev) =>
+      prev.some((id) => sessionWindows.has(id))
+        ? prev.filter((id) => !sessionWindows.has(id))
+        : prev,
+    );
+  }, [refreshTaskLists, sessionWindows]);
+  useEffect(() => {
+    if (ownSessionId || !selectedTaskId || !sessionWindows.has(selectedTaskId)) return;
+    void selectTaskAfterDraftFlush(null);
+  }, [selectTaskAfterDraftFlush, selectedTaskId, sessionWindows]);
+  useEffect(
+    () =>
+      listenForSessionWindow(async (taskId) => {
+        if (
+          selectedTaskIdRef.current === taskId &&
+          !ownSessionId &&
+          !(await selectTaskAfterDraftFlush(null))
+        )
+          return;
+        composerDraftStore.forgetTask(taskId);
+        try {
+          await sessionWindowsApi()?.open(taskId);
+        } catch (error) {
+          addToastRef.current({
+            type: "error",
+            title: "Couldn't open the window",
+            message: error instanceof Error ? error.message : "Try again.",
+          });
+        }
+      }),
+    [selectTaskAfterDraftFlush],
+  );
+  useEffect(() => {
+    const api = sessionWindowsApi();
+    if (!api) return;
+    if (ownSessionId) {
+      return api.onCloseRequested(async () => {
+        let close = canLeaveWorkbench();
+        if (close) {
+          try {
+            await composerDraftStore.flushAll();
+          } catch {
+            // Nothing is lost with a session that was deleted.
+            close =
+              (await isSessionGone(ownSessionId!).catch(() => false)) ||
+              window.confirm("The text you typed couldn't be saved. Close the window anyway?");
+          }
+        }
+        await api.answerClose(close);
+      });
+    }
+    const show = (target: MainWindowTarget) => {
+      if (target.taskId) void openTaskByIdRef.current?.(target.taskId);
+      else if (target.view === "main") void handleClearTaskViewRef.current();
+      else if (target.view && isAppView(target.view)) {
+        if (target.settings) {
+          setSettingsTab(JSON.parse(target.settings) as typeof settingsTab);
+          setSettingsNavKey((key) => key + 1);
+        }
+        setCurrentView(target.view);
+      }
+    };
+    const stop = api.onMainTarget(show);
+    void api
+      .takeTarget()
+      .then((target) => target && show(target))
+      .catch(() => undefined);
+    return stop;
+  }, [canLeaveWorkbench, setCurrentView]);
+  // Settings may be asked for together with one of its pages, so both are read once settled.
+  useEffect(() => {
+    if (!mainWindowView) return;
+    setMainWindowView(null);
+    void sessionWindowsApi()?.showInMain({
+      view: mainWindowView.view,
+      ...(mainWindowView.view === "settings" ? { settings: JSON.stringify(settingsTab) } : {}),
+    });
+  }, [mainWindowView, settingsTab]);
+  const ownSessionTitle = ownSessionId ? selectedTask?.title : undefined;
+  useEffect(() => {
+    // The name in the system's window list.
+    if (ownSessionTitle) document.title = ownSessionTitle;
+  }, [ownSessionTitle]);
+
   useEffect(() => {
     if (!window.electronAPI?.onNavigateToTask) return;
 
@@ -10041,7 +10191,9 @@ export function App() {
   const commandMenuKeys = shortcutKeys("command-menu", macShortcuts, shortcutOverrides);
   const isLeftSidebarShown = !leftSidebarCollapsed || leftSidebar.drawerOpen;
   const showTitleBarNotifications =
-    canShowNotifications && (leftSidebarCollapsed || !SIDEBAR_SHELL_VIEWS.has(currentView));
+    !ownSessionId &&
+    canShowNotifications &&
+    (leftSidebarCollapsed || !SIDEBAR_SHELL_VIEWS.has(currentView));
 
   // The available actions vary by host, window width and sidebar visibility.
   // Reserve their measured width for both long session titles and foreground tabs.
@@ -10080,6 +10232,7 @@ export function App() {
     canLeave: canLeaveWorkbench,
     tasks,
     isTaskGone: isSessionGone,
+    saved: !ownSessionId,
   });
   const navigationAvailability = sessionTabs;
   const paneNavigation = usePaneNavigation(sessionTabs.store);
@@ -10220,7 +10373,9 @@ export function App() {
   }
 
   return (
-    <div className={`app${RAIL_VIEWS.has(currentView) ? " app-shell" : ""}`}>
+    <div
+      className={`app${RAIL_VIEWS.has(currentView) ? " app-shell" : ""}${ownSessionId ? " session-window" : ""}`}
+    >
       {contextualConnectorSetup.request && (
         <ContextualConnectorSetup
           request={contextualConnectorSetup.request}
@@ -10301,7 +10456,7 @@ export function App() {
             className={`title-bar-context${leftSidebarCollapsed ? " title-bar-context-collapsed" : ""}`}
           />
         )}
-        {sessionTabs.showStrip && RAIL_VIEWS.has(currentView) && (
+        {!ownSessionId && sessionTabs.showStrip && RAIL_VIEWS.has(currentView) && (
           <Suspense fallback={null}>
             <SessionTabStrip
               store={sessionTabs.store}
@@ -10316,7 +10471,7 @@ export function App() {
         )}
         <div className="title-bar-spacer" />
         <div ref={titleBarActionsRef} className="title-bar-actions">
-          {SIDEBAR_SHELL_VIEWS.has(currentView) && (
+          {!ownSessionId && SIDEBAR_SHELL_VIEWS.has(currentView) && (
             <button
               type="button"
               className="title-bar-btn title-bar-search"
@@ -10372,7 +10527,7 @@ export function App() {
                     },
                   ]
                 : []),
-              ...(titleBarBrowserTaskId && !isBrowserHost
+              ...(titleBarBrowserTaskId && !isBrowserHost && !ownSessionId
                 ? [
                     {
                       id: "browser",
@@ -10519,7 +10674,7 @@ export function App() {
           <div
             className={`app-layout ${leftSidebarCollapsed ? "sidebar-panel-collapsed" : ""} ${leftSidebar.drawerOpen ? "sidebar-drawer-open" : ""} ${effectiveRightCollapsed ? "right-collapsed" : ""}`}
           >
-            {sidebarRail}
+            {!ownSessionId && sidebarRail}
             {leftSidebar.drawerOpen && <SidebarDrawerBackdrop onClose={closeSidebarDrawer} />}
             {isLeftSidebarShown && (
               <Sidebar

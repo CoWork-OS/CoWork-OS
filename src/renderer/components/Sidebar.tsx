@@ -1,5 +1,6 @@
 import { SIDEBAR_WORKSPACE_SETTINGS_KEY } from "../utils/sidebar-shown-projects";
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
+import { SessionWindowMenuItem } from "./SessionWindowMenuItem";
 import { SnoozeMenuItems } from "./sidebar/SnoozeMenuItems";
 import { useSnoozedSessions } from "../state/session-snooze-store";
 import { withSnooze } from "../utils/session-snooze";
@@ -2888,6 +2889,14 @@ function SidebarComponent({
                   <AppWindow size={16} />
                   <span>Open in new tab</span>
                 </button>
+              )}
+              {!task.parentTaskId && !task.agentConfig?.temporary && (
+                <SessionWindowMenuItem
+                  taskId={task.id}
+                  itemClassName="sidebar-workspace-menu-option"
+                  iconSize={16}
+                  onDone={() => setMenuOpenTaskId(null)}
+                />
               )}
               <button
                 type="button"

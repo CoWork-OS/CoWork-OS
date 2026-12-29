@@ -1,3 +1,4 @@
+import { ownSessionId } from "./session-windows-store";
 import { useEffect, useSyncExternalStore } from "react";
 import type { Task } from "../../shared/types";
 import type { SnoozedSessions } from "../utils/session-snooze";
@@ -120,7 +121,10 @@ export function useSnoozeReturns(openTaskId: string | null): void {
   const { back } = useSnoozedSessions();
   // An open session counts as seen only in a window with the focus. Getting it back publishes the
   // sessions again, so `back` is new then.
-  useEffect(() => settleSnoozeReturns(document.hasFocus() ? openTaskId : null), [back, openTaskId]);
+  useEffect(() => {
+    // Told once, by the main window, and not again by a session's own window.
+    if (!ownSessionId) settleSnoozeReturns(document.hasFocus() ? openTaskId : null);
+  }, [back, openTaskId]);
 }
 
 async function tell(taskId: string): Promise<void> {

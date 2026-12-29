@@ -215,6 +215,13 @@ const SHORTCUTS: readonly ShortcutDefinition[] = [
     keywords: ["line break", "return"],
   },
   {
+    id: "earlier-prompts",
+    title: "Bring back an earlier message (type first to find one that contains it)",
+    keys: mod("⌥↑ / ⌥↓", "Alt+↑ / Alt+↓"),
+    where: "Composer",
+    keywords: ["history", "previous", "last prompt", "recall", "repeat", "again", "up arrow"],
+  },
+  {
     id: "send-other-way",
     title: "While the agent works: send the other way (steer now, or after this run)",
     keys: mod("⌘Enter", "Ctrl+Enter"),

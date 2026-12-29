@@ -1,7 +1,8 @@
 # App icon
 
 The sitting snow leopard in silver on a near-black tile. Its shape is the one in
-`../cowork-os-sl-mark-ink.svg`; keep the paths identical. These are Icon Composer documents; open
+`../cowork-os-sl-mark-ink.svg`; keep the paths identical. It sits right of
+center because the body is heavier than the tail. These are Icon Composer documents; open
 them in Icon Composer (part of Xcode) to edit.
 
 | Document | Used for |

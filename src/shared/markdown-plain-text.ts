@@ -5,6 +5,9 @@ const HOLD_START = String.fromCharCode(0xe000);
 const HOLD_END = String.fromCharCode(0xe001);
 const HELD_PATTERN = new RegExp(`${HOLD_START}(\\d+)${HOLD_END}`, "g");
 
+/** Far more than a notification shows; some patterns below are slow on very long text. */
+const MAX_SOURCE_LENGTH = 4_000;
+
 /** The code inside a fence, without the fence lines. */
 function fenceContent(block: string): string {
   const lines = block.split("\n").slice(1);
@@ -60,10 +63,13 @@ function plainProse(prose: string): string {
 
   const text = lines
     .join("\n")
-    .replace(/!?\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, "$1")
+    // A backslash at the end of a line is a line break.
+    .replace(/\\$/gm, "")
+    .replace(/!\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, "$1")
+    .replace(/\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, "$1")
     .replace(/<((?:https?:\/\/|mailto:)[^\s>]+)>/g, "$1")
     // A star or underscore beside a slash belongs to a path or a glob (`src/**/*.ts`).
-    .replace(/(?<![/\\])\*\*(?=[^\s*])((?:(?!\n\s*\n)[\s\S])*?[^\s*])\*\*(?![/\\])/g, "$1")
+    .replace(/(?<![/\\])\*\*(?=[^\s*/])((?:(?!\n\s*\n)[\s\S])*?[^\s*/])\*\*/g, "$1")
     .replace(/~~(?=\S)([^\n]*?\S)~~/g, "$1")
     .replace(
       /(?<![\p{L}\p{N}*/\\])\*(?=[^\s*])([^*\n]*[^\s*])\*(?![\p{L}\p{N}*/\\]|\.[\p{L}\p{N}])/gu,
@@ -85,10 +91,13 @@ function plainProse(prose: string): string {
 /**
  * Markdown as compact plain text, for places that draw text exactly as given, such as system
  * notifications. Markers go, their text stays, lists get bullets, table rows become one line
- * each and blank lines are dropped. Code keeps every character.
+ * each and blank lines are dropped. Code keeps every character. Very long text is shortened.
  */
 export function markdownToPlainText(markdown: string): string {
-  return splitMarkdownFences(String(markdown || "").replace(/\r\n?/g, "\n"))
+  const full = String(markdown || "").trim();
+  const source =
+    full.length > MAX_SOURCE_LENGTH ? `${full.slice(0, MAX_SOURCE_LENGTH).trimEnd()}…` : full;
+  return splitMarkdownFences(source.replace(/\r\n?/g, "\n"))
     .map((part) => (part.language === undefined ? plainProse(part.text) : fenceContent(part.text)))
     .join("\n")
     .replace(/[ \t]+$/gm, "")

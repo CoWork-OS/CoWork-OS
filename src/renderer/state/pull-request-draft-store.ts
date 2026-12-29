@@ -157,7 +157,7 @@ export class PullRequestDraftStore {
     this.timer = undefined;
     if (!this.waiting.size) return;
     let stored = true;
-    for (const key of [...this.waiting]) {
+    for (const key of this.waiting) {
       try {
         const storage = this.storage();
         if (!storage) throw new Error("No storage");

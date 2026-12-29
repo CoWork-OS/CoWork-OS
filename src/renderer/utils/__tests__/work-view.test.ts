@@ -8,6 +8,7 @@ import {
   originFactLabel,
   workFailureReason,
   workGroupSummary,
+  workRowLabel,
   type WorkFilters,
 } from "../work-view";
 
@@ -42,6 +43,37 @@ function build(tasks: Task[], filters: Partial<WorkFilters> = {}, attention: Att
     filters: { ...DEFAULT_WORK_FILTERS, ...filters },
   });
 }
+
+describe("workRowLabel", () => {
+  const label = (overrides: Partial<Task>) => {
+    const [row] = build([task("one", overrides)]).groups[0].rows;
+    return workRowLabel(row);
+  };
+
+  it("says nothing about finished work, also from before results were recorded", () => {
+    expect(label({ status: "completed", terminalStatus: "ok" })).toBe("");
+    expect(label({ status: "completed", terminalStatus: undefined })).toBe("");
+  });
+
+  it("says what waits, runs, stopped or is not done", () => {
+    expect(label({ status: "paused", terminalStatus: "needs_user_action" })).toBe(
+      "Response needed",
+    );
+    expect(label({ status: "executing" })).toBe("Running");
+    expect(label({ status: "failed" })).toBe("Failed");
+    expect(label({ status: "cancelled" })).toBe("Cancelled");
+    expect(label({ terminalStatus: "partial_success" })).toBe("Partly done");
+    expect(label({ terminalStatus: "ok", failureClass: "required_verification" })).toBe(
+      "Verification unavailable",
+    );
+  });
+
+  it("keeps the result of a review check on a finished row", () => {
+    const [row] = build([task("one", { terminalStatus: "ok" })]).groups[0].rows;
+    const review = { kind: "ready" } as NonNullable<typeof row.review>;
+    expect(workRowLabel({ ...row, review, statusLabel: "Checked" })).toBe("Checked");
+  });
+});
 
 describe("buildWorkModel", () => {
   it("lists a session stopped at a usage limit as waiting, not as failed", () => {

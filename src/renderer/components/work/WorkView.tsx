@@ -36,6 +36,7 @@ import {
   buildWorkModel,
   originFactLabel,
   workFailureReason,
+  workRowLabel,
   workGroupSummary,
   workReviewDetail,
   type WorkFilters,
@@ -770,17 +771,20 @@ function WorkPane({
                               </span>
                             )}
                           </span>
-                          <span className={`work-view-status status-${row.status}`}>
-                            {row.statusLabel}
-                          </span>
-                          <span className="work-view-row-meta">
-                            <RunIdentity task={row.task} owner={row.actor.name} />
-                            {row.place.kind === "remote" && <span>{row.place.label}</span>}
+                          <span className="work-view-row-end">
+                            {workRowLabel(row) && (
+                              <span className={`work-view-status status-${row.status}`}>
+                                {workRowLabel(row)}
+                              </span>
+                            )}
                             <span className="work-view-time">
                               {formatHomeSessionTime(row.at, now)}
                             </span>
                           </span>
-                          {!row.review && <span className="work-view-next">{row.nextAction}</span>}
+                          <span className="work-view-row-meta">
+                            <RunIdentity task={row.task} owner={row.actor.name} />
+                            {row.place.kind === "remote" && <span>{row.place.label}</span>}
+                          </span>
                           {row.decision &&
                             !row.review &&
                             row.decision.kind !== "session" &&
@@ -855,7 +859,7 @@ function RunIdentity({ task, owner }: { task: Task; owner?: string }) {
         </span>
       )}
       {agent && <span title={agent}>{agent}</span>}
-      {owner && owner !== agent && (!agent || owner !== "You") && <span>{owner}</span>}
+      {owner && owner !== agent && owner !== "You" && <span>{owner}</span>}
     </>
   );
 }

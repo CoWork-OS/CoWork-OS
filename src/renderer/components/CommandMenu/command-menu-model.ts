@@ -1,4 +1,5 @@
 import type { Task, UnifiedRecallResult } from "../../../shared/types";
+import { sessionTitle } from "../../../shared/session-title";
 import type { WorkspaceFileSearchResult } from "../../../shared/workspace-file-search";
 import type { SettingsAnchor } from "../SettingsNav/reveal-setting";
 import type { SettingsTarget } from "../SettingsNav/settings-pages";
@@ -280,7 +281,7 @@ export function buildSessionItems(
   return selected.map((task) => ({
     kind: "session",
     id: `session:${task.id}`,
-    title: task.title?.trim() || "Untitled session",
+    title: sessionTitle(task) || "Untitled session",
     subtitle: sessionSubtitle(task),
     taskId: task.id,
   }));

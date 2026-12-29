@@ -570,6 +570,20 @@ export function buildWorkModel(input: {
   return { groups, counts, actors };
 }
 
+/**
+ * The label a row in the list carries. Finished work has none: nothing waits on the person, and
+ * the detail panel still says how it ended, also when an older run left no result to check.
+ */
+export function workRowLabel(
+  row: Pick<WorkRow, "status" | "statusLabel" | "review" | "task">,
+): string {
+  if (row.review) return row.statusLabel;
+  const quiet =
+    row.status === "done" ||
+    (row.status === "review" && classifyRunOutcome(row.task).kind === "legacy");
+  return quiet ? "" : row.statusLabel;
+}
+
 /** "3 need you · 1 running", or the row count when nothing is active. */
 export function workGroupSummary(group: WorkGroup): string {
   const parts: string[] = [];

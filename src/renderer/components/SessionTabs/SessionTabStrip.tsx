@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useSyncExternalStore, type ComponentType } from "react";
 import { Globe, MessageSquare, Plus, Settings, X } from "lucide-react";
+import { sessionTitle } from "../../../shared/session-title";
 import type { Task } from "../../../shared/types";
 import type { SessionTabsStore } from "../../hooks/useSessionTabs";
 import { withAttentionOverlay } from "../../utils/sidebar-session-state";
@@ -109,7 +110,7 @@ function SessionTabStripImpl({
       const { taskId } = getTabDestination(tab);
       if (!taskId) return [];
       const task = tasksById.get(taskId);
-      return [{ id: taskId, title: task?.title?.trim() || tab.title || "Session", task }];
+      return [{ id: taskId, title: (task && sessionTitle(task)) || tab.title || "Session", task }];
     }),
     true,
   );
@@ -133,7 +134,9 @@ function SessionTabStripImpl({
           const task = taskId ? tasksById.get(taskId) : undefined;
           const activity = task ? activityOf(task) : null;
           const page = taskId ? null : describePage(view);
-          const name = taskId ? task?.title?.trim() || tab.title || "Session" : page!.label;
+          const name = taskId
+            ? (task && sessionTitle(task)) || tab.title || "Session"
+            : page!.label;
           const source = taskId && labels.get(taskId);
           const title = source ? `${source} · ${name}` : name;
           const PageIcon = page?.icon;

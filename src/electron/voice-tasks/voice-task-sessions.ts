@@ -1,6 +1,7 @@
 /**
  * Which sessions the voice task shortcut may send words to, and what a new one is called.
  */
+import { titleFromRequest } from "../../shared/session-title";
 import type { Task } from "../../shared/types";
 import { isCompletionAlertCandidate } from "../notifications/completion-alerts";
 import { MAX_VOICE_TASK_TARGETS, type VoiceTaskTarget } from "./voice-task-controller";
@@ -40,9 +41,5 @@ export function isVoiceTaskSteerable(task: Task): boolean {
 
 /** A short title from the spoken words: the first words, cut at a word boundary. */
 export function voiceTaskTitle(text: string): string {
-  const clean = text.replace(/\s+/g, " ").trim();
-  if (clean.length <= TITLE_LENGTH) return clean;
-  const cut = clean.slice(0, TITLE_LENGTH);
-  const space = cut.lastIndexOf(" ");
-  return `${(space > TITLE_LENGTH / 2 ? cut.slice(0, space) : cut).replace(/[\s,.;:]+$/, "")}…`;
+  return titleFromRequest(text, TITLE_LENGTH);
 }

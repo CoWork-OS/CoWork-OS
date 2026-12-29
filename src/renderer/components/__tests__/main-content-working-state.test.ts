@@ -31,6 +31,7 @@ import {
   TaskAutomationModal,
   TaskSessionLineageFooter,
 } from "../MainContent";
+import { titleFromRequest } from "../../../shared/session-title";
 import { AgentReasoningPanel } from "../MainContent/MainContent";
 import {
   hasAgentReasoningPanelContent,
@@ -896,6 +897,18 @@ describe("isTaskActivelyWorking", () => {
 
     expect(presentation.showHeaderTitle).toBe(false);
     expect(presentation.trimmedPrompt).toBe("run command 'echo hello world'");
+  });
+
+  it("hides the header title when it is the opening of a request with line breaks or a link", () => {
+    const prompt =
+      "Clean up the shared folder:\n- read [the rules](https://example.org/rules/2026)\n- remove duplicates and old scans";
+    for (const title of [titleFromRequest(prompt), `${prompt.slice(0, 50)}...`]) {
+      const presentation = deriveTaskHeaderPresentation({ title, prompt });
+      expect(presentation.showHeaderTitle).toBe(false);
+      expect(presentation.headerTitle).toBe(
+        "Clean up the shared folder: - read the rules - remove duplicates and…",
+      );
+    }
   });
 
   it("keeps the header title when it adds distinct context beyond the prompt", () => {

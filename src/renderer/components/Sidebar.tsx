@@ -85,6 +85,7 @@ import { sessionOrderFromSidebarRows } from "../utils/session-navigation";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { promptForText } from "./TextPromptDialog";
 import { titleBeforeAttachedFiles } from "../../shared/attachment-summary";
+import { plainTitle, sessionTitle } from "../../shared/session-title";
 import { isAutomatedTaskLike, isSpeculativeTask } from "../../shared/automated-task-detection";
 import { VirtualList } from "./VirtualList";
 import { capitalizeSidebarSessionTitle } from "../utils/sidebar-title";
@@ -413,8 +414,9 @@ const GENERIC_SESSION_TITLES = new Set([
   "untitled task",
 ]);
 
-function stripSidebarTitleEllipsis(value: string): string {
-  return value.replace(/(?:\s*(?:\.{3}|…))+\s*$/, "").trim();
+/** Titles cut by earlier versions end in "...". The "…" of a title that ends on a word stays. */
+function stripCutMark(value: string): string {
+  return value.replace(/(?:\s*\.{3})+\s*$|^…$/, "").trim();
 }
 
 function normalizeSidebarTitleCandidate(value?: string | null): string {
@@ -423,12 +425,9 @@ function normalizeSidebarTitleCandidate(value?: string | null): string {
   const trimmed = titleBeforeAttachedFiles(value);
   if (!trimmed) return "";
   const userRequestMatch = trimmed.match(/(?:^|\n)User request:\s*([\s\S]+)/i);
-  const candidate = stripSidebarTitleEllipsis(
-    (userRequestMatch?.[1] || trimmed).replace(/\s+/g, " ").trim(),
-  );
   // Generated titles can end partway through a Markdown link destination.
-  const label = candidate.replace(/\[([^[\]]+)\]\(https?:\/\/[^)\s]*(?:\)|$)/gi, "$1");
-  return stripSidebarTitleEllipsis(deriveSlashCommandTaskTitle(label) || label);
+  const label = stripCutMark(plainTitle(userRequestMatch?.[1] || trimmed));
+  return stripCutMark(deriveSlashCommandTaskTitle(label) || label);
 }
 
 function isGenericSidebarTitle(value: string): boolean {
@@ -436,7 +435,7 @@ function isGenericSidebarTitle(value: string): boolean {
 }
 
 export function getSidebarSessionTitle(node: Pick<TaskTreeNode, "displayTitle" | "task">): string {
-  const primaryCandidates = [node.displayTitle, node.task.title];
+  const primaryCandidates = [node.displayTitle, sessionTitle(node.task)];
   for (const candidate of primaryCandidates) {
     const normalized = normalizeSidebarTitleCandidate(candidate);
     if (normalized && !isGenericSidebarTitle(normalized))

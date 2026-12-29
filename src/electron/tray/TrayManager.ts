@@ -95,6 +95,7 @@ import {
 import { showDesktopNotification } from "../notifications/desktop-delivery";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
 import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
+import { titleFromRequest } from "../../shared/session-title";
 import { USER_SPOKEN_TASK_PROMPT, USER_TYPED_TASK_PROMPT } from "../agent/task-prompt-provenance";
 import { getTrayIconImage } from "../branding";
 
@@ -639,7 +640,7 @@ export class TrayManager {
 
       // Create task
       const task = await this.taskRepo.create({
-        title: prompt.slice(0, 50) + (prompt.length > 50 ? "..." : ""),
+        title: titleFromRequest(prompt),
         prompt,
         workspaceId: wsId,
         status: "queued",

@@ -2,11 +2,17 @@ import { useEffect, useState } from "react";
 import type { DraftCheckout } from "../../../shared/draft-checkout";
 import type { DraftModel, DraftProgram } from "../../../shared/draft-model";
 import { comparisonProgramPicker, programLabel, type ProgramOffers } from "./comparison-programs";
-import type { GuardrailSettings } from "../../../shared/types";
+import { joinNames } from "../../../shared/project-repositories";
+import type {
+  GuardrailSettings,
+  WorktreeRepositoryStart,
+  WorktreeWorkspaceInfo,
+} from "../../../shared/types";
 import { useThreadModelSelection } from "../../hooks/useThreadModelSelection";
 import { ModelDropdown, type ModelDropdownProps } from "./ModelDropdown";
 import { getModelAccessDescriptor } from "../../../shared/model-access";
 import { SUBFOLDER_SCOPE } from "./ExistingEdits";
+import { existingEditCount } from "./LaunchLine";
 import { LaunchMenu } from "./LaunchMenu";
 import type { RepositoryPreview } from "./repository-launch";
 import "./repository-launch.css";
@@ -215,6 +221,26 @@ function ApproachB({
   );
 }
 
+/** Where a session in several repositories starts, and which ones it goes without. */
+export function startNote(
+  repositories: readonly WorktreeRepositoryStart[],
+  info?: WorktreeWorkspaceInfo,
+): string {
+  const [first] = repositories;
+  const together = repositories.every((item) => item.branch === first.branch);
+  const names = together
+    ? `${joinNames(repositories.map((item) => item.path))}, from ${first.branch}`
+    : joinNames(repositories.map((item) => `${item.path} (from ${item.branch})`));
+  const leftOut = info?.leftOut?.map((item) => `${item.path} (${item.reason})`) ?? [];
+  return [
+    `Starts a branch in ${names}.`,
+    leftOut.length ? `Left out: ${leftOut.join(", ")}.` : "",
+    info && existingEditCount(info) ? "Your existing edits stay in the folder." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /**
  * What a new branch or a comparison still needs: a check to run, the second model and where it
  * starts. Work in the folder itself needs none of it, so this shows only for the other places.
@@ -222,7 +248,7 @@ function ApproachB({
 export function LaunchOptions(props: LaunchOptionsProps) {
   const { preview, busy, problem, access, manualCheck, checkRequired, onCheckout } = props;
   const { offerCheck = true } = props;
-  const { info, checkout, commit } = preview;
+  const { info, checkout, commit, repositories } = preview;
   // Git actions reach the whole repository, so a subfolder says so wherever the work goes.
   const scope = info?.isSubfolder && <span className="repository-note">{SUBFOLDER_SCOPE}</span>;
   if (checkout.mode === "local")
@@ -303,6 +329,8 @@ export function LaunchOptions(props: LaunchOptionsProps) {
             </button>
           )}
         </span>
+      ) : repositories ? (
+        <span className="repository-note">{startNote(repositories, info)}</span>
       ) : (
         commit && (
           <span className="repository-note">

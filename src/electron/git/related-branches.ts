@@ -215,7 +215,8 @@ export class RelatedBranchService {
         continue;
       const rows = await this.host.getWorktreeManager().listForWorkspace(workspace.id);
       for (const row of rows) {
-        if (row.status !== "active" || row.workspaceId !== workspace.id) continue;
+        if (row.status !== "active" || row.workspaceId !== workspace.id || row.repositories)
+          continue;
         try {
           const { task } = await this.task(row.taskId, access, "view");
           if (

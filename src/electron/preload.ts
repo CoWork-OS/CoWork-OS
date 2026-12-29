@@ -556,6 +556,7 @@ import type {
   MergeReview,
   WorktreeReviewAction,
   WorktreeReviewResult,
+  WorktreeStart,
   MigrationStatus,
   NotificationType,
   RemoteGatewayConfig,
@@ -2169,9 +2170,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   copyCamofoxStartCommand: () =>
     ipcRenderer.invoke(IPC_CHANNELS.CAMOFOX_COPY_START_COMMAND) as Promise<void>,
   resolveWorktreeBaseCommit: (data: { workspaceId: string; branch?: string }) =>
-    ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_RESOLVE_BASE_COMMIT, data) as Promise<{
-      commit: string;
-    }>,
+    ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_RESOLVE_BASE_COMMIT, data) as Promise<WorktreeStart>,
   getMergeReview: (workspaceId: string, initial?: { initialTaskId?: string; more?: boolean }) =>
     ipcRenderer.invoke(
       IPC_CHANNELS.WORKTREE_MERGE_REVIEW,
@@ -5601,8 +5600,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Git Worktree APIs
   getWorktreeWorkspaceInfo: (workspaceId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_WORKSPACE_INFO, workspaceId),
-  mergeWorktree: (taskId: string, revision: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_MERGE, taskId, revision),
+  mergeWorktree: (taskId: string, revision: string, repository?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_MERGE, taskId, revision, repository),
   cleanupWorktree: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_CLEANUP, taskId),
   getWorktreeSettings: () => ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_GET_SETTINGS),
   saveWorktreeSettings: (settings: Any) =>
@@ -6491,11 +6490,11 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   testCamofoxConnection: () => Promise<CamofoxConnectionResult>;
   /** Copies the start command, proxy password filled in, without it reaching the renderer. */
   copyCamofoxStartCommand: () => Promise<void>;
-  /** Build Compare: the commit a branch points to now, so every variant starts from it. */
+  /** The commit a branch points to now, or one per repository in a folder of several. */
   resolveWorktreeBaseCommit: (data: {
     workspaceId: string;
     branch?: string;
-  }) => Promise<{ commit: string }>;
+  }) => Promise<WorktreeStart>;
   /** Worktree changes waiting to merge, grouped by intent, with combined-state checks. */
   getMergeReview: (
     workspaceId: string,
@@ -9897,7 +9896,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   getWorktreeWorkspaceInfo: (
     workspaceId: string,
   ) => Promise<import("../shared/types").WorktreeWorkspaceInfo>;
-  mergeWorktree: (taskId: string, revision: string) => Promise<Any>;
+  mergeWorktree: (taskId: string, revision: string, repository?: string) => Promise<Any>;
   cleanupWorktree: (taskId: string) => Promise<{ success: boolean }>;
   getWorktreeSettings: () => Promise<Any>;
   saveWorktreeSettings: (settings: Any) => Promise<{ success: boolean; error?: string }>;

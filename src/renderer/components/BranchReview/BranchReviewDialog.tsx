@@ -21,6 +21,7 @@ import { reviewVerdict } from "./verdict";
 import { openBranchReview } from "./open-review";
 import { useBranchReview, usePatch } from "./use-branch-review";
 import { CandidatePatch, type PatchFocus } from "./CandidatePatch";
+import { reviewRowId, reviewRowTask } from "../../../shared/project-repositories";
 import type { MergeReview, MergeReviewTask } from "../../../shared/types";
 
 import "./branch-review.css";
@@ -90,7 +91,7 @@ export function Coverage({
         </button>
       )}
       {conflicts.map((c) => (
-        <p key={c.taskIds.join()} data-tone="attention">
+        <p key={[...c.taskIds, c.repository].join()} data-tone="attention">
           Conflict in {c.files.join(", ")} · {c.taskIds.map(branch).join(" and ")}
         </p>
       ))}
@@ -233,7 +234,7 @@ function CandidateReview({
       <div className="br-route">
         <b>
           <GitBranch size={14} />
-          {row.branch}
+          {row.repository ? `${row.repository} · ${row.branch}` : row.branch}
         </b>
         <code title={c.head}>{short}</code>
         <ArrowRight size={13} />
@@ -308,7 +309,9 @@ function CandidateReview({
             {action === "merge"
               ? mergeConfirmation(row, c)
               : action === "remove"
-                ? `Remove this clean checkout? The branch and all commits stay in Git. Restore it with git switch ${row.branch}.`
+                ? row.repository
+                  ? `Remove this session's checkouts in all its repositories? The branches and all commits stay in Git. Restore one with git switch ${row.branch}.`
+                  : `Remove this clean checkout? The branch and all commits stay in Git. Restore it with git switch ${row.branch}.`
                 : action === "update"
                   ? `Merge ${c.baseBranch} at ${c.target.slice(0, 8)} into ${row.branch}. This changes the task branch only. Recheck the combined commit.`
                   : `Commit these pending changes on ${row.branch}, including the listed new files. Review the resulting commit before merging.`}
@@ -339,7 +342,7 @@ function CandidateReview({
               {action === "merge"
                 ? `Merge ${short}`
                 : action === "remove"
-                  ? "Remove checkout"
+                  ? `Remove checkout${row.repository ? "s" : ""}`
                   : action === "update"
                     ? "Update task branch"
                     : "Commit listed files"}
@@ -375,48 +378,51 @@ function CandidateReview({
           title={pending ? "Save your uncommitted changes first." : "Keep the branch in Git."}
           onClick={() => confirm("remove")}
         >
-          Remove checkout, keep branch
+          {row.repository ? "Remove all checkouts, keep branches" : "Remove checkout, keep branch"}
         </button>
       </details>
-      <nav className="br-sections" aria-label="Review details">
-        <button
-          type="button"
-          aria-pressed={view === "patch"}
-          onClick={() => {
-            setFinding(undefined);
-            setView("patch");
-          }}
-        >
-          Changes
-        </button>
-        <button
-          type="button"
-          aria-pressed={view === "opinion"}
-          onClick={() => {
-            if (scope?.revision !== c.revision) setScope({ revision: c.revision });
-            setView("opinion");
-          }}
-        >
-          Second opinion
-        </button>
-        <button
-          type="button"
-          aria-pressed={view === "repositories"}
-          onClick={() => setView("repositories")}
-        >
-          Repositories
-        </button>
-        <button type="button" disabled={!!busy} onClick={() => setView("release")}>
-          Release review
-        </button>
-        <button
-          type="button"
-          disabled={!!busy}
-          onClick={() => requestAgentHandoff({ taskId: row.taskId })}
-        >
-          Continue with another agent <ArrowRight size={12} />
-        </button>
-      </nav>
+      {/* The other views follow one branch of one repository. */}
+      {!row.repository && (
+        <nav className="br-sections" aria-label="Review details">
+          <button
+            type="button"
+            aria-pressed={view === "patch"}
+            onClick={() => {
+              setFinding(undefined);
+              setView("patch");
+            }}
+          >
+            Changes
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === "opinion"}
+            onClick={() => {
+              if (scope?.revision !== c.revision) setScope({ revision: c.revision });
+              setView("opinion");
+            }}
+          >
+            Second opinion
+          </button>
+          <button
+            type="button"
+            aria-pressed={view === "repositories"}
+            onClick={() => setView("repositories")}
+          >
+            Repositories
+          </button>
+          <button type="button" disabled={!!busy} onClick={() => setView("release")}>
+            Release review
+          </button>
+          <button
+            type="button"
+            disabled={!!busy}
+            onClick={() => requestAgentHandoff({ taskId: row.taskId })}
+          >
+            Continue with another agent <ArrowRight size={12} />
+          </button>
+        </nav>
+      )}
       {view === "repositories" && (
         <Suspense fallback={<p>Reading linked branches…</p>}>
           <RelatedBranches row={row} />
@@ -453,10 +459,14 @@ function CandidateReview({
               setCheckpoint(commit ? { revision: c.revision, commit } : undefined);
             }}
             focus={finding?.revision === c.revision ? finding.focus : pairedFile}
-            onReview={(file) => {
-              setScope({ revision: c.revision, file });
-              setView("opinion");
-            }}
+            onReview={
+              row.repository
+                ? undefined
+                : (file) => {
+                    setScope({ revision: c.revision, file });
+                    setView("opinion");
+                  }
+            }
           />
         ) : (
           <p role="status">{patch?.message || "Reading the diff…"}</p>
@@ -468,6 +478,7 @@ function CandidateReview({
 export function BranchReviewDialog({
   workspaceId,
   initialTaskId,
+  initialRepository,
   onClose: dismiss,
   onSelectTask,
   initialView = "patch",
@@ -476,14 +487,19 @@ export function BranchReviewDialog({
 }: {
   workspaceId: string;
   initialTaskId: string;
+  initialRepository?: string;
   onClose: () => void;
   onSelectTask?: (id: string) => void;
   initialView?: BranchReviewView;
   initialSection?: OpenReview["section"];
   initialReviewId?: string;
 }) {
-  const [selected, setSelected] = useState(initialTaskId);
-  const state = useBranchReview(workspaceId, true, initialTaskId, selected);
+  // The row a person chose. Its repository can have nothing left to review, for one after a merge.
+  const [chosen, setSelected] = useState(
+    reviewRowId({ taskId: initialTaskId, repository: initialRepository }),
+  );
+  const [shown, setShown] = useState(chosen);
+  const state = useBranchReview(workspaceId, true, initialTaskId, shown);
   const leaveRelease = useRef<(() => boolean) | null>(null);
   const onClose = () => {
     if (leaveRelease.current && !leaveRelease.current()) return;
@@ -496,10 +512,21 @@ export function BranchReviewDialog({
   const [expanded, setExpanded] = useState(false);
   const [focusFile, setFocusFile] = useState<string>();
   const rows = useMemo(() => review?.groups.flatMap((g) => g.tasks) ?? [], [review]);
-  const row = rows.find((r) => r.taskId === selected);
-  const variants = useMemo(() => pairedApproaches(review?.groups, selected), [review, selected]);
+  const selectedTask = reviewRowTask(chosen);
+  const row =
+    rows.find((r) => reviewRowId(r) === chosen) ?? rows.find((r) => r.taskId === selectedTask);
+  const selected = row ? reviewRowId(row) : chosen;
+  useEffect(() => setShown(selected), [selected]);
+  const [several, setSeveral] = useState(!!initialRepository);
+  useEffect(() => {
+    if (row) setSeveral(!!row.repository);
+  }, [row]);
+  const variants = useMemo(
+    () => pairedApproaches(review?.groups, selectedTask),
+    [review, selectedTask],
+  );
   const matchesSearch = (task: MergeReviewTask) =>
-    [task.branch, task.title, task.agentLabel]
+    [task.branch, task.repository, task.title, task.agentLabel]
       .join(" ")
       .toLowerCase()
       .includes(search.trim().toLowerCase());
@@ -513,11 +540,11 @@ export function BranchReviewDialog({
         !!row?.candidate &&
         !review.checks.coverage?.skipped &&
         (review.checks.coverage?.total ?? 1) <= 1));
-  const choose = (taskId: string, file?: string) => {
+  const choose = (id: string, file?: string) => {
     if (leaveRelease.current && !leaveRelease.current()) return;
     state.clearMessage();
     setFocusFile(file);
-    setSelected(taskId);
+    setSelected(id);
     setView("patch");
   };
   const openComparison = (group: MergeReviewTask[]) => {
@@ -530,18 +557,18 @@ export function BranchReviewDialog({
   const applyApproach = async (target: MergeReviewTask) => {
     if (!(await state.act(target, "merge"))) return;
     // Show the result of the branch that was merged, whichever one was open before.
-    setSelected(target.taskId);
+    setSelected(reviewRowId(target));
     setView("patch");
   };
   const canStep = view !== "compare" && choices.length > 1;
   const step = (by: number) => {
     if (busy || !canStep) return;
-    const i = choices.findIndex((t) => t.taskId === selected);
+    const i = choices.findIndex((t) => reviewRowId(t) === selected);
     const next =
       choices[
         i < 0 ? (by > 0 ? 0 : choices.length - 1) : (i + by + choices.length) % choices.length
       ];
-    choose(next.taskId);
+    choose(reviewRowId(next));
   };
   const content = useRef<HTMLDivElement>(null);
   useEffect(
@@ -680,14 +707,14 @@ export function BranchReviewDialog({
                     {matches.map((task) => (
                       <button
                         type="button"
-                        key={task.taskId}
+                        key={reviewRowId(task)}
                         disabled={!!busy}
-                        aria-current={view !== "compare" && selected === task.taskId}
-                        onClick={() => choose(task.taskId)}
+                        aria-current={view !== "compare" && selected === reviewRowId(task)}
+                        onClick={() => choose(reviewRowId(task))}
                       >
                         <b>
                           <GitBranch size={13} />
-                          {task.branch}
+                          {task.repository ?? task.branch}
                         </b>
                         {(task.variant || task.agentLabel) && (
                           <small>
@@ -726,28 +753,30 @@ export function BranchReviewDialog({
               <Suspense fallback={<p role="status">Reading release evidence…</p>}>
                 <VisualReviewContext.Provider
                   value={
-                    row?.candidate ? (step) => openVisualCheck(selected, step, onClose) : undefined
+                    row?.candidate
+                      ? (step) => openVisualCheck(selectedTask, step, onClose)
+                      : undefined
                   }
                 >
                   <ReleasePanel
-                    key={selected}
+                    key={selectedTask}
                     leaveRef={leaveRelease}
-                    taskId={selected}
+                    taskId={selectedTask}
                     onInspect={row ? setView : undefined}
-                    initialSection={selected === initialTaskId ? initialSection : undefined}
+                    initialSection={selectedTask === initialTaskId ? initialSection : undefined}
                   />
                 </VisualReviewContext.Provider>
               </Suspense>
             ) : row ? (
               <CandidateReview
-                key={row.taskId}
+                key={selected}
                 row={row}
                 variants={variants}
                 file={focusFile}
                 onChoose={choose}
                 onUse={(target) => void applyApproach(target)}
                 reviewState={state}
-                view={view}
+                view={row.repository ? "patch" : view}
                 setView={setView}
                 initialReviewId={selected === initialTaskId ? initialReviewId : undefined}
                 onOpenTask={
@@ -761,6 +790,8 @@ export function BranchReviewDialog({
               />
             ) : loading ? (
               <p>Reading branches…</p>
+            ) : several ? (
+              <p>Nothing is left to merge in this session’s repositories.</p>
             ) : (
               <>
                 <p>

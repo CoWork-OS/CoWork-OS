@@ -5,13 +5,15 @@ import type {
   WorktreeReviewAction,
   WorktreeReviewResult,
 } from "../../../shared/types";
+import { joinNames, reviewRowId } from "../../../shared/project-repositories";
 import { ipcErrorMessage } from "../../utils/ipc-error-message";
 
 export function useBranchReview(
   workspaceId: string,
   watching = false,
   initialTaskId?: string,
-  selectedTaskId?: string,
+  /** `reviewRowId` of the row on screen. */
+  selectedRow?: string,
 ) {
   const [data, setData] = useState<MergeReview>();
   const [readAt, setReadAt] = useState<number>();
@@ -81,8 +83,8 @@ export function useBranchReview(
   }, [load, loading, watching, data?.checks.coverage?.total]);
   // A large workspace is intentionally refreshed infrequently. Check the visible
   // pass on its own while the dialog is open, without re-reading every branch.
-  const active = selectedTaskId
-    ? data?.groups.flatMap((group) => group.tasks).find((row) => row.taskId === selectedTaskId)
+  const active = selectedRow
+    ? data?.groups.flatMap((group) => group.tasks).find((row) => reviewRowId(row) === selectedRow)
     : undefined;
   useEffect(() => {
     const candidate = active?.candidate;
@@ -101,9 +103,9 @@ export function useBranchReview(
     const probe = async () => {
       if (cancelled || pending || running.current || document.visibilityState === "hidden") return;
       pending = true;
-      const taskId = active.taskId;
+      const { taskId, repository } = active;
       const result = await window.electronAPI
-        .reviewWorktree({ action: "status", taskId, revision: candidate.revision })
+        .reviewWorktree({ action: "status", taskId, repository, revision: candidate.revision })
         .catch(() => undefined);
       pending = false;
       if (cancelled || running.current) return;
@@ -121,7 +123,7 @@ export function useBranchReview(
             groups: old.groups.map((group) => ({
               ...group,
               tasks: group.tasks.map((row) =>
-                row.taskId === taskId ? { ...row, inspecting: true } : row,
+                reviewRowId(row) === reviewRowId(active) ? { ...row, inspecting: true } : row,
               ),
             })),
           },
@@ -143,23 +145,29 @@ export function useBranchReview(
   ) => {
     const c = row.candidate;
     if (!c || running.current) return false;
+    const { repository } = row;
     let success = false;
     running.current = true;
     setBusy(action);
     setMessage("");
     try {
       if (action === "merge") {
-        const result = await window.electronAPI.mergeWorktree(row.taskId, c.revision);
+        const result = await window.electronAPI.mergeWorktree(row.taskId, c.revision, repository);
         success = result.success;
         setMessage(
           result.success
-            ? `Merged ${row.branch} at ${c.head.slice(0, 8)} into ${c.baseBranch} locally.`
+            ? `Merged ${row.branch} at ${c.head.slice(0, 8)} into ${c.baseBranch}${repository ? ` in ${repository}` : ""} locally.` +
+                (result.remaining?.length
+                  ? ` Still to merge: ${joinNames(result.remaining)}.`
+                  : "") +
+                (result.besideNote ? ` ${result.besideNote}` : "")
             : result.error || "Could not merge this revision.",
         );
       } else {
         const result = await window.electronAPI.reviewWorktree({
           action,
           taskId: row.taskId,
+          repository,
           revision: c.revision,
         });
         success = result.success;
@@ -188,7 +196,7 @@ export function useBranchReview(
 }
 
 export function usePatch(
-  row: { taskId: string; candidate?: { revision: string } } | undefined,
+  row: { taskId: string; repository?: string; candidate?: { revision: string } } | undefined,
   commit?: string,
   refresh?: number,
 ) {
@@ -199,14 +207,15 @@ export function usePatch(
   }>();
   const revision = row?.candidate?.revision;
   const taskId = row?.taskId;
+  const repository = row?.repository;
   useEffect(() => {
     if (!taskId || !revision) return;
     let live = true;
     void window.electronAPI
       .reviewWorktree(
         commit
-          ? { action: "checkpoint", taskId, revision, commit }
-          : { action: "inspect", taskId, revision },
+          ? { action: "checkpoint", taskId, repository, revision, commit }
+          : { action: "inspect", taskId, repository, revision },
       )
       .then(
         (result) => {
@@ -224,7 +233,7 @@ export function usePatch(
     return () => {
       live = false;
     };
-  }, [revision, taskId, commit, refresh]);
+  }, [revision, taskId, repository, commit, refresh]);
   return revision && state?.revision === revision && state.commit === commit
     ? state.result
     : undefined;

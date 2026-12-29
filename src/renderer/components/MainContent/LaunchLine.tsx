@@ -1,6 +1,7 @@
 import type { ReactNode, Ref } from "react";
 import { GitBranch, Monitor } from "lucide-react";
 import type { DraftCheckout } from "../../../shared/draft-checkout";
+import { COMPARE_ONE_REPOSITORY, describeRepositories } from "../../../shared/project-repositories";
 import type { WorktreeWorkspaceInfo } from "../../../shared/types";
 import { ExistingEdits } from "./ExistingEdits";
 import {
@@ -51,8 +52,11 @@ export function placeChoices(input: {
   available: boolean;
   unavailable?: string;
   compareUnavailable?: string;
+  /** The folders of the project's repositories, when it holds several. */
+  repositories?: string[];
 }): LaunchChoice[] {
   const reason = input.available ? undefined : input.unavailable;
+  const { repositories } = input;
   return [
     {
       value: "local",
@@ -62,7 +66,11 @@ export function placeChoices(input: {
     {
       value: "worktree",
       label: "On a new branch",
-      detail: reason ?? "Your files stay as they are until you merge",
+      detail:
+        reason ??
+        (repositories
+          ? `One in ${repositories.length > 2 ? "each of " : ""}${describeRepositories(repositories)}`
+          : "Your files stay as they are until you merge"),
       disabled: !input.available,
     },
     {
@@ -70,9 +78,11 @@ export function placeChoices(input: {
       label: "Compare approaches",
       // The reason is already on the row above.
       detail: input.available
-        ? (input.compareUnavailable ?? "Same request on separate branches, then keep one")
+        ? (input.compareUnavailable ??
+          (repositories ? COMPARE_ONE_REPOSITORY : undefined) ??
+          "Same request on separate branches, then keep one")
         : undefined,
-      disabled: !input.available || Boolean(input.compareUnavailable),
+      disabled: !input.available || Boolean(input.compareUnavailable || repositories),
     },
   ];
 }
@@ -89,6 +99,24 @@ export function branchChoices(info: WorktreeWorkspaceInfo, selected?: string): L
       .filter((name) => name !== current)
       .map((name) => ({ value: name, label: name, disabled: name.length > MAX_BRANCH_NAME })),
   ];
+}
+
+/** The branch the folder is on: with several repositories only when they all agree. */
+function folderBranch(info: WorktreeWorkspaceInfo): string | undefined {
+  if (!info.repositories) return info.currentBranch || "HEAD";
+  const branches = new Set(info.repositories.map((item) => item.branch));
+  return branches.size === 1 ? [...branches][0] : undefined;
+}
+
+/** Undefined when a count is missing, as an unknown number of edits isn't none. */
+export function existingEditCount(info: WorktreeWorkspaceInfo): number | undefined {
+  if (!info.repositories) return info.dirtyFiles;
+  let sum = 0;
+  for (const { dirtyFiles } of info.repositories) {
+    if (dirtyFiles === undefined) return undefined;
+    sum += dirtyFiles;
+  }
+  return sum;
 }
 
 /** The one line under the message box, on Home and in Build: folder, branch and existing edits. */
@@ -112,7 +140,8 @@ export function LaunchLine({
   const available = info?.available === true;
   const mode = checkout?.mode ?? "local";
   const isolated = mode !== "local";
-  const branch = available ? info?.currentBranch || "HEAD" : undefined;
+  const repositories = info?.repositories?.map((item) => item.path);
+  const branch = available && info ? folderBranch(info) : undefined;
   const selected = checkout?.branch === branch ? undefined : checkout?.branch || undefined;
   const missing = Boolean(available && selected && !info?.branches.includes(selected));
   const computerLabel = computer?.choices.find((choice) => choice.value === computer.value)?.label;
@@ -128,12 +157,18 @@ export function LaunchLine({
     {
       heading: computer ? "Where changes go" : undefined,
       value: mode,
-      choices: placeChoices({ branch, available, unavailable, compareUnavailable }),
+      choices: placeChoices({
+        branch,
+        available,
+        unavailable,
+        compareUnavailable,
+        repositories,
+      }),
       onSelect: (value) => onMode(value as CheckoutMode),
     },
     ...(computer ? [{ heading: "Computer", ...computer }] : []),
   ];
-  const edits = info?.dirtyFiles;
+  const edits = info && existingEditCount(info);
   return (
     <div className="launch-line">
       {folder}
@@ -150,7 +185,7 @@ export function LaunchLine({
           keyShortcuts={placeKeys?.ariaKeys}
         />
       )}
-      {checkout && isolated && available && info && (
+      {checkout && isolated && available && info && !repositories && (
         <LaunchMenu
           name="Starting branch"
           label={`from ${selected ?? branch}`}

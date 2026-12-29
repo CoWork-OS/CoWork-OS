@@ -141,6 +141,7 @@ import {
   WorkspacePermissions,
   isTempWorkspaceId,
   WorktreeInfo,
+  WorktreeRepository,
   WorktreeStatus,
   MergeResult,
   ChannelSpecialization,
@@ -9645,8 +9646,8 @@ export class WorktreeInfoStore {
 
   create(info: WorktreeInfo): WorktreeInfo {
     const stmt = this.db.prepare(`
-      INSERT INTO worktree_info (task_id, workspace_id, repo_path, worktree_path, branch_name, base_branch, base_commit, status, created_at, last_commit_sha, last_commit_message, merge_result)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO worktree_info (task_id, workspace_id, repo_path, worktree_path, branch_name, base_branch, base_commit, status, created_at, last_commit_sha, last_commit_message, merge_result, repositories)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     stmt.run(
       info.taskId,
@@ -9661,6 +9662,7 @@ export class WorktreeInfoStore {
       info.lastCommitSha ?? null,
       info.lastCommitMessage ?? null,
       info.mergeResult ? JSON.stringify(info.mergeResult) : null,
+      info.repositories ? JSON.stringify(info.repositories) : null,
     );
     return info;
   }
@@ -9711,6 +9713,29 @@ export class WorktreeInfoStore {
     stmt.run(...values);
   }
 
+  /** One repository of a session that works in several. Read and written in one step, so an
+   * automatic commit and a merge in two repositories never undo each other's record. */
+  updateRepository(
+    taskId: string,
+    repository: string,
+    updates: Partial<Omit<WorktreeRepository, "path">>,
+  ): void {
+    this.db.transaction(() => {
+      const repositories = this.findByTaskId(taskId)?.repositories;
+      if (!repositories?.some((item) => item.path === repository)) return;
+      this.db
+        .prepare("UPDATE worktree_info SET repositories = ? WHERE task_id = ?")
+        .run(
+          JSON.stringify(
+            repositories.map((item) =>
+              item.path === repository ? { ...item, ...updates, path: item.path } : item,
+            ),
+          ),
+          taskId,
+        );
+    })();
+  }
+
   delete(taskId: string): void {
     const stmt = this.db.prepare("DELETE FROM worktree_info WHERE task_id = ?");
     stmt.run(taskId);
@@ -9736,6 +9761,16 @@ export class WorktreeInfoStore {
             "worktreeInfo.mergeResult",
           )
         : undefined,
+      ...(row.repositories
+        ? {
+            // Unreadable means no usable checkout, never an ordinary one in the project folder.
+            repositories: safeJsonParse<WorktreeRepository[]>(
+              row.repositories as string,
+              [],
+              "worktreeInfo.repositories",
+            ),
+          }
+        : {}),
     };
   }
 }

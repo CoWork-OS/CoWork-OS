@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,6 +8,7 @@ import { classifyRunOutcome } from "../../../shared/run-outcome";
 import type { Task } from "../../../shared/types";
 import { DatabaseManager } from "../../database/schema";
 import { TaskStore, WorkspaceStore } from "../../database/repositories";
+import { SecureSettingsRepository } from "../../database/SecureSettingsRepository";
 import { ToolAttemptStore } from "../../database/tool-attempt-sql";
 import { TimelineProjectionOutboxRepository } from "../../database/TimelineProjectionOutboxRepository";
 import { PersonalityManager } from "../../settings/personality-manager";
@@ -1028,6 +1030,57 @@ describe("daemon run decisions on a disposable SQLite profile", () => {
       expect(events(task, "task_completed")).toHaveLength(1);
       expect(tasks.findById(task.id)?.terminalStatus).toBe("ok");
     }
+  });
+
+  it("retries a session in several repositories in its own checkouts, whatever the project's branches do", async () => {
+    const project = path.join(directory, "shop");
+    const git = (repo: string, ...args: string[]) =>
+      execFileSync("git", ["-C", path.join(project, repo), ...args], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: "1" },
+      }).trim();
+    for (const repo of ["shop-api", "shop-web"]) {
+      fs.mkdirSync(path.join(project, repo), { recursive: true });
+      git(repo, "init", "-b", "develop");
+      git(repo, "config", "user.name", "QA");
+      git(repo, "config", "user.email", "fixture@example.invalid");
+      git(repo, "commit", "--allow-empty", "-m", "Initial commit");
+    }
+    // Default settings: the shared store still holds an earlier test's closed database.
+    vi.spyOn(SecureSettingsRepository, "isInitialized").mockReturnValue(false);
+    const { fresh } = monitorReplay();
+    const { id } = tasks.create({
+      title: "Add discounts",
+      prompt: "Add discounts",
+      workspaceId: new WorkspaceStore(manager.getDatabase()).create("Shop", project, {
+        read: true,
+        write: true,
+        delete: false,
+        network: false,
+        shell: false,
+      }).id,
+      status: "queued",
+      agentConfig: { reviewPolicy: "off", worktreeMode: "worktree" },
+    });
+    await daemon.startTaskImmediate(tasks.findById(id)!);
+    const started = tasks.findById(id)!;
+    expect(started.worktreePath).toBeTruthy();
+    expect(started.agentConfig?.worktreeRepositories).toHaveLength(2);
+    expect(fresh).toHaveBeenCalledOnce();
+
+    // The starting branch is renamed, and neither repository is on a branch any more.
+    git("shop-api", "branch", "-m", "develop", "trunk");
+    for (const repo of ["shop-api", "shop-web"]) git(repo, "checkout", "--detach");
+    tasks.update(id, { status: "queued" });
+    await daemon.startTaskImmediate(tasks.findById(id)!);
+    expect(tasks.findById(id)).toMatchObject({
+      worktreePath: started.worktreePath,
+      worktreeBranch: started.worktreeBranch,
+      agentConfig: { worktreeRepositories: started.agentConfig!.worktreeRepositories },
+    });
+    expect(tasks.findById(id)?.error).toBeFalsy();
+    expect(fresh).toHaveBeenCalledTimes(2);
   });
 
   it("recovers an inline lifecycle projection after an abort without replaying the run", async () => {

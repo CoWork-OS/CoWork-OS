@@ -5,6 +5,7 @@ import type { Task, Workspace, WorktreeCandidate, WorktreeCheck } from "../../sh
 import type { VisualCheckSource } from "../../shared/visual-checks";
 import type { AgentDaemon } from "../agent/daemon";
 import { GitService } from "../git/GitService";
+import { repositoryCheckouts } from "../git/repository-checkouts";
 import { redactSecrets } from "../memory/sensitive-content";
 import { resolveTerminalCheckout } from "../terminal/terminal-checkout";
 import { isPathInside } from "../utils/path-containment";
@@ -49,6 +50,32 @@ export function worktreeContentKey(
   ]);
 }
 
+/** A second opinion looks at the checkout of the session it reviews. */
+const checkoutOwner = (task: Task) =>
+  task.agentConfig?.secondOpinion && task.branchFromTaskId ? task.branchFromTaskId : task.id;
+
+function describeCandidate(
+  result: PreviewCheckout,
+  task: Task,
+  root: string,
+  candidate: WorktreeCandidate,
+  fingerprint: string,
+  paths: string[] | undefined,
+) {
+  result.head = candidate.head;
+  result.revision = candidate.revision;
+  result.candidate = candidate;
+  result.fingerprint = fingerprint;
+  result.changedFiles = paths?.length;
+  result.contentKey = worktreeContentKey(
+    task,
+    root,
+    result.branch,
+    candidate,
+    candidate.pending.length ? fingerprint : "clean",
+  );
+}
+
 export async function resolvePreviewCheckout(
   daemon: AgentDaemon,
   workspace: Workspace,
@@ -69,6 +96,21 @@ export async function resolvePreviewCheckout(
     contentKey: "",
   };
   if (!checkout.branch) return result;
+  if (checkout.kind === "worktree") {
+    const manager = daemon.getWorktreeManager();
+    const session = await manager.getWorktreeInfo(checkoutOwner(task));
+    if (session?.repositories) {
+      // A server runs from one repository. From the session's own folder it could be showing any
+      // of them, so its source stays unknown rather than guessed.
+      for (const info of repositoryCheckouts(session)) {
+        const folder = await realpath(info.worktreePath);
+        if (!isPathInside(folder, cwd)) continue;
+        const { candidate, fingerprint, paths } = await manager.inspectCandidate(info);
+        describeCandidate(result, task, folder, candidate, fingerprint, paths);
+      }
+      return result;
+    }
+  }
   const [repo, source] = await Promise.all([
     GitService.getRepoRoot(checkout.root),
     GitService.getRepoRoot(cwd),
@@ -76,9 +118,7 @@ export async function resolvePreviewCheckout(
   if (repo !== source) throw new Error("The preview directory is on a different checkout.");
   if (checkout.kind === "worktree") {
     const manager = daemon.getWorktreeManager();
-    const ownerId =
-      task.agentConfig?.secondOpinion && task.branchFromTaskId ? task.branchFromTaskId : task.id;
-    const info = await manager.getWorktreeInfo(ownerId);
+    const info = await manager.getWorktreeInfo(checkoutOwner(task));
     if (!info || info.status !== "active") throw new Error("The task’s checkout is unavailable.");
     const { candidate, fingerprint, paths } = await manager.inspectCandidate(info);
     if (
@@ -87,18 +127,7 @@ export async function resolvePreviewCheckout(
     ) {
       throw new Error("The preview folder changed. Reopen this task.");
     }
-    result.head = candidate.head;
-    result.revision = candidate.revision;
-    result.candidate = candidate;
-    result.fingerprint = fingerprint;
-    result.changedFiles = paths?.length;
-    result.contentKey = worktreeContentKey(
-      task,
-      checkout.root,
-      checkout.branch,
-      candidate,
-      candidate.pending.length ? fingerprint : "clean",
-    );
+    describeCandidate(result, task, checkout.root, candidate, fingerprint, paths);
   } else {
     // Uncommitted files in a plain workspace have no inspected candidate. Do
     // not present its HEAD as proof of the contents of the running preview.

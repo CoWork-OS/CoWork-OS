@@ -10289,8 +10289,11 @@ function MainContentComponent({
     return undefined;
   })();
 
+  const reviewRelease = task?.worktreeStatus === "merged" || task?.worktreeStatus === "cleaned";
+  // A release review follows one repository, so a session merged in several has nothing to open.
   const canInspectBranch =
     task?.worktreeBranch &&
+    !(reviewRelease && task.agentConfig?.worktreeRepositories?.length) &&
     ["active", "merged", "cleaned", "conflict"].includes(task.worktreeStatus || "") &&
     !mergedOnGitHub &&
     !remoteSession &&
@@ -10301,7 +10304,6 @@ function MainContentComponent({
     !isReplayMode &&
     !statusNotice &&
     !hasActiveStructuredInputRequest;
-  const reviewRelease = task?.worktreeStatus === "merged" || task?.worktreeStatus === "cleaned";
   // Task view
   const taskView = (
     <div

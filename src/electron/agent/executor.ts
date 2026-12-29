@@ -545,6 +545,8 @@ import {
   TEMP_FOLDER_LOST_NOTE,
 } from "../utils/temp-workspace";
 import { relativePathEscapes } from "../utils/path-containment";
+import { listRepositoryFolders } from "../git/project-repositories";
+import { MAX_PROJECT_REPOSITORIES } from "../../shared/project-repositories";
 import {
   initialUntrustedSourcesForTask,
   linkedMemorySource,
@@ -1452,6 +1454,14 @@ const execFileAsync = promisify(execFile);
 const VIDEO_ATTACHMENT_MIME_TYPES = new Set(["video/mp4", "video/quicktime", "video/webm"]);
 const VIDEO_FRAME_SAMPLE_LIMIT = 10;
 
+interface WorkspaceGitInfo {
+  isRepo: boolean;
+  branch?: string;
+  detachedHead?: boolean;
+  /** The folders of the repositories in it, when it is none itself. */
+  repositories?: string[];
+}
+
 /**
  * TaskExecutor handles the execution of a single task
  * It implements the plan-execute-observe agent loop
@@ -1487,7 +1497,7 @@ export class TaskExecutor {
   private matchingDocumentGuard?: MatchingDocumentFormatsGuard;
   private matchingDocumentDecisions?: WeakMap<object, MatchingDocumentDecision>;
   private activeBasePromptRoutingBlocks?: Set<BasePromptRoutingBlock>;
-  private workspaceGitInfo?: { isRepo: boolean; branch?: string; detachedHead?: boolean };
+  private workspaceGitInfo?: WorkspaceGitInfo;
   private lastWebFetchFailure: {
     timestamp: number;
     tool: "web_fetch" | "http_request";
@@ -21772,7 +21782,9 @@ ${transcript}
       ? `Git: repository on branch "${git.branch}" at task start.`
       : git?.detachedHead
         ? "Git: repository with a detached HEAD at task start."
-        : "";
+        : git?.repositories?.length
+          ? `Git: this folder is not a repository itself. It holds these: ${git.repositories.join(", ")}. Run Git in the repository's own folder, or name it in the git tools.`
+          : "";
     const game = this.getGameActivation();
     const gameLine = game.active ? gameEnvironmentLine(this.gameWorkspaceProbe) : "";
     return [environment, gitLine, gameLine].filter(Boolean).join("\n");
@@ -21797,9 +21809,9 @@ ${transcript}
    * running `git` here could execute repository-configured hooks or filters outside
    * the sandbox and tool policy.
    */
-  private getWorkspaceGitInfo(): { isRepo: boolean; branch?: string; detachedHead?: boolean } {
+  private getWorkspaceGitInfo(): WorkspaceGitInfo {
     if (this.workspaceGitInfo) return this.workspaceGitInfo;
-    let info: { isRepo: boolean; branch?: string; detachedHead?: boolean } = { isRepo: false };
+    let info: WorkspaceGitInfo = { isRepo: false };
     try {
       const gitPath = path.join(this.workspace.path, ".git");
       if (
@@ -21817,6 +21829,14 @@ ${transcript}
           if (branch) info.branch = branch;
           else if (/^[0-9a-f]{40,64}$/i.test(head)) info.detachedHead = true;
         }
+      } else if (this.workspace.permissions.read && !this.workspace.isTemp) {
+        // Folder names go into the prompt, so only plain ones do.
+        info.repositories = listRepositoryFolders(this.workspace.path).filter(
+          (name) =>
+            /^[\p{L}\p{N}_.@+/-]{1,100}$/u.test(name) &&
+            this.canReadWorkspacePath(path.join(this.workspace.path, name)),
+        );
+        if (info.repositories.length > MAX_PROJECT_REPOSITORIES) delete info.repositories;
       }
     } catch {
       // Best-effort context; leave unknown repository details out of the prompt.
@@ -21834,9 +21854,12 @@ ${transcript}
     }
     if (taskDomain === "code") return true;
     // Unclassified or ops work inside a repository is usually code work too.
-    return (
-      (taskDomain === "general" || taskDomain === "operations") && this.getWorkspaceGitInfo().isRepo
-    );
+    return (taskDomain === "general" || taskDomain === "operations") && this.isInRepository();
+  }
+
+  private isInRepository(): boolean {
+    const { isRepo, repositories } = this.getWorkspaceGitInfo();
+    return isRepo || Boolean(repositories?.length);
   }
 
   private hasExplicitLiveVisualSurfaceIntent(text: string): boolean {
@@ -22612,6 +22635,9 @@ ${transcript}
       taskDomain: params.taskDomain,
       webSearchModeContract: this.buildWebSearchModeContract(),
       worktreeBranch: this.task.worktreeBranch,
+      worktreeRepositories: this.task.worktreeBranch
+        ? this.getWorkspaceGitInfo().repositories
+        : undefined,
       worktreeSetupCommand: this.task.worktreeBranch ? this.worktreeSetupCommand() : undefined,
       // The surface reference adds its own share instead of crowding out other sections.
       totalBudgetTokens:

@@ -937,6 +937,28 @@ The [deduplication tests](../src/electron/database/__tests__/pilot-dedup.test.ts
 
 **Top sessions** lists the five top-level sessions that used the most, with the usage of their sub-agents added in. Click one to open it. Both read successful calls from the local `llm_call_events` table (`src/electron/reports/usage-session-breakdown.ts`).
 
+### Claude Code and Codex outside CoWork
+
+If you also use Claude Code or Codex in a terminal, an editor or their own apps, **Show usage** adds
+them to Usage Insights: tokens and sessions of each, how much came from the cache, the models, and
+what the same tokens cost at API list prices. The period and the project you pick at the top apply
+here too; a project counts what ran in its folder.
+
+- It is off until you turn it on, and **Turn off** ends the reading. It is only in the desktop app.
+- CoWork reads the session records both programs keep on this computer (`~/.claude/projects` and
+  `~/.codex/sessions`, or where `CLAUDE_CONFIG_DIR` and `CODEX_HOME` point). It takes the token
+  counts, models, dates and folders from them, never opens a sign-in file, saves nothing and sends
+  nothing anywhere. Only totals reach the window.
+- Sessions CoWork started are left out and named in their own line. An answer that is in several
+  files, for example after you continued a session, counts once.
+- The first time can take up to a minute with years of records. After that CoWork reads only what is
+  new, until it has been idle for five minutes.
+
+What it can't know, it says or leaves out: models without a known price and answers in fast mode
+have no price, records that were deleted are missing (Claude Code removes old ones by itself), and
+the card shows when the records start later than the period. A session you deleted in CoWork, and
+Claude Code or Codex started by a command in a CoWork session, count as outside.
+
 ### Agentic Work Units (AWU)
 
 Inspired by [Salesforce's AWU concept](https://www.salesforce.com/agentforce/agentic-work-unit/), an **Agentic Work Unit** represents one successfully completed unit of agent work.

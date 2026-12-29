@@ -1,11 +1,12 @@
 /** What a task's saved events say about its Claude Code conversation. */
 import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
 import type { Task, TaskEvent } from "../../../shared/types";
+import { CLAUDE_CODE_SESSION_FIELD } from "../saved-session-fields";
 import { isClaudeSessionId } from "./runner";
 
 /** The conversation id is Claude Code's own; CoWork keeps it in the task's history. */
 export const SESSION_EVENT_TYPE = "log";
-export const SESSION_FIELD = "claudeCodeSession";
+export const SESSION_FIELD = CLAUDE_CODE_SESSION_FIELD;
 /** Marks the point where a session that ran on one of CoWork's own models moved to Claude Code. */
 export const ENTERED_CLAUDE_CODE_FIELD = "enteredClaudeCode";
 

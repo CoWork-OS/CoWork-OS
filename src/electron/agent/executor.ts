@@ -659,6 +659,7 @@ import {
 import { maybeApplyQualityPasses as maybeApplyQualityPassesUtil } from "./executor-llm-turn-utils";
 import { ProgressScoreEngine } from "./progress-score-engine";
 import { processAssistantResponseText as processAssistantResponseTextUtil } from "./executor-assistant-output-utils";
+import { STATUS_ONLY_REPLIES, selectTurnAnswer } from "./executor-turn-answer";
 import {
   buildTaskKickoffSummary,
   responseHasAssistantText,
@@ -1729,6 +1730,8 @@ export class TaskExecutor {
     | null = null;
   private lastToolDisabledScope: "provider" | "global" | null = null;
   private lastAssistantText: string | null = null;
+  /** What the current follow-up has said so far, oldest first. Its answer comes only from these. */
+  private turnReplies: string[] = [];
   private explicitChatSummaryBlock: string | null = null;
   private explicitChatSummaryCreatedAt: number = 0;
   private explicitChatSummarySourceMessageCount: number = 0;
@@ -1837,25 +1840,6 @@ export class TaskExecutor {
 
   private static readonly MIN_RESULT_SUMMARY_LENGTH = 20;
   private static readonly MAX_ASSISTANT_CONTEXT_CHARS = 4000;
-  private static readonly RESULT_SUMMARY_PLACEHOLDERS = new Set<string>([
-    "i understand. let me continue.",
-    "done.",
-    "done",
-    "task complete.",
-    "task complete",
-    "task completed.",
-    "task completed",
-    "task completed successfully.",
-    "task completed successfully",
-    "complete.",
-    "complete",
-    "completed.",
-    "completed",
-    "all set.",
-    "all set",
-    "finished.",
-    "finished",
-  ]);
 
   private promptRequestsConciseResultSummary(): boolean {
     const prompt = `${this.task.title || ""}\n${this.getContractPrompt()}`.toLowerCase();
@@ -1872,7 +1856,7 @@ export class TaskExecutor {
   private isUsefulResultSummaryCandidate(text: string): boolean {
     const trimmed = text.trim();
     if (!trimmed) return false;
-    if (TaskExecutor.RESULT_SUMMARY_PLACEHOLDERS.has(trimmed.toLowerCase())) return false;
+    if (STATUS_ONLY_REPLIES.has(trimmed.toLowerCase())) return false;
     if (
       trimmed.length < TaskExecutor.MIN_RESULT_SUMMARY_LENGTH &&
       !this.promptRequestsConciseResultSummary()
@@ -2520,11 +2504,31 @@ export class TaskExecutor {
     return true;
   }
 
-  private buildFollowUpResultSummary(): string {
-    return this.prepareFollowUpAnswer().text;
+  /**
+   * Records something this turn told the person as its answer. Each path that ends a follow-up
+   * with its own words calls this; warnings added beside an answer do not.
+   */
+  private recordTurnReply(text: string): void {
+    this.turnReplies ??= [];
+    this.turnReplies.push(text);
+  }
+
+  /** Ends a follow-up with words of the app itself: shown, kept in the conversation, the answer. */
+  private replyInTurn(messages: LLMMessage[], message: string): void {
+    this.emitEvent("assistant_message", { message });
+    messages.push({ role: "assistant", content: [{ type: "text", text: message }] });
+    this.recordTurnReply(message);
   }
 
   private prepareFollowUpAnswer(): { text: string; sources: AnswerCitationSource[] } {
+    // This value is persisted and rendered as the final answer. Keep it
+    // lossless; only prompt-context copies are bounded.
+    const answer = selectTurnAnswer(this.turnReplies ?? []);
+    return answer ? this.prepareAnswerCitations(answer) : { text: "", sources: [] };
+  }
+
+  /** The answer quoted in a plan run's written report. */
+  private buildReportAnswer(): string {
     const candidates = [
       this.getLatestAssistantConversationText(),
       this.lastAssistantText,
@@ -2538,12 +2542,10 @@ export class TaskExecutor {
       const trimmed = String(candidate).trim();
       if (readVerificationReply(trimmed)) continue;
       if (!this.isUsefulResultSummaryCandidate(trimmed)) continue;
-      // This value is persisted and rendered as the final answer. Keep it
-      // lossless; only prompt-context copies are bounded below.
-      return this.prepareAnswerCitations(trimmed);
+      return this.prepareAnswerCitations(trimmed).text;
     }
 
-    return { text: "", sources: [] };
+    return "";
   }
 
   /** A delayed response has no authority over a later run or a cancelled turn. */
@@ -4723,6 +4725,7 @@ export class TaskExecutor {
       this.bestKnownOutcome = undefined;
       this.lastAssistantOutput = null;
       this.lastNonVerificationOutput = null;
+      this.lastAssistantText = null;
       this.nativeOutputCheck = undefined;
       this.windowStartEventCount = this.getTaskEventCount(current.id);
     }
@@ -11568,7 +11571,7 @@ ${transcript}
     eventPayload?: Record<string, unknown>;
     updateLastAssistantText?: boolean;
   }): { assistantText: string; assistantAskedQuestion: boolean; hasMeaningfulText: boolean } {
-    return processAssistantResponseTextUtil({
+    const processed = processAssistantResponseTextUtil({
       ...opts,
       sanitizeAssistantText: (text) => {
         const sanitized = sanitizeToolCallTextFromAssistant(text);
@@ -11596,6 +11599,8 @@ ${transcript}
         this.lastAssistantText = text;
       },
     });
+    if (processed.hasMeaningfulText) this.recordTurnReply(processed.assistantText);
+    return processed;
   }
 
   /**
@@ -19968,7 +19973,7 @@ ${transcript}
 
       const seenResultEvidence = new Set<string>();
       const resultEvidence = [
-        ["Final answer", this.buildFollowUpResultSummary()],
+        ["Final answer", this.buildReportAnswer()],
         ["Persisted task summary", this.task.resultSummary],
         ["Best-known outcome summary", this.bestKnownOutcome?.resultSummary],
         ["Last substantive assistant response", this.lastNonVerificationOutput],
@@ -31595,6 +31600,7 @@ You are continuing a previous conversation. The context from the previous conver
     this.lastAssistantOutput = message;
     this.lastNonVerificationOutput = message;
     this.lastAssistantText = message;
+    this.recordTurnReply(message);
   }
 
   private updateGoalAgentConfig(agentConfig: AgentConfig): void {
@@ -44264,6 +44270,7 @@ Return ONLY a JSON object:
       String(guidanceMessage || "").trim() ||
       "The model exhausted its output budget before producing a usable answer.";
     this.emitEvent("assistant_message", { message });
+    this.recordTurnReply(message);
     return message;
   }
 
@@ -46175,6 +46182,7 @@ Return ONLY a JSON object:
       // A new user message is a new request (the user may have fixed the
       // environment), so failures from earlier turns no longer block tools.
       this.crossStepToolFailures = new Map();
+      this.turnReplies = [];
     }
     const persistedTask = this.daemon.getTask(this.task.id);
     if (persistedTask) {
@@ -46221,6 +46229,7 @@ Return ONLY a JSON object:
     if (shouldStartNewCanvasSession && !recoveredFromTurnLimit) {
       this.csvArithmeticVerifier = undefined;
       this.csvReportEvidenceVerifier = undefined;
+      this.createdImageAnswer = null;
     }
     let resumeAttempted = false;
     let pausedForUserInput = false;
@@ -47105,9 +47114,9 @@ Return ONLY a JSON object:
             return { continueLoop, emptyResponseCount };
           }
           if (maxTokensDecision.action === "exhausted") {
-            this.emitEvent("assistant_message", {
-              message: buildMaxTokensExhaustedNoticeUtil(response),
-            });
+            const notice = buildMaxTokensExhaustedNoticeUtil(response);
+            this.emitEvent("assistant_message", { message: notice });
+            this.recordTurnReply(notice);
             continueLoop = false;
             return { continueLoop, emptyResponseCount };
           }
@@ -48480,13 +48489,7 @@ Return ONLY a JSON object:
               // A denial is an explicit user decision, not a recoverable tool
               // failure. Stop this model turn before it can retry the same
               // command (or spend another turn asking for an equivalent one).
-              this.emitEvent("assistant_message", {
-                message: approvalBlockedForFollowUp.message,
-              });
-              messages.push({
-                role: "assistant",
-                content: [{ type: "text", text: approvalBlockedForFollowUp.message }],
-              });
+              this.replyInTurn(messages, approvalBlockedForFollowUp.message);
               hasProvidedTextResponse = true;
               continueLoop = false;
               wantsToEnd = true;
@@ -48569,13 +48572,7 @@ Return ONLY a JSON object:
                       "More tool retries were unlikely to help in this cycle."
                     : "I stopped this follow-up to prevent repeated tool-only looping. " +
                       "No additional reliable evidence could be gathered in this cycle.";
-                this.emitEvent("assistant_message", {
-                  message: forcedStopMessage,
-                });
-                messages.push({
-                  role: "assistant",
-                  content: [{ type: "text", text: forcedStopMessage }],
-                });
+                this.replyInTurn(messages, forcedStopMessage);
                 hasProvidedTextResponse = true;
                 continueLoop = false;
                 state.messages = messages;
@@ -49034,6 +49031,7 @@ Return ONLY a JSON object:
               });
               // The answer so far describes work that is about to change.
               hasProvidedTextResponse = false;
+              this.turnReplies = [];
               continueLoop = true;
               wantsToEnd = false;
             }
@@ -49113,13 +49111,7 @@ Return ONLY a JSON object:
             : "Execution did not complete because no command execution tool was used."
           : "Execution did not complete because the current access profile does not permit command tools. Switch to Ask for approval, Approve for me, or Full access and rerun to execute commands end-to-end.";
         unmetActions.push(blockerMessage);
-        this.emitEvent("assistant_message", {
-          message: blockerMessage,
-        });
-        messages.push({
-          role: "assistant",
-          content: [{ type: "text", text: blockerMessage }],
-        });
+        this.replyInTurn(messages, blockerMessage);
         if (shellDisabled) {
           this.waitingForUserInput = true;
           pausedForUserInput = true;
@@ -49131,13 +49123,7 @@ Return ONLY a JSON object:
           ? `Canvas action did not complete. The latest canvas blocker was: ${lastCanvasToolError}`
           : "Canvas action did not complete because no canvas tool was used.";
         unmetActions.push(blockerMessage);
-        this.emitEvent("assistant_message", {
-          message: blockerMessage,
-        });
-        messages.push({
-          role: "assistant",
-          content: [{ type: "text", text: blockerMessage }],
-        });
+        this.replyInTurn(messages, blockerMessage);
       }
 
       // Save updated conversation history

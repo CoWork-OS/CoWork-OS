@@ -10679,6 +10679,124 @@ describe("TaskExecutor step loop control", () => {
       expect(executor.waitingForUserInput).toBe(true);
     });
 
+    describe("the answer a follow-up is stored with", () => {
+      const EARLIER = "Three tickets are open. The oldest is the badge printer.";
+
+      /** A session whose first turn answered EARLIER. Its follow-ups end as in the app. */
+      function createAnsweredExecutor(
+        responses: LLMResponse[],
+        handlers: Record<string, (input: Any) => Any> = {},
+      ) {
+        const executor = createFollowUpExecutor(responses, handlers);
+        delete executor.finalizeSuccessfulFollowUp;
+        executor.conversationHistory = [
+          { role: "user", content: [{ type: "text", text: "Which tickets are open?" }] },
+          { role: "assistant", content: [{ type: "text", text: EARLIER }] },
+        ];
+        executor.lastAssistantText = EARLIER;
+        executor.lastAssistantOutput = EARLIER;
+        executor.lastNonVerificationOutput = EARLIER;
+        executor.task.runId = "run-1";
+        let runs = 1;
+        executor.daemon.beginFollowUpRun = vi.fn(() => ({
+          ...executor.task,
+          status: "executing",
+          resultSummary: undefined,
+          runId: `run-${++runs}`,
+        }));
+        executor.daemon.completeTask = vi.fn(async (_id: string, resultSummary?: string) => ({
+          ...executor.task,
+          status: "completed",
+          resultSummary,
+        }));
+        return executor;
+      }
+      const storedAnswers = (executor: Any) =>
+        executor.daemon.completeTask.mock.calls.map(([, summary]: Any[]) => summary);
+
+      it.each(["Close T-2 first.", "Paris.", "42", "Done.", "OK"])(
+        "is its own, however short: %s",
+        async (answer) => {
+          const executor = createAnsweredExecutor([textResponse(answer)]);
+          await sendFollowUp(executor, "Which one first? Answer briefly.");
+          expect(storedAnswers(executor)).toEqual([answer]);
+        },
+      );
+
+      it("changes with every follow-up", async () => {
+        const executor = createAnsweredExecutor([
+          textResponse("Berlin is the capital of Germany."),
+          textResponse("Paris."),
+          textResponse("Rome."),
+        ]);
+        for (const country of ["Germany", "France", "Italy"])
+          await sendFollowUp(executor, `And the capital of ${country}?`);
+        expect(storedAnswers(executor)).toEqual([
+          "Berlin is the capital of Germany.",
+          "Paris.",
+          "Rome.",
+        ]);
+      });
+
+      it.each([
+        ["a stray OK does not replace it", "login() reads user.name without a null check.", "OK"],
+        ["a closing Done does not replace it", "It reads user.name.", "Done."],
+        ["words about the next action are not it", "Let me check the file first.", "Yes."],
+      ])("in one turn, %s", async (_rule, first, last) => {
+        const executor = createAnsweredExecutor([
+          multiToolUseResponse([{ name: "read_file", input: { path: "src/auth/login.ts" } }]),
+          textResponse(last),
+        ]);
+        const withTool = executor.callLLMWithRetry;
+        let calls = 0;
+        executor.callLLMWithRetry = vi.fn(async (...args: Any[]) => {
+          const response = await withTool(...args);
+          return calls++ === 0
+            ? { ...response, content: [{ type: "text", text: first }, ...response.content] }
+            : response;
+        });
+        await sendFollowUp(executor, "Is there a null check problem in login?");
+        expect(storedAnswers(executor)).toEqual([last === "Yes." ? last : first]);
+      });
+
+      it("is not one from before a finish check had the work changed", async () => {
+        const executor = createAnsweredExecutor([
+          textResponse("sum.ts now returns 3 for every input."),
+          textResponse("Done."),
+        ]);
+        executor.checkFinishHooks = vi
+          .fn()
+          .mockResolvedValueOnce("`npm test` failed: expected 2, received 3.")
+          .mockResolvedValue(undefined);
+        await sendFollowUp(executor, "Fix the sum in sum.ts.");
+        expect(executor.checkFinishHooks).toHaveBeenCalledTimes(2);
+        expect(storedAnswers(executor)).toEqual(["Done."]);
+      });
+
+      it("is never the earlier one when the turn itself says nothing", async () => {
+        const executor = createAnsweredExecutor([]);
+        executor.turnReplies = [];
+        await executor.finalizeFollowUpCompletion("Follow-up completed (status safety net)");
+        expect(storedAnswers(executor)).toEqual([undefined]);
+      });
+
+      it("does not bring back an earlier turn's picture", async () => {
+        const executor = createAnsweredExecutor([textResponse("Paris.")]);
+        executor.simpleImageGenerationCompleted = true;
+        executor.createdImageAnswer = "Here is the poster: ![poster](poster.png)";
+        await sendFollowUp(executor, "And the capital of France?");
+        expect(executor.buildResultSummary()).toBeUndefined();
+      });
+
+      it("forgets the earlier run's answer when a new run starts", () => {
+        const executor = createAnsweredExecutor([]);
+        executor.acceptFollowUpRun({ ...executor.task, runId: "run-2" });
+        expect(executor.buildResultSummary()).toBeUndefined();
+        expect(executor.getContentFallback()).toBeUndefined();
+        expect(executor.getBestFinalResponseCandidate()).toBe("");
+      });
+    });
+
     it.each(["User denied command execution", "Approval request timed out"])(
       "does not complete a follow-up whose shell approval failed: %s",
       async (approvalError) => {

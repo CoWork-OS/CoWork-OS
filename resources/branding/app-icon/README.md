@@ -15,7 +15,9 @@ In each document `Assets/mark.svg` is the dark-mode leopard, also used for the t
 styles, and `Assets/mark-light.svg` is the light-mode one.
 
 macOS 26 and later read `build/Assets.car` and switch between the light, dark, tinted and clear
-icons themselves. Older macOS, Windows and Linux show the dark tile.
+icons themselves. Older macOS shows one version that never switches: the light one if it reads the
+catalog's plain bitmaps, the dark one if it falls back to `build/icon.icns` (not checked on a real
+Mac). Windows and Linux show the dark tile.
 
 To rebuild `build/Assets.car`, copy `app-icon.icon` to `AppIcon.icon` and compile it with Xcode 26
 or later:

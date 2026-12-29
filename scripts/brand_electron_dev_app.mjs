@@ -66,7 +66,7 @@ function sameFileContents(a, b) {
  * Gives node_modules' Electron.app the CoWork OS name, icon and bundle id. macOS takes the
  * notification and Dock icon from the bundle, so an unbranded Electron.app shows the Electron
  * logo on every CoWork notification. macOS 26 and later read the light and dark icons from the
- * asset catalog; older versions use the .icns. Returns whether anything changed; a change breaks the
+ * asset catalog; older versions show one of them. Returns whether anything changed; a change breaks the
  * bundle's code signature, so callers must sign again afterwards.
  */
 export function brandElectronApp({ electronApp, iconPath, catalogPath, env = process.env }) {

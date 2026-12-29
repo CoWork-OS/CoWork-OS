@@ -12,6 +12,7 @@ import type { Workspace } from "../../shared/types";
 import type { WorkspaceScope } from "../../shared/workspace-scope";
 import { resolveConnectorLucideIcon } from "../utils/connector-icon";
 import { recordRendererRender } from "../utils/renderer-perf";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import type { ToolUsage } from "../utils/task-event-derived";
 import { toolDisplayName } from "../utils/timeline-tool-labels";
 import { ClickableFilePath } from "./RightPanelFileLink";
@@ -140,7 +141,7 @@ export const RightPanelContextSection = memo(
               <button
                 type="button"
                 className="context-row context-folder"
-                title={`${folder.path}\n\nShow in Finder`}
+                title={`${folder.path}\n\n${showInFileManagerLabel()}`}
                 onClick={() => void window.electronAPI?.showInFinder?.(folder.path, folder.path)}
               >
                 <FolderOpen

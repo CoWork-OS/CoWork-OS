@@ -4299,6 +4299,7 @@ export function App() {
   const isWindows = platform === "win32";
   useLayoutEffect(() => {
     document.documentElement.classList.toggle("platform-darwin", platform === "darwin");
+    document.documentElement.classList.toggle("platform-linux", platform === "linux");
     document.documentElement.classList.toggle("platform-native-frame", usesNativeWindowFrame);
     if (isWindows) {
       document.documentElement.classList.add("platform-win32");

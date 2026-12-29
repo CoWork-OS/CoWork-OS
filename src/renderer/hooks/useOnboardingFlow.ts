@@ -139,7 +139,7 @@ const SCRIPT = {
     "Understood. I'll keep memory fully off with no memory storage for now. You can enable it later in Settings > Memory.",
   transition_setup: "Now connect the AI access you want to use.",
   import_offer: (names: string) =>
-    `I found ${names} on this Mac. Want to bring your instructions, memory and skills along?`,
+    `I found ${names} on this computer. Want to bring your instructions, memory and skills along?`,
   llm_intro: "Connect AI access to run your task.",
   llm_selected: (provider: string) => {
     const responses: Record<string, string> = {

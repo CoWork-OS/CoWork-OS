@@ -92,7 +92,11 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     { title: "Monospace font", keywords: ["code font", "font size", "terminal font"] },
     { title: "Word wrap", keywords: ["wrap long lines", "code blocks"] },
     { title: "Interface density", keywords: ["compact mode", "spacing", "power", "focused"] },
-    { title: "Transparency effects", keywords: ["blur", "vibrancy", "translucent"] },
+    {
+      title: "Transparency effects",
+      keywords: ["blur", "vibrancy", "translucent"],
+      macOnly: true,
+    },
   ]),
   ...at({ tab: "notifications" }, [
     { title: "Banner notifications", keywords: ["alerts", "desktop notifications", "mute"] },
@@ -377,12 +381,12 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     {
       title: "Native desktop control",
       keywords: ["background control", "mouse", "keyboard", "visible control"],
-      anchor: "Computer Use (macOS)",
+      anchor: "Computer Use",
     },
     {
       title: "Always allowed apps",
       keywords: ["computer use apps", "allow list"],
-      anchor: "Computer Use (macOS)",
+      anchor: "Computer Use",
     },
     {
       title: "Tool priority",

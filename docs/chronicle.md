@@ -23,6 +23,7 @@ It extends CoWork's existing runtime instead of creating a separate memory syste
 
 - **Not a second memory lane**: raw passive frames are not indexed as a permanent memory database
 - **Not channel/headless support**: Chronicle is desktop-only and is unavailable in headless or channel runtimes
+- **Not Wayland support**: a Wayland session on Linux asks you before every capture, so Chronicle stays off there and says why. It runs in an X11 session
 - **Not automatic provider export**: passive frames stay local; Chronicle does not send screenshots or OCR text to external providers by itself
 - **Not a replacement for direct sources**: if CoWork can read the actual file, URL, PR, or document, that remains the stronger source of truth
 

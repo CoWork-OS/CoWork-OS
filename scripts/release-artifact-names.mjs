@@ -154,7 +154,7 @@ async function main() {
     );
   }
 
-  const metadataFiles = ["latest.yml", "latest-mac.yml"];
+  const metadataFiles = ["latest.yml", "latest-mac.yml", "latest-linux.yml"];
   const existingMetadataFiles = [];
 
   for (const metadataName of metadataFiles) {

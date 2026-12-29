@@ -18,6 +18,7 @@ import type {
 import { buildApprovalCommandPreview } from "../../shared/approval-command-preview";
 import { sanitizeHistoryUrl } from "../../shared/browser-profile";
 import type { MemoryHubSource } from "../../shared/memory-hub-types";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import { SOURCE_LABELS } from "./memory/memory-knowledge-model";
 
 type ScopeKey = "once" | "session" | "workspace" | "recurring" | "profile";
@@ -114,7 +115,7 @@ function titleForApproval(type: ApprovalType, toolName?: string | null): string 
     case "open_path":
       return "Open path";
     case "show_in_folder":
-      return "Show in Finder";
+      return showInFileManagerLabel();
     default:
       return titleForType(type);
   }

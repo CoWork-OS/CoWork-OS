@@ -69,6 +69,56 @@ html.visual-calm .app-layout {
   border-top-left-radius: 14px;
 }
 
+/* In a narrow window the panel is a drawer over the page. */
+.app-layout.sidebar-drawer-open {
+  position: relative;
+}
+
+/* The rail's More menu opens over the drawer. */
+.app-layout.sidebar-drawer-open > .sidebar-rail {
+  z-index: 62;
+}
+
+html .app .app-layout.sidebar-drawer-open > .sidebar.sidebar-panel {
+  position: absolute;
+  z-index: 61;
+  top: 0;
+  bottom: 0;
+  left: var(--sidebar-rail-width, 48px);
+  height: auto;
+  margin-top: 0;
+  border-right: 1px solid var(--sidebar-panel-border);
+  /* The panel's colour is a tint and the page colour is 97% opaque: two layers of it keep the
+     page's text from showing through. */
+  background:
+    linear-gradient(var(--sidebar-panel-bg), var(--sidebar-panel-bg)),
+    linear-gradient(var(--color-bg-primary), var(--color-bg-primary)), var(--color-bg-primary) !important;
+  box-shadow: 16px 0 40px rgba(15, 23, 42, 0.16);
+  animation: sidebar-drawer-in 0.18s var(--ease-out);
+}
+
+.sidebar-drawer-backdrop {
+  position: absolute;
+  z-index: 60;
+  inset: 0 0 0 var(--sidebar-rail-width, 48px);
+  background: rgba(15, 23, 42, 0.18);
+}
+
+@keyframes sidebar-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  @keyframes sidebar-drawer-in {
+    from {
+      opacity: 0;
+    }
+  }
+}
+
 /* The panel's right edge can be dragged (SidebarResizeHandle). Its width follows the
    pointer directly, together with the session header and tabs above the main view. */
 .app-layout > .sidebar.sidebar-panel {

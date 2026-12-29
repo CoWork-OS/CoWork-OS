@@ -1486,9 +1486,17 @@ a,
 .spreadsheet-resizable-sidebar {
   display: flex;
   flex: 0 0 auto;
-  /* --workbench-reserved-right: room for a docked task panel to the sidebar's right. */
-  min-width: min(420px, max(0px, calc(100% - 398px - var(--workbench-reserved-right, 0px))));
-  max-width: max(0px, calc(100% - 398px - var(--workbench-reserved-right, 0px)));
+  /* --workbench-reserved-right: room for a docked task panel to the sidebar's right. The rest is
+     390px for the conversation, 8px for the divider and 420px for the sidebar. With less, the two
+     columns shrink in that proportion (getResizableSidebarWidthConstraints). */
+  --workbench-columns: calc(100% - 8px - var(--workbench-reserved-right, 0px));
+  --workbench-max: max(
+    0px,
+    calc(var(--workbench-columns) - 390px),
+    calc(var(--workbench-columns) * 420 / 810)
+  );
+  min-width: min(420px, var(--workbench-max));
+  max-width: var(--workbench-max);
   min-height: 0;
   height: 100%;
 }
@@ -8078,29 +8086,8 @@ a,
 
 /* Responsive adjustments */
 @media (max-width: 768px) {
-  .settings-page-layout {
-    flex-direction: column;
-  }
-
-  .settings-sidebar {
-    width: 100%;
-    flex-direction: row;
-    flex-wrap: wrap;
-    border-right: none;
-    border-bottom: 1px solid var(--color-border);
-    padding: 12px;
-  }
-
-  .settings-nav-item {
-    flex: 1;
-    min-width: 120px;
-    justify-content: center;
-    padding: 8px 12px;
-    font-size: 13px;
-  }
-
   .settings-content {
-    padding: 20px;
+    padding: 32px 20px 20px;
   }
 }
 

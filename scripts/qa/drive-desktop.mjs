@@ -361,7 +361,10 @@ async function main() {
       baseUrl: model.baseUrl,
     });
     await open();
-    if (sessions) await current.page.locator("[data-task-id]").first().waitFor();
+    // Below 900px wide the sidebar is closed and its sessions are icons in the rail.
+    if (sessions) {
+      await current.page.locator("[data-task-id], [data-strip-item]").first().waitFor();
+    }
     const relaunch = async ({ crash = false, whileClosed, standby = false } = {}) => {
       if (crash) {
         const child = current.app.process();

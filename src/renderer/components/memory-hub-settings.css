@@ -631,13 +631,14 @@
   margin-top: 8px;
 }
 
+/* Menus and fields move under the text; a switch is small enough to stay beside it. */
 @media (max-width: 720px) {
-  .memory-settings-row-main {
+  .memory-settings-row-main:not(:has(.settings-toggle)) {
     flex-direction: column;
     align-items: stretch;
   }
 
-  .memory-settings-row-control {
+  .memory-settings-row-control:not(:has(.settings-toggle)) {
     justify-content: flex-start;
     max-width: none;
   }

@@ -785,7 +785,7 @@ describe("artifact sidebar open behavior", () => {
 
     expect(appSource).toContain("function ArtifactSidebarFallback()");
     expect(appSource).toContain("<Suspense fallback={<ArtifactSidebarFallback />}>");
-    expect(appSource).toContain("onRevealRightSidebar?.();");
+    expect(appSource).toContain("onOpen: onRevealRightSidebar,");
   });
 });
 

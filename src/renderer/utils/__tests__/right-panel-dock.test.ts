@@ -82,11 +82,20 @@ describe("right panel dock", () => {
     }
   });
 
+  it("docks beside the conversation only while the conversation stays usable", () => {
+    const base = {
+      savedMode: "docked" as const,
+      panelWidth: RIGHT_PANEL_WIDTH,
+      workbenchOpen: false,
+    };
+    expect(resolveRightPanelPlacement({ ...base, containerWidth: 682 })).toBe("docked");
+    expect(isDockedPanelCrowdedOut({ ...base, containerWidth: 682 })).toBe(false);
+    expect(resolveRightPanelPlacement({ ...base, containerWidth: 681 })).toBe("floating");
+    expect(isDockedPanelCrowdedOut({ ...base, containerWidth: 681 })).toBe(true);
+  });
+
   it("docks beside an open file when it fits and floats for the moment when it does not", () => {
     const base = { savedMode: "docked" as const, panelWidth: RIGHT_PANEL_WIDTH };
-    expect(resolveRightPanelPlacement({ ...base, workbenchOpen: false, containerWidth: 600 })).toBe(
-      "docked",
-    );
     expect(
       resolveRightPanelPlacement({
         ...base,

@@ -12,7 +12,9 @@
 }
 
 .memory-hub-workspace-bar .settings-form-hint {
+  min-width: 0;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .memory-knowledge {

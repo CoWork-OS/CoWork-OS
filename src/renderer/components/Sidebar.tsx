@@ -3930,7 +3930,8 @@ function SidebarComponent({
                       value={sessionSearch}
                       onChange={(event) => setSessionSearch(event.target.value)}
                       onKeyDown={(event) => {
-                        if (event.key === "Escape") {
+                        // In an empty field Escape is free to close the sidebar drawer.
+                        if (event.key === "Escape" && sessionSearch) {
                           event.preventDefault();
                           setSessionSearch("");
                         }

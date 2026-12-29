@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import {
+  RESIZABLE_DIVIDER_WIDTH,
+  RESIZABLE_MAIN_MIN_WIDTH,
+  RESIZABLE_SIDEBAR_MIN_WIDTH,
+} from "../../utils/resizable-sidebar-layout";
 
 const stylesPath = fileURLToPath(new URL("../../styles/browser-workbench.css", import.meta.url));
 // The resizable sidebar is shared by every artifact viewer, so it stays in index.css.
@@ -15,12 +20,22 @@ describe("Browser workbench styles", () => {
     );
   });
 
-  it("shrinks the browser sidebar before it can crowd out the main column", () => {
+  it("limits the browser sidebar to the same widths as the layout code", () => {
     const source = readFileSync(appStylesPath, "utf8");
+    const rule = /\.spreadsheet-resizable-sidebar\s*\{[^}]*\}/s.exec(source)?.[0] ?? "";
+    const both = RESIZABLE_MAIN_MIN_WIDTH + RESIZABLE_SIDEBAR_MIN_WIDTH;
 
-    expect(source).toMatch(
-      /\.spreadsheet-resizable-sidebar\s*\{[^}]*min-width:\s*min\(420px,\s*max\(0px,\s*calc\(100% - 398px - var\(--workbench-reserved-right, 0px\)\)\)\);[^}]*max-width:\s*max\(0px,\s*calc\(100% - 398px - var\(--workbench-reserved-right, 0px\)\)\);/s,
+    expect(rule).toContain(
+      `--workbench-columns: calc(100% - ${RESIZABLE_DIVIDER_WIDTH}px - var(--workbench-reserved-right, 0px));`,
     );
+    expect(rule).toContain(`calc(var(--workbench-columns) - ${RESIZABLE_MAIN_MIN_WIDTH}px)`);
+    expect(rule).toContain(
+      `calc(var(--workbench-columns) * ${RESIZABLE_SIDEBAR_MIN_WIDTH} / ${both})`,
+    );
+    expect(rule).toContain(
+      `min-width: min(${RESIZABLE_SIDEBAR_MIN_WIDTH}px, var(--workbench-max));`,
+    );
+    expect(rule).toContain("max-width: var(--workbench-max);");
   });
 
   it("keeps fullscreen chrome below the app title bar", () => {

@@ -396,7 +396,7 @@ export function RightPanelFrame({
             type="button"
             className="right-panel-frame-icon-btn"
             aria-label="Dock panel"
-            title={canDock ? "Dock panel" : "Not enough room to dock beside the open file"}
+            title={canDock ? "Dock panel" : "Not enough room to dock the panel"}
             disabled={!canDock}
             onClick={() => onModeChange("docked")}
           >

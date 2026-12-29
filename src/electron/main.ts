@@ -708,8 +708,9 @@ const TRANSIENT_MAIN_PROCESS_ERROR_RE = new RegExp(
 );
 let processErrorGuardsInstalled = false;
 const MAIN_WINDOW_STATE_FILE = "main-window-state.json";
-const MAIN_WINDOW_MIN_WIDTH = 1200;
-const MAIN_WINDOW_MIN_HEIGHT = 800;
+// Two windows fit side by side on a 1366 px wide screen.
+const MAIN_WINDOW_MIN_WIDTH = 680;
+const MAIN_WINDOW_MIN_HEIGHT = 560;
 const MAIN_WINDOW_DEFAULT_WIDTH = 1600;
 const MAIN_WINDOW_DEFAULT_HEIGHT = 1000;
 let startupUserDataDir: string | null = null;

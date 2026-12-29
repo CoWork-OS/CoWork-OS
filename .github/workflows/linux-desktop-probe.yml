@@ -36,6 +36,10 @@ jobs:
           list=$(node -p 'require("./package.json").build.deb.depends.join(", ")')
           sudo sed -i "s/^Depends:.*/Depends: $list/" /tmp/deb/DEBIAN/control
           cat /tmp/deb/DEBIAN/control
+          old=$(openssl dgst -sha512 -binary "$deb" | base64 -w0)
+          size=$(stat -c %s "$deb")
           sudo dpkg-deb -Zgzip -z1 -b /tmp/deb "$deb" > /dev/null
+          sed -i "s|$old|$(openssl dgst -sha512 -binary "$deb" | base64 -w0)|; s|$size|$(stat -c %s "$deb")|" release/latest-linux.yml
+          cat release/latest-linux.yml
           sed -i 's/sudo xorg-x11-server-Xvfb xauth/sudo xorg-x11-server-Xvfb xauth mesa-libgbm alsa-lib/' scripts/ci/smoke-linux-containers.sh
       - run: ${{ matrix.run }}

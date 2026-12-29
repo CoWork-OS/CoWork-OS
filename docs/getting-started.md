@@ -291,6 +291,15 @@ Each finished turn ends with a line naming the files it wrote, the lines it adde
 - Only files in the session's workspace are put back. Copies of files over 25 MB aren't kept, so such changes can't be undone, and kept copies expire after 30 days unused.
 - Undo is not offered while the session is working.
 
+### Editing a Message You Sent
+
+Point at a message you sent and press the pencil (**Edit and run again**) to change it and run the session again from there. The edited message runs in a new session, titled "Edit 2" with the first session's title, that knows the conversation up to that message. The first session is kept as it was. Arrows under the message, such as **1 / 2**, switch between the versions.
+
+- **Enter** runs it, **Shift+Enter** adds a line and **Esc** cancels. Cancelling changes nothing.
+- If the session is still working, running the edited message stops it first. The editor says so before you press **Run again**.
+- Files the session changed after the message stay as they are, and the agent is told which ones. Tick **Put back** to restore them first; **Show** lists them. It follows the same rules as **Undo**: when a file changed since, the editor says why it can't be put back.
+- A session with its own branch gets a new branch from its last commit before the message. The first branch keeps all its work.
+
 ## Optional: Turn On Automations
 
 Open **Automations** in the main sidebar when you want to build a structured flow. Start from a template, a conservative prompt-generated draft, or a blank flow; test it with sample JSON; review its scopes and approvals; save the draft; and select **Turn on** only after validation passes. See [Automation Studio](automation-studio.md).

@@ -1,4 +1,5 @@
 /** What a task's saved events say about its Claude Code conversation. */
+import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
 import type { Task, TaskEvent } from "../../../shared/types";
 import { isClaudeSessionId } from "./runner";
 
@@ -34,6 +35,18 @@ export function findSavedSession(events: readonly TaskEvent[], cwd: string): str
   }
   return newest?.id;
 }
+
+/**
+ * The session a forked task's opening message came from. A session that runs an edited opening
+ * message has its own: the first one's was replaced, so it is not part of the conversation.
+ */
+export const openingSourceOf = (
+  task: Task,
+  getTask: ((taskId: string) => Task | undefined) | undefined,
+): Task | undefined =>
+  task.branchFromTaskId && task.branchFromEventId !== FIRST_TURN_KEY
+    ? getTask?.(task.branchFromTaskId)
+    : undefined;
 
 /** The task's first message as the person wrote it. */
 export const firstPromptOf = (task: Task | undefined): string | undefined =>

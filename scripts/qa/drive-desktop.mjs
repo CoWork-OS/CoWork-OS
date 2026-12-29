@@ -21,7 +21,8 @@
 //              is the newest. All are in the sidebar when the steps start
 //   profile    folder of the throwaway profile
 //   model      the local scripted model. `model.reply = ({ messages, tools }) => "text"` or a
-//              message with tool_calls; `model.requests` lists what the app sent. While
+//              message with tool_calls, or a promise of a message to hold the answer back;
+//              `model.requests` lists what the app sent. While
 //              `model.refuse = { status, headers, body }` is set, every request gets that error
 //   relaunch() quits and starts the app again on the same profile; returns the new { page, app }.
 //              relaunch({ crash: true }) kills it at once instead, as a crash of the computer does;
@@ -125,7 +126,7 @@ export async function startModel() {
           response.setHeader(name, value);
         return json(model.refuse.status, model.refuse.body);
       }
-      const message = answer(body, model.reply);
+      const message = await answer(body, model.reply);
       return json(200, {
         id: `chatcmpl-${model.requests.length}`,
         object: "chat.completion",

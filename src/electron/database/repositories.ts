@@ -2879,6 +2879,11 @@ export class TaskStore {
     return this.findLinked("branch_from_task_id = ? AND branch_label = 'handoff'", taskId);
   }
 
+  /** Sessions that ran an edited message of this one (rerunLabel in message-rerun.ts). */
+  findMessageReruns(taskId: string): Task[] {
+    return this.findLinked("branch_from_task_id = ? AND branch_label LIKE 'edit %'", taskId);
+  }
+
   /** See github-sessions-sql.ts. */
   findGitHubSessions(limit = 1000): GitHubSessionRow[] {
     return listGitHubSessions(this.db, limit);
@@ -2888,7 +2893,8 @@ export class TaskStore {
     condition:
       | "parent_task_id = ?"
       | "branch_from_task_id = ? AND source = 'side_chat'"
-      | "branch_from_task_id = ? AND branch_label = 'handoff'",
+      | "branch_from_task_id = ? AND branch_label = 'handoff'"
+      | "branch_from_task_id = ? AND branch_label LIKE 'edit %'",
     taskId: string,
   ): Task[] {
     const stmt = this.db.prepare(`

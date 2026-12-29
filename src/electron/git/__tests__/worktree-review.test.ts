@@ -176,6 +176,50 @@ describe("reviewing a real Git worktree", { timeout: 30000 }, () => {
     expect((await planForkCheckout(daemon, task))?.commit).toBe(info.baseCommit);
   });
 
+  it("starts a rerun at the branch's last commit before the message, past pending edits", async () => {
+    const { base, task, info, host, reviewer, write, git } = createReview();
+    const manager = {
+      getWorktreeInfo: async () => info,
+      getWorktreeStoragePath: async () => path.join(base, ".cowork-worktrees"),
+      inspectCandidate: () => reviewer.inspect(info),
+    };
+    const events: unknown[] = [];
+    const daemon = {
+      ...host,
+      readTaskReviewEvents: async () => events,
+      getWorktreeManager: () => manager,
+      getBaseWorkspaceForTask: () => ({
+        id: task.workspaceId,
+        path: base,
+        permissions: { write: true },
+      }),
+    } as unknown as AgentDaemon;
+    const commitAt = (name: string, at: string) => {
+      write(name, `${name}\n`);
+      git("add", name);
+      process.env.GIT_COMMITTER_DATE = at;
+      try {
+        git("commit", "-m", name);
+      } finally {
+        delete process.env.GIT_COMMITTER_DATE;
+      }
+      return git("rev-parse", "HEAD");
+    };
+    const first = commitAt("first.txt", "2030-01-01T10:00:00Z");
+    const second = commitAt("second.txt", "2030-01-01T12:00:00Z");
+    write("pending.txt", "not committed\n");
+    const planAt = async (at: string) =>
+      (await planForkCheckout(daemon, task, Date.parse(at)))?.commit;
+    expect(await planAt("2030-01-01T11:00:00Z")).toBe(first);
+    expect(await planAt("2020-01-01T00:00:00Z")).toBe(info.baseCommit);
+    // Git keeps whole seconds. A commit from the message's own second counts as made before it,
+    // as when the message was waiting, unless CoWork recorded that it came after.
+    const at = "2030-01-01T12:00:00.300Z";
+    expect(await planAt(at)).toBe(second);
+    events.push({ timestamp: Date.parse(at) + 200, payload: { sha: second } });
+    expect(await planAt(at)).toBe(first);
+  });
+
   it("only commits approved checkout paths automatically and preserves partial work", async () => {
     const { task, reviewer, write, git, info, branch } = createReview();
     task.worktreeStatus = "committing";

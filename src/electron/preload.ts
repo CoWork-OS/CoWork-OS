@@ -82,6 +82,13 @@ import { ONBOARDING_IPC_CHANNELS } from "../shared/onboarding";
 import { SECOND_OPINION_IPC_CHANNELS } from "../shared/second-opinion";
 import { GITHUB_WORK_CHANNELS, type GitHubProject, type GitHubWork } from "../shared/github-work";
 import {
+  MESSAGE_RERUN_CHANNELS,
+  type MessageRerunPreview,
+  type MessageRerunRequest,
+  type MessageRerunTarget,
+  type MessageVersions,
+} from "../shared/message-rerun";
+import {
   PULL_REQUEST_WATCH_CHANNELS,
   type PullRequestMergeResult,
   type PullRequestWatch,
@@ -2972,6 +2979,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     sideChat?: boolean;
     initialMessage?: string;
   }) => ipcRenderer.invoke(IPC_CHANNELS.TASK_FORK_SESSION, data),
+  previewMessageRerun: (target: MessageRerunTarget) =>
+    ipcRenderer.invoke(MESSAGE_RERUN_CHANNELS.PREVIEW, target) as Promise<MessageRerunPreview>,
+  rerunMessage: (request: MessageRerunRequest) =>
+    ipcRenderer.invoke(MESSAGE_RERUN_CHANNELS.RUN, request) as Promise<Task>,
+  listMessageVersions: (taskId: string) =>
+    ipcRenderer.invoke(MESSAGE_RERUN_CHANNELS.VERSIONS, taskId) as Promise<MessageVersions[]>,
   listTaskProposals: (taskId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_PROPOSAL_LIST, { taskId }),
   startTaskProposal: (proposalId: string, options?: TaskProposalStartOptions) =>
@@ -6939,6 +6952,9 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     sideChat?: boolean;
     initialMessage?: string;
   }) => Promise<Any>;
+  previewMessageRerun: (target: MessageRerunTarget) => Promise<MessageRerunPreview>;
+  rerunMessage: (request: MessageRerunRequest) => Promise<Task>;
+  listMessageVersions: (taskId: string) => Promise<MessageVersions[]>;
   listTaskProposals: (taskId: string) => Promise<TaskProposal[]>;
   startTaskProposal: (proposalId: string, options?: TaskProposalStartOptions) => Promise<Task>;
   startAllTaskProposals: (

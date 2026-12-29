@@ -625,6 +625,14 @@ const SkillParameterModal = preloadableLazy(() =>
 
 import { useTaskProposals } from "../../hooks/useTaskProposals";
 import { SuggestedTasksContext, type SuggestedTasksContextValue } from "./suggested-tasks-context";
+import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
+import { rerunVersion } from "../../../shared/message-rerun";
+import {
+  EditableMessage,
+  MessageEditButton,
+  MessageEditingContext,
+  useMessageEditing,
+} from "./MessageEdit";
 import type { WindowCaptureRequest } from "../../utils/window-capture";
 import {
   DEFAULT_RUNNING_SEND_MODE,
@@ -854,7 +862,8 @@ export function TaskSessionLineageFooter({
   isBotConversation?: boolean;
 }) {
   const sourceTaskId = task?.branchFromTaskId?.trim();
-  if (!sourceTaskId) return null;
+  // An edited message leads to its other versions itself.
+  if (!sourceTaskId || rerunVersion(task!) !== null) return null;
 
   const lineageLabel = isBotConversation ? "Previous bot conversation" : "Forked from conversation";
   const sourceTitle = isBotConversation
@@ -8480,6 +8489,22 @@ function MainContentComponent({
       rawEvents.some((event) => isTranscriptOpeningPrompt(event, trimmedPrompt)),
     [onReturnToLatestMessages, rawEvents, trimmedPrompt],
   );
+  const messageEditing = useMessageEditing(task, {
+    enabled:
+      !remoteSession &&
+      !isReplayMode &&
+      (window.coworkBrowserHost !== true || workspace?.permissions.write === true),
+    revision: useMemo(
+      () => rawEvents.filter((event) => event.type === "user_message").length,
+      [rawEvents],
+    ),
+    onOpen: onSelectTask,
+    onChanged: onTasksChanged,
+    onHoldView: useCallback(() => {
+      setPinnedToLatest(false);
+      setAutoScroll(false);
+    }, [setPinnedToLatest]),
+  });
   const initialPromptBubble = useMemo(() => {
     if (!trimmedPrompt || isBotConversation || !openingPromptInView) return null;
     const initialIntegrationMentions = task?.agentConfig?.integrationMentions;
@@ -8502,51 +8527,57 @@ function MainContentComponent({
           workspacePath={workspace?.path}
           onOpenViewer={setViewerFilePath}
         />
-        <CollapsibleUserBubble
-          actions={
-            <div className="message-actions">
-              {task?.id && (
-                <TurnBookmarkButton
-                  active={sessionTurnBookmarks.isBookmarked(INITIAL_PROMPT_TURN_ID)}
-                  onToggle={() =>
-                    sessionTurnBookmarks.toggle(INITIAL_PROMPT_TURN_ID, cleanedDisplayPrompt)
-                  }
-                />
-              )}
-              <MessageCopyButton text={cleanedDisplayPrompt} />
-            </div>
-          }
-        >
-          <HandoffOpening key={task?.id} taskId={task?.id} message={cleanedDisplayPrompt}>
-            <UserMessageText
-              text={cleanedDisplayPrompt}
-              integrationMentions={initialIntegrationMentions}
-              markdownComponents={markdownComponents}
-            />
-          </HandoffOpening>
-          {nonImageAttachmentNames.length > 0 && (
-            <div className="bubble-attachments">
-              {nonImageAttachmentNames.map((name, i) => (
-                <span className="bubble-attachment-chip" key={i}>
-                  <svg
-                    width="12"
-                    height="12"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    <path d="M14 2v6h6" />
-                  </svg>
-                  <span className="bubble-attachment-name" title={name}>
-                    {name}
+        <EditableMessage messageId={FIRST_TURN_KEY} text={cleanedDisplayPrompt}>
+          <CollapsibleUserBubble
+            actions={
+              <div className="message-actions">
+                {task?.id && (
+                  <TurnBookmarkButton
+                    active={sessionTurnBookmarks.isBookmarked(INITIAL_PROMPT_TURN_ID)}
+                    onToggle={() =>
+                      sessionTurnBookmarks.toggle(INITIAL_PROMPT_TURN_ID, cleanedDisplayPrompt)
+                    }
+                  />
+                )}
+                {/* A handoff opens with a brief CoWork wrote, not with the person's message. */}
+                {task?.branchLabel !== "handoff" && (
+                  <MessageEditButton messageId={FIRST_TURN_KEY} text={cleanedDisplayPrompt} />
+                )}
+                <MessageCopyButton text={cleanedDisplayPrompt} />
+              </div>
+            }
+          >
+            <HandoffOpening key={task?.id} taskId={task?.id} message={cleanedDisplayPrompt}>
+              <UserMessageText
+                text={cleanedDisplayPrompt}
+                integrationMentions={initialIntegrationMentions}
+                markdownComponents={markdownComponents}
+              />
+            </HandoffOpening>
+            {nonImageAttachmentNames.length > 0 && (
+              <div className="bubble-attachments">
+                {nonImageAttachmentNames.map((name, i) => (
+                  <span className="bubble-attachment-chip" key={i}>
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                      <path d="M14 2v6h6" />
+                    </svg>
+                    <span className="bubble-attachment-name" title={name}>
+                      {name}
+                    </span>
                   </span>
-                </span>
-              ))}
-            </div>
-          )}
-        </CollapsibleUserBubble>
+                ))}
+              </div>
+            )}
+          </CollapsibleUserBubble>
+        </EditableMessage>
       </div>
     );
   }, [
@@ -8555,6 +8586,7 @@ function MainContentComponent({
     sessionTurnBookmarks.isBookmarked,
     sessionTurnBookmarks.toggle,
     task?.id,
+    task?.branchLabel,
     cleanedDisplayPrompt,
     initialPromptAttachmentMetadata,
     markdownComponents,
@@ -11015,7 +11047,9 @@ function MainContentComponent({
               />
             )}
             {/* Always anchor the initial user prompt above the timeline. */}
-            {initialPromptBubble}
+            <MessageEditingContext.Provider value={messageEditing}>
+              {initialPromptBubble}
+            </MessageEditingContext.Provider>
             {isBotConversation && task && (
               <BotCollaborationHeader
                 task={task}
@@ -11173,7 +11207,9 @@ function MainContentComponent({
                 </div>
               }
             >
-              {conversationFlow}
+              <MessageEditingContext.Provider value={messageEditing}>
+                {conversationFlow}
+              </MessageEditingContext.Provider>
             </Suspense>
             {task?.agentConfig?.goalMode && <GoalEvidencePanel goal={task.agentConfig.goalMode} />}
             {/* A bot's earlier conversations scroll in above instead. */}

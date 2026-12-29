@@ -143,6 +143,7 @@ import {
 } from "./message-ui";
 import { SecondOpinionButton } from "../../second-opinion/SecondOpinionButton";
 import { MessageReplyButton, MessageSteering } from "./MessageSteering";
+import { EditableMessage, isEditableMessage, MessageEditButton } from "./MessageEdit";
 import { AnswerTools } from "./AnswerTools";
 import { SecondOpinionLines } from "../../second-opinion/SecondOpinionLines";
 import { BotMessageAvatar } from "./BotEarlierConversations";
@@ -3590,6 +3591,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     </Fragment>
                   );
                 }
+                const editable = Boolean(task) && isEditableMessage(event, task!.id);
                 const userMessageActions = (
                   <div className="message-actions">
                     {event.id && task?.id && !isBotConversation && (
@@ -3598,6 +3600,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                         onToggle={() => turnBookmarks.toggle(event.id, messageText)}
                       />
                     )}
+                    {editable && <MessageEditButton messageId={event.id} text={messageText} />}
                     <MessageCopyButton text={messageText} />
                   </div>
                 );
@@ -3631,40 +3634,42 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                         workspacePath={workspace?.path}
                         onOpenViewer={openFileInPanel}
                       />
-                      <CollapsibleUserBubble
-                        actions={userMessageActions}
-                        quote={quotedAssistantMessage?.message}
-                      >
-                        <UserMessageText
-                          text={messageText}
-                          integrationMentions={messageIntegrationMentions}
-                          markdownComponents={markdownComponents}
-                        />
-                        {nonImageAttachmentNames.length > 0 && (
-                          <div className="bubble-attachments">
-                            {nonImageAttachmentNames.map((name, i) => (
-                              <span className="bubble-attachment-chip" key={i}>
-                                <svg
-                                  width="12"
-                                  height="12"
-                                  viewBox="0 0 24 24"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  strokeWidth="2"
-                                >
-                                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                                  <path d="M14 2v6h6" />
-                                </svg>
-                                <TruncatedText
-                                  className="bubble-attachment-name"
-                                  mode="middle"
-                                  text={name}
-                                />
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </CollapsibleUserBubble>
+                      <EditableMessage messageId={editable ? event.id : ""} text={messageText}>
+                        <CollapsibleUserBubble
+                          actions={userMessageActions}
+                          quote={quotedAssistantMessage?.message}
+                        >
+                          <UserMessageText
+                            text={messageText}
+                            integrationMentions={messageIntegrationMentions}
+                            markdownComponents={markdownComponents}
+                          />
+                          {nonImageAttachmentNames.length > 0 && (
+                            <div className="bubble-attachments">
+                              {nonImageAttachmentNames.map((name, i) => (
+                                <span className="bubble-attachment-chip" key={i}>
+                                  <svg
+                                    width="12"
+                                    height="12"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                  >
+                                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                    <path d="M14 2v6h6" />
+                                  </svg>
+                                  <TruncatedText
+                                    className="bubble-attachment-name"
+                                    mode="middle"
+                                    text={name}
+                                  />
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </CollapsibleUserBubble>
+                      </EditableMessage>
                       {isTaskWorking && isWaitingToBeRead(event.payload) && (
                         <div className="user-message-unread">Not read yet</div>
                       )}

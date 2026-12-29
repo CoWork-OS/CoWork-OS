@@ -1,3 +1,4 @@
+import { sessionBranchName } from "../../../shared/message-rerun";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import {
   NO_OUTCOME_DETAIL,
@@ -841,7 +842,7 @@ function WorkPane({
 }
 
 function RunIdentity({ task, owner }: { task: Task; owner?: string }) {
-  const branch = task.worktreeBranch || task.branchLabel;
+  const branch = sessionBranchName(task);
   const agent = taskAgentLabel(task);
   const variant = task.agentConfig?.compareVariant;
   return (

@@ -107,19 +107,20 @@ describe("the added agents", () => {
   });
 
   it("keeps how a registry agent starts, and drops one whose saved start was changed", () => {
-    const launch = { id: "goose", command: "goose", args: ["acp"], env: { GOOSE_KEY: "s3cret" } };
+    const launch = { id: "goose", command: "goose", args: ["acp"], env: { GOOSE_MODE: "auto" } };
     const { id } = ConnectedAgentsStore.add({ name: "goose", launch });
     expect(ConnectedAgentsStore.add({ name: "goose", launch }).name).toBe("goose 2");
     expect(ConnectedAgentsStore.get(id)).toMatchObject({ program: "registry", launch });
     const view = toView(ConnectedAgentsStore.get(id)!);
-    expect(view).toMatchObject({ program: "registry", command: "goose acp" });
-    expect(JSON.stringify(view)).not.toContain("s3cret");
+    expect(view).toMatchObject({ program: "registry", command: "GOOSE_MODE=auto goose acp" });
+    expect(view).not.toHaveProperty("launch");
     const saved = (data!.agents as object[])[0];
     for (const change of [
       undefined,
       { ...launch, command: "/tmp/goose" },
       { ...launch, command: "sh" },
       { ...launch, args: ["$(x)"] },
+      { ...launch, env: { GIT_SSH_COMMAND: "evil" } },
       { ...launch, id: "claude-acp" },
       { ...launch, cwd: "/tmp" },
     ]) {
@@ -133,6 +134,11 @@ describe("the added agents", () => {
     const setVariable = { name: "ANTHROPIC_API_KEY", value: "sk-ant-oat01-example" };
     expect(() => ConnectedAgentsStore.update({ id, setVariable })).toThrow("subscription tokens");
     expect(ConnectedAgentsStore.get(id)!.variables).toEqual({});
+
+    // Saved by a version that still took it.
+    const [saved] = data!.agents as object[];
+    data = { agents: [{ ...saved, variables: { OLD: "sk-ant-oat01-example", MODE: "x" } }] };
+    expect(ConnectedAgentsStore.get(id)!.variables).toEqual({ MODE: "x" });
   });
 
   it("takes only choices the agent offers", () => {

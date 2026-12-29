@@ -89,9 +89,10 @@ describe("the IPC of added agents", () => {
       { program: "opencode", command: "/tmp/evil" },
       { program: "opencode", args: ["--yolo"] },
       { program: "registry" },
-      { registryId: "../goose" },
-      { registryId: "goose", command: "/tmp/evil" },
-      { registryId: "goose", program: "opencode" },
+      { registryId: "../goose", starts: "goose" },
+      { registryId: "goose" },
+      { registryId: "goose", starts: "goose", command: "/tmp/evil" },
+      { registryId: "goose", starts: "goose", program: "opencode" },
       {},
     ]) {
       await expect(call(CHANNELS.ADD, raw)).rejects.toThrow();
@@ -130,9 +131,11 @@ describe("the IPC of added agents", () => {
       .spyOn(registry, "registryAgentToAdd")
       .mockRejectedValueOnce(new Error("This agent isn't installed on this computer."))
       .mockResolvedValue({ name: "goose", launch });
-    await expect(call(CHANNELS.ADD, { registryId: "goose" })).rejects.toThrow("isn't installed");
-    const state = await call(CHANNELS.ADD, { registryId: "goose" });
-    expect(lookUp).toHaveBeenLastCalledWith("goose", expect.anything());
+    await expect(call(CHANNELS.ADD, { registryId: "goose", starts: "goose acp" })).rejects.toThrow(
+      "isn't installed",
+    );
+    const state = await call(CHANNELS.ADD, { registryId: "goose", starts: "goose acp" });
+    expect(lookUp).toHaveBeenLastCalledWith("goose", "goose acp", expect.anything());
     expect(state.agents).toMatchObject([{ program: "registry", command: "goose acp" }]);
     expect(state.agents[0]).not.toHaveProperty("launch");
   });

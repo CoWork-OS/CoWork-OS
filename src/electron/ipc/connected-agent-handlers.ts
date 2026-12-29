@@ -26,7 +26,13 @@ import { isMainWindowSender } from "./claude-code-handlers";
 const agentId = z.string().uuid();
 const addSchema = z.union([
   z.object({ program: z.enum(CONNECTED_AGENT_PROGRAMS) }).strict(),
-  z.object({ registryId: z.string().regex(/^[a-z][a-z0-9-]{0,99}$/) }).strict(),
+  z
+    .object({
+      registryId: z.string().regex(/^[a-z][a-z0-9-]{0,99}$/),
+      // What the row showed. Only compared with what the main process looks up.
+      starts: z.string().min(1).max(20_000),
+    })
+    .strict(),
 ]);
 const idSchema = z.object({ id: agentId }).strict();
 const checkSchema = z
@@ -132,7 +138,8 @@ export function setupConnectedAgentHandlers(deps: ConnectedAgentIpcDeps): void {
   handle(CHANNELS.ADD, RATE_LIMIT_CONFIGS.standard, async (raw) => {
     const added = validateInput(addSchema, raw, "agent");
     if ("registryId" in added) {
-      ConnectedAgentsStore.add(await registryAgentToAdd(added.registryId, await agentSearch()));
+      const { registryId, starts } = added;
+      ConnectedAgentsStore.add(await registryAgentToAdd(registryId, starts, await agentSearch()));
       return state();
     }
     const { program } = added;

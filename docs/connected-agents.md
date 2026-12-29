@@ -32,14 +32,14 @@ You can add the same agent more than once and give each its own name. All agents
 The Agent Client Protocol project keeps a [public registry](https://agentclientprotocol.com/registry) of agents, such as Gemini CLI, Goose, Cline or Qwen Code.
 
 1. In **Settings > AI & Models > Agents**, choose **Browse the registry** under **More agents** and search the list. CoWork reads it from `cdn.agentclientprotocol.com` only when you choose this, and sends nothing about you or this computer.
-2. Agents found on this computer come first, with the program and the arguments CoWork would start. Check them, then choose **Add**.
+2. Agents found on this computer come first, with the variables, program and arguments CoWork would use. Check them, then choose **Add**. If they changed since the list was shown, CoWork adds nothing and says so.
 3. For the others, CoWork shows the command that installs the agent, to run in your own terminal, or a link to its website. Then choose **Refresh list**.
 
 CoWork has not tried the agents in this list. The rules on this page apply to them as to the others, and:
 
 - CoWork downloads and installs nothing. An agent from npm must be installed with `npm install -g`, Bun or Homebrew, and one from PyPI with `uv tool install` or pipx. Its command must belong to that package, so another program of the same name is not used. Any other agent is looked for by the name of its command.
 - The command and its arguments are saved when you add the agent. A later change in the registry does not reach an agent you added. To take it over, remove the agent and add it again.
-- Entries that would start a shell, a script runtime or one of the computer's own tools are left out, and so are arguments with spaces or special characters.
+- Entries that would start a shell, a known script runtime or package manager, or one of the computer's own tools are left out, and so are arguments with spaces or special characters. Variables that name a program, folder or server are dropped.
 - Claude Code is left out, because it has [its own way to run](claude-code-runtime.md).
 
 ## Changing the model or the agent of a session

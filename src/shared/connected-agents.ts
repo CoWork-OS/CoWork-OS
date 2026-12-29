@@ -185,8 +185,13 @@ export interface ConnectedAgentsState {
   chosen: string | null;
 }
 
-/** What to add: a program CoWork knows, or one from the last registry search. Never a command. */
-export type ConnectedAgentAddition = { program: ConnectedAgentProgram } | { registryId: string };
+/**
+ * What to add: a program CoWork knows, or a registry entry. `starts` is what its row showed; the
+ * entry is refused when it would start differently now. It is never run.
+ */
+export type ConnectedAgentAddition =
+  | { program: ConnectedAgentProgram }
+  | { registryId: string; starts: string };
 
 /** One agent of the public registry, as the window sees it. */
 export interface RegistryAgentView {
@@ -197,7 +202,7 @@ export interface RegistryAgentView {
   license: string;
   /** An https address, when the entry has one. */
   website?: string;
-  /** The installed program with its arguments; undefined when it wasn't found. */
+  /** The variables, installed program and arguments; undefined when it wasn't found. */
   starts?: string;
   /** When it wasn't found: for the person's own terminal, if it comes from a package manager. */
   install?: string;

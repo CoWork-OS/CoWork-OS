@@ -28,7 +28,9 @@ const entry = (id, name, distribution, more = {}) => ({
 const registry = {
   version: "1.0.0",
   agents: [
-    entry("cedar", "Cedar", { npx: { package: "@fixture/cedar-cli@2.1.0", args: ["--acp"] } }),
+    entry("cedar", "Cedar", {
+      npx: { package: "@fixture/cedar-cli@2.1.0", args: ["--acp"], env: { CEDAR_UPDATES: "off" } },
+    }),
     entry("birch", "Birch", binary("./birch", ["acp"])),
     entry("willow", "Willow", { npx: { package: "willow-cli@3.0.0", args: ["--acp"] } }),
     entry("claude-acp", "Claude Agent", { npx: { package: "@fixture/claude-agent" } }),
@@ -157,7 +159,23 @@ export default async function ({ profile, relaunch, seeded, shot }) {
     await shot("registry");
     await list.getByLabel("Search the agent registry").fill("cedar");
     await list.getByText("1 agent, 1 found on this computer").waitFor();
-    await list.getByText("~/.local/bin/cedar --acp").waitFor();
+    await list.getByText("CEDAR_UPDATES=off ~/.local/bin/cedar --acp").waitFor();
+    // Uninstalled after it was listed: the reason must be on the screen.
+    const program = path.join(bin, "cedar");
+    fs.renameSync(program, path.join(home, "cedar"));
+    await button("Add Cedar").click();
+    const alert = page.getByRole("alert").filter({ hasText: "isn't installed" });
+    await alert.waitFor();
+    await until(
+      () =>
+        alert.evaluate(
+          (p) =>
+            p.getBoundingClientRect().top >= 0 &&
+            p.getBoundingClientRect().bottom <= window.innerHeight,
+        ),
+      "the reason on the screen",
+    );
+    fs.renameSync(path.join(home, "cedar"), program);
     await button("Add Cedar").click();
     await status("Cedar").filter({ hasText: "is ready" }).waitFor();
     assert.equal(starts().at(-1), "--acp");
@@ -167,18 +185,22 @@ export default async function ({ profile, relaunch, seeded, shot }) {
     assert.ok(inView, "The added agent must be on the screen");
     await shot("added");
     await assert.rejects(
-      page.evaluate(() => window.electronAPI.addConnectedAgent({ registryId: "willow" })),
+      page.evaluate(() =>
+        window.electronAPI.addConnectedAgent({ registryId: "willow", starts: "x" }),
+      ),
       /isn't installed/,
     );
     await assert.rejects(
-      page.evaluate(() => window.electronAPI.addConnectedAgent({ registryId: "shell" })),
+      page.evaluate(() =>
+        window.electronAPI.addConnectedAgent({ registryId: "shell", starts: "x" }),
+      ),
       /isn't in the registry/,
     );
     assert.equal(await reads(), 1);
 
     const { agents } = await page.evaluate(() => window.electronAPI.getConnectedAgents());
     const cedar = agents.find((agent) => agent.name === "Cedar");
-    assert.deepEqual([cedar.program, cedar.command], ["registry", "cedar --acp"]);
+    assert.deepEqual([cedar.program, cedar.command], ["registry", "CEDAR_UPDATES=off cedar --acp"]);
     assert.ok(!("launch" in cedar));
 
     // It is still there after a restart, and a session runs in it.

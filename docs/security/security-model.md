@@ -311,6 +311,7 @@ convenience.
 | Saving | `LLMProviderFactory.saveSettings` rejects provider settings that contain a token, whoever the caller is. |
 | Loading | `LLMProviderFactory.loadSettings` deletes a saved token and writes the cleaned settings. It writes nothing when there is nothing to remove or the settings can't be decrypted. If the write fails, the token is still left out of the settings in use. |
 | Importing | Imports from other assistants, `.env` files and the process environment skip a token and report it. |
+| Added agents | `ConnectedAgentsStore` refuses a token as an agent's variable and leaves out one saved earlier. |
 | Agent commands | `ShellTools` does not pass a token in `ANTHROPIC_API_KEY` to the command-line agents it starts. |
 
 Deleting a token does not revoke it at Anthropic. Copies of the database made before the upgrade,

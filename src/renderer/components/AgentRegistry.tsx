@@ -22,7 +22,7 @@ export function RegistryAgentRow({
 }: {
   agent: RegistryAgentView;
   busy: boolean;
-  onAdd: (id: string) => void;
+  onAdd: (registryId: string, starts: string) => void;
 }) {
   return (
     <li>
@@ -49,7 +49,7 @@ export function RegistryAgentRow({
           className="button-secondary"
           disabled={busy}
           aria-label={`Add ${agent.name}`}
-          onClick={() => onAdd(agent.id)}
+          onClick={() => onAdd(agent.id, agent.starts!)}
         >
           Add
         </button>
@@ -75,7 +75,7 @@ export function AgentRegistry({
   onAdd,
 }: {
   busy: boolean;
-  onAdd: (registryId: string) => void;
+  onAdd: (registryId: string, starts: string) => void;
 }) {
   const [agents, setAgents] = useState<RegistryAgentView[] | null>(null);
   const [loading, setLoading] = useState(false);

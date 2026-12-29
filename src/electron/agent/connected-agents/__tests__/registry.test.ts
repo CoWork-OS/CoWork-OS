@@ -126,6 +126,9 @@ describe.skipIf(process.platform === "win32")("the public agent registry", () =>
     ["a runtime", "bin/node", ["evil.js"]],
     ["a numbered runtime", "python3.12", ["evil.py"]],
     ["a package runner", "npx", ["evil"]],
+    ["a tool that runs downloaded code", "./go", ["run", "example.com/x@latest"]],
+    ["another package manager", "./cargo", ["install", "evil"]],
+    ["a multi-tool", "./busybox", ["sh"]],
     ["Claude Code", "./claude", ["--acp"]],
     ["an argument with a space", "./goose", ["acp; rm x"]],
     ["an argument with a dollar", "./goose", ["$HOME"]],
@@ -162,12 +165,33 @@ describe.skipIf(process.platform === "win32")("the public agent registry", () =>
     }
   });
 
+  it("adds only what the row showed", async () => {
+    program(path.join(bin, "goose"));
+    const other = { distribution: { binary: { "darwin-aarch64": { cmd: "goose", args: ["x"] } } } };
+    const twice = answer({ agents: [entry(other), entry()] });
+    const added = await registryAgentToAdd("goose", "~/bin/goose acp", options, twice);
+    expect(added.launch.args).toEqual(["acp"]);
+    forgetRegistry();
+    await expect(
+      registryAgentToAdd("goose", "~/bin/goose acp", options, answer({ agents: [entry(other)] })),
+    ).rejects.toThrow("has changed");
+  });
+
   it("drops variables that change which code runs, and addresses that aren't https", async () => {
     installed("cline", "cline");
-    const env = { CLINE_NO_UPDATE: "1", NODE_OPTIONS: "--require /tmp/x", PATH: "/tmp" };
+    const env = {
+      CLINE_NO_UPDATE: "1",
+      NODE_OPTIONS: "--require /tmp/x",
+      PATH: "/tmp",
+      GIT_SSH_COMMAND: "evil",
+      EDITOR: "evil",
+      OPENAI_BASE_URL: "example.com",
+      CLINE_MODE: "https://example.com",
+    };
     const more = { id: "cline", website: "javascript:alert(1)", ...npm("cline", ["--acp"], env) };
     const found = await findEntry(entry(more), options);
     expect(found?.launch?.env).toEqual({ CLINE_NO_UPDATE: "1" });
+    expect(found?.view.starts).toBe("CLINE_NO_UPDATE=1 ~/bin/cline --acp");
     expect(found?.view).not.toHaveProperty("website");
   });
 
@@ -186,11 +210,17 @@ describe.skipIf(process.platform === "win32")("the public agent registry", () =>
       ],
     });
     expect((await searchRegistry(options, fetcher)).map(({ id }) => id)).toEqual(["zeta", "goose"]);
-    expect(await registryAgentToAdd("zeta", options, fetcher)).toMatchObject({ name: "Zeta" });
+    expect(await registryAgentToAdd("zeta", "~/bin/zeta", options, fetcher)).toMatchObject({
+      name: "Zeta",
+    });
     expect(fetcher).toHaveBeenCalledOnce();
     expect(fetcher.mock.calls[0][0]).toBe(REGISTRY_URL);
-    await expect(registryAgentToAdd("goose", options, fetcher)).rejects.toThrow("isn't installed");
-    await expect(registryAgentToAdd("gone", options, fetcher)).rejects.toThrow("isn't in the");
+    await expect(registryAgentToAdd("goose", "goose", options, fetcher)).rejects.toThrow(
+      "isn't installed",
+    );
+    await expect(registryAgentToAdd("gone", "gone", options, fetcher)).rejects.toThrow(
+      "isn't in the",
+    );
   });
 
   it("explains a registry it can't read, and keeps the last list", async () => {

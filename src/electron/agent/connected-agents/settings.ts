@@ -19,12 +19,15 @@ import {
   type ConnectedAgentUpdate,
   type ConnectedAgentView,
 } from "../../../shared/connected-agents";
-import { assertNotAnthropicSubscriptionToken } from "../../../shared/anthropic-subscription-token";
+import {
+  assertNotAnthropicSubscriptionToken,
+  isAnthropicSubscriptionToken,
+} from "../../../shared/anthropic-subscription-token";
 import type { ConnectedAgentRuntimeConfig } from "../../../shared/types";
 import { SecureSettingsRepository } from "../../database/SecureSettingsRepository";
 import { createLogger } from "../../utils/logger";
 import { connectedAgentErrors } from "./errors";
-import { launchSchema, type RegistryLaunch } from "./registry";
+import { launchSchema, startLine, type RegistryLaunch } from "./registry";
 import { isRecord, text } from "./rpc";
 
 const log = createLogger("ConnectedAgents");
@@ -66,6 +69,12 @@ const stringRecord = (value: unknown): Record<string, string> =>
     ),
   );
 
+/** One that was saved before they were refused is left out, and gone at the next change. */
+const savedVariables = (value: unknown): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(stringRecord(value)).filter(([, entry]) => !isAnthropicSubscriptionToken(entry)),
+  );
+
 function readAgent(value: unknown): SavedAgent | null {
   if (!isRecord(value)) return null;
   const known = CONNECTED_AGENT_PROGRAMS.find((program) => program === value.program);
@@ -82,7 +91,7 @@ function readAgent(value: unknown): SavedAgent | null {
       cleanName(text(value.name)) ||
       (known ? CONNECTED_AGENT_PROGRAM_LABELS[known] : (launch?.id ?? "")),
     enabled: value.enabled === true,
-    variables: allowsAgentVariables(program) ? stringRecord(value.variables) : {},
+    variables: allowsAgentVariables(program) ? savedVariables(value.variables) : {},
     status: isRecord(value.status) ? (value.status as unknown as ConnectedAgentStatus) : UNCHECKED,
     options: Array.isArray(value.options) ? (value.options as ConnectedAgentOption[]) : [],
     ...(Array.isArray(value.modelOptions)
@@ -281,7 +290,7 @@ export function toView(agent: SavedAgent): ConnectedAgentView {
   const { variables, launch, ...rest } = agent;
   return {
     ...rest,
-    ...(launch ? { command: [launch.command, ...launch.args].join(" ") } : {}),
+    ...(launch ? { command: startLine(launch.command, launch) } : {}),
     variables: Object.keys(variables).sort(),
   };
 }

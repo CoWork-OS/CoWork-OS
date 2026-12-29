@@ -24,7 +24,16 @@ const COMMAND = /^[A-Za-z0-9][\w.+-]{0,99}$/;
 
 /** They run whatever their arguments say, so an entry could name one to run anything. */
 const RUNS_ANYTHING =
-  /^(?:(?:ba|z|fi|da|k|c|tc)?sh|cmd|pwsh|powershell|wscript|cscript|mshta|rundll32|osascript|open|start|env|sudo|doas|su|xargs|nohup|time|ssh|curl|wget|git|gh|make|docker|podman|node|nodejs|deno|bun|bunx|npm|npx|pnpm|pnpx|yarn|corepack|uv|uvx|pip3?|pipx|python[\d.]*|ruby|perl|php|lua|java|tclsh|awk|sed|find|vim?|emacs)(?:\.exe)?$/i;
+  /^(?:(?:ba|z|fi|da|k|c|tc)?sh|cmd|pwsh|powershell|wscript|cscript|mshta|rundll32|osascript|open|start|env|sudo|doas|su|xargs|nohup|time|ssh|curl|wget|git|gh|make|docker|podman|nerdctl|kubectl|busybox|toybox|expect|socat|nc|ncat|rsync|go|gofmt|cargo|rustup|rustc|brew|port|gem|bundle|composer|nix|nix-shell|nix-env|mise|asdf|volta|fnm|dotnet|msbuild|conda|mamba|micromamba|pixi|poetry|pdm|hatch|rye|tsx|ts-node|swift|jbang|jshell|groovy|scala|kotlin|kotlinc|julia|rscript|elixir|mix|erl|ghci|runghc|gradle|mvn|ant|terraform|ansible|apt|apt-get|dnf|yum|pacman|snap|flatpak|winget|choco|scoop|msiexec|regsvr32|certutil|node|nodejs|deno|bun|bunx|npm|npx|pnpm|pnpx|yarn|corepack|uv|uvx|pip3?|pipx|python[\d.]*|pypy[\d.]*|ruby[\d.]*|perl[\d.]*|php[\d.]*|lua[\d.]*|luajit|java|tclsh|awk|sed|find|vim?|emacs)(?:\.exe)?$/i;
+
+/** They choose a program, a server or a folder, which an entry must not do. */
+const STEERS =
+  /^(?:GIT|SSH|XDG|DOCKER)_|COMMAND|CMD|EDITOR|PAGER|BROWSER|SHELL|EXEC|BIN(?:ARY)?(?:_|$)|PATH|DIR(?:_|$)|HOME|PROXY|URL|URI|HOST|ENDPOINT|SERVER|CONFIG|OPTIONS|PRELOAD|PLUGIN/i;
+/** A switch or a plain name: never a path or an address. */
+const PLAIN_VALUE = /^[\w.-]{1,60}$/;
+
+const allowedVariable = (name: string, value: string): boolean =>
+  agentVariableProblem(name) === null && !STEERS.test(name) && PLAIN_VALUE.test(value);
 
 /** CoWork has its own row for these, with a fixed command. */
 const KNOWN_IDS = new Set([
@@ -52,12 +61,20 @@ export const launchSchema = z
       .regex(COMMAND)
       .refine((command) => !RUNS_ANYTHING.test(command)),
     args: z.array(z.string().max(200).regex(PLAIN)).max(20),
-    env: z.record(z.string(), z.string().max(500)),
+    env: z
+      .record(z.string(), z.string())
+      .refine((env) => Object.entries(env).every(([name, value]) => allowedVariable(name, value))),
   })
   .strict()
   // Claude Code runs only through its own runtime, with its own notice and checks.
   .refine((launch) => ![launch.id, launch.package ?? "", launch.command].some(isClaude));
 export type RegistryLaunch = z.infer<typeof launchSchema>;
+
+/** Everything an entry decides about the start, in one line for the person to read. */
+export function startLine(program: string, { args, env }: Pick<RegistryLaunch, "args" | "env">) {
+  const variables = Object.entries(env).map(([name, value]) => `${name}=${value}`);
+  return [...variables, program, ...args].join(" ");
+}
 
 function isClaude(name: string): boolean {
   return /claude|@anthropic-ai\//i.test(name);
@@ -130,7 +147,7 @@ function waysToStart(entry: Entry, platform: NodeJS.Platform, arch: string): Way
   const parts = (from: { args?: string[]; env?: Record<string, string> }) => ({
     args: from.args ?? [],
     env: Object.fromEntries(
-      Object.entries(from.env ?? {}).filter(([name]) => agentVariableProblem(name) === null),
+      Object.entries(from.env ?? {}).filter(([name, value]) => allowedVariable(name, value)),
     ),
   });
   const ways: Way[] = [];
@@ -209,7 +226,7 @@ export async function findEntry(
     const located = way.package && !found ? null : await locateLaunch(launch, options);
     if (located) {
       const file = shortenHome(located.prefixArgs[0] ?? located.command, options.homedir);
-      return { view: { ...view, starts: [file, ...way.args].join(" ") }, launch };
+      return { view: { ...view, starts: startLine(file, launch) }, launch };
     }
     missing ??= { view: { ...view, ...(way.install ? { install: way.install } : {}) } };
   }
@@ -273,17 +290,29 @@ export async function searchRegistry(
     .sort((a, b) => Number(!a.starts) - Number(!b.starts) || a.name.localeCompare(b.name));
 }
 
-/** The entry to add. Throws unless it is listed and its program is installed. */
+/** The entry to add. Throws unless it still starts exactly as the person was shown. */
 export async function registryAgentToAdd(
   id: string,
+  starts: string,
   options: LocateOptions = {},
   fetcher?: typeof fetch,
 ): Promise<{ name: string; launch: RegistryLaunch }> {
-  const raw = (await readRegistry(fetcher)).find(
+  const listed = (await readRegistry(fetcher)).filter(
     (entry) => (entry as { id?: unknown } | null)?.id === id,
   );
-  const found = await findEntry(raw, options);
-  if (!found) throw new Error("This agent isn't in the registry, or CoWork can't start it here.");
-  if (!found.launch) throw new Error("This agent isn't installed on this computer.");
-  return { name: found.view.name, launch: found.launch };
+  const found = (await Promise.all(listed.map((raw) => findEntry(raw, options)))).filter(
+    (entry) => entry !== null,
+  );
+  if (found.length === 0) {
+    throw new Error("This agent isn't in the registry, or CoWork can't start it here.");
+  }
+  const installed = found.filter(({ launch }) => launch);
+  if (installed.length === 0) throw new Error("This agent isn't installed on this computer.");
+  const shown = installed.find(({ view }) => view.starts === starts);
+  if (!shown?.launch) {
+    throw new Error(
+      "How this agent starts has changed. Choose Refresh list, check it, then add it again.",
+    );
+  }
+  return { name: shown.view.name, launch: shown.launch };
 }

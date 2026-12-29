@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   agentVariableProblem,
   allowsAgentVariables,
@@ -330,6 +330,7 @@ export function ConnectedAgentsSettings({ onboarding }: { onboarding?: Connected
   const [state, setState] = useState<ConnectedAgentsState | null>(onboarding ?? null);
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
+  const problem = useRef<HTMLParagraphElement>(null);
 
   const take = useCallback((next: ConnectedAgentsState) => {
     setState(next);
@@ -377,7 +378,10 @@ export function ConnectedAgentsSettings({ onboarding }: { onboarding?: Connected
       return next;
     });
     const id = added;
-    if (!id) return;
+    if (!id) {
+      requestAnimationFrame(() => problem.current?.scrollIntoView({ block: "center" }));
+      return;
+    }
     // It appears above the row that was pressed, which may be far down the registry.
     requestAnimationFrame(() =>
       document.getElementById(cardId(id))?.scrollIntoView({ block: "nearest" }),
@@ -415,7 +419,7 @@ export function ConnectedAgentsSettings({ onboarding }: { onboarding?: Connected
         </p>
       )}
       {error && (
-        <p className="claude-code-warning" role="alert">
+        <p ref={problem} className="claude-code-warning" role="alert">
           {error}
         </p>
       )}
@@ -500,7 +504,7 @@ export function ConnectedAgentsSettings({ onboarding }: { onboarding?: Connected
       {!onboarding && state && (
         <AgentRegistry
           busy={Object.keys(busy).length > 0}
-          onAdd={(registryId) => void add({ registryId })}
+          onAdd={(registryId, starts) => void add({ registryId, starts })}
         />
       )}
     </div>

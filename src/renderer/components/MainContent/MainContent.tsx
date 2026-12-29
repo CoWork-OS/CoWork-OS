@@ -258,6 +258,7 @@ import { ErrorDiagnosisStrip } from "../ErrorDiagnosis/ErrorDiagnosisStrip";
 import { UsageLimitCard } from "../UsageLimit/UsageLimitCard";
 import { takesUnattendedTurns } from "../../../shared/automated-task-detection";
 import { choseAnotherModel } from "../../../shared/usage-limit-wait";
+import { SnoozeMenuItems } from "../sidebar/SnoozeMenuItems";
 import { useUsageLimitWait } from "../../state/usage-limit-store";
 import { TemporarySessionBadge } from "./TemporarySessionBadge";
 import {
@@ -10545,6 +10546,16 @@ function MainContentComponent({
                           <Pencil size={17} aria-hidden="true" />
                           <span>{actionLabels.rename}</span>
                         </button>
+                        {!remoteSession &&
+                          !task.parentTaskId &&
+                          !taskHeaderTaskMutationUnavailableReason && (
+                            <SnoozeMenuItems
+                              taskId={task.id}
+                              itemClassName="main-header-task-menu-item"
+                              iconSize={17}
+                              onDone={closeTaskHeaderMenu}
+                            />
+                          )}
                         <button
                           type="button"
                           className="main-header-task-menu-item"

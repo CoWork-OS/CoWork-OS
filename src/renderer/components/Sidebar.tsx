@@ -1,5 +1,8 @@
 import { SIDEBAR_WORKSPACE_SETTINGS_KEY } from "../utils/sidebar-shown-projects";
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
+import { SnoozeMenuItems } from "./sidebar/SnoozeMenuItems";
+import { useSnoozedSessions } from "../state/session-snooze-store";
+import { withSnooze } from "../utils/session-snooze";
 import { SessionSectionMenuItems, SidebarSectionHeader } from "./sidebar/SidebarSectionHeader";
 import {
   addSidebarSection,
@@ -661,6 +664,7 @@ export type SidebarVirtualRow =
       id: string;
       label: string;
       expanded?: boolean;
+      count?: number;
     }
   | {
       kind: "section-header";
@@ -1121,9 +1125,10 @@ function SidebarComponent({
   const renameInputRef = useRef<HTMLInputElement>(null);
   const sessionSearchInputRef = useRef<HTMLInputElement>(null);
   const taskListRef = useRef<HTMLDivElement>(null);
+  const snoozed = useSnoozedSessions();
   const activityOf = useMemo(
-    () => withAttentionOverlay(attentionWaiting, deferredQuestions),
-    [attentionWaiting, deferredQuestions],
+    () => withSnooze(withAttentionOverlay(attentionWaiting, deferredQuestions), snoozed),
+    [attentionWaiting, deferredQuestions, snoozed],
   );
   const completionAttentionSet = useMemo(
     () => new Set(completionAttentionTaskIds),
@@ -1739,13 +1744,40 @@ function SidebarComponent({
       countSidebarSessionStates([...searchedTaskTree, ...searchedAutomatedTaskTree], activityOf),
     [searchedTaskTree, searchedAutomatedTaskTree, activityOf],
   );
+  // A snoozed session leaves every list for one group at the end, unless it needs you. A search
+  // or a filter still finds it in its usual place.
+  const isAsleep = useCallback(
+    (node: TaskTreeNode) =>
+      snoozed.asleep.has(node.task.id) &&
+      !hasSessionSearch &&
+      !hasSessionStateFilter &&
+      !sidebarSessionNeedsYou(node, activityOf),
+    [activityOf, hasSessionSearch, hasSessionStateFilter, snoozed],
+  );
   const filteredTaskTree = useMemo(
-    () => filterSidebarSessionsByState(searchedTaskTree, sessionStateFilter, activityOf),
-    [searchedTaskTree, sessionStateFilter, activityOf],
+    () =>
+      filterSidebarSessionsByState(searchedTaskTree, sessionStateFilter, activityOf).filter(
+        (node) => !isAsleep(node),
+      ),
+    [searchedTaskTree, sessionStateFilter, activityOf, isAsleep],
   );
   const filteredAutomatedTaskTree = useMemo(
-    () => filterSidebarSessionsByState(searchedAutomatedTaskTree, sessionStateFilter, activityOf),
-    [searchedAutomatedTaskTree, sessionStateFilter, activityOf],
+    () =>
+      filterSidebarSessionsByState(
+        searchedAutomatedTaskTree,
+        sessionStateFilter,
+        activityOf,
+      ).filter((node) => !isAsleep(node)),
+    [searchedAutomatedTaskTree, sessionStateFilter, activityOf, isAsleep],
+  );
+  const snoozedTaskTree = useMemo(
+    () =>
+      [...searchedTaskTree, ...searchedAutomatedTaskTree]
+        .filter(isAsleep)
+        .sort(
+          (a, b) => (snoozed.asleep.get(a.task.id) ?? 0) - (snoozed.asleep.get(b.task.id) ?? 0),
+        ),
+    [isAsleep, searchedAutomatedTaskTree, searchedTaskTree, snoozed],
   );
 
   // What lifts a session into the "Needs you" group: the rule behind the Needs you count.
@@ -2066,6 +2098,20 @@ function SidebarComponent({
       }
     };
 
+    // Closed until the person opens it: the names kept for the other groups are the closed ones.
+    const appendSnoozed = () => {
+      if (snoozedTaskTree.length === 0) return;
+      const expanded = workspaceNavSettings.collapsedRecentGroups?.includes("Snoozed") === true;
+      rows.push({
+        kind: "date-header",
+        id: "snoozed",
+        label: "Snoozed",
+        expanded,
+        count: snoozedTaskTree.length,
+      });
+      if (expanded) appendTaskRows(snoozedTaskTree, "user");
+    };
+
     // What needs you sits above everything else, with its count. No header when it's empty.
     if (needsYouSplit && needsYouSplit.group.length > 0) {
       rows.push({
@@ -2122,6 +2168,7 @@ function SidebarComponent({
         });
         if (expanded) appendTaskRows(group.nodes, "user");
       }
+      appendSnoozed();
       if (hasMoreTasks) {
         rows.push({ kind: "load-more", id: "load-more", loading: isLoadingMoreTasks });
       }
@@ -2163,11 +2210,15 @@ function SidebarComponent({
         expanded: allWorkExpanded,
       });
       // Automated sessions keep their own drawer below the list.
-      if (!allWorkExpanded) return rows;
+      if (!allWorkExpanded) {
+        appendSnoozed();
+        return rows;
+      }
       appendRecentTimeline(olderNodes);
     } else {
       appendRecentTimeline(workspaceGroups.recentNodes);
     }
+    appendSnoozed();
 
     if (hasMoreTasks) {
       rows.push({ kind: "load-more", id: "load-more", loading: isLoadingMoreTasks });
@@ -2199,6 +2250,7 @@ function SidebarComponent({
     unpinnedTaskTree,
     sidebarSections,
     sectionSplit,
+    snoozedTaskTree,
   ]);
 
   const useVirtualizedTaskRows = sidebarVirtualRows.length > SIDEBAR_VIRTUALIZATION_MIN_ROWS;
@@ -2209,7 +2261,10 @@ function SidebarComponent({
   useEffect(() => {
     onSessionOrderChange?.(sessionOrderSignature ? sessionOrderSignature.split("\n") : []);
   }, [onSessionOrderChange, sessionOrderSignature]);
-  const hasSessionResults = filteredTaskTree.length > 0 || filteredAutomatedTaskTree.length > 0;
+  const hasSessionResults =
+    filteredTaskTree.length > 0 ||
+    filteredAutomatedTaskTree.length > 0 ||
+    snoozedTaskTree.length > 0;
 
   // Multi-agent sessions start collapsed: a parent is collapsed the first time it is
   // seen with sub-agents, and the user's expand/collapse choice is kept after that.
@@ -2834,6 +2889,14 @@ function SidebarComponent({
                 {task.pinned ? <PinOff size={16} /> : <Pin size={16} />}
                 <span>{task.pinned ? "Unpin" : "Pin"}</span>
               </button>
+              {!task.parentTaskId && (
+                <SnoozeMenuItems
+                  taskId={task.id}
+                  itemClassName="sidebar-workspace-menu-option"
+                  iconSize={16}
+                  onDone={() => setMenuOpenTaskId(null)}
+                />
+              )}
               {!task.pinned && !task.parentTaskId && (
                 <SessionSectionMenuItems
                   sections={sidebarSections.sections}
@@ -3266,7 +3329,10 @@ function SidebarComponent({
           }
           onClick={() => handleToggleRecentGroup(row.label)}
         >
-          <span>{row.label}</span>
+          <span>
+            {row.label}
+            {row.count !== undefined && ` ${row.count}`}
+          </span>
           {row.expanded ? (
             <ChevronDown size={12} aria-hidden="true" />
           ) : (

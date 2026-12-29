@@ -40,6 +40,7 @@ const ELECTRON_APP = path.resolve(
 const ENTITLEMENTS = path.resolve(import.meta.dirname, "..", "build", "entitlements.mac.plist");
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 const APP_ICON = path.join(REPO_ROOT, "build", "icon.icns");
+const APP_ICON_CATALOG = path.join(REPO_ROOT, "build", "Assets.car");
 
 function log(msg) {
   process.stdout.write(`[codesign-dev] ${msg}\n`);
@@ -131,6 +132,7 @@ function brandBeforeSigning(env) {
     const { changed, bundleId } = brandElectronApp({
       electronApp: ELECTRON_APP,
       iconPath: APP_ICON,
+      catalogPath: APP_ICON_CATALOG,
       env,
     });
     if (changed) log(`Branded Electron.app as CoWork OS (${bundleId}).`);

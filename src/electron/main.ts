@@ -412,6 +412,7 @@ import {
   APP_DISPLAY_NAME,
   MAC_SAFE_STORAGE_MIGRATION_WORKER_FLAG,
   applyApplicationIdentity,
+  bundleSwitchesIconAppearance,
   getDesktopIconImage,
   getDesktopIconPath,
 } from "./branding";
@@ -1598,7 +1599,7 @@ function installNativeApplicationMenu(): void {
 }
 
 function installDevelopmentBranding(): void {
-  if (process.platform === "darwin") {
+  if (process.platform === "darwin" && !bundleSwitchesIconAppearance()) {
     const iconPath = getDesktopIconPath();
     if (iconPath) {
       try {

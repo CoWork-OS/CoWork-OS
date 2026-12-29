@@ -425,6 +425,7 @@
         "to": "build",
         "filter": [
           "icon.png",
+          "icon-light.png",
           "icon.icns"
         ]
       },
@@ -476,7 +477,14 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "icon": "build/icon.icns",
+      "extraResources": [
+        {
+          "from": "build/Assets.car",
+          "to": "Assets.car"
+        }
+      ],
       "extendInfo": {
+        "CFBundleIconName": "AppIcon",
         "NSLocationWhenInUseUsageDescription": "CoWork OS uses your current location once to answer nearby places and walking route requests.",
         "NSLocationUsageDescription": "CoWork OS uses your current location once to answer nearby places and walking route requests.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "CoWork OS uses your current location once to answer nearby places and walking route requests.",

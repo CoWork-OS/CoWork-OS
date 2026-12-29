@@ -7,6 +7,7 @@ import {
   BOT_MESSAGE_PAGE_MAX_LIMIT,
   BotGreetingTracker,
   botMessageDedupeKey,
+  botQuestionTakenUpAt,
   toBotMessage,
   type BotMessage,
   type BotMessageCursor,
@@ -105,31 +106,36 @@ export class BotMessageStore {
       LIMIT 1
     `);
 
-    // Each conversation's greeting window, from its opening seed to the first real message.
+    // What a conversation's user messages say about its replies: its greeting window, from the
+    // opening seed to the first real message, and when the bot took up each question.
     const userMessagesStatement = this.db.prepare(`
       SELECT id, task_id, timestamp, type, legacy_type, payload FROM task_events
       WHERE task_id = ? AND COALESCE(legacy_type, type) = 'user_message'
       ORDER BY timestamp ASC, id ASC
     `);
-    const greetingWindows = new Map<string, { from: number; until: number } | null>();
-    const isGreetingReply = (taskId: string, timestamp: number): boolean => {
-      if (!greetingWindows.has(taskId)) {
-        const tracker = new BotGreetingTracker();
-        let window: { from: number; until: number } | null = null;
-        for (const row of userMessagesStatement.all(taskId) as BotMessageEventRow[]) {
-          const event = toEvent(row);
-          tracker.isShown(event, toBotMessage(event));
-          const awaiting = tracker.isAwaitingFirstMessage(taskId);
-          if (awaiting && !window) window = { from: event.timestamp, until: Infinity };
-          if (!awaiting && window) {
-            window.until = event.timestamp;
-            break;
-          }
-        }
-        greetingWindows.set(taskId, window);
+    interface ReplyContext {
+      greeting: { from: number; until: number } | null;
+      questionsTakenUpAt: number[];
+    }
+    const replyContexts = new Map<string, ReplyContext>();
+    const getReplyContext = (taskId: string): ReplyContext => {
+      const known = replyContexts.get(taskId);
+      if (known) return known;
+      const context: ReplyContext = { greeting: null, questionsTakenUpAt: [] };
+      const tracker = new BotGreetingTracker();
+      for (const row of userMessagesStatement.all(taskId) as BotMessageEventRow[]) {
+        const event = toEvent(row);
+        const message = toBotMessage(event);
+        tracker.isShown(event, message);
+        const awaiting = tracker.isAwaitingFirstMessage(taskId);
+        const { greeting } = context;
+        if (awaiting && !greeting) context.greeting = { from: event.timestamp, until: Infinity };
+        if (!awaiting && greeting?.until === Infinity) greeting.until = event.timestamp;
+        const takenUpAt = message && botQuestionTakenUpAt(event.payload, event.timestamp);
+        if (takenUpAt !== null) context.questionsTakenUpAt.push(takenUpAt);
       }
-      const window = greetingWindows.get(taskId);
-      return Boolean(window && timestamp >= window.from && timestamp < window.until);
+      replyContexts.set(taskId, context);
+      return context;
     };
 
     const collected: BotMessage[] = [];
@@ -156,18 +162,32 @@ export class BotMessageStore {
         const message = toBotMessage(event);
         if (!message) continue;
         const effectiveType = row.legacy_type || row.type;
-        if (message.role === "bot" && isGreetingReply(row.task_id, message.timestamp)) continue;
+        let key = botMessageDedupeKey(event, message);
+        let turnStart = 0;
+        if (message.role === "bot") {
+          const { greeting, questionsTakenUpAt } = getReplyContext(row.task_id);
+          if (
+            greeting &&
+            message.timestamp >= greeting.from &&
+            message.timestamp < greeting.until
+          ) {
+            continue;
+          }
+          for (const takenUpAt of questionsTakenUpAt) {
+            if (takenUpAt <= message.timestamp) turnStart = Math.max(turnStart, takenUpAt);
+          }
+          key += `|${turnStart}`;
+        }
         if (
           effectiveType === "task_completed" &&
           replyBeforeStatement.get(
             row.task_id,
-            message.timestamp - BOT_MESSAGE_DUPLICATE_WINDOW_MS,
+            Math.max(turnStart, message.timestamp - BOT_MESSAGE_DUPLICATE_WINDOW_MS),
             message.timestamp,
           )
         ) {
           continue;
         }
-        const key = botMessageDedupeKey(event, message);
         const seenAt = lastSeenByKey.get(key);
         lastSeenByKey.set(key, message.timestamp);
         if (

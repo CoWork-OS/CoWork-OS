@@ -238,6 +238,147 @@ describe("task event visibility helpers", () => {
     ).toEqual(["Find current opportunities to promote CoWork OS and summarize the best ones."]);
   });
 
+  describe("a bot that gives the same answer again", () => {
+    const SAME = "Nothing new today.";
+    const at = (
+      timestamp: number,
+      id: string,
+      type: TaskEvent["type"],
+      payload: Record<string, unknown>,
+    ) => makeEvent(type, payload, { id, timestamp });
+    const question = (timestamp: number, id: string, payload: Record<string, unknown> = {}) =>
+      at(timestamp, id, "user_message", {
+        message: `Question ${id}`,
+        messageId: `message-${id}`,
+        deliveryMode: "follow_up",
+        deliveryStatus: "accepted",
+        startedAt: timestamp,
+        ...payload,
+      });
+    const answer = (timestamp: number, id: string, message = SAME) => [
+      at(timestamp, id, "assistant_message", { message }),
+      at(timestamp + 20, `${id}-done`, "task_completed", {
+        message: "Completed via follow-up",
+        resultSummary: message,
+      }),
+    ];
+    const shown = (events: TaskEvent[]) =>
+      filterBotConversationTranscriptEvents(events).map((event) => event.id);
+
+    it.each([10_000, 120_000])("keeps the answer to a question asked %i ms later", (later) => {
+      const events = [
+        question(1_000, "q1"),
+        ...answer(1_200, "a1"),
+        question(1_000 + later, "q2"),
+        ...answer(1_200 + later, "a2"),
+      ];
+      expect(shown(events)).toEqual(["q1", "a1", "q2", "a2"]);
+    });
+
+    it("keeps an answer that only the completion carries", () => {
+      const events = [
+        question(1_000, "q1"),
+        ...answer(1_200, "a1"),
+        question(11_000, "q2"),
+        answer(11_200, "a2")[1],
+      ];
+      expect(shown(events)).toEqual(["q1", "a1", "q2", "a2-done"]);
+    });
+
+    it("keeps a question the person asks again, with its answer", () => {
+      const again = { message: "Any news?" };
+      const events = [
+        question(1_000, "q1", again),
+        ...answer(1_200, "a1"),
+        question(6_000, "q2", again),
+        ...answer(6_200, "a2"),
+      ];
+      expect(shown(events)).toEqual(["q1", "a1", "q2", "a2"]);
+
+      // Messages from a channel have no id.
+      const channel = { ...again, messageId: undefined, startedAt: undefined };
+      const nextDay = 86_400_000;
+      expect(
+        shown([
+          question(1_000, "q1", channel),
+          ...answer(1_200, "a1"),
+          question(nextDay, "q2", channel),
+          ...answer(nextDay + 200, "a2"),
+        ]),
+      ).toEqual(["q1", "a1", "q2", "a2"]);
+    });
+
+    it("keeps both answers when the next question arrives before the first answer", () => {
+      const events = [
+        question(1_000, "q1"),
+        question(2_000, "q2", { startedAt: 3_300 }),
+        ...answer(3_200, "a1"),
+        ...answer(3_500, "a2"),
+      ];
+      expect(shown(events)).toEqual(["q1", "q2", "a1", "a2"]);
+
+      // The same conversation while the second question still waits.
+      const waiting = question(2_000, "q2", { deliveryStatus: "queued", startedAt: undefined });
+      expect(shown([events[0], waiting, ...answer(3_200, "a1")])).toEqual(["q1", "q2", "a1"]);
+    });
+
+    it("does not repeat an answer when a question arrives just before its run ends", () => {
+      const [a1, a1Done] = answer(1_200, "a1");
+      const events = [
+        question(1_000, "q1"),
+        a1,
+        question(1_210, "q2", { startedAt: 1_300 }),
+        a1Done,
+        ...answer(1_500, "a2"),
+      ];
+      expect(shown(events)).toEqual(["q1", "a1", "q2", "a2"]);
+
+      // The second question was deleted before the bot got to it, which leaves this payload.
+      const deleted = at(1_210, "q2", "user_message", {
+        messageId: "message-q2",
+        deliveryMode: "follow_up",
+        deliveryStatus: "failed",
+        failureCode: QUEUED_MESSAGE_DELETED,
+        failedAt: 1_215,
+      });
+      expect(shown([question(1_000, "q1"), a1, deleted, a1Done])).toEqual(["q1", "a1", "q2"]);
+    });
+
+    it("still shows a coordinator's waiting text once around a teammate's reply", () => {
+      const WAITING = "Waiting for Scribe's reply.";
+      const teammate = (timestamp: number, id: string) =>
+        at(timestamp, id, "user_message", {
+          message: `Update ${id}`,
+          messageId: `message-${id}`,
+          messageSource: "agent",
+          senderLabel: "Scribe",
+        });
+      const events = [
+        question(1_000, "q1"),
+        ...answer(1_200, "w1", WAITING),
+        teammate(5_000, "t1"),
+        ...answer(5_200, "w2", WAITING),
+        at(6_000, "wake", "user_message", { message: "The event arrived.", hidden: true }),
+        ...answer(6_200, "w3", WAITING),
+        teammate(7_000, "t2"),
+        ...answer(7_200, "result", "Scribe found three options."),
+      ];
+      expect(shown(events)).toEqual(["q1", "w1", "t1", "wake", "t2", "result"]);
+    });
+
+    it("still shows a replayed question and answer once", () => {
+      const events = [
+        question(1_000, "q1"),
+        question(1_005, "q1-replay", { messageId: "message-q1" }),
+        ...answer(1_200, "a1"),
+        ...answer(1_209, "a1-replay"),
+        question(1_300, "q1-late-replay", { messageId: "message-q1" }),
+        ...answer(1_400, "a1-late-replay"),
+      ];
+      expect(shown(events)).toEqual(["q1", "a1"]);
+    });
+  });
+
   it("includes artifact_created as an important summary event", () => {
     expect(IMPORTANT_EVENT_TYPES).toContain("artifact_created");
     expect(

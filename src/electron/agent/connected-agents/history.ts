@@ -1,8 +1,9 @@
 /** What a task's saved events say about its conversation in an added agent. */
 import type { TaskEvent } from "../../../shared/types";
+import { CONNECTED_AGENT_SESSION_FIELD } from "../saved-session-fields";
 import { isRecord, text } from "./rpc";
 
-export const SAVED_SESSION_FIELD = "connectedAgentSession";
+export const SAVED_SESSION_FIELD = CONNECTED_AGENT_SESSION_FIELD;
 /** Marks the point where the session moved to an agent, so an older conversation isn't used. */
 export const ENTERED_AGENT_FIELD = "enteredConnectedAgent";
 

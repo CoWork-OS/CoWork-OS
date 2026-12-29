@@ -3,6 +3,7 @@ import os from "os";
 import path from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentDaemon } from "../../agent/daemon";
+import { OwnAgentSessionsStore } from "../../reports/own-agent-sessions-sql";
 import { DatabaseManager } from "../schema";
 import { TaskEventRepository, TaskStore, WorkspaceStore } from "../repositories";
 
@@ -77,6 +78,20 @@ describeWithSqlite("TaskEventRepository.pruneOldEvents", () => {
         .prepare("SELECT COUNT(*) AS total FROM task_events WHERE task_id = ?")
         .get(taskId) as { total: number }
     ).total;
+
+  it("keeps an agent's conversation id, so its use isn't taken for use outside CoWork", async () => {
+    const db = manager.getDatabase();
+    const old = seed("completed", Date.now() - 120 * 24 * 60 * 60 * 1000, 7);
+    new TaskEventRepository(db).create({
+      taskId: old,
+      timestamp: 1,
+      type: "log",
+      payload: { claudeCodeSession: { id: "own" } },
+    });
+    expect(await new TaskEventRepository(db).pruneOldEvents(90, { batchSize: 3 })).toBe(7);
+    expect(countEvents(old)).toBe(1);
+    expect(new OwnAgentSessionsStore(db).ids()).toEqual(["own"]);
+  });
 
   it("deletes old terminal-task events in batches and yields between them", async () => {
     const old = Date.now() - 200 * 24 * 60 * 60 * 1000;

@@ -129,6 +129,24 @@ describe("reports on the host and in the database worker", () => {
       tasks.create({ title, prompt: title, status, workspaceId: workspace.id });
     }
 
+    const [task] = tasks.findAll();
+    const addEvent = db.prepare(
+      "INSERT INTO task_events (id, task_id, timestamp, type, payload, legacy_type) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    const session = (field: string, id: unknown) => JSON.stringify({ [field]: { id } });
+    for (const [index, [type, payload, legacy]] of [
+      ["log", session("claudeCodeSession", "claude-1")],
+      ["log", session("claudeCodeSession", "claude-1")],
+      ["timeline_step_updated", session("connectedAgentSession", "agent-1"), "log"],
+      ["log", session("acpxAgentSession", "codex-1")],
+      ["log", session("claudeCodeSession", 5)],
+      ["log", JSON.stringify({ message: '"claudeCodeSession" is only mentioned' })],
+      ["log", 'not JSON: "claudeCodeSession"'],
+      ["user_message", session("claudeCodeSession", "said-1")],
+    ].entries()) {
+      addEvent.run(`event-${index}`, task.id, start, type, payload, legacy ?? null);
+    }
+
     const reports = reportsStatements(db);
     return {
       calls,
@@ -142,6 +160,7 @@ describe("reports on the host and in the database worker", () => {
             start - 60_000,
           ]),
           scheduled: await reports.unit("briefing_countScheduledTasks", [workspace.id]),
+          ownSessions: (await reports.unit("usage_ownAgentSessions", [])).sort(),
           earliest: (await reports.unit("usage_getEarliestActivityMs", [workspace.id])) !== null,
         },
         start,
@@ -168,5 +187,6 @@ describe("reports on the host and in the database worker", () => {
     expect(result.recentFailed).toBe(1);
     expect(result.scheduled).toBe(0);
     expect(result.earliest).toBe(true);
+    expect(result.ownSessions).toEqual(["agent-1", "claude-1", "codex-1"]);
   });
 });

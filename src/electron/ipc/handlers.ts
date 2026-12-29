@@ -325,6 +325,8 @@ import { setupUsageLimitHandlers } from "./usage-limit-handlers";
 import { setupReleaseReviewHandlers } from "./release-review-handlers";
 import { CodeEditors } from "../code-editors/CodeEditors";
 import { setupCodeEditorHandlers } from "./code-editor-handlers";
+import { AgentUsage } from "../agent-usage/AgentUsage";
+import { setupAgentUsageHandlers } from "./agent-usage-handlers";
 import { setupRepositoryPreflight } from "./repository-preflight";
 import { assertTerminalShellAllowed } from "../terminal/terminal-shell-policy";
 import { getBrowserWorkbenchService } from "../browser/browser-workbench-service";
@@ -7095,6 +7097,21 @@ export async function setupIpcHandlers(
     sessions: () => taskRepo.findGitHubSessions(),
     isOwner: checkoutReview.isOwner,
   });
+  const agentUsage = new AgentUsage({
+    loadEnabled: () =>
+      secureSettingsRepo.load<{ enabled: boolean }>("agent-usage")?.enabled === true,
+    saveEnabled: (enabled) => secureSettingsRepo.save("agent-usage", { enabled }),
+    ownSessions: async () => {
+      const { reportsStatements } = await import("../reports/reports-statement-port");
+      return reportsStatements(db).unit("usage_ownAgentSessions", []);
+    },
+  });
+  setupAgentUsageHandlers({
+    usage: agentUsage,
+    isOwner: checkoutReview.isOwner,
+    workspaceFolder: async (id) => (await workspaceRepo.findById(id))?.path,
+  });
+  _app.on("will-quit", () => agentUsage.stop());
   const usageLimits = setupUsageLimitHandlers({
     agentDaemon,
     settings: secureSettingsRepo,

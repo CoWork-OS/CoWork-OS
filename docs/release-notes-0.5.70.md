@@ -8,6 +8,7 @@
 - **Other agents.** Codex (through its ACP adapter), Antigravity, OpenCode, Hermes Agent, Factory Droid and, as an experiment, Muse Code can run a session too. They work outside CoWork's sandbox and need **Full access**. Add them in **Settings > AI & Models > Agents**. See [Connected agents](connected-agents.md).
 - **Second opinion.** Ask another model to review a reply, then send back the points you agree with. See [Second opinion](second-opinion.md).
 - **Plan limits.** When a session reaches your plan's limit, it can go on by itself after the reset, or on another model now. See [When a plan's usage limit is reached](providers.md#when-a-plans-usage-limit-is-reached).
+- **Usage outside CoWork.** Usage Insights can also count the tokens, sessions and cost of Claude Code and Codex used elsewhere on your computer. It is off until you turn it on. See [Usage Insights](features.md#claude-code-and-codex-outside-cowork).
 - **A one-page first start.** It offers the AI subscriptions already signed in on your computer, and **Find my projects** brings in the folders you work in. See [First-result onboarding](first-result-onboarding.md).
 
 ## From a request to a merged pull request

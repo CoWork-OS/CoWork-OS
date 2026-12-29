@@ -28,9 +28,7 @@ export async function resolveArtifactPreview(
     if (!(await fs.stat(realPath)).isFile()) throw new Error("The artifact is no longer a file.");
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException)?.code ?? "")) {
-      throw new Error(
-        "The artifact has moved or been deleted. You can still open its source task.",
-      );
+      throw new Error("The file has moved or been deleted. You can still open its session.");
     }
     throw error;
   }

@@ -39,6 +39,21 @@
   background: transparent;
 }
 
+.file-action-menu button:disabled {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.file-action-menu button small {
+  display: block;
+  max-width: 240px;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .file-action-menu button svg {
   flex: 0 0 auto;
   color: var(--color-text-muted);

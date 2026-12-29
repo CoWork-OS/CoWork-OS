@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { LibraryArtifactFile } from "../../../shared/file-hub";
+import { TEMP_WORKSPACE_ID } from "../../../shared/types";
 import {
   LibraryArtifactControls,
   LibraryArtifactRow,
@@ -26,7 +27,7 @@ const file: LibraryArtifactFile = {
 };
 
 describe("desktop Library artifact actions", () => {
-  it("keeps the original source task accessible when previewing another version or missing file", () => {
+  it("keeps the original session accessible when previewing another version or missing file", () => {
     const markup = renderToStaticMarkup(
       <LibraryArtifactControls
         file={file}
@@ -35,9 +36,9 @@ describe("desktop Library artifact actions", () => {
         showReuse={false}
       />,
     );
-    expect(markup).toContain("Open source task");
+    expect(markup).toContain("Open session");
     expect(markup).not.toContain("disabled");
-    expect(markup).not.toContain("Use in new task");
+    expect(markup).not.toContain("new session");
   });
   it("includes the branch and agent in the visible and accessible source identity", () => {
     const identity = "review/filter · Claude Code";
@@ -52,27 +53,47 @@ describe("desktop Library artifact actions", () => {
     expect(markup).toContain(">" + identity + "<");
     expect(markup).toContain('data-library-row="artifact:report"');
   });
-  it("names the destination when reusing an artifact across workspaces", () => {
-    const markup = renderToStaticMarkup(
-      <LibraryArtifactRow
-        file={file}
-        destinationName="Publishing"
-        onPreview={vi.fn()}
-        onOpenSourceTask={vi.fn()}
-        onUseArtifact={vi.fn()}
-      />,
-    );
-    expect(markup).toContain("Use report.pdf in a new task in Publishing");
-    expect(markup).toContain("Preview report.pdf from Draft findings, Research");
-    expect(markup).not.toContain('disabled=""');
+  it("names where a new session with the file starts", () => {
+    const controls = (destinationName?: string) =>
+      renderToStaticMarkup(
+        <LibraryArtifactControls
+          file={file}
+          destinationName={destinationName}
+          onOpenSourceTask={vi.fn()}
+          onUseArtifact={vi.fn()}
+        />,
+      );
+    expect(controls("Publishing")).toContain("Use report.pdf in a new session in Publishing");
+    // With no project open the file's own is used; an empty name means a session without one.
+    expect(controls()).toContain("Use report.pdf in a new session in Research");
+    expect(controls("")).toContain('"Use report.pdf in a new session"');
+    expect(controls()).not.toContain('disabled=""');
   });
 
-  it("shows workspace and task labels and disables actions without host callbacks", () => {
-    const markup = renderToStaticMarkup(<LibraryArtifactRow file={file} onPreview={vi.fn()} />);
-    expect(markup).toContain("Workspace · Research");
-    expect(markup).toContain("Task · Draft findings");
-    expect(markup).toContain("Use report.pdf in a new task in Research");
-    expect(markup.match(/disabled=""/g)).toHaveLength(2);
+  it("shows the session and project, and offers a menu for the rest", () => {
+    const markup = renderToStaticMarkup(
+      <LibraryArtifactRow file={file} onPreview={vi.fn()} onOpenSourceTask={vi.fn()} />,
+    );
+    expect(markup).toContain('aria-label="Open session Draft findings"');
+    expect(markup).toContain(">Research<");
+    expect(markup).toContain('aria-label="More actions for report.pdf"');
+    expect(markup).not.toContain('disabled=""');
+    const guest = renderToStaticMarkup(<LibraryArtifactRow file={file} onPreview={vi.fn()} />);
+    expect(guest.match(/disabled=""/g)).toHaveLength(1);
+  });
+
+  it("does not name the scratch folder of a session without a project", () => {
+    const scratch = {
+      ...file,
+      metadata: {
+        ...file.metadata,
+        workspaceId: TEMP_WORKSPACE_ID,
+        workspaceName: "Temporary Workspace",
+      },
+    };
+    const markup = renderToStaticMarkup(<LibraryArtifactRow file={scratch} onPreview={vi.fn()} />);
+    expect(markup).toContain("Preview report.pdf from Draft findings");
+    expect(markup).not.toContain("Temporary Workspace");
   });
 
   it("keeps historical Recent entries and non-artifact files on the standard preview path", () => {

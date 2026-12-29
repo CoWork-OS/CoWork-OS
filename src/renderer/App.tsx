@@ -9395,25 +9395,25 @@ export function App() {
     }
   };
 
-  // Library → Open source task: reopen the conversation that produced an output.
+  // Library → Open session: reopen the conversation that produced an output.
   const openLibrarySourceTask = async (taskId: string) => {
     const requestId = ++selectedTaskRequestSeqRef.current;
     try {
       const task = await window.electronAPI.getTask(taskId);
       if (requestId !== selectedTaskRequestSeqRef.current || currentViewRef.current !== "library")
         return;
-      if (!task) throw new Error("The source task is no longer available.");
+      if (!task) throw new Error("The session is no longer available.");
       await openTaskById(taskId, task);
     } catch (error) {
       addToast({
         type: "error",
-        title: "Could not open source task",
-        message: ipcErrorMessage(error) || "The source task is unavailable.",
+        title: "Could not open the session",
+        message: ipcErrorMessage(error) || "The session is unavailable.",
       });
     }
   };
 
-  // Library → Use in new task: stage the saved output in the new-task draft of the current
+  // Library → Use in a new session: stage the saved output in the new-session draft of the current
   // workspace (or its source workspace when none is open) and show the composer.
   const reuseLibraryArtifact = async (file: LibraryArtifactFile) => {
     const requestId = ++selectedTaskRequestSeqRef.current;

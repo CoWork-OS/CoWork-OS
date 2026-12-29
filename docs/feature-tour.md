@@ -98,7 +98,7 @@ An optional **Calm** visual style (Settings > Appearance) next to Modern and Ter
   <br><em>Grouped notifications next to the session panel, and the Library of everything your tasks produced.</em>
 </p>
 
-In the desktop **Library → Artifacts**, search by filename in the current workspace or across your accessible local workspaces. Each result names the workspace and task that produced it. **Open source task** returns to the conversation. **Use in new task** attaches the saved output to an unsent draft and keeps any text or files already there.
+The **Library** opens on the pictures, videos and documents your sessions saved, newest first, with a preview of each picture. Each row names the session and project that made the file: click the file to open it, or the session to return to the conversation. **Use in a new session**, in the row's **…** menu, attaches the file to an unsent draft and keeps any text or files already there. Show one project or all of them, and search by file name. **Project files** browses the project folders themselves, and connected Drive, OneDrive and Dropbox accounts have their own lists.
 
 ### Agent Runtime
 

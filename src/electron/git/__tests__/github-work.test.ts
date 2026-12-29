@@ -139,6 +139,19 @@ describe("GitHubWorkReader", () => {
     ]);
   });
 
+  it("names every session that may have opened a pull request", async () => {
+    const pr = { owner: "Acme", repo: "widgets", number: 2, url: address(2) };
+    const { reader, run } = setup([
+      session("list", { prompt: `${address(1)} ${address(2)}` }),
+      session("branch", { branch: "branch-2" }),
+      session("other", { branch: "branch-2", workspaceId: "notes" }),
+      session("reported", { result: `Opened ${address(2)}` }),
+    ]);
+    expect(await reader.sessionsOn(pr, "branch-2")).toEqual(["list", "branch", "reported"]);
+    expect(await reader.sessionsOn(pr)).toEqual(["list", "reported"]);
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("doesn't take a list of links, or a branch of another repository or fork, for work", async () => {
     const all = [1, 2, 3, 4].map(address).join(" ");
     const { reader } = setup(

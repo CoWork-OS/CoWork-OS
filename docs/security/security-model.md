@@ -355,6 +355,13 @@ chats. The window names only a program and a chat's id; the main process finds t
 itself, and only the owner's main window can ask. See
 [Continuing a chat](../outside-chats.md#what-cowork-reads).
 
+When the person reviews a pull request, their own `gh` sign-in sends it. The window names only a
+repository and a number, and only the owner's main window can ask. The main process accepts the
+repositories of the person's projects and pull requests a session opened, conversations it has just
+read, and lines that are in the changes. Text from GitHub is shown without raw HTML or pictures and
+never goes into a message to an agent. See
+[Reviewing a pull request](../pull-request-review.md#implementation).
+
 ### Memory Write Governance
 
 Durable memory writes can be approval-gated before commit. The Memory Hub setting `memoryWriteApprovalMode` supports:

@@ -5,6 +5,7 @@ import {
   describeOutcomeFollowUp,
 } from "../../../shared/run-outcome-presentation";
 import {
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -54,7 +55,14 @@ import { useWorkReviewNavigation } from "./useWorkReviewNavigation";
 import { usePullRequestWatches } from "../../state/pull-request-watch-store";
 import { useUsageLimits } from "../../state/usage-limit-store";
 import { planName } from "../../../shared/usage-limit-text";
-import type { GitHubItem } from "../../../shared/github-work";
+import { gitHubItemKey, type GitHubItem } from "../../../shared/github-work";
+import type { PullRequestPage, PullRequestTarget } from "../../../shared/pull-request-review";
+import { preloadableLazy } from "../../utils/preloadable-lazy";
+import {
+  canReviewPullRequests,
+  listenForPullRequest,
+  takeRequestedPullRequest,
+} from "../PullRequestReview/open-pull-request";
 import { useGitHubWork } from "../../state/github-work-store";
 import {
   GitHubWorkFilters,
@@ -64,6 +72,12 @@ import {
   type GitHubFilters,
 } from "./GitHubWorkList";
 import "./work-view.css";
+
+const PullRequestReviewPage = preloadableLazy(() =>
+  import("../PullRequestReview/PullRequestReviewPage").then(
+    (module) => module.PullRequestReviewPage,
+  ),
+);
 
 /** Rows shown per project before "Show all". */
 const GROUP_PREVIEW_ROWS = 8;
@@ -120,6 +134,12 @@ export interface WorkPaneState {
   returnTo?: { rowId: string; taskId: string; variant: boolean; historyOpen: boolean };
   /** Set while the pull requests and issues are showing instead of the sessions. */
   github?: GitHubFilters;
+  /** Their sections that show all rows. */
+  gitHubExpanded?: ReadonlySet<string>;
+  /** The pull request that shows in place of the list. */
+  pullRequest?: PullRequestTarget;
+  /** Where the list was when it opened, for the way back. */
+  gitHubReturn?: { scrollTop: number; row?: string };
 }
 
 function formatDateTime(timestamp: number): string {
@@ -221,6 +241,44 @@ function WorkPane({
   const { watches } = usePullRequestWatches();
   const { projects: gitHubProjects, work: gitHubWork } = useGitHubWork();
   const [github, setGithub] = useState(saved?.github);
+  const [gitHubExpanded, setGitHubExpanded] = useState<ReadonlySet<string>>(
+    () => saved?.gitHubExpanded ?? new Set(),
+  );
+  const [pullRequest, setPullRequest] = useState(saved?.pullRequest);
+  const gitHubReturn = useRef(saved?.gitHubReturn);
+  const mainRef = useRef<HTMLElement>(null);
+  /** Shows a pull request in place of the list. `row` gets the focus again on the way back. */
+  const openPullRequest = useCallback((target: PullRequestTarget, row?: string) => {
+    gitHubReturn.current = { scrollTop: row ? (mainRef.current?.scrollTop ?? 0) : 0, row };
+    setGithub((current) => current ?? NO_GITHUB_FILTERS);
+    setPullRequest(target);
+  }, []);
+  useLayoutEffect(() => {
+    const show = () => {
+      const target = takeRequestedPullRequest();
+      if (target) openPullRequest(target);
+    };
+    show();
+    return listenForPullRequest(show);
+  }, [openPullRequest]);
+  useEffect(() => {
+    if (github && canReviewPullRequests())
+      void PullRequestReviewPage.preload().catch(() => undefined);
+  }, [github]);
+  const wasReading = useRef(!!pullRequest);
+  useLayoutEffect(() => {
+    const back = wasReading.current && !pullRequest;
+    wasReading.current = !!pullRequest;
+    if (!back || !mainRef.current) return;
+    const { scrollTop = 0, row } = gitHubReturn.current ?? {};
+    mainRef.current.scrollTop = scrollTop;
+    const title =
+      row && mainRef.current.querySelector<HTMLElement>(`[data-row="${CSS.escape(row)}"]`);
+    // The row can be gone by now, for example after a merge.
+    (title || mainRef.current.querySelector<HTMLElement>(".work-view-tab.active"))?.focus({
+      preventScroll: !!title,
+    });
+  }, [pullRequest]);
   const waiting = useMemo(
     () =>
       watches.length +
@@ -347,8 +405,21 @@ function WorkPane({
       expandedGroups,
       returnTo: returnTo.current,
       github,
+      gitHubExpanded,
+      pullRequest,
+      gitHubReturn: gitHubReturn.current,
     });
-  }, [filters, selectedId, reviewKey, expandedGroups, github, paneId, paneStates]);
+  }, [
+    filters,
+    selectedId,
+    reviewKey,
+    expandedGroups,
+    github,
+    gitHubExpanded,
+    pullRequest,
+    paneId,
+    paneStates,
+  ]);
 
   const visibleGroups = useMemo(
     () =>
@@ -479,6 +550,7 @@ function WorkPane({
           reviewKey,
           expandedGroups,
           returnTo: returnTo.current,
+          gitHubExpanded,
         });
         onOpenTask(taskId);
       }}
@@ -488,10 +560,69 @@ function WorkPane({
     />
   );
 
+  const gitHubProjectOf = (item: Pick<GitHubItem, "owner" | "repo">) =>
+    gitHubProjects.find(
+      ({ owner, repo }) =>
+        `${owner}/${repo}`.toLowerCase() === `${item.owner}/${item.repo}`.toLowerCase(),
+    );
+  /** The pull request as the list has it, or as the page read it when the list doesn't. */
+  const gitHubItemOf = ({ status, author, mine, headOwner }: PullRequestPage): GitHubItem => {
+    const { owner, repo, number, url, title, headBranch } = status;
+    const key = gitHubItemKey(status);
+    const listed = (gitHubWork?.projects ?? [])
+      .flatMap((project) => project.items)
+      .find((item) => gitHubItemKey(item) === key);
+    return (
+      listed ?? {
+        kind: "pull_request",
+        owner,
+        repo,
+        number,
+        url,
+        title,
+        author,
+        updatedAt: status.fetchedAt,
+        ...(mine ? { mine } : {}),
+        ...(headOwner ? {} : { branch: headBranch }),
+      }
+    );
+  };
+  const sessionOn = (page: PullRequestPage) =>
+    pullRequest?.taskId ?? gitHubItemOf(page).session?.taskId;
+  const reader = pullRequest && canReviewPullRequests() && (
+    <Suspense
+      fallback={
+        <p role="status" className="work-view-empty">
+          Opening the pull request…
+        </p>
+      }
+    >
+      <PullRequestReviewPage
+        key={pullRequest.url}
+        target={pullRequest}
+        scroller={mainRef}
+        sessionLabel={(page) => {
+          if (sessionOn(page)) return "Open session";
+          const { state } = page.status;
+          if (state === "merged" || state === "closed" || !gitHubProjectOf(page.status)) return "";
+          return page.mine ? "Continue in a session" : "Review in a session";
+        }}
+        onSession={(page) => {
+          const taskId = sessionOn(page);
+          const project = gitHubProjectOf(page.status);
+          if (taskId) onOpenTask(taskId);
+          else if (project) onStartGitHubItem(project.workspaceId, gitHubItemOf(page));
+        }}
+        onBack={() => setPullRequest(undefined)}
+      />
+    </Suspense>
+  );
+
   return (
-    <main className="main-content calm-view work-view">
+    <main ref={mainRef} className="main-content calm-view work-view">
       <div className="calm-view-inner work-view-inner">
-        <header className="calm-view-header work-view-header">
+        {reader}
+        <header className="calm-view-header work-view-header" hidden={!!reader}>
           <h1 className="calm-view-title">Work</h1>
           <div className="work-handoff-actions">
             <SessionHandoffReceive onOpenTask={onOpenTask} />
@@ -499,7 +630,7 @@ function WorkPane({
           </div>
         </header>
 
-        <div className="work-view-toolbar">
+        <div className="work-view-toolbar" hidden={!!reader}>
           <div className="work-view-tabs" role="group" aria-label="Status">
             {STATUS_TABS.filter(
               (tab) => tab.id !== "later" || filters.status === "later" || model.counts.later > 0,
@@ -603,12 +734,15 @@ function WorkPane({
           </div>
         </div>
 
-        {github && (
+        {github && !reader && (
           <GitHubWorkList
             filters={github}
+            expanded={gitHubExpanded}
+            onExpand={setGitHubExpanded}
             watches={watches}
             tasks={tasks}
             onOpenTask={onOpenTask}
+            onOpenPullRequest={canReviewPullRequests() ? openPullRequest : undefined}
             onStart={onStartGitHubItem}
           />
         )}
@@ -616,7 +750,7 @@ function WorkPane({
         {/* Kept mounted behind GitHub: the list measures itself and holds the detail. */}
         <div
           ref={bodyRef}
-          hidden={!!github}
+          hidden={!!github || !!reader}
           className={`work-view-body${compact ? " compact" : ""}`}
           onKeyDown={(event) => {
             if (

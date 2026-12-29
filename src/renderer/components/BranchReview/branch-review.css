@@ -9,6 +9,7 @@
   -webkit-app-region: no-drag;
 }
 .branch-review,
+.br-diff,
 .br-entry {
   --br-bg: var(--calm-surface, var(--color-bg-primary));
   --br-soft: var(--calm-bg, var(--color-bg-secondary));

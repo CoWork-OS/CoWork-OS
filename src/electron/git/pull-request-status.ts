@@ -15,8 +15,16 @@ export const PULL_REQUEST_STATUS_FRESH_MS = 20_000;
 const GH_TIMEOUT_MS = 20_000;
 const MAX_CACHE_ENTRIES = 200;
 
+export interface GhOptions {
+  /** Sent on standard input: text a person wrote never shows in the list of processes. */
+  input?: string;
+  /** Room for a long answer. */
+  maxBuffer?: number;
+}
+
 export type RunGh = (
   args: string[],
+  options?: GhOptions,
 ) => Promise<{ code: number | null; stdout: string; stderr: string; missing?: boolean }>;
 
 /**
@@ -54,7 +62,7 @@ export function resolveGh(
 }
 
 /** Runs `gh` with a minimal environment: system folders only on PATH, its sign-in, never a prompt. */
-export const runGh: RunGh = (args) =>
+export const runGh: RunGh = (args, { input, maxBuffer = 4 * 1024 * 1024 } = {}) =>
   new Promise((resolve) => {
     const gh = resolveGh();
     if (!gh) {
@@ -74,10 +82,10 @@ export const runGh: RunGh = (args) =>
       path.dirname(gh),
       ...(process.platform === "win32" ? [] : ["/usr/bin", "/bin"]),
     ].join(path.delimiter);
-    execFile(
+    const child = execFile(
       gh,
       args,
-      { cwd: os.homedir(), timeout: GH_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, env },
+      { cwd: os.homedir(), timeout: GH_TIMEOUT_MS, maxBuffer, env },
       (error, stdout, stderr) => {
         const err = error as (NodeJS.ErrnoException & { code?: unknown }) | null;
         resolve({
@@ -88,6 +96,10 @@ export const runGh: RunGh = (args) =>
         });
       },
     );
+    if (input === undefined) return;
+    // `gh` may stop before it has read everything. Its exit, reported above, says why.
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(input);
   });
 
 /** Why a `gh` command gave no answer. */

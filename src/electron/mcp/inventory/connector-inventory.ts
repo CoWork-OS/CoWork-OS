@@ -401,7 +401,7 @@ export function resolveConnectionState(input: {
 const TYPE_HEADINGS: Record<IntegrationType, string> = {
   "native-app": "Native app integrations",
   "gateway-channel": "Gateway channels",
-  "mcp-server": "MCP connectors (Settings > Connectors)",
+  "mcp-server": "MCP connectors (Settings > Tools & Integrations > Connectors)",
   skill: "Bundled skills",
 };
 
@@ -417,7 +417,7 @@ export function renderInventoryMarkdown(inventory: ConnectorInventory): string {
     "",
     "One row per shipped integration, generated from the MCP registry, the gateway channel list, the native tool classes and the bundled skill manifests. `npm run test` fails when this page is out of date.",
     "",
-    "Every row here is **available** in the build. Whether it is **configured**, **connected** and **successfully exercised** is install-specific: check **Settings > Connectors**, **Settings > Channels**, or the connector's `health` tool.",
+    "Every row here is **available** in the build. Whether it is **configured**, **connected** and **successfully exercised** is install-specific: check **Settings > Tools & Integrations > Connectors**, **Settings > Channels**, or the connector's `health` tool.",
     "",
     "| Integration type | Count |",
     "| --- | ---: |",

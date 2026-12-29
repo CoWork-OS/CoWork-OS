@@ -26,12 +26,13 @@ import {
   useCallback,
   useMemo,
   useRef,
-  lazy,
   Suspense,
   type ComponentType,
   type ReactNode,
   type SetStateAction,
 } from "react";
+import { prefetchWhenIdle } from "../utils/idle-prefetch";
+import { preloadableLazy } from "../utils/preloadable-lazy";
 import { recommendChatGPTModelForPlan } from "../../shared/chatgpt-plan";
 import type { AddToolsRoute, AddToolsSelection } from "./AddToolsPanel";
 import type { AutomationOwner } from "./automation-library";
@@ -108,11 +109,16 @@ import {
 } from "./settings-llm-helpers";
 import "./settings.css";
 
+// Every panel below, to load while Settings is open. A page that is opened then shows at once.
+const panelLoaders: Array<() => Promise<unknown>> = [];
+
 function lazySettingsPanel<T extends ComponentType<Any>>(
   loader: () => Promise<Any>,
   exportName: string,
 ) {
-  return lazy(async () => ({ default: (await loader())[exportName] as T }));
+  const panel = preloadableLazy(async () => (await loader())[exportName] as T);
+  panelLoaders.push(panel.preload);
+  return panel;
 }
 
 const TelegramSettings = lazySettingsPanel(() => import("./TelegramSettings"), "TelegramSettings");
@@ -162,6 +168,10 @@ const AppearanceSettings = lazySettingsPanel(
   "AppearanceSettings",
 );
 const GeneralSettings = lazySettingsPanel(() => import("./GeneralSettings"), "GeneralSettings");
+/** Loads the page Settings opens on, so its first open shows it at once. */
+export function preloadFirstSettingsPage(): Promise<unknown> {
+  return GeneralSettings.preload();
+}
 const ShortcutSettings = lazySettingsPanel(() => import("./ShortcutSettings"), "ShortcutSettings");
 const QueueSettings = lazySettingsPanel(() => import("./QueueSettings"), "QueueSettings");
 const SkillsSettings = lazySettingsPanel(() => import("./SkillsSettings"), "SkillsSettings");
@@ -840,6 +850,7 @@ export function Settings({
   const lastTargetByPage = useRef(new Map<string, SettingsTarget>());
   if (activePlace) lastTargetByPage.current.set(activePlace.page.id, target);
   const contentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => prefetchWhenIdle(panelLoaders), []);
   const [reveal, setReveal] = useState(initialSetting?.anchor);
   useEffect(() => {
     onInitialSettingOpened?.();
@@ -9018,10 +9029,16 @@ export function Settings({
   };
 
   const loadingPanel = (
-    <div className="settings-loading" role="status">
-      {activePlace?.page.ownHeader && <h2>{activePlace.page.label}</h2>}
-      Loading settings...
-    </div>
+    <>
+      {activePlace?.page.ownHeader && (
+        <header className="settings-page-header">
+          <h2>{activePlace.page.label}</h2>
+        </header>
+      )}
+      <div className="settings-loading" role="status">
+        Loading settings...
+      </div>
+    </>
   );
 
   return (

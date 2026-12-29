@@ -612,6 +612,7 @@ function DesktopFileHub({
           (visibleFiles.length === 0 ? (
             <div
               role="status"
+              className={!showRecent && !currentListing ? "loading-note" : undefined}
               style={{
                 textAlign: "center",
                 padding: 32,

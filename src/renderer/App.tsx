@@ -458,7 +458,9 @@ const RightPanel = preloadableLazy(() =>
 );
 // Shown only with two or more tabs open, so it loads on first use.
 const AgentHandoffDialog = lazy(() => import("./components/AgentHandoff/AgentHandoffDialog"));
-const ChangesPane = lazy(() => import("./components/BranchReview/ChangesPane"));
+const ChangesPane = preloadableLazy(() =>
+  import("./components/BranchReview/ChangesPane").then((module) => module.default),
+);
 const OpenBranchReviewDialog = lazy(() =>
   import("./components/BranchReview/BranchReviewDialog").then((module) => ({
     default: module.BranchReviewDialog,
@@ -469,13 +471,11 @@ const SessionTabStrip = lazy(() =>
     default: module.SessionTabStrip,
   })),
 );
-const SecondOpinionPanel = lazy(() =>
-  import("./second-opinion/SecondOpinionPanel").then((module) => ({
-    default: module.SecondOpinionPanel,
-  })),
+const SecondOpinionPanel = preloadableLazy(() =>
+  import("./second-opinion/SecondOpinionPanel").then((module) => module.SecondOpinionPanel),
 );
-const SideChatPanel = lazy(() =>
-  import("./components/SideChatPanel").then((module) => ({ default: module.SideChatPanel })),
+const SideChatPanel = preloadableLazy(() =>
+  import("./components/SideChatPanel").then((module) => module.SideChatPanel),
 );
 const TerminalTabsDock = lazy(() =>
   import("./components/TerminalTabsDock").then((module) => ({ default: module.TerminalTabsDock })),
@@ -531,16 +531,14 @@ const BrowserWorkbenchView = lazy(() =>
     default: module.BrowserWorkbenchView,
   })),
 );
-const SpawnedAgentSidebar = lazy(() =>
-  import("./components/SpawnedAgentSidebar").then((module) => ({
-    default: module.SpawnedAgentSidebar,
-  })),
+const SpawnedAgentSidebar = preloadableLazy(() =>
+  import("./components/SpawnedAgentSidebar").then((module) => module.SpawnedAgentSidebar),
 );
 const BrowserView = lazy(() =>
   import("./components/BrowserView").then((module) => ({ default: module.BrowserView })),
 );
-const HomeDashboard = lazy(() =>
-  import("./components/HomeDashboard").then((module) => ({ default: module.HomeDashboard })),
+const HomeDashboard = preloadableLazy(() =>
+  import("./components/HomeDashboard").then((module) => module.HomeDashboard),
 );
 const WorkView = preloadableLazy(() =>
   import("./components/work/WorkView").then((module) => module.WorkView),
@@ -551,14 +549,17 @@ const TeamView = preloadableLazy(() =>
 const AutomationStudioPanel = preloadableLazy(() =>
   import("./components/AutomationStudioPanel").then((module) => module.default),
 );
-const DevicesPanel = lazy(() =>
-  import("./components/DevicesPanel").then((module) => ({ default: module.DevicesPanel })),
+const DevicesPanel = preloadableLazy(() =>
+  import("./components/DevicesPanel").then((module) => module.DevicesPanel),
 );
 const InboxAgentPanel = preloadableLazy(() =>
   import("./components/InboxAgentPanel").then((module) => module.InboxAgentPanel),
 );
 const AgentsHubPanel = preloadableLazy(() =>
   import("./components/AgentsHubPanel").then((module) => module.AgentsHubPanel),
+);
+const MissionControlPanel = preloadableLazy(() =>
+  import("./components/mission-control").then((module) => module.MissionControlPanel),
 );
 // Loaded while idle after startup, so a first open renders at once instead of suspending.
 const IDLE_PREFETCHED_SCREENS = [
@@ -570,19 +571,28 @@ const IDLE_PREFETCHED_SCREENS = [
   () =>
     import("./components/MainContent/MainContent").then((module) => module.preloadPromptCards()),
   Settings.preload,
+  () => import("./components/Settings").then((module) => module.preloadFirstSettingsPage()),
   InboxAgentPanel.preload,
   AgentsHubPanel.preload,
   AutomationStudioPanel.preload,
   WorkView.preload,
   TeamView.preload,
+  LibraryPanel.preload,
+  BuildPanel.preload,
+  ChangesPane.preload,
   LazyHighlightedCodePreview.preload,
+  ProjectPanel.preload,
+  GitChangesPanel.preload,
+  HomeDashboard.preload,
+  PersonalAppsPanel.preload,
+  DevicesPanel.preload,
+  MissionControlPanel.preload,
+  BotDetailsRail.preload,
+  SideChatPanel.preload,
+  SecondOpinionPanel.preload,
+  SpawnedAgentSidebar.preload,
 ];
 const IDLE_PREFETCH_DELAY_MS = 2_000;
-const MissionControlPanel = lazy(() =>
-  import("./components/mission-control").then((module) => ({
-    default: module.MissionControlPanel,
-  })),
-);
 
 const SPREADSHEET_SIDEBAR_WIDTH_STORAGE_KEY = "cowork:spreadsheetSidebarWidth";
 type ActiveArtifactKind = ArtifactTab["kind"];
@@ -849,22 +859,9 @@ function getEffectiveTheme(themeMode: ThemeMode): "light" | "dark" {
   return themeMode;
 }
 
-function LazyViewFallback({ className = "main-content" }: { className?: string }) {
+function SnowLeopardLoadingLogo({ label }: { label: string }) {
   return (
-    <main className={className}>
-      <div className="loading">Loading...</div>
-    </main>
-  );
-}
-
-function SnowLeopardLoadingLogo({ decorative = false }: { decorative?: boolean }) {
-  return (
-    <div
-      className="task-view-loading-logo"
-      role={decorative ? undefined : "status"}
-      aria-label={decorative ? undefined : "Loading main area"}
-      aria-hidden={decorative ? true : undefined}
-    >
+    <div className="task-view-loading-logo" role="status" aria-label={label}>
       <img src="./cowork-os-mark-paper.svg" alt="" aria-hidden="true" className="logo-for-dark" />
       <img src="./cowork-os-mark-ink.svg" alt="" aria-hidden="true" className="logo-for-light" />
     </div>
@@ -874,7 +871,7 @@ function SnowLeopardLoadingLogo({ decorative = false }: { decorative?: boolean }
 function TaskViewSkeleton() {
   return (
     <main className="main-content task-view-skeleton" aria-busy="true">
-      <SnowLeopardLoadingLogo />
+      <SnowLeopardLoadingLogo label="Loading main area" />
     </main>
   );
 }
@@ -882,27 +879,26 @@ function TaskViewSkeleton() {
 function RightPanelFallback() {
   return (
     <aside
-      className="right-panel"
+      className="right-panel pane-loading"
+      aria-busy="true"
       style={{
         width: "var(--right-panel-width)",
         height: "100%",
         minHeight: 0,
-        display: "flex",
-        flexDirection: "column",
         paddingTop: "var(--title-bar-height)",
         background: "var(--color-bg-sidebar)",
         borderLeft: "1px solid var(--color-border-subtle)",
       }}
     >
-      <div className="loading">Loading...</div>
+      <SnowLeopardLoadingLogo label="Loading panel" />
     </aside>
   );
 }
 
 function ArtifactSidebarFallback() {
   return (
-    <aside className="spreadsheet-viewer spreadsheet-viewer-sidebar" aria-busy="true">
-      <div className="loading">Loading...</div>
+    <aside className="pane-loading" aria-busy="true">
+      <SnowLeopardLoadingLogo label="Loading panel" />
     </aside>
   );
 }
@@ -2457,7 +2453,7 @@ const SelectedTaskWorkspaceView = memo(
                   className="spreadsheet-resizable-sidebar"
                   style={{ width: `${spreadsheetSidebarWidth}px` }}
                 >
-                  <Suspense fallback={<RightPanelFallback />}>
+                  <Suspense fallback={<ArtifactSidebarFallback />}>
                     {sideChat ? (
                       <SideChatPanel
                         parentTask={sideChat.parentTask}
@@ -10483,9 +10479,7 @@ export function App() {
               />
             )}
             {!leftSidebarCollapsed && <SidebarResizeHandle />}
-            <Suspense
-              fallback={currentView === "main" ? <TaskViewSkeleton /> : <LazyViewFallback />}
-            >
+            <Suspense fallback={<TaskViewSkeleton />}>
               {currentView === "automations" ? (
                 <main className="main-content automation-studio-main">
                   <AutomationStudioPanel
@@ -11062,7 +11056,7 @@ export function App() {
         // has no session panel; it lays out like the shell with the panel hidden.
         <div className="app-layout app-layout-settings sidebar-panel-collapsed">
           {sidebarRail}
-          <Suspense fallback={<LazyViewFallback />}>
+          <Suspense fallback={<TaskViewSkeleton />}>
             <Settings
               key={settingsNavKey}
               onBack={closeSettings}
@@ -11123,7 +11117,7 @@ export function App() {
         </div>
       )}
       {currentView === "browser" && (
-        <Suspense fallback={<LazyViewFallback />}>
+        <Suspense fallback={<TaskViewSkeleton />}>
           <BrowserView initialUrl={browserUrl} onBack={() => setCurrentView("main")} />
         </Suspense>
       )}

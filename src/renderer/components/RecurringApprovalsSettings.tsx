@@ -108,7 +108,7 @@ export function RecurringApprovalsList({
         </p>
       )}
       {listing.state === "loading" ? (
-        <p className="settings-hint" role="status">
+        <p className="settings-hint loading-note" role="status">
           Loading recurring approvals...
         </p>
       ) : listing.state === "error" ? (

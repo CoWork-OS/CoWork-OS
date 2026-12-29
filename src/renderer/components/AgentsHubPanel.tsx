@@ -4034,7 +4034,7 @@ export function AgentsHubPanel({
                   })}
                 </div>
               ) : loading ? (
-                <div className="agents-panel-loading">Loading agents...</div>
+                <div className="agents-panel-loading loading-note">Loading agents...</div>
               ) : visibleLibraryAgents.length > 0 || visibleMissionControlAgentRoles.length > 0 ? (
                 <div className="agents-library-grid">
                   {visibleLibraryAgents.map((agent) => {

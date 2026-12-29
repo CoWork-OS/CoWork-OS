@@ -941,7 +941,7 @@ export function DevicesPanel({
   if (loading) {
     return (
       <div className="devices-panel">
-        <div className="devices-loading">Loading devices...</div>
+        <div className="devices-loading loading-note">Loading devices...</div>
       </div>
     );
   }
@@ -1830,7 +1830,7 @@ export function DevicesPanel({
           <span className="dp-section-label">Dispatch</span>
         </div>
         {dispatchLoading ? (
-          <div className="dispatch-loading">Loading…</div>
+          <div className="dispatch-loading loading-note">Loading…</div>
         ) : (
           (() => {
             const connectedChannels = dispatchChannels.filter((c) => c.status === "connected");

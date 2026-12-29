@@ -207,7 +207,7 @@ export function LibraryArtifactList({
         <LibraryArtifactRow key={file.id} file={file} {...actions} />
       ))}
       {status === "loading" && (
-        <div className="library-output-status" role="status">
+        <div className="library-output-status loading-note" role="status">
           Loading artifacts…
         </div>
       )}

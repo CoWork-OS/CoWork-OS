@@ -1,3 +1,5 @@
+import { describeUsageLimit } from "../../shared/usage-limit-text";
+import type { UsageLimitWait } from "../../shared/usage-limit-wait";
 import { canRespondToTaskRequest } from "../../shared/run-outcome-presentation";
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import { taskAgentLabel } from "../../shared/task-agent-label";
@@ -62,6 +64,8 @@ export interface WorkRun {
   at: number;
   review?: ReviewAttention;
   deferredUntil?: number;
+  /** Set while the session is stopped at a plan's usage limit. */
+  limit?: UsageLimitWait;
 }
 
 export interface WorkRow {
@@ -82,6 +86,8 @@ export interface WorkRow {
   /** When present, the main button goes straight to the evidence, not the conversation. */
   review?: ReviewAttention;
   deferredUntil?: number;
+  /** Set while the session is stopped at a plan's usage limit. */
+  limit?: UsageLimitWait;
   /** One representative task ID per other idle session that can be archived. */
   archivableTaskIds: string[];
   /** The queue item waiting on the user for this work, when there is one. */
@@ -129,6 +135,7 @@ export function workReviewDetail(
     review: item,
     decision: undefined,
     deferredUntil: undefined,
+    limit: undefined,
     archivableTaskIds: [],
     actor: attentionActorForTask(task, context),
     origin: attentionOriginForTask(task),
@@ -267,6 +274,7 @@ function nextAction(run: WorkRun, decision?: AttentionItem): string {
   )
     return "Review approval";
   if (decision?.kind === "question") return "Answer question";
+  if (run.limit) return "Open session";
   if (run.status === "running") return "View progress";
   if (run.status === "done") return "View result";
   if (run.status === "failed") return "Review failure";
@@ -330,6 +338,9 @@ export function buildWorkModel(input: {
   filters: WorkFilters;
   deferred?: ReadonlyMap<string, number>;
   reviews?: ReadonlyMap<string, readonly ReviewAttention[]>;
+  /** Sessions stopped at a plan's usage limit. */
+  limits?: readonly UsageLimitWait[];
+  now?: number;
 }): WorkModel {
   const { context, filters } = input;
   const projects = new Map(
@@ -338,6 +349,7 @@ export function buildWorkModel(input: {
       .map((workspace) => [workspace.id, workspace.name || "Untitled project"]),
   );
   const decisions = decisionsByTask(input.attention);
+  const limits = new Map(input.limits?.map((wait) => [wait.taskId, wait]));
 
   // The host refuses to archive a session while any task in its lineage is running.
   const protectedSessions = new Set(
@@ -367,6 +379,13 @@ export function buildWorkModel(input: {
     }
     const decision = decisions.get(task.id);
     const run: WorkRun = { task, at: runAt(task), ...statusOf(task, decision) };
+    // Stopped at a limit is not broken: it goes on by itself, or waits for the person's choice.
+    const limit = limits.get(task.id);
+    if (limit && (run.status === "failed" || run.status === "partial" || run.status === "review")) {
+      run.limit = limit;
+      run.status = limit.next ? "later" : "needs";
+      run.statusLabel = describeUsageLimit(limit, input.now);
+    }
     if (
       run.status === "needs" &&
       decision?.kind === "question" &&
@@ -492,6 +511,7 @@ export function buildWorkModel(input: {
       reviews,
       review: lead.review,
       deferredUntil: lead.deferredUntil,
+      limit: lead.limit,
       runs,
       archivableTaskIds,
       decision: decisions.get(lead.task.id),

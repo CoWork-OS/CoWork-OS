@@ -117,6 +117,7 @@ describe("createCompletionAlertDeduper", () => {
 
 describe("attachCompletionAlerts", () => {
   function setup(options: {
+    usageLimit?: { label: string; message: string };
     mode?: CompletionNotificationMode;
     focused?: boolean;
     showNotifications?: boolean;
@@ -137,6 +138,7 @@ describe("attachCompletionAlerts", () => {
       }),
       isAppFocused: () => options.focused ?? false,
       isRoutedElsewhere: () => options.routedElsewhere ?? false,
+      usageLimit: () => options.usageLimit,
       notify,
     });
     const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -249,5 +251,22 @@ describe("attachCompletionAlerts", () => {
     await status.settle();
     expect(status.notify).toHaveBeenCalledOnce();
     expect(status.notify).toHaveBeenCalledWith(expect.objectContaining({ type: "task_failed" }));
+  });
+
+  it("says that a session waits for a usage limit instead of calling it failed", async () => {
+    const usageLimit = { label: "ChatGPT limit reached", message: "Continues at 3:02 PM." };
+    const limited = setup({
+      usageLimit,
+      tasks: { "task-1": task({ status: "failed", error: "429" }) },
+    });
+    limited.emitter.emit("task_status", { taskId: "task-1", status: "failed" });
+    await limited.settle();
+    expect(limited.notify).toHaveBeenCalledWith({
+      type: "warning",
+      title: "ChatGPT limit reached · Draft the report",
+      message: "Continues at 3:02 PM.",
+      taskId: "task-1",
+      workspaceId: "ws-1",
+    });
   });
 });

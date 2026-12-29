@@ -32,6 +32,7 @@ export function ErrorDiagnosisStrip({
   guidance,
   reason,
   alert,
+  onSwitchModel,
 }: {
   facts: ErrorFacts;
   taskId?: string;
@@ -41,6 +42,8 @@ export function ErrorDiagnosisStrip({
   guidance?: string;
   /** The failure in the provider's or tool's own words. */
   reason?: string;
+  /** Opens this session's own model picker. Without it, "Switch model" opens the settings. */
+  onSwitchModel?: () => void;
   /** Announce the message to screen readers when it appears. */
   alert?: boolean;
 }) {
@@ -51,8 +54,11 @@ export function ErrorDiagnosisStrip({
 
   const run = (step: ErrorNextStep) => {
     switch (step) {
-      case "open_providers":
       case "switch_model":
+        if (onSwitchModel) onSwitchModel();
+        else openSettings("llm");
+        return;
+      case "open_providers":
         openSettings("llm");
         return;
       case "open_permissions":

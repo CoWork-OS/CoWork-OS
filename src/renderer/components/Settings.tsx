@@ -6,6 +6,7 @@ import type {
 } from "../../shared/host-api/provider-sign-in";
 import { hasHostMethods } from "../host/browser-capabilities";
 import { KeptPanels } from "./SettingsNav/KeptPanels";
+import { UsageLimitSetting } from "./UsageLimit/UsageLimitSetting";
 import { SettingsPageHeader } from "./SettingsNav/SettingsPageHeader";
 import { SettingsSidebar } from "./SettingsNav/SettingsSidebar";
 import { revealSetting, type SettingsAnchor } from "./SettingsNav/reveal-setting";
@@ -8385,6 +8386,8 @@ export function Settings({
             </div>
           )}
         </div>
+
+        <UsageLimitSetting />
 
         <div className="settings-section">
           <h3>Provider Failover</h3>

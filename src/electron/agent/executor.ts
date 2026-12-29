@@ -372,6 +372,7 @@ import {
   LLMRefusalError,
   classifyProviderError,
   resolveProviderRetryDelayMs,
+  type ProviderErrorClassification,
 } from "./llm/provider-error-classifier";
 import {
   providerResponseStop,
@@ -565,6 +566,8 @@ import {
 } from "./AcpxRuntimeRunner";
 import { resolveClaudeCodeTaskAccess } from "./claude-code/access";
 import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "./claude-code/admission";
+import { ClaudeCodeError } from "./claude-code/errors";
+import { CHATGPT_PLAN, CLAUDE_CODE_PLAN } from "../../shared/usage-limit-wait";
 import { canAddToClaudeCodeTurn, claudeCodeTurnPermits } from "./claude-code/provenance";
 import { CONTINUE_AFTER_RESTART_PROMPT, continueAfterRestart } from "./claude-code/resume";
 import type { ClaudeCodeRunner } from "./claude-code/runner";
@@ -4527,9 +4530,22 @@ export class TaskExecutor {
     images: ImageAttachment[] | undefined,
   ): Promise<AcpxPromptResult> {
     const runner = this.getAcpxRuntimeRunner(); // Rechecks scope after the asynchronous setup.
-    return "admitTurn" in runner
-      ? runner.prompt(prompt, await loadClaudeImages(images, this.getExternalRuntimeLabel()))
-      : runner.prompt(prompt);
+    if (!("admitTurn" in runner)) return runner.prompt(prompt);
+    try {
+      const result = await runner.prompt(
+        prompt,
+        await loadClaudeImages(images, this.getExternalRuntimeLabel()),
+      );
+      this.daemon.reportUsageLimit?.(this.task.id, null);
+      return result;
+    } catch (error) {
+      const reached = error instanceof ClaudeCodeError && error.reason === "limit_reached";
+      this.daemon.reportUsageLimit?.(
+        this.task.id,
+        reached ? { provider: CLAUDE_CODE_PLAN, resetsAt: error.limitResetsAt } : null,
+      );
+      throw error;
+    }
   }
 
   /** The runner of an agent the person added; it checks the access itself, on every turn. */
@@ -7927,6 +7943,8 @@ ${transcript}
   private jevLoopDecisionService: DecisionService | null | undefined;
   private jevP2DecisionService: DecisionService | null | undefined;
   private jevOutputGuardrailAttempts = 0;
+  /** The run and route that a plan's usage limit refused last; see reportUsageLimit. */
+  private usageLimitHit?: { runId: string; route: string };
   private providerFailoverSelections: Array<
     ReturnType<typeof LLMProviderFactory.resolveTaskModelSelection>
   > = [];
@@ -10840,6 +10858,7 @@ ${transcript}
         if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
         this.assertProviderTurnOpen();
         this.recordProviderStop(this.requireUsableProviderResponse(response));
+        this.reportUsageLimit();
         const elapsedMs = Date.now() - attemptStart;
         const stopReason = response?.stopReason;
         const contentBlocks = Array.isArray(response?.content) ? response.content.length : 0;
@@ -10949,6 +10968,7 @@ ${transcript}
         if (!isRetryable || attempt === maxAttempts - 1) {
           const stop = providerErrorStop(classification);
           if (stop) this.recordProviderStop(stop);
+          this.reportUsageLimit(classification, errorMessage);
           logger.info(
             `${this.logTag}[LLM ${llmCallId}] terminal failure: ${operation} ` +
               `(attempt ${attemptNumber}/${maxAttempts}, ${elapsedMs}ms, retryable=${isRetryable}) -> ${errorMessage}`,
@@ -10995,6 +11015,41 @@ ${transcript}
     }
 
     throw lastError || new Error(`${operation} failed after ${maxRetries + 1} attempts`);
+  }
+
+  /**
+   * Tells the daemon whether the model's last answer in this session was "your plan is used up",
+   * so the session can continue after the reset. Called without a failure after a good answer.
+   * Another failure in the refused run says nothing new; in a later run, it is what the person
+   * has to see now.
+   */
+  private reportUsageLimit(failure?: ProviderErrorClassification, message = ""): void {
+    const runId = this.task.runId ?? this.task.id;
+    const route = JSON.stringify([this.provider?.type, this.modelId]);
+    if (failure?.reason === "usage_limit") {
+      this.usageLimitHit = { runId, route };
+      this.daemon.reportUsageLimit?.(this.task.id, {
+        provider:
+          this.provider.type === "openai" && /chatgpt/i.test(message)
+            ? CHATGPT_PLAN
+            : this.provider.type,
+        modelKey: this.modelKey || this.modelId,
+        ...(failure.limitResetsAt !== undefined ? { resetsAt: failure.limitResetsAt } : {}),
+      });
+      return;
+    }
+    if (failure) {
+      if (failure.reason === "cancelled" || this.usageLimitHit?.runId === runId) return;
+      this.daemon.reportUsageLimit?.(this.task.id, {
+        failed: true,
+        modelKey: this.modelKey || this.modelId,
+      });
+      return;
+    }
+    // While a refused turn winds down, another model may still write its summary.
+    if (this.usageLimitHit?.runId === runId && this.usageLimitHit.route !== route) return;
+    this.usageLimitHit = undefined;
+    this.daemon.reportUsageLimit?.(this.task.id, null);
   }
 
   private normalizePositiveTokenLimit(value: unknown): number | null {
@@ -12340,6 +12395,7 @@ ${transcript}
       stepFailureReason === "rate_limited" ||
       stepFailureReason === "quota_exhausted" ||
       providerReason === "rate_limited" ||
+      providerReason === "usage_limit" ||
       providerReason === "quota_exhausted"
     ) {
       return "provider_quota";
@@ -35472,7 +35528,10 @@ ${this.formatGoalStatusMessage()}`;
       const goalAgentConfig = this.applyGoalTerminalState(rawError, "failed");
       const committed = this.daemon.failTask(
         this.task.id,
-        formatProviderErrorForDisplay(rawError, { task: this.task }),
+        formatProviderErrorForDisplay(rawError, {
+          task: this.task,
+          providerReason: classifyProviderError(error).reason,
+        }),
         {
           expectedRunId: this.task.runId ?? this.task.id,
           ...(goalAgentConfig ? { agentConfig: goalAgentConfig } : {}),
@@ -44972,8 +45031,12 @@ Return ONLY a JSON object:
         "Check the API key in Settings, then send your message again."
       );
     }
-    if (providerReason === "quota_exhausted" || providerReason === "rate_limited") {
-      return formatProviderErrorForDisplay(raw, { task: this.task });
+    if (
+      providerReason === "quota_exhausted" ||
+      providerReason === "usage_limit" ||
+      providerReason === "rate_limited"
+    ) {
+      return formatProviderErrorForDisplay(raw, { task: this.task, providerReason });
     }
 
     return (
@@ -45466,7 +45529,12 @@ Return ONLY a JSON object:
     const message = String(error?.message || "").toLowerCase();
     const errorCode = String(error?.code || error?.cause?.code || "").toLowerCase();
     const classifiedReason = classifyProviderError(error).reason;
-    if (error?.status === 429 || message.includes("rate limit") || message.includes("quota")) {
+    if (
+      error?.status === 429 ||
+      classifiedReason === "usage_limit" ||
+      message.includes("rate limit") ||
+      message.includes("quota")
+    ) {
       return "quota";
     }
     if (
@@ -45563,7 +45631,10 @@ Return ONLY a JSON object:
     const cooldownMs = Number.isFinite(cooldownSeconds)
       ? Math.max(0, Math.min(3600, Math.floor(cooldownSeconds))) * 1000
       : DEFAULT_FAILOVER_PRIMARY_RETRY_COOLDOWN_MS;
-    this.providerFailoverPreserveUntil = Date.now() + cooldownMs;
+    // A primary route at its plan's limit refuses every request until the stated reset.
+    const limitResetsAt =
+      this.providerFailoverIndex === 1 ? classifyProviderError(error).limitResetsAt : undefined;
+    this.providerFailoverPreserveUntil = Math.max(Date.now() + cooldownMs, limitResetsAt ?? 0);
     this.applyResolvedProviderSelection(nextSelection);
     this.emitRoutingState({
       routeReason,

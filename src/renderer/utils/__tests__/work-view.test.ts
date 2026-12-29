@@ -44,6 +44,35 @@ function build(tasks: Task[], filters: Partial<WorkFilters> = {}, attention: Att
 }
 
 describe("buildWorkModel", () => {
+  it("lists a session stopped at a usage limit as waiting, not as failed", () => {
+    const limit = { provider: "chatgpt", hitAt: NOW, continued: 0, resetsAt: NOW + 60 * MIN };
+    const next = { at: NOW + 61 * MIN, how: "continue" as const };
+    const model = buildWorkModel({
+      tasks: [
+        task("asks", { status: "failed" }),
+        task("waits", { status: "failed" }),
+        task("works", { status: "executing" }),
+      ],
+      limits: [
+        { ...limit, taskId: "asks" },
+        { ...limit, taskId: "waits", next },
+        { ...limit, taskId: "works" },
+      ],
+      workspaces,
+      attention: [],
+      context,
+      filters: DEFAULT_WORK_FILTERS,
+      now: NOW,
+    });
+    const rows = new Map(model.groups[0].rows.map((row) => [row.task.id, row]));
+    expect(rows.get("asks")).toMatchObject({ status: "needs", nextAction: "Open session" });
+    expect(rows.get("asks")?.statusLabel).toMatch(/^Limit resets at /);
+    expect(rows.get("waits")).toMatchObject({ status: "later" });
+    expect(rows.get("waits")?.statusLabel).toMatch(/^Continues at /);
+    expect(rows.get("works")?.status).toBe("running");
+    expect(model.counts.failed).toBe(0);
+  });
+
   it("names each session's status from the shared rules", () => {
     const model = build([
       task("waiting", { status: "paused", terminalStatus: "needs_user_action" }),

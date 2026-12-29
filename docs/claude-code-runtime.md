@@ -155,6 +155,7 @@ Settings shows how much of your 5-hour, weekly and per-model weekly limits is us
 - **Cost.** `/usage` makes no model call. CoWork checks that on every read and stops asking if a version ever makes one.
 - **What is kept.** Percentages, the name of each limit, reset times and the state of extra usage, in memory only.
 - **What it means.** The figures are Claude Code's own, include your use outside CoWork, and don't include your use since they were read. A limit that has reset since then shows no percentage until the next read, and the figures of one account are removed when CoWork sees another one. CoWork only shows them. It never uses them to change your account, model or runtime.
+- **When a turn stops at a limit.** The session shows the reset time and **Remind me when it resets**, which sends you a notification once the limit has reset. CoWork never continues a Claude Code session by itself: it runs only on messages you send.
 
 With an API key or a cloud provider there are no plan limits, and Settings says so. What can't be read is left out instead of guessed, and the panel says so.
 
@@ -169,7 +170,7 @@ With an API key or a cloud provider there are no plan limits, and Settings says 
 | Your plan is not used | An API key takes priority. Look for `ANTHROPIC_API_KEY` or a key helper in your setup |
 | Claude Code can't keep to this access profile's limits | Choose **Ask for approval**, **Approve for me** or **Full access** in the access menu |
 | Approve for me refuses with "Auto mode is unavailable" | Its safety check runs on Anthropic's servers and does not work through every proxy or gateway. Choose another access |
-| A limit was reached | Wait for the reset, or start a new session with another model |
+| A limit was reached | Choose **Remind me when it resets** and send your message after the reset, or continue with another model from the model menu |
 
 ## What was tested, and what was not
 

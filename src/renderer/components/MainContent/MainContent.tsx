@@ -251,6 +251,10 @@ import {
 } from "../KeepFileCurrent/keep-file-current-context";
 import { useKeptCurrentFiles } from "../../hooks/useKeptCurrentFiles";
 import { ErrorDiagnosisStrip } from "../ErrorDiagnosis/ErrorDiagnosisStrip";
+import { UsageLimitCard } from "../UsageLimit/UsageLimitCard";
+import { takesUnattendedTurns } from "../../../shared/automated-task-detection";
+import { choseAnotherModel } from "../../../shared/usage-limit-wait";
+import { useUsageLimitWait } from "../../state/usage-limit-store";
 import { TemporarySessionBadge } from "./TemporarySessionBadge";
 import {
   browserTabAddress,
@@ -438,7 +442,6 @@ import {
   connectedAgentAccessMessage,
   isPersonalRuntime,
 } from "../../../shared/connected-agents";
-import { canAskWatchedSession } from "../../../shared/pull-request-watch";
 import { describeAgentAccess, useAgentSessions } from "../../connected-agents/use-connected-agents";
 import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
 import { ClaudeCodeLimitRing } from "../ClaudeCodeLimits";
@@ -1603,6 +1606,8 @@ function MainContentComponent({
   );
   const comparing = repository?.checkout.mode === "compare";
   const searchDraftModels = useRef<() => void>(null);
+  const searchSessionModels = useRef<() => void>(null);
+  const usageLimitWait = useUsageLimitWait(task?.id);
   const repositoryLocation = useRef<HTMLSelectElement>(null);
   const [partialComparison, setPartialComparison] = useState<{
     workspaceId: string;
@@ -10210,7 +10215,31 @@ function MainContentComponent({
   const runOutcome = classifyRunOutcome(task);
   const needsReconcile = runOutcome.nextAction === "reconcile";
   // What the task's state asks of the person. One card says it, in place of the status strip.
+  const chooseSessionModel =
+    remoteSession || isReplayMode || runsClaudeCode || runningAgentName
+      ? undefined
+      : () => searchSessionModels.current?.();
   const statusNotice = ((): TaskStatusNotice | undefined => {
+    // A plan that is used up for now is a wait, not a failure.
+    if (usageLimitWait && !isTaskWorking && !remoteSession && !isReplayMode && !needsReconcile) {
+      return {
+        tone: usageLimitWait.next ? "neutral" : "warning",
+        icon: <Hourglass />,
+        message: (
+          <UsageLimitCard
+            wait={usageLimitWait}
+            askable={takesUnattendedTurns(task)}
+            switchedTo={
+              choseAnotherModel(task, usageLimitWait)
+                ? (availableModels.find((model) => model.key === selectedModel)?.displayName ??
+                  selectedModel)
+                : undefined
+            }
+            onChooseModel={chooseSessionModel}
+          />
+        ),
+      };
+    }
     if (task.status === "failed") {
       return {
         tone: "danger",
@@ -10227,6 +10256,7 @@ function MainContentComponent({
             reason={failureReasonForDisplay(taskStatusStripModel.failureLabel ?? "")}
             alert
             canRetry={!remoteSession && !canRetryVerification(task) && !needsReconcile}
+            onSwitchModel={chooseSessionModel}
           />
         ),
       };
@@ -10476,7 +10506,7 @@ function MainContentComponent({
               <PullRequestChips
                 taskId={task.id}
                 pullRequests={sessionPullRequests}
-                askable={canAskWatchedSession(task)}
+                askable={takesUnattendedTurns(task)}
               />
             )}
             {task && (
@@ -11735,6 +11765,7 @@ function MainContentComponent({
               {uiDensity === "focused" && runsClaudeCode && claudeCodeDropdown}
               {uiDensity === "focused" && !runsClaudeCode && (
                 <ModelDropdown
+                  searchRef={searchSessionModels}
                   scopeLabel="This conversation"
                   sessionAccessLabel={remoteSession ? undefined : selectedAccessProfileLabel}
                   models={availableModels}
@@ -11861,6 +11892,7 @@ function MainContentComponent({
                   claudeCodeDropdown
                 ) : (
                   <ModelDropdown
+                    searchRef={searchSessionModels}
                     scopeLabel="This conversation"
                     sessionAccessLabel={remoteSession ? undefined : selectedAccessProfileLabel}
                     models={availableModels}

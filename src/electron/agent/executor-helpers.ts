@@ -1376,6 +1376,7 @@ export class ToolFailureTracker {
     const structured = classifyProviderError(structuredError, { structuredOnly: true });
     const quota =
       structured.reason === "quota_exhausted" ||
+      structured.reason === "usage_limit" ||
       structured.reason === "rate_limited" ||
       failure?.failureClass === "provider_quota" ||
       failure?.failureClass === "provider_rate_limit";
@@ -1408,7 +1409,8 @@ export class ToolFailureTracker {
       if (
         !scope &&
         failure?.providerErrorScope !== "global" &&
-        structured.reason !== "quota_exhausted"
+        structured.reason !== "quota_exhausted" &&
+        structured.reason !== "usage_limit"
       )
         return false;
       const delay =

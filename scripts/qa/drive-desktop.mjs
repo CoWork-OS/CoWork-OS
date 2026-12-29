@@ -21,7 +21,8 @@
 //              is the newest. All are in the sidebar when the steps start
 //   profile    folder of the throwaway profile
 //   model      the local scripted model. `model.reply = ({ messages, tools }) => "text"` or a
-//              message with tool_calls; `model.requests` lists what the app sent
+//              message with tool_calls; `model.requests` lists what the app sent. While
+//              `model.refuse = { status, headers, body }` is set, every request gets that error
 //   relaunch() quits and starts the app again on the same profile; returns the new { page, app }.
 //              relaunch({ crash: true }) kills it at once instead, as a crash of the computer does;
 //              `whileClosed` runs before it starts again. Pass standby: true for a separate disposable profile.
@@ -104,7 +105,7 @@ export function answer(body, reply) {
 
 /** A local OpenAI-compatible model. */
 export async function startModel() {
-  const model = { requests: [], reply: () => "Done." };
+  const model = { requests: [], reply: () => "Done.", refuse: null, names: [MODEL] };
   const server = http.createServer(async (request, response) => {
     const json = (status, body) => {
       response.writeHead(status, { "Content-Type": "application/json" });
@@ -112,13 +113,18 @@ export async function startModel() {
     };
     try {
       if (request.url === "/v1/models")
-        return json(200, { data: [{ id: MODEL, object: "model" }] });
+        return json(200, { data: model.names.map((id) => ({ id, object: "model" })) });
       if (request.url !== "/v1/chat/completions")
         return json(404, { error: { message: "Not found" } });
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       model.requests.push(body);
+      if (model.refuse) {
+        for (const [name, value] of Object.entries(model.refuse.headers ?? {}))
+          response.setHeader(name, value);
+        return json(model.refuse.status, model.refuse.body);
+      }
       const message = answer(body, model.reply);
       return json(200, {
         id: `chatcmpl-${model.requests.length}`,

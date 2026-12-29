@@ -50,6 +50,8 @@ import type { OpenReview } from "../BranchReview/open-review";
 import { reviewDestination, workReviewKey } from "../../utils/work-review-navigation";
 import { useWorkReviewNavigation } from "./useWorkReviewNavigation";
 import { usePullRequestWatches } from "../../state/pull-request-watch-store";
+import { useUsageLimits } from "../../state/usage-limit-store";
+import { planName } from "../../../shared/usage-limit-text";
 import { PullRequestWatchList } from "./PullRequestWatchList";
 import "./work-view.css";
 
@@ -62,7 +64,7 @@ const STATUS_TABS: Array<{ id: WorkStatusFilter; label: string }> = [
   { id: "all", label: "All" },
   { id: "needs", label: "Needs you" },
   { id: "running", label: "Running" },
-  { id: "later", label: "Snoozed" },
+  { id: "later", label: "Later" },
 ];
 
 /** How finished work ended. A menu, so the tabs stay the few that say what to do now. */
@@ -277,6 +279,7 @@ function WorkPane({
   }, [coverage?.loading]);
   const now = Date.now();
 
+  const { waits: limits } = useUsageLimits();
   const model = useMemo(
     () =>
       buildWorkModel({
@@ -285,10 +288,11 @@ function WorkPane({
         attention: attention.items,
         deferred: questions.deferred,
         reviews,
+        limits,
         context,
         filters,
       }),
-    [tasks, workspaces, attention.items, questions.deferred, reviews, context, filters],
+    [tasks, workspaces, attention.items, questions.deferred, reviews, limits, context, filters],
   );
 
   const reveal = useCallback(
@@ -906,6 +910,12 @@ function WorkDetail({
   const followUp = describeOutcomeFollowUp(task, outcome);
   const guidance =
     row.review?.summary ??
+    (row.limit &&
+      `The ${planName(row.limit.provider)} usage limit is reached. ${
+        row.limit.next?.how === "continue"
+          ? "The session goes on by itself while CoWork is open."
+          : "Open the session to go on after the reset."
+      }`) ??
     (row.decision?.kind === "session"
       ? row.decision.detail
       : row.decision?.title || (followUp === NO_OUTCOME_DETAIL ? "" : followUp));

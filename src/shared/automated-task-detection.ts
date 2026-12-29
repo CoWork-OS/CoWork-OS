@@ -1,3 +1,4 @@
+import { isPersonalRuntime } from "./connected-agents";
 import type { Task } from "./types";
 
 const AUTOMATED_TITLE_PATTERNS: RegExp[] = [
@@ -56,5 +57,18 @@ export function continuesAfterTurn(task: Task): boolean {
     !task.parentTaskId &&
     !isAutomatedTaskLike(task) &&
     task.agentConfig?.cli?.owner !== "cowork-run"
+  );
+}
+
+/**
+ * Whether CoWork may ask this session to continue. Agents the person installed or added only take
+ * messages the person sends (their admission checks refuse anything else), and a scheduled task or
+ * a sub-agent doesn't continue after its turn. Those sessions are never started for the person.
+ */
+export function takesUnattendedTurns(task: Task): boolean {
+  return (
+    continuesAfterTurn(task) &&
+    !isPersonalRuntime(task.agentConfig) &&
+    !task.agentConfig?.externalRuntime
   );
 }

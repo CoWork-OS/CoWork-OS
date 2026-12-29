@@ -1,11 +1,12 @@
 import { canRespondToTaskRequest } from "../../shared/run-outcome-presentation";
+import { sessionBranchName } from "../../shared/message-rerun";
 import type { Task } from "../../shared/types";
 import { classifyTaskActivity } from "../../shared/attention";
 import { taskAgentLabel } from "../../shared/task-agent-label";
 
 export function sidebarSessionIdentity(task: Task): string {
   const variant = task.agentConfig?.compareVariant;
-  const branch = task.worktreeBranch || task.branchLabel;
+  const branch = sessionBranchName(task);
   // Keep ordinary chats to a single line.
   if (
     !branch &&

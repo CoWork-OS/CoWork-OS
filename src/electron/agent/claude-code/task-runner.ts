@@ -21,6 +21,7 @@ import {
   eventsSinceEntry,
   findSavedSession,
   firstPromptOf,
+  openingSourceOf,
   forkedConversation,
   SESSION_EVENT_TYPE,
   SESSION_FIELD,
@@ -139,7 +140,7 @@ export function createClaudeCodeTaskRunner(input: {
       // It gets one reply to judge, not the conversation of the session it is about.
       if (review) return "";
       const task = input.getTask();
-      const source = task.branchFromTaskId ? daemon.getTask?.(task.branchFromTaskId) : undefined;
+      const source = openingSourceOf(task, (id) => daemon.getTask?.(id));
       const messages =
         daemon.getTaskEvents?.(taskId, { types: ["user_message", "assistant_message"] }) ?? [];
       const log = daemon.getTaskEvents?.(taskId, { types: [SESSION_EVENT_TYPE] }) ?? [];

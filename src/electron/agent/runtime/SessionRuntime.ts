@@ -4292,9 +4292,10 @@ export class SessionRuntime {
    * return from another runtime this text is all the new model gets, so answers stay whole.
    */
   private restoreFromEventText(events: TaskEvent[], returned: boolean): void {
-    const answerLimit = returned ? 20_000 : 500;
-    const conversationParts: string[] = [];
     const task = this.deps.getTask();
+    // A fork from an earlier message has only this text too: the source's saved state is newer.
+    const answerLimit = returned || task.branchFromTaskId ? 20_000 : 500;
+    const conversationParts: string[] = [];
     conversationParts.push(`Original task: ${task.title}`);
     conversationParts.push(`Task details: ${task.prompt}`);
     conversationParts.push("");

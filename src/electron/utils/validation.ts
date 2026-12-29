@@ -57,7 +57,7 @@ import {
 const _MAX_STRING_LENGTH = 10000;
 const MAX_PATH_LENGTH = 4096;
 const MAX_TITLE_LENGTH = 500;
-const MAX_PROMPT_LENGTH = 500000; // ~125K tokens; fits within 200K-token model context
+export const MAX_PROMPT_LENGTH = 500000; // ~125K tokens; fits within 200K-token model context
 const MAX_IMAGES_PER_MESSAGE = 5;
 const MAX_TOTAL_TASK_IMAGE_BYTES = 125 * 1024 * 1024;
 const MAX_IMAGE_ATTACHMENT_BYTES = 25 * 1024 * 1024;

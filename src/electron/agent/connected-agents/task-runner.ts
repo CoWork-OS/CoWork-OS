@@ -4,7 +4,12 @@ import type { Task, Workspace } from "../../../shared/types";
 import { loadPolicies } from "../../admin/policies";
 import { assertAcpxExecutionAuthority } from "../AcpxRuntimeRunner";
 import { UNATTENDED_ANSWER_MS } from "../approval-timeouts";
-import { earlierConversation, eventsSinceEntry, firstPromptOf } from "../claude-code/history";
+import {
+  earlierConversation,
+  eventsSinceEntry,
+  firstPromptOf,
+  openingSourceOf,
+} from "../claude-code/history";
 import { NobodyAnswered } from "../claude-code/permission";
 import type { AgentDaemon } from "../daemon";
 import { ENTERED_AGENT_FIELD, findSavedAgentSession, SAVED_SESSION_FIELD } from "./history";
@@ -69,7 +74,7 @@ export function createConnectedAgentTaskRunner(input: {
       }),
     earlierConversation: () => {
       const task = input.getTask();
-      const source = task.branchFromTaskId ? daemon.getTask(task.branchFromTaskId) : undefined;
+      const source = openingSourceOf(task, (id) => daemon.getTask(id));
       const messages = daemon.getAgentReplayEvents(taskId, "messages");
       return earlierConversation(messages, firstPromptOf(source ?? task));
     },

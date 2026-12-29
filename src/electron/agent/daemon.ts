@@ -267,6 +267,7 @@ import { closeTaskConnection } from "./connected-agents/connection";
 import { ENTERED_AGENT_FIELD } from "./connected-agents/history";
 import { connectedAgentRuntime } from "./connected-agents/settings";
 import {
+  getConnectedAgentRuntime,
   isPersonalRuntime,
   personalRuntimeName,
   type ConnectedAgentChoices,
@@ -548,6 +549,7 @@ import { WorktreeManager } from "../git/WorktreeManager";
 import { commitOutputs } from "../git/commit-outputs";
 import { excludeResumeCheckpoints } from "./workspace-private-paths";
 import { assertContinuationCheckout, planForkCheckout } from "./checkout-continuation";
+import { ForkSendError, holdsTurn, MessageRerunService, type ForkRerun } from "./message-rerun";
 import { checkoutHold } from "../../shared/checkout-continuation";
 import {
   assertWorkspaceFilesystemAccess,
@@ -1040,6 +1042,8 @@ type DaemonFollowUpOptions = Pick<
   queuedFollowUp?: TaskFollowUpInput;
   /** Browser-captured bytes; persisted before executor admission. */
   capturedAttachments?: QueuedAttachmentBytes[];
+  /** Facts from CoWork itself that go to the model after the message and aren't shown in it. */
+  contextNote?: string;
   /** Private browser idempotency identity persisted with the durable user-message receipt. */
   requestFingerprint?: string;
   /** Set only by orphan recovery when the accepted user turn is already in the transcript. */
@@ -1197,6 +1201,7 @@ export class AgentDaemon extends EventEmitter {
   private turnChangeJournal?: TurnChangeJournal;
   private sessionOutputs?: SessionOutputRecorder;
   private secondOpinions?: SecondOpinionService;
+  private messageReruns?: MessageRerunService;
   private handoffs?: AgentHandoffService;
   private activityRepo: ActivityStore;
   private agentRoleRepo: AgentRoleStore;
@@ -5672,6 +5677,8 @@ export class AgentDaemon extends EventEmitter {
     keepPromptProvenance?: boolean;
     /** True only when the person sent `initialMessage` from this app's own window. */
     sentFromMainWindow?: boolean;
+    /** The fork runs `initialMessage` in place of the message at `fromEventId`. */
+    rerun?: ForkRerun;
   }): Promise<Task> {
     const sourceTask = this.taskRepo.findById(params.taskId);
     if (!sourceTask) {
@@ -5699,7 +5706,8 @@ export class AgentDaemon extends EventEmitter {
       typeof params.initialMessage === "string" ? params.initialMessage.trim() : "";
     const forkHistory = this.buildForkHistory(sourceEvents, {
       fromEventId: params.fromEventId,
-      useSelectedUserMessageAsPrompt: !explicitPrompt,
+      // The edited message is sent as a message; the session's opening prompt stays the source's.
+      useSelectedUserMessageAsPrompt: !explicitPrompt && !params.rerun,
     });
     const branchLabel =
       typeof params.branchLabel === "string" && params.branchLabel.trim().length > 0
@@ -5719,7 +5727,9 @@ export class AgentDaemon extends EventEmitter {
       params.keepPromptProvenance === true && !explicitPrompt && !forkHistory.prefillPrompt,
     );
 
-    const forkPlan = params.sideChat ? undefined : await planForkCheckout(this, sourceTask);
+    const forkPlan = params.sideChat
+      ? undefined
+      : await planForkCheckout(this, sourceTask, params.rerun?.before);
     // A branch of a second opinion is a conversation of its own, not another review.
     const { secondOpinion: _review, ...copiedConfig } = sourceTask.agentConfig ?? {};
     const sourceAgentConfig = sourceTask.agentConfig && copiedConfig;
@@ -5749,7 +5759,7 @@ export class AgentDaemon extends EventEmitter {
       : (forkPlan?.config ?? sourceAgentConfig);
 
     const { task: forkedTask, derived } = this.createTaskRecord({
-      title: `${sourceTask.title} (${branchLabel})`,
+      title: params.rerun?.title ?? `${sourceTask.title} (${branchLabel})`,
       prompt: nextPrompt,
       workspaceId: sourceTask.workspaceId,
       agentConfig: sideChatAgentConfig,
@@ -5757,8 +5767,8 @@ export class AgentDaemon extends EventEmitter {
       ...forkProvenance,
       taskOverrides: {
         sessionId: crypto.randomUUID(),
-        branchFromTaskId: sourceTask.id,
-        branchFromEventId: params.fromEventId,
+        branchFromTaskId: params.rerun?.origin.taskId ?? sourceTask.id,
+        branchFromEventId: params.rerun?.origin.messageId ?? params.fromEventId,
         branchLabel,
         ...(sourceTask.assignedAgentRoleId
           ? { assignedAgentRoleId: sourceTask.assignedAgentRoleId }
@@ -5797,6 +5807,8 @@ export class AgentDaemon extends EventEmitter {
           status: "failed",
           error: "Could not create an isolated branch. The original is unchanged.",
         });
+        // Nothing ran in it, so an edited message doesn't get it as a version.
+        if (params.rerun) throw new ForkSendError(forkedTask.id, error);
         throw error;
       }
     }
@@ -5809,7 +5821,46 @@ export class AgentDaemon extends EventEmitter {
       sideChat: params.sideChat === true,
     });
     this.logTaskIntentRouted(forkedTask.id, derived);
-    if (initialMessage) {
+    if (initialMessage && params.rerun) {
+      // The person waits for this one: what stops it goes back to the message they edited.
+      this.carryUntrustedSources(sourceTask.id, forkedTask.id);
+      const messageId = crypto.randomUUID();
+      if (params.sentFromMainWindow === true) {
+        claudeCodeTurnPermits.permitMessage(forkedTask.id, initialMessage, messageId);
+      }
+      const sent = this.sendMessage(
+        forkedTask.id,
+        initialMessage,
+        params.rerun.images,
+        params.rerun.quotedAssistantMessage,
+        {
+          ...(params.keepPromptProvenance === true ? USER_TYPED_FOLLOW_UP : {}),
+          messageId,
+          messageSource: "user",
+          deliveryMode: "follow_up",
+          returnOnAccepted: true,
+          ...(params.rerun.integrationMentions
+            ? { integrationMentions: params.rerun.integrationMentions }
+            : {}),
+          ...(params.rerun.note ? { contextNote: params.rerun.note } : {}),
+        },
+      );
+      if (getConnectedAgentRuntime(forkedTask.agentConfig)) {
+        // These agents answer only at the end of the turn, so nothing can wait for them here.
+        sent.catch((error) => {
+          log.error(`[AgentDaemon] Edited message in ${forkedTask.id} failed:`, error);
+          this.logEvent(forkedTask.id, "error", {
+            error: String((error as Any)?.message || error),
+          });
+        });
+      } else {
+        try {
+          await sent;
+        } catch (error) {
+          throw new ForkSendError(forkedTask.id, error);
+        }
+      }
+    } else if (initialMessage) {
       if (params.sentFromMainWindow === true) {
         claudeCodeTurnPermits.permitMessage(forkedTask.id, initialMessage);
       }
@@ -5832,6 +5883,49 @@ export class AgentDaemon extends EventEmitter {
     }
 
     return forkedTask;
+  }
+
+  /** Edited messages, each run again in a session of its own. */
+  getMessageReruns(): MessageRerunService {
+    this.messageReruns ??= new MessageRerunService({
+      getTask: (taskId) => this.taskRepo.findById(taskId),
+      // Straight from the store: getTaskEvents leaves out where a copied message came from.
+      getUserMessages: (taskId) => this.eventRepo.findByTaskIdAndTypes(taskId, ["user_message"]),
+      findReruns: (taskId) => this.taskRepo.findMessageReruns(taskId),
+      isWorking: (task) => this.getExecutorForTask(task.id)?.isRunning === true || holdsTurn(task),
+      stop: (taskId) => this.cancelTask(taskId, { waitForIdle: true }),
+      listChanges: (taskId, since) => this.listTurnChangesSince(taskId, since),
+      undoChanges: (taskId, since) => this.undoTurnChangesSince(taskId, since),
+      getBranch: async (task) => {
+        const info = await this.worktreeManager.getWorktreeInfo(task.id);
+        if (!info) return null;
+        const open = info.status === "active" || info.status === "conflict";
+        return {
+          baseBranch: info.baseBranch,
+          // A merged branch's work is in the base by now, so a new one starts from there.
+          baseCommit: open ? info.baseCommit : undefined,
+          uncommittedFiles: open
+            ? (await this.worktreeManager.inspectCandidate(info)).candidate.pending.length
+            : 0,
+        };
+      },
+      fork: (params) => this.forkTaskSession(params),
+      startNew: async ({ images, fromMainWindow, source, ...params }) => {
+        const { task, derived } = this.createTaskRecord(params);
+        if (source.successCriteria)
+          this.taskRepo.update(task.id, { successCriteria: source.successCriteria });
+        this.carryUntrustedSources(source.id, task.id);
+        this.logTaskIntentRouted(task.id, derived);
+        if (fromMainWindow) claudeCodeTurnPermits.permitTask(task.id);
+        try {
+          await this.startTask(this.taskRepo.findById(task.id) ?? task, images);
+        } catch (error) {
+          throw new ForkSendError(task.id, error);
+        }
+        return task;
+      },
+    });
+    return this.messageReruns;
   }
 
   /** Create a dormant, visible continuation. No queued run or previous tool calls are replayed. */
@@ -21202,6 +21296,36 @@ export class AgentDaemon extends EventEmitter {
     return result;
   }
 
+  /** The files a task changed since a moment, over all its turns, or null when there are none. */
+  async listTurnChangesSince(taskId: string, since: number): Promise<TurnChangeSet | null> {
+    return this.getTurnChangeJournal().listSince(
+      taskId,
+      since,
+      this.turnStartsFor(taskId),
+      this.workspacePathForTask(taskId),
+    );
+  }
+
+  /** Put every file a task changed since a moment back as it was. Refused while it works. */
+  async undoTurnChangesSince(taskId: string, since: number): Promise<TurnChangesUndoResult> {
+    const blocked = this.turnChangeBlockedByStatus(taskId);
+    if (blocked) return { ok: false, restored: [], error: blocked };
+    const workspacePath = this.workspacePathForTask(taskId);
+    const result = await this.getTurnChangeJournal().undoSince(
+      taskId,
+      since,
+      this.turnStartsFor(taskId),
+      workspacePath,
+    );
+    if (result.restored.length > 0) {
+      this.logEvent(taskId, "turn_changes_undone", {
+        files: result.restored.map((filePath) => toWorkspaceRelativePath(workspacePath, filePath)),
+        complete: result.ok,
+      });
+    }
+    return result;
+  }
+
   private turnChangeBlockedByStatus(taskId: string): string | null {
     const task = this.taskRepo.findById(taskId);
     if (!task) return "Session not found.";
@@ -21767,9 +21891,13 @@ export class AgentDaemon extends EventEmitter {
     const annotationContext = await this.buildAnnotationFollowUpContext(taskId, message);
     const turnUndo = await this.buildTurnUndoFollowUpNote(taskId);
     assertStillAdmitted();
-    const effectiveMessage = turnUndo.note
-      ? `${annotationContext.message}\n\n${turnUndo.note}`
-      : annotationContext.message;
+    const effectiveMessage = [
+      annotationContext.message,
+      turnUndo.note,
+      effectiveOptions?.contextNote,
+    ]
+      .filter((part, index) => index === 0 || Boolean(part))
+      .join("\n\n");
     if (turnUndo.turnKeys.length > 0) {
       // Told only once the message is admitted, so a refused message does not lose the note.
       await this.getTurnChangeJournal()

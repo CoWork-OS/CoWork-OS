@@ -731,6 +731,7 @@ import { isMainWindowSender, setupClaudeCodeHandlers } from "./claude-code-handl
 import { setupOnboardingHandlers } from "./onboarding-handlers";
 import { setupSecondOpinionHandlers } from "./second-opinion-handlers";
 import { setupAgentHandoffHandlers } from "./agent-handoff-handlers";
+import { setupMessageRerunHandlers } from "./message-rerun-handlers";
 import { setupWorktreeHandlers } from "./worktree-handlers";
 import { setWorkspaceRootsSource } from "../agent/claude-code/locate";
 import { claudeCodeTurnPermits } from "../agent/claude-code/provenance";
@@ -11653,6 +11654,26 @@ export async function setupIpcHandlers(
     getMainWindow: computerUseMainWindow,
     authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
     service: () => agentDaemon.getAgentHandoffs(),
+  });
+  setupMessageRerunHandlers({
+    getMainWindow: computerUseMainWindow,
+    isOwner: isLocalOwner,
+    authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
+    service: () => agentDaemon.getMessageReruns(),
+    onCreated: async (task, sourceTaskId) => {
+      try {
+        await workContextService.attachForkedTask(task, sourceTaskId);
+      } catch (error) {
+        logger.warn("Failed to register the edited message's WorkContext:", error);
+      }
+    },
+    discard: async (taskId) => {
+      try {
+        await deleteTaskCompletely(taskId);
+      } catch (error) {
+        logger.warn("Failed to remove a session whose edited message was refused:", error);
+      }
+    },
   });
   setupSecondOpinionHandlers({
     getMainWindow: computerUseMainWindow,

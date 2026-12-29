@@ -98,6 +98,23 @@ export class GitService {
     return stdout.trim();
   }
 
+  /**
+   * The branch's last commit made by `before`, or `base` when it had none of its own yet. Git
+   * keeps whole seconds: `later` names commits known to have come after it in the same second.
+   */
+  static async getCommitBefore(
+    repoPath: string,
+    base: string,
+    before: number,
+    later: ReadonlySet<string>,
+  ): Promise<string> {
+    const { stdout } = await GitService.exec(
+      ["rev-list", "--first-parent", `--before=${new Date(before).toISOString()}`, `${base}..HEAD`],
+      repoPath,
+    );
+    return stdout.split("\n").find((commit) => commit && !later.has(commit)) ?? base;
+  }
+
   static async getLocalBranches(repoPath: string): Promise<string[]> {
     const { stdout } = await GitService.exec(
       ["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads/"],

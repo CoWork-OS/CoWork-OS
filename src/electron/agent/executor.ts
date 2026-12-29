@@ -1585,6 +1585,8 @@ export class TaskExecutor {
   } | null = null;
   private readonly promptSectionCache = new Map<string, string | null>();
   private lastUserMessage: string;
+  /** The latest follow-up as the conversation shows it, without what the host added for the model. */
+  private lastFollowUpText?: string;
   /**
    * The words the user typed in the latest message to this task, or "" when that message was
    * injected: an automation, heartbeat, trigger or webhook follow-up, another agent's message,
@@ -2476,7 +2478,7 @@ export class TaskExecutor {
     if (this.cancelled || this.task.runId !== expectedRunId) return;
     const committed = await this.daemon.completeTask(this.task.id, trimmedSummary || undefined, {
       expectedRunId,
-      followUp: { message, userMessage: this.lastUserMessage },
+      followUp: { message, userMessage: this.lastFollowUpText ?? this.lastUserMessage },
       ...reviewMetadata,
       terminalStatus: clearFailureAfterGoal
         ? "ok"
@@ -9600,6 +9602,7 @@ ${transcript}
     this.guardrailPhaseBEnabled = isFeatureEnabled("COWORK_GUARDRAIL_PHASE_B", true);
     const canonicalPrompt = this.getContractPrompt();
     this.lastUserMessage = canonicalPrompt;
+    this.lastFollowUpText = undefined;
     this.captureUserAuthoredTaskText();
     this.getSessionRuntime().setRecoveryRequestActive(this.isRecoveryIntent(this.lastUserMessage));
     this.capabilityUpgradeRequested = this.isCapabilityUpgradeIntent(this.lastUserMessage);
@@ -34757,6 +34760,7 @@ ${this.formatGoalStatusMessage()}`;
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
       this.restoreLostTemporaryFolder();
+      this.appendTaskContextNote("BEFORE YOU START:", this.task.agentConfig?.startNote ?? "");
       await this.toolRegistry?.refreshUnreachableTools?.();
       await this.executeUnlocked();
     });
@@ -35020,7 +35024,9 @@ ${this.formatGoalStatusMessage()}`;
       }
 
       if (this.isAcpxExternalRuntimeTask()) {
-        await this.runSelectedAcpx("initial", () => this.executeWithAcpxRuntime(initialPrompt));
+        const startNote = this.task.agentConfig?.startNote;
+        const firstMessage = startNote ? `${initialPrompt}\n\n${startNote}` : initialPrompt;
+        await this.runSelectedAcpx("initial", () => this.executeWithAcpxRuntime(firstMessage));
         return;
       }
 
@@ -46210,6 +46216,7 @@ Return ONLY a JSON object:
     this.waitingForUserInput = false;
     this.paused = false;
     this.lastUserMessage = message;
+    this.lastFollowUpText = opts?.messageContext?.typedText ?? message;
     // Every follow-up arrives here looking like a user message: automation and heartbeat
     // prompts, another agent's handoff, answer buttons and page code included. Only a message
     // its send path marked "user_typed" counts as the user's words for the admin lane.

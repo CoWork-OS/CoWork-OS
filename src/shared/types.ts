@@ -2731,6 +2731,8 @@ export interface AgentConfig {
   sideChatTurnContext?: string;
   /** Set only by the daemon, on the hidden session of a second opinion: what it is about. */
   secondOpinion?: import("./second-opinion").SecondOpinionConfig;
+  /** Set only by the daemon: facts for the model's first turn that the conversation doesn't show. */
+  startNote?: string;
   /** Issued in the main process. Reopening the same transfer returns the existing task. */
   agentHandoff?: import("./agent-handoff").AgentHandoffReceipt;
   /** Internal scheduled-job identifier used to prevent duplicate cron task creation after restarts. */

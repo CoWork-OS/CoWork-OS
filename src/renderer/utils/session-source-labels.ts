@@ -1,3 +1,4 @@
+import { sessionBranchName } from "../../shared/message-rerun";
 import { taskAgentLabel } from "../../shared/task-agent-label";
 import type { Task } from "../../shared/types";
 
@@ -16,7 +17,7 @@ export function sessionSourceLabels(
     if (previous && previous !== id) duplicateTitles.add(name);
     firstByTitle.set(name, id);
     const label = task
-      ? [task.worktreeBranch || task.branchLabel, taskAgentLabel(task)].filter(Boolean).join(" · ")
+      ? [sessionBranchName(task), taskAgentLabel(task)].filter(Boolean).join(" · ")
       : "";
     const key = JSON.stringify([name, label]);
     const prior = firstByIdentity.get(key);

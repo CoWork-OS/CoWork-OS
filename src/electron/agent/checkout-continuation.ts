@@ -71,8 +71,9 @@ async function authorizeStorage(host: AgentDaemon, task: Task, root: string) {
 }
 
 /** Copy conversation context, not checkout ownership, previous approval state
- * or a comparison identity. The fork always starts on a new local branch. */
-export async function planForkCheckout(host: AgentDaemon, source: Task) {
+ * or a comparison identity. The fork always starts on a new local branch: at the source's last
+ * commit, or, with `before`, at its last commit by then, leaving later work where it is. */
+export async function planForkCheckout(host: AgentDaemon, source: Task, before?: number) {
   if (!source.worktreePath && !source.worktreeBranch && !source.worktreeStatus) {
     if (source.agentConfig?.requireWorktree || source.agentConfig?.worktreeMode === "worktree")
       throw new Error(missing);
@@ -97,12 +98,22 @@ export async function planForkCheckout(host: AgentDaemon, source: Task) {
     commit = await GitService.getHeadCommit(repo, info.baseBranch);
   } else {
     await assertContinuationCheckout(host, source);
-    const { candidate } = await manager.inspectCandidate(info);
-    if (candidate.pending.length)
-      throw new Error(
-        "This branch has pending changes. Prepare them in Branch review or use Continue with another agent to transfer selected edits.",
+    if (before === undefined) {
+      const { candidate } = await manager.inspectCandidate(info);
+      if (candidate.pending.length)
+        throw new Error(
+          "This branch has pending changes. Prepare them in Branch review or use Continue with another agent to transfer selected edits.",
+        );
+      commit = candidate.head;
+    } else {
+      const committed = await host.readTaskReviewEvents(source.id, ["worktree_committed"], 200);
+      const later = new Set(
+        committed
+          .filter((event) => event.timestamp >= before)
+          .map((event) => String(event.payload?.sha)),
       );
-    commit = candidate.head;
+      commit = await GitService.getCommitBefore(info.worktreePath, info.baseCommit, before, later);
+    }
   }
   const original = source.agentConfig;
   const config: AgentConfig = {

@@ -5,6 +5,10 @@ export const SESSION_TITLE_MAX_LENGTH = 72;
 
 /** Earlier versions cut a request after 50 characters, also inside a word. */
 const EARLIER_CUT_LENGTH = 50;
+/** No earlier version stored a cut title longer than this. */
+const EARLIER_TITLE_MAX_LENGTH = 200;
+/** A title needs only the start of a request, which can hold a whole pasted log. */
+const REQUEST_START_LENGTH = 1000;
 const ENDS_WITH_ELLIPSIS = /(?:\s*(?:\.{3}|…))+\s*$/;
 /** A Markdown link, also one that a cut left without its end. */
 const MARKDOWN_LINK = /\[([^[\]]+)\]\(https?:\/\/[^)\s]*(?:\)|$)/gi;
@@ -41,7 +45,8 @@ export interface TitledSession {
 /** A session's title to show. One that an earlier version cut inside a word is made again. */
 export function sessionTitle(session: TitledSession): string {
   const title = (session.title ?? "").trim();
-  if (title.length < EARLIER_CUT_LENGTH || !ENDS_WITH_ELLIPSIS.test(title)) return title;
+  if (title.length < EARLIER_CUT_LENGTH || title.length > EARLIER_TITLE_MAX_LENGTH) return title;
+  if (!ENDS_WITH_ELLIPSIS.test(title)) return title;
   // The cut was made in the request as typed, maybe in the middle of a link's address.
   const start = oneLine(title.replace(ENDS_WITH_ELLIPSIS, ""));
   if (!start) return title;
@@ -51,7 +56,8 @@ export function sessionTitle(session: TitledSession): string {
     session.rawPrompt,
     session.prompt,
   ]) {
-    const text = oneLine(titleBeforeAttachedFiles(request ?? "").replace(ENDS_WITH_ELLIPSIS, ""));
+    const opening = (request ?? "").trimStart().slice(0, REQUEST_START_LENGTH);
+    const text = oneLine(titleBeforeAttachedFiles(opening).replace(ENDS_WITH_ELLIPSIS, ""));
     if (text.length > start.length && text.startsWith(start)) return titleFromRequest(text);
   }
   return title;

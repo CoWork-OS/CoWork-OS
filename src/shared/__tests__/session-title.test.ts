@@ -76,4 +76,19 @@ describe("sessionTitle", () => {
     const title = titleFromRequest(request);
     expect(sessionTitle({ title, prompt: request })).toBe(title);
   });
+
+  it("stays quick for a request that holds a very long run of spaces or dots", () => {
+    const start = "Compare the three venues on price, capacity and travel time and recommend one";
+    const title = `${start.slice(0, 50)}...`;
+    const startedAt = performance.now();
+    for (const filler of [" ", "."]) {
+      const prompt = `${start} ${filler.repeat(60_000)}b`;
+      expect(sessionTitle({ title, prompt })).toBe(
+        "Compare the three venues on price, capacity and travel time and…",
+      );
+      expect(sessionTitle({ title: `${filler.repeat(60_000)}b...`, prompt })).toContain("b...");
+    }
+    // The unbounded pattern needed seconds for each of these.
+    expect(performance.now() - startedAt).toBeLessThan(1000);
+  });
 });

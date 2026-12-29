@@ -38,8 +38,10 @@
 
 .mc-v2-topbar-left {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 16px;
+  gap: 8px 16px;
+  min-width: 0;
 }
 
 .mc-v2-topbar h1 {

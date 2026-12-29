@@ -127,10 +127,7 @@ import {
   type HomeSessions,
 } from "./utils/home-sessions";
 import { SidebarRail } from "./components/sidebar/SidebarRail";
-import {
-  readSidebarPanelHidden,
-  writeSidebarPanelHidden,
-} from "./components/sidebar/sidebar-panel-hidden";
+import { SidebarDrawerBackdrop } from "./components/sidebar/SidebarDrawerBackdrop";
 import { SidebarResizeHandle } from "./components/sidebar/SidebarResizeHandle";
 import { TITLE_BAR_CONTEXT_SLOT_ID } from "./utils/title-bar-slot";
 import { useMainColumnRightEdge } from "./hooks/useMainColumnRightEdge";
@@ -270,7 +267,7 @@ import {
   RESIZABLE_SIDEBAR_MIN_WIDTH,
 } from "./utils/resizable-sidebar-layout";
 import {
-  canDockBesideWorkbench,
+  hasRoomForDockedPanel,
   getDockedRightPanelReservedWidth,
   isDockedPanelCrowdedOut,
   resolveRightPanelPlacement,
@@ -278,6 +275,12 @@ import {
 } from "./utils/right-panel-dock";
 import { useIsCalmTheme } from "./hooks/useIsCalmTheme";
 import { useElementWidth } from "./hooks/useElementWidth";
+import { useLeftSidebar } from "./hooks/useLeftSidebar";
+import {
+  INITIAL_RIGHT_PANEL_ROOM,
+  useRightPanelRoom,
+  type RightPanelRoom,
+} from "./hooks/useRightPanelRoom";
 import { RightPanelFrame } from "./components/RightPanelFrame/RightPanelFrame";
 import {
   getLatestTaskSnapshotAfterCreate,
@@ -1049,7 +1052,7 @@ type SideChatState = {
   sending: boolean;
 };
 
-type WorkbenchNavigation = { canLeave: () => boolean; panelWouldCoverFile: boolean };
+type WorkbenchNavigation = { canLeave: () => boolean; panelHasNoRoom: boolean };
 type SelectedTaskWorkspaceViewProps = {
   workbenchNavigation: RefObject<WorkbenchNavigation | null>;
   task: Task | undefined;
@@ -1123,6 +1126,9 @@ type SelectedTaskWorkspaceViewProps = {
   onRightPanelModeChange: (mode: RightPanelMode) => void;
   /** Collapse the inspector independently of the terminal. */
   onCollapseRightPanel: () => void;
+  /** The panel is open wherever the current view shows it. */
+  rightPanelOpen: boolean;
+  rightPanelRoomRef: RefObject<RightPanelRoom>;
   /** Title-bar button a floating panel opens under. */
   rightPanelAnchorRef: RefObject<HTMLButtonElement | null>;
   terminalTabsOpen: boolean;
@@ -1341,6 +1347,8 @@ const SelectedTaskWorkspaceView = memo(
     rightPanelMode,
     onRightPanelModeChange,
     onCollapseRightPanel,
+    rightPanelOpen,
+    rightPanelRoomRef,
     rightPanelAnchorRef,
     terminalTabsOpen,
     terminalFocusRequest,
@@ -1866,7 +1874,7 @@ const SelectedTaskWorkspaceView = memo(
           if (artifactUnsavedRef.current) showArtifact(null);
           return true;
         },
-        panelWouldCoverFile: dockedPanelCrowdedOut,
+        panelHasNoRoom: dockedPanelCrowdedOut,
       };
       return () => {
         workbenchNavigation.current = null;
@@ -1878,40 +1886,18 @@ const SelectedTaskWorkspaceView = memo(
       showRightPanel &&
       workbenchOpen &&
       (rightPanelPlacement === "docked" || rightPanelDockPreview);
-    const canDockRightPanel =
-      !workbenchOpen ||
-      canDockBesideWorkbench(splitLayoutWidth || window.innerWidth, RIGHT_PANEL_WIDTH);
+    const canDockRightPanel = hasRoomForDockedPanel(rightPanelLayoutInput);
     const reservedRightWidth = rightPanelBesideWorkbench
       ? getDockedRightPanelReservedWidth(RIGHT_PANEL_WIDTH)
       : 0;
     reservedRightWidthRef.current = reservedRightWidth;
-    // When a file leaves no room for a docked panel, close it rather than drop it over the
-    // file; the title-bar button then opens it floating. Once there is room again (wider
-    // window, file closed) a panel closed this way comes back. Runs before paint, so the
-    // panel never flashes over the file.
-    const dockedPanelCrowdedOutRef = useRef(dockedPanelCrowdedOut);
-    const panelClosedForRoomRef = useRef(false);
-    useLayoutEffect(() => {
-      const wasCrowdedOut = dockedPanelCrowdedOutRef.current;
-      dockedPanelCrowdedOutRef.current = dockedPanelCrowdedOut;
-      if (dockedPanelCrowdedOut && !wasCrowdedOut && showRightPanel) {
-        panelClosedForRoomRef.current = true;
-        onCollapseRightPanel();
-        return;
-      }
-      // The user opened it (floating) or closed it themselves: it is theirs again.
-      if (showRightPanel) panelClosedForRoomRef.current = false;
-      if (!dockedPanelCrowdedOut && wasCrowdedOut && panelClosedForRoomRef.current) {
-        panelClosedForRoomRef.current = false;
-        if (!showRightPanel && !remoteTaskView) onRevealRightSidebar?.();
-      }
-    }, [
-      dockedPanelCrowdedOut,
-      onCollapseRightPanel,
-      onRevealRightSidebar,
-      remoteTaskView,
-      showRightPanel,
-    ]);
+    useRightPanelRoom({
+      roomRef: rightPanelRoomRef,
+      crowdedOut: dockedPanelCrowdedOut,
+      open: rightPanelOpen,
+      onClose: onCollapseRightPanel,
+      onOpen: onRevealRightSidebar,
+    });
     const layoutWidth = splitLayoutWidth || window.innerWidth;
     const sidebarWidthConstraints = getResizableSidebarWidthConstraints(
       layoutWidth,
@@ -2723,6 +2709,8 @@ const SelectedTaskWorkspaceView = memo(
     prev.rightPanelMode === next.rightPanelMode &&
     prev.onRightPanelModeChange === next.onRightPanelModeChange &&
     prev.onCollapseRightPanel === next.onCollapseRightPanel &&
+    prev.rightPanelOpen === next.rightPanelOpen &&
+    prev.rightPanelRoomRef === next.rightPanelRoomRef &&
     prev.rightPanelAnchorRef === next.rightPanelAnchorRef &&
     prev.terminalTabsOpen === next.terminalTabsOpen &&
     prev.terminalFocusRequest === next.terminalFocusRequest &&
@@ -3295,9 +3283,16 @@ export function App() {
 
   // Sidebar collapse state. Collapsing hides the panel; the rail stays and lists the panel's
   // projects and sessions as icons. Kept after a restart.
-  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(readSidebarPanelHidden);
+  const leftSidebar = useLeftSidebar(`${currentView}:${selectedTaskId ?? ""}`);
+  const {
+    collapsed: leftSidebarCollapsed,
+    closeDrawer: closeSidebarDrawer,
+    narrow: isNarrowWindow,
+    show: showLeftSidebar,
+  } = leftSidebar;
   const [sidebarPanelTab, setSidebarPanelTab] = useState<SidebarPanelTab>("sessions");
   const [rightSidebarCollapsed, setRightSidebarCollapsed] = useState(false);
+  const rightPanelRoomRef = useRef(INITIAL_RIGHT_PANEL_ROOM);
   const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>("docked");
   const rightPanelModeRef = useRef<RightPanelMode>("docked");
   rightPanelModeRef.current = rightPanelMode;
@@ -5898,8 +5893,7 @@ export function App() {
           });
           // A floating panel would open over the conversation, so it only gets the badge.
           const panelFloats =
-            rightPanelModeRef.current === "floating" ||
-            workbenchNavigation.current?.panelWouldCoverFile;
+            rightPanelModeRef.current === "floating" || workbenchNavigation.current?.panelHasNoRoom;
           if (panelBehavior.autoOpenPanel && !panelFloats) {
             setRightSidebarCollapsed(false);
             if (primaryOutputPath) {
@@ -8403,6 +8397,7 @@ export function App() {
   const handleNewSession = async () => {
     if (!(await selectTaskAfterDraftFlush(null))) return;
     const requestId = selectedTaskRequestSeqRef.current;
+    closeSidebarDrawer();
     setCurrentView("main");
     setEvents([]);
     clearRemoteTaskView();
@@ -8689,12 +8684,15 @@ export function App() {
     if (isBotConversationSurface) {
       if (panelMemory.active) return;
 
-      const previousCollapsed = rightSidebarCollapsedRef.current;
+      // A panel closed for room counts as open: it comes back after the bot, if it then fits.
+      const { closedForRoom } = rightPanelRoomRef.current;
+      const previousCollapsed = rightSidebarCollapsedRef.current && !closedForRoom;
+      rightPanelRoomRef.current = { ...rightPanelRoomRef.current, closedForRoom: false };
       botConversationPanelMemoryRef.current = {
         active: true,
         previousCollapsed,
       };
-      if (!previousCollapsed) {
+      if (!rightSidebarCollapsedRef.current) {
         setRightSidebarCollapsed(true);
       }
       return;
@@ -8706,6 +8704,10 @@ export function App() {
       active: false,
       previousCollapsed: null,
     };
+    if (panelMemory.previousCollapsed === false && workbenchNavigation.current?.panelHasNoRoom) {
+      rightPanelRoomRef.current = { ...rightPanelRoomRef.current, closedForRoom: true };
+      return;
+    }
     if (
       panelMemory.previousCollapsed !== null &&
       rightSidebarCollapsedRef.current !== panelMemory.previousCollapsed
@@ -8741,13 +8743,14 @@ export function App() {
     async (taskId: string | null) => {
       markTaskSwitchStart(taskId);
       if (!(await selectTaskAfterDraftFlush(taskId))) return;
+      closeSidebarDrawer();
       clearRemoteTaskView();
       if (taskId) {
         setUnseenCompletedTaskIds((prev) => removeTaskId(prev, taskId));
       }
       setCurrentView("main");
     },
-    [clearRemoteTaskView, markTaskSwitchStart, selectTaskAfterDraftFlush],
+    [clearRemoteTaskView, closeSidebarDrawer, markTaskSwitchStart, selectTaskAfterDraftFlush],
   );
   const handleNewBotConversation = useCallback(
     async (botRoleId: string) => {
@@ -9042,8 +9045,10 @@ export function App() {
         return;
       }
       setSidebarPanelTab(destination.panel === "bots" ? "bots" : "sessions");
-      if (destination.panel) setLeftSidebarCollapsed(false);
+      // In a narrow window the sidebar would cover the page that opens.
+      if (destination.panel && !(isNarrowWindow && available)) showLeftSidebar();
       if (!available) return;
+      closeSidebarDrawer();
 
       switch (id) {
         case "home":
@@ -9097,7 +9102,13 @@ export function App() {
           return;
       }
     },
-    [handleOpenMissionControl, notifySidebarDestinationUnavailable],
+    [
+      closeSidebarDrawer,
+      handleOpenMissionControl,
+      isNarrowWindow,
+      notifySidebarDestinationUnavailable,
+      showLeftSidebar,
+    ],
   );
 
   const handleOpenWorkspacePlan = useCallback((workspace: Workspace) => {
@@ -9940,6 +9951,7 @@ export function App() {
   );
   const macShortcuts = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
   const commandMenuKeys = shortcutKeys("command-menu", macShortcuts, shortcutOverrides);
+  const isLeftSidebarShown = !leftSidebarCollapsed || leftSidebar.drawerOpen;
   const showTitleBarNotifications =
     canShowNotifications && (leftSidebarCollapsed || !SIDEBAR_SHELL_VIEWS.has(currentView));
 
@@ -10173,13 +10185,10 @@ export function App() {
           <button
             type="button"
             className="title-bar-btn title-bar-sidebar-toggle"
-            onClick={() => {
-              writeSidebarPanelHidden(!leftSidebarCollapsed);
-              setLeftSidebarCollapsed(!leftSidebarCollapsed);
-            }}
+            onClick={leftSidebar.toggle}
             hidden={!SIDEBAR_SHELL_VIEWS.has(currentView)}
-            title={leftSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
-            aria-label={leftSidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+            title={isLeftSidebarShown ? "Hide sidebar" : "Show sidebar"}
+            aria-label={isLeftSidebarShown ? "Hide sidebar" : "Show sidebar"}
           >
             <svg
               aria-hidden="true"
@@ -10420,10 +10429,11 @@ export function App() {
             </section>
           )}
           <div
-            className={`app-layout ${leftSidebarCollapsed ? "sidebar-panel-collapsed" : ""} ${effectiveRightCollapsed ? "right-collapsed" : ""}`}
+            className={`app-layout ${leftSidebarCollapsed ? "sidebar-panel-collapsed" : ""} ${leftSidebar.drawerOpen ? "sidebar-drawer-open" : ""} ${effectiveRightCollapsed ? "right-collapsed" : ""}`}
           >
             {sidebarRail}
-            {!leftSidebarCollapsed && (
+            {leftSidebar.drawerOpen && <SidebarDrawerBackdrop onClose={closeSidebarDrawer} />}
+            {isLeftSidebarShown && (
               <Sidebar
                 workspace={currentWorkspace}
                 tasks={tasks}
@@ -10888,6 +10898,8 @@ export function App() {
                     rightPanelMode={rightPanelMode}
                     onRightPanelModeChange={handleRightPanelModeChange}
                     onCollapseRightPanel={handleCollapseRightPanel}
+                    rightPanelOpen={!rightSidebarCollapsed}
+                    rightPanelRoomRef={rightPanelRoomRef}
                     rightPanelAnchorRef={rightPanelToggleRef}
                     terminalTabsOpen={terminalTabsOpen}
                     terminalFocusRequest={terminalFocusRequest}

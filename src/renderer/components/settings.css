@@ -3763,6 +3763,12 @@ html .settings-nav-items .settings-nav-item:focus-visible {
   opacity: 0.88;
 }
 
+.settings-page-layout
+  .settings-content
+  :is(.button-primary, .button-secondary, .settings-button, .btn-primary) {
+  white-space: nowrap;
+}
+
 /* Toggles: ink track, page-coloured knob when on. */
 .settings-page-layout
   .settings-content

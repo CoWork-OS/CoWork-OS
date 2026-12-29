@@ -167,3 +167,47 @@
     background: var(--color-accent-subtle);
   }
 }
+
+/* A phone or a zoomed, narrow window: the pages are a strip above the settings. */
+@media (max-width: 640px) {
+  .settings-page-layout {
+    flex-direction: column;
+  }
+
+  .settings-page-layout > .settings-sidebar {
+    flex-shrink: 0;
+    width: auto;
+    margin: 12px 16px 0;
+    padding: 0;
+  }
+
+  .settings-page-layout .settings-nav-items {
+    flex: 0 1 auto;
+    max-height: 40vh;
+    margin-right: 0;
+    padding: 0 0 6px;
+  }
+
+  .settings-page-layout .settings-nav-items:has(> .settings-nav-entry) {
+    flex-direction: row;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .settings-page-layout > .settings-content-card {
+    margin-left: 0;
+  }
+
+  .settings-page-layout .settings-content {
+    padding: 16px;
+  }
+
+  .settings-nav-items .settings-nav-group-header {
+    display: none;
+  }
+
+  .settings-nav-items .settings-nav-item {
+    flex: none;
+    width: auto;
+  }
+}

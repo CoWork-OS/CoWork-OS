@@ -1,4 +1,12 @@
-import { memo, useDeferredValue, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  memo,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { Search, X } from "lucide-react";
 
 import type { SettingsAnchor } from "./reveal-setting";
@@ -51,6 +59,13 @@ export const SettingsSidebar = memo(function SettingsSidebar({
       inputRef.current?.focus();
     }
   };
+
+  // A short or narrow window can't show every page, so keep the open one in sight.
+  useEffect(() => {
+    listRef.current
+      ?.querySelector('[aria-current="page"]')
+      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [activePageId]);
 
   return (
     <div className="settings-sidebar" onKeyDown={onKeyDown}>

@@ -630,6 +630,7 @@ const IDLE_PREFETCHED_SCREENS = [
   BotDetailsRail.preload,
   SideChatPanel.preload,
   SecondOpinionPanel.preload,
+  PhoneScreenPanel.preload,
   SpawnedAgentSidebar.preload,
 ];
 const IDLE_PREFETCH_DELAY_MS = 2_000;

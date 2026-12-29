@@ -199,7 +199,7 @@ import { TurnHeader } from "../timeline/TurnHeader";
 import { FileChangeTitle } from "../timeline/FileChangeTitle";
 import { summarizeFileChange } from "../timeline/file-change-row";
 import { buildActionBlockSummary } from "../timeline/ActionBlockSummary";
-import { truncateLabel } from "../../utils/timeline-tool-labels";
+import { friendlyToolRunningLabel, truncateLabel } from "../../utils/timeline-tool-labels";
 import { type ParallelGroupProjection } from "../timeline/parallel-group-projection";
 import {
   resolveTimelineIndicator,
@@ -2432,22 +2432,27 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     lastActionBlockTimelineIndex === timelineItems.length - 1 ? lastActionBlockTimelineIndex : -1;
   // A working conversation always ends with what happens now. Between steps, and after a file or
   // a message, no row says it, so a line of its own does.
+  const waitsForCommand = nowLabel === friendlyToolRunningLabel("run_command");
   const showNowLine =
     props.showLiveProgress &&
     !isConversationOnlySurface &&
     !showReasoningPanel &&
     Boolean(nowLabel) &&
     visibleFeedRows.length > 0 &&
-    !endsWithLiveRow(visibleFeedRows, ({ item, timelineIndex }) => {
-      if (timelineIndex !== currentActionBlockTimelineIndex || item.kind !== "action_block") {
-        return false;
-      }
-      const blockEvents = item.events as TaskEvent[];
-      const block = getActionBlockRenderState(blockEvents, item.eventIndices, item.blockId);
-      return block.renderableCount > 0
-        ? isActivityBlockInLatestTurn(blockEvents, events)
-        : block.commandOutputsForBlock.some((session) => session.isRunning);
-    });
+    !endsWithLiveRow(
+      visibleFeedRows,
+      ({ item, timelineIndex }) => {
+        if (timelineIndex !== currentActionBlockTimelineIndex || item.kind !== "action_block") {
+          return false;
+        }
+        const blockEvents = item.events as TaskEvent[];
+        const block = getActionBlockRenderState(blockEvents, item.eventIndices, item.blockId);
+        return block.renderableCount > 0
+          ? isActivityBlockInLatestTurn(blockEvents, events)
+          : waitsForCommand && block.commandOutputsForBlock.some((session) => session.isRunning);
+      },
+      waitsForCommand,
+    );
   const tailLineState: AgentReasoningPanelState = showNowLine
     ? { activeStreamText: nowLabel ?? "", isStreaming: true, isActivity: true }
     : reasoningPanelState;

@@ -1553,15 +1553,21 @@ function getFeedRowGap(above: FeedRowRole | null, row: FeedRowRole): number {
 
 /**
  * Whether the last row already says what happens now: a run of steps or a command that still
- * goes on, or the current group of steps.
+ * goes on, or the current group of steps. A command left in the background goes on as well, but
+ * the agent has moved on from it.
  */
 export function endsWithLiveRow(
   rows: readonly TaskFeedRow[],
   isLiveBlock: (row: Extract<TaskFeedRow, { kind: "timeline" }>) => boolean,
+  waitsForCommand: boolean,
 ): boolean {
   const last = rows.at(-1);
-  if (last?.kind === "step-run") return last.run.isRunning;
-  if (last?.kind === "command-outputs") return last.sessions.some((session) => session.isRunning);
+  if (last?.kind === "step-run") {
+    return last.run.isRunning && (last.run.icon !== "command" || waitsForCommand);
+  }
+  if (last?.kind === "command-outputs") {
+    return waitsForCommand && last.sessions.some((session) => session.isRunning);
+  }
   return last?.kind === "timeline" && isLiveBlock(last);
 }
 

@@ -372,7 +372,10 @@ const TURN_BOUNDARY_EVENT_TYPES = new Set([
   "task_cancelled",
 ]);
 
-/** The newest tool that was called and has not finished. */
+// What the executor says about any slow tool, which its name says better (executor.ts).
+const TOOL_HEARTBEAT_RE = /^(?:still )?running \S+(?: \(\d+s elapsed\))?$/i;
+
+/** The newest tool that was called and has not finished, or what it last said about its progress. */
 function openToolCallLabel(events: TaskEvent[]): string | undefined {
   const callId = (event: TaskEvent) => {
     const { toolUseId, callId: id } = asObject(event.payload);
@@ -381,18 +384,26 @@ function openToolCallLabel(events: TaskEvent[]): string | undefined {
   const finished = new Set<string>();
   // A refused call is logged by its name alone.
   const refused: unknown[] = [];
+  const progress = new Map<unknown, string>();
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     const type = getEffectiveTaskEventType(event);
     if (TURN_BOUNDARY_EVENT_TYPES.has(type)) break;
     const id = callId(event);
-    const { tool } = asObject(event.payload);
+    const { tool, action, message } = asObject(event.payload);
+    if (type === "progress_update" && typeof message === "string") {
+      const source = tool ?? action;
+      if (source && !progress.has(source) && !TOOL_HEARTBEAT_RE.test(message.trim())) {
+        progress.set(source, activityLabel(event, true));
+      }
+      continue;
+    }
     const isRefused = type === "tool_blocked" || type === "tool_error" || type === "timeline_error";
     if (id && (isRefused || type === "tool_result")) finished.add(id);
     else if (isRefused && tool) refused.push(tool);
     else if (id && type === "tool_call" && !finished.has(id)) {
       const refusal = refused.indexOf(tool);
-      if (refusal < 0) return activityLabel(event, true);
+      if (refusal < 0) return progress.get(tool) ?? activityLabel(event, true);
       refused.splice(refusal, 1);
     }
   }
@@ -821,7 +832,7 @@ export function deriveTaskStatusStrip(args: {
   activityGroups: ActivityGroupViewModel[];
   outcomeMetrics: TaskImpactMetric[];
   outputSummary: TaskOutputSummary | null;
-  /** Full event history to look for a pending model retry in; defaults to `events`. */
+  /** Full event history, for a pending model retry and the tool that runs; defaults to `events`. */
   retryEvents?: TaskEvent[];
 }): TaskStatusStripViewModel {
   const outcome = args.task ? classifyRunOutcome(args.task) : undefined;
@@ -924,7 +935,8 @@ export function deriveTaskStatusStrip(args: {
     state === "working" && !automaticWait
       ? (retryLabel ??
         liveActivityLabel(args.retryEvents ?? args.events) ??
-        deriveNowLabel(args.task, args.events, currentGroup))
+        // `events` can be cut down to the newest tool event, without how the call ended.
+        deriveNowLabel(args.task, args.retryEvents ?? args.events, currentGroup))
       : undefined;
   let phaseLabel = guidance || waitedFor || undefined;
   if (!phaseLabel && !failureLabel && !automaticWait) {

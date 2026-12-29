@@ -558,6 +558,37 @@ describe("what a working task does now", () => {
     expect(now([call, beside, refused]).nowLabel).toBe("Searching in files");
   });
 
+  it("finds how a call ended when the status events hold only the call", () => {
+    const task = { id: "task-1", status: "executing", updatedAt: 2_000 } as Any;
+    const failed = event("failed", 2, "timeline_error", { tool: "read_file", toolUseId: "a" });
+    const model = deriveTaskStatusStrip({
+      task,
+      events: [call],
+      retryEvents: [call, failed],
+      planSteps: [],
+      activityGroups: [],
+      outcomeMetrics: [],
+      outputSummary: null,
+    });
+    expect(model.nowLabel).toBe("Thinking");
+  });
+
+  it("shows what a slow tool says about its progress, but not a bare sign of life", () => {
+    const image = event("image", 1, "tool_call", { tool: "generate_image", toolUseId: "i" });
+    const beat = (seq: number, message: string) =>
+      event(`beat-${seq}`, seq, "progress_update", { tool: "generate_image", message });
+    const said = event("said", 2, "progress_update", {
+      action: "generate_image",
+      message: "Trying the fallback model",
+    });
+    expect(now([image, beat(2, "Running generate_image")]).nowLabel).toBe("Generating an image");
+    expect(now([image, said, beat(3, "Still running generate_image (24s elapsed)")]).nowLabel).toBe(
+      "Trying the fallback model",
+    );
+    const done = event("done", 4, "tool_result", { tool: "generate_image", toolUseId: "i" });
+    expect(now([image, said, done]).nowLabel).toBe("Thinking");
+  });
+
   it("takes a new message from the model as the end of its earlier calls", () => {
     expect(now([call, event("text", 2, "assistant_message")]).nowLabel).toBe("Thinking");
   });

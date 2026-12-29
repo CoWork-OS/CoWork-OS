@@ -131,10 +131,10 @@ export class SessionOutputRecorder {
       if (!other || artifact.createdAt > other.createdAt) saved.set(file, artifact);
     }
     const events = this.host.getEvents(taskId, FILE_EVENTS);
-    for (const { from, to } of filesRenamedBySession(events, workspace.path)) {
+    for (const { from, to, at } of filesRenamedBySession(events, workspace.path)) {
       const before = saved.get(from);
-      // Something else may have the old name by now.
-      if (!before || fs.existsSync(from)) continue;
+      // Something else may have the old name by now, or have had it since.
+      if (!before || before.createdAt > at || fs.existsSync(from)) continue;
       await this.host.artifacts.move({ taskId, from: before.path, to });
       saved.delete(from);
       const other = saved.get(to);

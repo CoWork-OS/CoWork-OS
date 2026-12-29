@@ -94,11 +94,12 @@ export function filesMadeBySession(events: TaskEvent[], root: string): SessionFi
 export function filesRenamedBySession(
   events: TaskEvent[],
   root: string,
-): { from: string; to: string }[] {
+): { from: string; to: string; at: number }[] {
   return events
     .filter(({ payload }) => payload?.action === "rename" && text(payload.from) && text(payload.to))
     .sort((a, b) => a.timestamp - b.timestamp)
-    .map(({ payload }) => ({
+    .map(({ payload, timestamp }) => ({
+      at: timestamp,
       from: resolveInWorkspace(root, text(payload.from)),
       to: resolveInWorkspace(root, text(payload.to)),
     }));

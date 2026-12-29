@@ -159,6 +159,14 @@ describe("SessionOutputRecorder", () => {
     say("file_modified", renamed, STARTED + 40_000);
     await recorder.record("t1");
     expect(names()).toEqual(["final.docx"]);
+
+    // A new file under the old name is not the renamed one, even when it is gone again.
+    await write("draft.docx", "another");
+    say("file_created", { path: "draft.docx" }, STARTED + 50_000);
+    await recorder.record("t1");
+    await fs.rm(path.join(root, "draft.docx"));
+    await recorder.record("t1");
+    expect(names()).toEqual(["final.docx", "draft.docx"]);
   });
 
   it("finds what a command made in a turn that a queued message followed at once", async () => {

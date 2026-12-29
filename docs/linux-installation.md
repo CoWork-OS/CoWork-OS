@@ -41,15 +41,17 @@ CoWork finds, downloads and installs new versions by itself, as on macOS and Win
 
 ## Shell commands and the sandbox
 
-CoWork runs shell commands in a sandbox when the computer has one. macOS has its own. On Linux that is Docker:
+macOS has a sandbox of its own for shell commands. Linux has none that CoWork can use for everyday work, so what happens depends on the session's access and on whether Docker is running when CoWork first looks for it:
 
-| | With Docker running | Without Docker |
+| | Without Docker | With Docker running |
 | --- | --- | --- |
-| **Ask for approval**, **Approve for me** and custom profiles | Commands run in a container that sees the session's folder | CoWork asks before each command, also when a rule or profile would otherwise allow it. An approved command runs with your full user permissions |
+| **Ask for approval**, **Approve for me** and custom profiles | CoWork asks before each command, also when a rule or profile would otherwise allow it. An approved command runs with your full user permissions | Commands go to a container. It takes only folders that the session can read but not change. In any other folder, commands are refused, because the container can't protect the folder's Git and policy files |
 | **Full access** | Commands run directly on your computer | The same |
-| Unattended tasks, such as routines | Commands run in the container | Commands can't run, because nobody can answer |
+| Unattended tasks, such as routines | Commands can't run outside Full access, because nobody can answer | As above |
 
-**Settings > Security > Permissions** says which of the two applies. After you install or start Docker, press **Check again** there. An administrator can refuse commands without a sandbox altogether with `requireSandboxForShell`; see [Admin policies](admin-policies.md).
+So for ordinary sessions, stop Docker to approve commands one by one, or use Full access where you trust the work. Files can be read and changed in every case, because CoWork's own file tools don't need a sandbox.
+
+**Settings > Security > Permissions** says which case applies. After you stop Docker, press **Check again** there. An administrator can refuse commands without a sandbox altogether with `requireSandboxForShell`; see [Admin policies](admin-policies.md).
 
 This is separate from the browser sandbox that keeps web pages away from your computer. That one is always on: the package installs the AppArmor profile it needs on Ubuntu 24.04 and later, and CoWork doesn't start without it.
 

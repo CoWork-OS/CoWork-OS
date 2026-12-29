@@ -402,7 +402,7 @@ See [Architecture](architecture.md) for the full technical deep-dive.
 
 - **Configurable guardrails**: Token budgets, cost limits, iteration caps, dangerous command blocking
 - **Approval workflows**: User consent required for destructive operations
-- **Sandbox isolation**: macOS `sandbox-exec` (native) or Docker containers. Without either, on Windows and Linux, CoWork asks before each shell command
+- **Sandbox isolation**: macOS `sandbox-exec` (native), or Docker containers for folders the session can only read. Without either, on Windows and Linux, CoWork asks before each shell command
 - **Managed deployment hardening**: Headless Control Plane access is loopback-first and blocks unsafe public binds unless Tailscale, private container context, or an explicit break-glass override is configured
 - **Encrypted storage**: OS keychain + AES-256 fallback
 - **29,000+ automated tests**, including security suites under `tests/security/` and `src/electron/security/` and Control Plane suites under `src/electron/control-plane/`

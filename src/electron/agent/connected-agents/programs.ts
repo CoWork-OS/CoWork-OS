@@ -27,6 +27,16 @@ interface ProgramDefinition {
   signInCommands?: Record<string, string>;
   /** Its documented sign-in, in place of any terminal method it offers and when it offers none. */
   signIn?: string;
+  /**
+   * The method that every new process needs, also when the person signed in before. It opens a
+   * page in the browser when they didn't, so `quiet` keeps it from doing that by itself.
+   */
+  savedSignIn?: { method: string; description: string; quiet: Readonly<Record<string, string>> };
+  /**
+   * It refuses folders the person hasn't trusted in it. `args` trusts the folder it starts in, and
+   * is used only for the empty folder of a check: for a project the person decides that themselves.
+   */
+  folderTrust?: { refusal: RegExp; args: readonly string[]; howTo: string };
 }
 
 export const PROGRAMS: Record<ConnectedAgentProgram, ProgramDefinition> = {
@@ -55,7 +65,22 @@ export const PROGRAMS: Record<ConnectedAgentProgram, ProgramDefinition> = {
     signIn: "copilot login",
   },
   // Its installer also adds `agent`, a name that other programs use too.
-  cursor: { command: "cursor-agent", args: ["acp"], signIn: "cursor-agent login" },
+  cursor: {
+    command: "cursor-agent",
+    args: ["acp"],
+    signIn: "cursor-agent login",
+    savedSignIn: {
+      method: "cursor_login",
+      description: "Opens Cursor's sign-in page in your browser.",
+      quiet: { NO_OPEN_BROWSER: "1" },
+    },
+    folderTrust: {
+      refusal: /Workspace Trust Required/i,
+      args: ["--trust", "acp"],
+      howTo:
+        "it doesn't trust this folder yet. In a terminal, run cursor-agent in the folder, choose to trust it, then send your message again.",
+    },
+  },
   grok: {
     command: "grok",
     args: ["--no-auto-update", "agent", "stdio"],

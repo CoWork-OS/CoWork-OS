@@ -64,6 +64,17 @@ const plan = {
   ],
 };
 
+/** An agent this computer really lacks: CoWork also looks in these folders, whatever PATH says. */
+const [missing] =
+  [
+    ["Cursor", "cursor-agent"],
+    ["Pi", "pi-acp"],
+    ["GitHub Copilot", "copilot"],
+    ["Factory Droid", "droid"],
+  ].find(([, command]) =>
+    ["/opt/homebrew/bin", "/usr/local/bin"].every((dir) => !fs.existsSync(path.join(dir, command))),
+  ) ?? [];
+
 async function until(read, what) {
   for (let tries = 0; tries < 150; tries += 1) {
     const value = await read();
@@ -75,6 +86,7 @@ async function until(read, what) {
 
 export default async function ({ profile, relaunch, seeded, shot }) {
   assert.equal(seeded.tasks.length, 0, "Use --sessions=0");
+  assert.ok(missing, "This check needs an agent that is not installed");
   assert.ok(path.basename(profile).startsWith("cowork-drive-"));
   const home = path.join(profile, "home");
   const bin = path.join(home, ".local", "bin");
@@ -133,9 +145,12 @@ export default async function ({ profile, relaunch, seeded, shot }) {
     await page.locator('.settings-sidebar [data-tab="aimodels"]').click();
     await page.locator(".more-channels-tabs").getByText("Agents", { exact: true }).click();
     await button("Add Grok Build").waitFor();
-    assert.equal(await page.getByRole("button", { name: "Add Cursor", exact: true }).count(), 0);
+    assert.equal(
+      await page.getByRole("button", { name: `Add ${missing}`, exact: true }).count(),
+      0,
+    );
     await page.getByText(/^Not found on this computer/).click();
-    await page.getByRole("link", { name: "How to install Cursor" }).waitFor();
+    await page.getByRole("link", { name: `How to install ${missing}` }).waitFor();
     await page.getByRole("heading", { name: "Add an agent" }).scrollIntoViewIfNeeded();
     await shot("programs");
     await page.getByText(/^Not found on this computer/).click();

@@ -6,7 +6,7 @@ For a server without a screen, use the [packaged headless server](vps-linux.md) 
 
 | System | Package | Tested before each release |
 | --- | --- | --- |
-| Ubuntu 22.04 or later, Debian 12 or later | `cowork-os_<version>_amd64.deb` | Installed, started and removed on Ubuntu 22.04, 24.04 and the newest LTS |
+| Ubuntu 22.04 or later, Debian 12 or later | `cowork-os_<version>_amd64.deb` | Installed, started and removed on Ubuntu 22.04, 24.04 and the newest LTS, and on Debian 12 |
 | Current Fedora | `cowork-os-<version>.x86_64.rpm` | Installed, started and removed on the latest Fedora |
 
 There is no ARM build, AppImage, Snap or Flatpak. On other distributions, [`npm install -g cowork-os`](getting-started.md#step-1-install-and-open-the-desktop-app) builds the app on your computer with Node.js 24.
@@ -53,7 +53,7 @@ So for ordinary sessions, stop Docker to approve commands one by one, or use Ful
 
 **Settings > Security > Permissions** says which case applies. After you stop Docker, press **Check again** there. An administrator can refuse commands without a sandbox altogether with `requireSandboxForShell`; see [Admin policies](admin-policies.md).
 
-This is separate from the browser sandbox that keeps web pages away from your computer. That one is always on: the package installs the AppArmor profile it needs on Ubuntu 24.04 and later, and CoWork doesn't start without it.
+This is separate from Chromium's sandbox, which keeps the web pages you open in the built-in browser away from your computer. That one is always on: the package installs the AppArmor profile it needs on Ubuntu 24.04 and later, and CoWork doesn't start without it.
 
 ## What works on Linux
 
@@ -91,4 +91,4 @@ npm run package
 npm run package:linux:smoke   # installs, starts and removes the package; needs xvfb and sudo
 ```
 
-The [Linux desktop package](../.github/workflows/linux-desktop-package.yml) workflow does the same for pull requests that change the packaging, on three Ubuntu versions and Fedora.
+The [Linux desktop package](../.github/workflows/linux-desktop-package.yml) workflow does the same for pull requests that change the packaging, on three Ubuntu versions, Debian 12 and Fedora.

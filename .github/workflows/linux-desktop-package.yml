@@ -1,8 +1,8 @@
 name: Linux desktop package
 
 # Builds the desktop packages for Linux (docs/linux-installation.md), then installs, starts and
-# removes the .deb on three Ubuntu versions and the .rpm on Fedora. Only changes that can break a package
-# trigger it; it can also be run by hand to get the packages of any branch.
+# removes the .deb on three Ubuntu versions and Debian and the .rpm on Fedora. Only changes that can
+# break a package trigger it; it can also be run by hand to get the packages of any branch.
 on:
   pull_request:
     branches: [main]
@@ -58,7 +58,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
           npm run package:linux:smoke
 
-      - name: Smoke test on the oldest and newest Ubuntu LTS and Fedora
+      - name: Smoke test on other Ubuntu versions, Debian and Fedora
         run: bash scripts/ci/smoke-linux-containers.sh
 
       - name: Upload the packages

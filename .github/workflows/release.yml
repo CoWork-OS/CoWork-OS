@@ -329,7 +329,7 @@ jobs:
           fi
           npm run package:desktop:smoke "${smoke_args[@]}"
 
-      - name: Smoke the Linux packages on the oldest and newest Ubuntu LTS and Fedora
+      - name: Smoke the Linux packages on other Ubuntu versions, Debian and Fedora
         if: runner.os == 'Linux'
         run: bash scripts/ci/smoke-linux-containers.sh
 

@@ -531,6 +531,35 @@
       "maintainer": "CoWork OS Contributors <CoWork-OS@users.noreply.github.com>",
       "syncDesktopName": true
     },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libgbm1",
+        "libasound2 (>= 1.0.17)"
+      ]
+    },
+    "rpm": {
+      "depends": [
+        "gtk3",
+        "libnotify",
+        "nss",
+        "libXScrnSaver",
+        "(libXtst or libXtst6)",
+        "xdg-utils",
+        "at-spi2-core",
+        "(libuuid or libuuid1)",
+        "mesa-libgbm",
+        "alsa-lib"
+      ]
+    },
     "publish": {
       "provider": "github",
       "owner": "CoWork-OS",
@@ -538,7 +567,8 @@
       "releaseType": "draft"
     },
     "asarUnpack": [
-      "**/native-session-probe"
+      "**/native-session-probe",
+      "**/node_modules/@img/sharp-libvips-linux-*/**"
     ]
   }
 }

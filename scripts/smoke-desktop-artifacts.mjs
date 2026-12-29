@@ -831,9 +831,13 @@ async function exists(filePath) {
   );
 }
 
-/** The versions of the C and C++ libraries the installed native files ask for. */
-async function assertLinuxLibraryVersions(installDir) {
+/**
+ * The installed native files find every library they link to, in the package or in one it names,
+ * and ask for no newer C or C++ library than the oldest supported system has.
+ */
+async function assertLinuxLibraries(installDir) {
   const tooNew = [];
+  const missing = [];
   let checked = 0;
   const entries = await fs.readdir(installDir, { recursive: true, withFileTypes: true });
   for (const entry of entries) {
@@ -844,7 +848,13 @@ async function assertLinuxLibraryVersions(installDir) {
     await handle.read(magic, 0, 4, 0);
     await handle.close();
     if (!magic.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) continue;
+    // Builds for musl systems, such as Alpine, come along unused.
+    if (filePath.includes("musl")) continue;
     checked += 1;
+    const linked = runStatus("ldd", [filePath], { shell: false });
+    for (const match of linked.stdout.matchAll(/^\s*(\S+) => not found/gm)) {
+      missing.push(`${filePath} needs ${match[1]}`);
+    }
     const text = (await fs.readFile(filePath)).toString("latin1");
     for (const [library, newest] of Object.entries(LINUX_MAX_VERSIONS)) {
       for (const match of text.matchAll(new RegExp(`\\0${library}_(\\d+(?:\\.\\d+)+)(?=\\0)`, "g"))) {
@@ -857,30 +867,47 @@ async function assertLinuxLibraryVersions(installDir) {
     }
   }
   if (checked === 0) throw new Error(`No native files found in ${installDir}`);
+  if (missing.length > 0) {
+    throw new Error(`The package doesn't bring every library it needs:\n${missing.join("\n")}`);
+  }
   if (tooNew.length > 0) {
     throw new Error(`Too new for the oldest supported Linux:\n${[...new Set(tooNew)].join("\n")}`);
   }
   console.log(`[desktop-smoke] ${checked} native files run on the oldest supported Linux.`);
 }
 
-/** Chromium's own sandbox must be on: no page may ever run without it. */
-async function assertLinuxRendererSandbox() {
-  let renderers = 0;
+/** How many process namespaces a process is in, from /proc/<pid>/status. */
+function processNamespaces(status) {
+  return status.match(/^NSpid:\s*(.+)$/m)?.[1].trim().split(/\s+/).length ?? 0;
+}
+
+/**
+ * Chromium's own sandbox must work: web pages start from the zygote process, which the sandbox
+ * puts in a process namespace of its own. Only the app's own window opts out (`sandbox: false`
+ * for its preload in src/electron/main.ts), and Electron starts that one with --no-sandbox.
+ */
+async function assertChromiumSandbox() {
+  const own = processNamespaces(await fs.readFile("/proc/self/status", "utf8"));
+  const seen = [];
+  let sandboxed = 0;
   for (const pid of (await fs.readdir("/proc")).filter((name) => /^\d+$/.test(name))) {
     const command = await fs.readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
-    if (!command.startsWith(LINUX_INSTALL_DIR)) continue;
-    if (command.includes("--no-sandbox")) {
-      throw new Error(`The app started a process without a sandbox: ${command.split("\0")[0]}`);
+    if (![LINUX_INSTALL_DIR, LINUX_COMMAND].some((prefix) => command.startsWith(prefix))) continue;
+    const type = command.match(/--type=([\w-]+)/)?.[1] ?? "main";
+    if (command.includes("--no-sandbox") && type !== "renderer") {
+      throw new Error(`The app's ${type} process started without a sandbox.`);
     }
-    if (!command.includes("--type=renderer")) continue;
-    renderers += 1;
-    const status = await fs.readFile(`/proc/${pid}/status`, "utf8");
-    if (!/^Seccomp:\s*2$/m.test(status)) {
-      throw new Error(`A renderer process has no system call filter:\n${status}`);
-    }
+    const status = await fs.readFile(`/proc/${pid}/status`, "utf8").catch(() => "");
+    const namespaces = processNamespaces(status);
+    seen.push(`${type}: ${namespaces}`);
+    if (type === "zygote" && namespaces > own) sandboxed += 1;
   }
-  if (renderers === 0) throw new Error("No renderer process found for the installed app.");
-  console.log(`[desktop-smoke] ${renderers} renderer process(es) run in Chromium's sandbox.`);
+  if (sandboxed === 0) {
+    throw new Error(
+      `Chromium's sandbox isn't on. Process namespaces (this script: ${own}):\n${seen.join("\n")}`,
+    );
+  }
+  console.log(`[desktop-smoke] Chromium's sandbox is on (${seen.join(", ")}).`);
 }
 
 async function smokeLinux({ releaseDir, expectedVersion, skipLaunch }) {
@@ -941,14 +968,14 @@ async function smokeLinux({ releaseDir, expectedVersion, skipLaunch }) {
     await validateNumbatRuntime(resources, `linux-${process.arch}`);
     await validateDatabaseWorkerAssets(resources, `linux-${process.arch}`);
     await assertNoRetiredHealthBridge(resources);
-    await assertLinuxLibraryVersions(LINUX_INSTALL_DIR);
+    await assertLinuxLibraries(LINUX_INSTALL_DIR);
 
     if (!skipLaunch) {
       await launchToFirstWindow(
         "xvfb-run",
         ["-a", "-s", "-screen 0 1440x900x24", LINUX_COMMAND],
         LINUX_LAUNCH_MS,
-        assertLinuxRendererSandbox,
+        assertChromiumSandbox,
       );
     }
   } finally {

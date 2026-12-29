@@ -95,7 +95,7 @@ export const INSTALLED_AGENT_SETUP: Partial<
 
 /** What else a program needs, said beside its name. */
 export const CONNECTED_AGENT_NEEDS: Partial<Record<ConnectedAgentKind, string>> = {
-  pi: "Requires Pi and the separate pi-acp adapter, which is not made by Pi's authors.",
+  pi: "Requires Pi 0.99 or later and the separate pi-acp adapter, which is not made by Pi's authors.",
 };
 
 export function allowsAgentVariables(program: ConnectedAgentKind): boolean {

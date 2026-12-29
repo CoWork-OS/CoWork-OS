@@ -5,6 +5,7 @@
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
+import * as path from "node:path";
 import type { ConnectedAgentSignIn } from "../../../shared/connected-agents";
 import { createLogger } from "../../utils/logger";
 import type { LocateOptions } from "../claude-code/locate";
@@ -32,6 +33,8 @@ const SESSION_TIMEOUT_MS = 120_000;
 const SETTING_TIMEOUT_MS = 60_000;
 /** The person signs in on a web page meanwhile. */
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
+/** With a sign-in from before nobody has to do anything. */
+const SAVED_SIGN_IN_TIMEOUT_MS = 20_000;
 const IDLE_MS = 10 * 60_000;
 const MAX_IDLE = 4;
 const MAX_STDERR_CHARS = 64 * 1024;
@@ -61,6 +64,22 @@ export function describeFailure(name: string, error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
+/** Only shown to the person, who runs it. Arguments that would need quoting are left out. */
+function shownCommand(command: readonly string[], args: unknown): string {
+  const more = (Array.isArray(args) ? args : []).map(String);
+  const plain = more.every((arg) => /^[\w./:=@-]+$/.test(arg));
+  return [...command, ...(plain ? more : [])].join(" ");
+}
+
+/** How agents said it before the protocol had a type for it: the whole command, with its path. */
+function olderTerminalCommand(program: string, given: Record<string, unknown>): string {
+  const file = text(given.command);
+  if (!file || path.basename(file) === program) return shownCommand([program], given.args);
+  const plain = /^[\w./@-]+$/.test(file);
+  // In a terminal, single quotes keep everything but themselves as it is.
+  return shownCommand([plain ? file : `'${agentWords(file).replaceAll("'", "")}'`], given.args);
+}
+
 const live = new Set<AgentConnection>();
 
 export class AgentConnection {
@@ -75,6 +94,7 @@ export class AgentConnection {
   signIn: ConnectedAgentSignIn[] = [];
   takesImages = false;
   private canLoad = false;
+  private triedSavedSignIn = false;
   private abilities: Record<string, unknown> = {};
   private stderr = "";
   private stopped = false;
@@ -119,6 +139,8 @@ export class AgentConnection {
       source?: NodeJS.ProcessEnv;
       locate?: LocateOptions;
       onStarted?: (connection: AgentConnection) => void;
+      /** The person is about to sign in, so the agent may open their browser. */
+      signingIn?: boolean;
     } = {},
   ): Promise<AgentConnection> {
     const source = input.source ?? process.env;
@@ -128,9 +150,13 @@ export class AgentConnection {
       excludedRoots: [cwd, ...(input.locate?.excludedRoots ?? [])],
     });
     if (!launcher) throw connectedAgentErrors.notInstalled(agent.name);
-    const child = spawnClaude(launcher, programOf(agent).args, {
+    const { args, savedSignIn } = programOf(agent);
+    const child = spawnClaude(launcher, args, {
       cwd,
-      env: buildAgentEnvironment(source, launcher, agent),
+      env: {
+        ...buildAgentEnvironment(source, launcher, agent),
+        ...(input.signingIn ? {} : savedSignIn?.quiet),
+      },
     });
     const connection = new AgentConnection(agent, cwd, connectionKey(agent, cwd), child);
     input.onStarted?.(connection);
@@ -179,19 +205,26 @@ export class AgentConnection {
   }
 
   private readSignIn(methods: unknown): ConnectedAgentSignIn[] {
-    const { command, args: own, signInCommands = {}, signIn } = programOf(this.agent);
+    const program = programOf(this.agent);
+    const { command, args: own, signInCommands = {}, signIn, savedSignIn } = program;
     const offered = (Array.isArray(methods) ? methods : [])
       .filter(isRecord)
       .slice(0, 10)
       .flatMap((method) => {
         const id = text(method.id);
         if (!id) return [];
-        const args = (Array.isArray(method.args) ? method.args : []).map(String);
-        // Only shown to the person, who runs it. An argument that needs quoting is left out.
-        const plain = args.every((arg) => /^[\w./:=@-]+$/.test(arg));
-        const terminal = signIn ?? [command, ...own, ...(plain ? args : [])].join(" ");
-        const run = signInCommands[id] ?? (method.type === "terminal" ? terminal : "");
-        const description = agentWords(text(method.description), 300);
+        const older = isRecord(method._meta) ? method._meta["terminal-auth"] : undefined;
+        const terminal =
+          method.type === "terminal"
+            ? shownCommand([command, ...own], method.args)
+            : isRecord(older)
+              ? olderTerminalCommand(command, older)
+              : "";
+        const run = signInCommands[id] ?? (terminal && (signIn ?? terminal));
+        const description =
+          savedSignIn?.method === id
+            ? savedSignIn.description
+            : agentWords(text(method.description), 300);
         return [
           {
             id,
@@ -210,12 +243,27 @@ export class AgentConnection {
     await this.rpc.request("authenticate", { methodId }, SIGN_IN_TIMEOUT_MS);
   }
 
+  /** Asks for a conversation, once more after the sign-in that some need in every process. */
+  private async openSession(method: string, params: Record<string, unknown>): Promise<unknown> {
+    try {
+      return await this.rpc.request(method, params, SESSION_TIMEOUT_MS);
+    } catch (error) {
+      const { savedSignIn } = programOf(this.agent);
+      const signedOut = error instanceof RpcError && error.code === AUTH_REQUIRED;
+      if (!signedOut || !savedSignIn || this.triedSavedSignIn) throw error;
+      this.triedSavedSignIn = true;
+      try {
+        const methodId = savedSignIn.method;
+        await this.rpc.request("authenticate", { methodId }, SAVED_SIGN_IN_TIMEOUT_MS);
+      } catch {
+        throw error; // Not signed in before: the person has to do it.
+      }
+      return this.rpc.request(method, params, SESSION_TIMEOUT_MS);
+    }
+  }
+
   async newSession(): Promise<void> {
-    const result = await this.rpc.request(
-      "session/new",
-      { cwd: this.cwd, mcpServers: [] },
-      SESSION_TIMEOUT_MS,
-    );
+    const result = await this.openSession("session/new", { cwd: this.cwd, mcpServers: [] });
     const id = isRecord(result) ? text(result.sessionId) : "";
     if (!id) throw new RpcError(0, "It reported no conversation id.");
     this.sessionId = id;
@@ -233,7 +281,7 @@ export class AgentConnection {
     if (!method) return false;
     try {
       const params = { sessionId, cwd: this.cwd, mcpServers: [] };
-      const result = await this.rpc.request(method, params, SESSION_TIMEOUT_MS);
+      const result = await this.openSession(method, params);
       this.sessionId = sessionId;
       this.options = readSessionOptions(result);
       return true;

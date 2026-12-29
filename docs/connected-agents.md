@@ -72,7 +72,7 @@ While the session is working, a switch is refused. Sessions in Claude Code, bots
 
 **Antigravity** requires a CLI version that supports `agy acp`. **Muse Code** offers experimental ACP. The command can change or disappear, and some releases or configurations disable it. Check availability with `agy acp --help` or `muse acp --help` in your terminal. CoWork does not pass extra trust flags or enable unavailable features.
 
-**Pi** doesn't speak this protocol itself. It needs the separate `pi-acp` adapter, which is not made by Pi's authors and starts the `pi` you installed. **GitHub Copilot**'s support for the protocol is a public preview. The plain `agent` command that Cursor also installs is not used, because other programs use that name too.
+**Pi** doesn't speak this protocol itself. It needs the separate `pi-acp` adapter, which is not made by Pi's authors and starts the `pi` you installed. The adapter needs Pi 0.99 or later. An older Pi may still come from the retired package `@mariozechner/pi-coding-agent`; the current one is `@earendil-works/pi-coding-agent`. **GitHub Copilot**'s support for the protocol is a public preview. The plain `agent` command that Cursor also installs is not used, because other programs use that name too.
 
 The commands are fixed in the app, or [saved from the registry](#more-agents-from-the-registry) when you add an agent. The window can only name an agent, never a command. CoWork looks for the program on your `PATH`, in the folder of the agent's own installer and in the usual folders of package managers. A program inside any of your CoWork workspaces is ignored, so a repository can't plant its own. CoWork does not verify the program's signature.
 

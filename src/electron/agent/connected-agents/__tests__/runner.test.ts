@@ -215,7 +215,7 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
       fs.renameSync(path.join(bin, "opencode"), path.join(bin, command));
       stored = { ...agent, program };
       const check = () => checkAgent(stored!, { env, locate: { homedir: base } });
-      plan({ needsSignIn: true });
+      plan({ needsSignIn: true, refuseSignIn: true });
       expect((await check()).status).toMatchObject({
         state: "sign_in",
         signIn: [{ id: "terminal", command: signIn }],
@@ -224,7 +224,7 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
         { id: "web", name: "Browser" },
         { id: "tui", name: "Terminal", type: "terminal", args: ["--yolo"] },
       ];
-      plan({ needsSignIn: true, authMethods });
+      plan({ needsSignIn: true, refuseSignIn: true, authMethods });
       expect((await check()).status.signIn).toEqual([
         { id: "web", name: "Browser" },
         { id: "tui", name: "Terminal", command: signIn },
@@ -240,6 +240,34 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
       });
     },
   );
+
+  it("uses the saved sign-in of an agent that needs it in every process", async () => {
+    const bin = path.join(base, "bin");
+    fs.renameSync(path.join(bin, "opencode"), path.join(bin, "cursor-agent"));
+    stored = { ...agent, program: "cursor" };
+    const authMethods = [{ id: "cursor_login", name: "Cursor Login", description: "Run 'agent'" }];
+    const check = (signInWith?: string) =>
+      checkAgent(stored!, { env, locate: { homedir: base }, signInWith });
+
+    plan({ needsSignIn: true, refuseSignIn: true, authMethods });
+    expect((await check()).status).toMatchObject({
+      state: "sign_in",
+      message: "Authentication required: code ABCD",
+      signIn: [{ id: "cursor_login", description: "Opens Cursor's sign-in page in your browser." }],
+    });
+    const sessionCapabilities = { resume: {} };
+    plan({ needsSignIn: true, authMethods, sessionCapabilities, turns: [[say("Done")]] });
+    expect((await check()).status.state).toBe("ready");
+    expect((await run("Go")).assistantText).toBe("Done");
+    // Another process goes on with the same conversation.
+    await closeTaskConnection("t1");
+    expect((await run("More")).assistantText).toBe("Done");
+    expect(calls("session/resume")).toHaveLength(2);
+    // Only the person's own sign-in may open the browser.
+    expect(starts().every(({ env: given }) => given.NO_OPEN_BROWSER === "1")).toBe(true);
+    expect((await check("cursor_login")).status.state).toBe("ready");
+    expect(starts().at(-1)!.env).not.toHaveProperty("NO_OPEN_BROWSER");
+  });
 
   it("starts an agent from the registry as it was listed when it was added", async () => {
     const bin = path.join(base, "bin");
@@ -850,6 +878,29 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
       expect((await check("browser")).status.state).toBe("ready");
       expect((await check("setup")).status.state).toBe("failed");
       expect(calls("authenticate").map(({ params }) => params.methodId)).toEqual(["browser"]);
+    });
+
+    it("shows a terminal sign-in that is described the older way", async () => {
+      const offer = (command: string, args: string[]) => ({
+        id: command,
+        name: "Log in",
+        _meta: { "terminal-auth": { command, args, label: "Log in" } },
+      });
+      plan({
+        needsSignIn: true,
+        authMethods: [
+          offer("/opt/tools/opencode", ["login"]),
+          offer("/opt/tools/helper", ["--login"]),
+          offer("/Applications/My Tools/helper", ["login"]),
+          offer("/opt/tools/opencode", ["a b"]),
+        ],
+      });
+      expect((await check()).status.signIn.map(({ command }) => command)).toEqual([
+        "opencode login",
+        "/opt/tools/helper --login",
+        "'/Applications/My Tools/helper' login",
+        "opencode",
+      ]);
     });
 
     it("says when the program is not there", async () => {

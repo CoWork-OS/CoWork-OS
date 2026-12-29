@@ -25,6 +25,10 @@ describe("activity icons", () => {
     ["Address the comments", "work"],
     ["Ready to go", "work"],
     ["Thinking", "work"],
+    ["Searching memory", "search"],
+    ["Listed a folder", "read"],
+    ["Listening to the recording", "work"],
+    ["Starting a subagent", "agent"],
   ])("gives a row that says %j the %s icon", (label, kind) => {
     expect(activityIconKindForLabel(label)).toBe(kind);
   });

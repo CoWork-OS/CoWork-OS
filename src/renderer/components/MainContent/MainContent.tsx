@@ -3300,6 +3300,14 @@ function MainContentComponent({
       ? formatDuration(initialTurnTiming.durationMs)
       : null;
   const workDuration = persistedWorkDuration ?? liveWorkDuration;
+  const showLiveProgress = shouldShowLiveProgress({
+    isTaskWorking,
+    isReplayMode,
+    isChatTask,
+    transcriptMode,
+    followsLatest: !activeSearchJump && !onReturnToLatestMessages,
+    verboseSteps,
+  });
   const workDurationLabel = initialTurnTiming.isWorking
     ? `Working for ${liveWorkDuration}`
     : initialTurnTiming.isFinished
@@ -10090,6 +10098,7 @@ function MainContentComponent({
         codeBlockRunTarget={codeBlockRunTarget}
         onOpenSettings={onOpenSettings}
         activityGroupsById={statusActivityGroupsById}
+        nowLabel={taskStatusStripModel.nowLabel}
         childEvents={childEvents}
         childTasks={childTasks}
         collaborativeRun={collaborativeRun}
@@ -10117,14 +10126,7 @@ function MainContentComponent({
         isReplayMode={isReplayMode}
         defaultTranscriptMode={defaultTranscriptMode}
         transcriptMode={transcriptMode}
-        showLiveProgress={shouldShowLiveProgress({
-          isTaskWorking,
-          isReplayMode,
-          isChatTask,
-          transcriptMode,
-          followsLatest: !activeSearchJump && !onReturnToLatestMessages,
-          verboseSteps,
-        })}
+        showLiveProgress={showLiveProgress}
         returnToDefaultTranscript={returnToDefaultTranscript}
         markdownComponents={markdownComponents}
         answerMarkdownComponents={answerMarkdownComponents}
@@ -11507,6 +11509,7 @@ function MainContentComponent({
           >
             <TaskStatusStrip
               asking={hasActiveStructuredInputRequest}
+              liveLineInView={showLiveProgress && autoScroll}
               notice={statusNotice}
               model={taskStatusStripModel}
               activityGroups={statusTaskEventUi.activityGroups}

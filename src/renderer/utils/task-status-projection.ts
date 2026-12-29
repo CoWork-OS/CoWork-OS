@@ -358,29 +358,88 @@ export function activityLabel(event: TaskEvent, running: boolean): string {
   );
 }
 
-/**
- * What happens now, while the task works. After a finished tool that is not the tool any more:
- * another one that still runs, or else the model, which has the turn.
- */
-function currentActivityLabel(latest: TaskEvent, events: TaskEvent[]): string {
-  if (getEffectiveTaskEventType(latest) !== "tool_result" || eventIsFailure(latest)) {
-    return activityLabel(latest, true);
-  }
+/** What the model does when nothing else runs. */
+const THINKING_LABEL = "Thinking";
+
+/** Where the model takes its next turn or a run ends; a call from before it no longer runs. */
+const TURN_BOUNDARY_EVENT_TYPES = new Set([
+  "user_message",
+  "assistant_message",
+  "task_queued",
+  "task_resumed",
+  "task_interrupted",
+  "task_completed",
+  "task_cancelled",
+]);
+
+// What the executor says about any slow tool, which its name says better (executor.ts).
+const TOOL_HEARTBEAT_RE = /^(?:still )?running \S+(?: \(\d+s elapsed\))?$/i;
+
+/** The newest tool that was called and has not finished, or what it last said about its progress. */
+function openToolCallLabel(events: TaskEvent[]): string | undefined {
   const callId = (event: TaskEvent) => {
     const { toolUseId, callId: id } = asObject(event.payload);
     return typeof toolUseId === "string" ? toolUseId : typeof id === "string" ? id : "";
   };
   const finished = new Set<string>();
+  // A refused call is logged by its name alone.
+  const refused: unknown[] = [];
+  const progress = new Map<unknown, string>();
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     const type = getEffectiveTaskEventType(event);
-    if (type === "user_message") break;
+    if (TURN_BOUNDARY_EVENT_TYPES.has(type)) break;
     const id = callId(event);
-    if (!id) continue;
-    if (type === "tool_result" || type === "tool_error") finished.add(id);
-    else if (type === "tool_call" && !finished.has(id)) return activityLabel(event, true);
+    const { tool, action, message } = asObject(event.payload);
+    if (type === "progress_update" && typeof message === "string") {
+      const source = tool ?? action;
+      if (source && !progress.has(source) && !TOOL_HEARTBEAT_RE.test(message.trim())) {
+        progress.set(source, activityLabel(event, true));
+      }
+      continue;
+    }
+    const isRefused = type === "tool_blocked" || type === "tool_error" || type === "timeline_error";
+    if (id && (isRefused || type === "tool_result")) finished.add(id);
+    else if (isRefused && tool) refused.push(tool);
+    else if (id && type === "tool_call" && !finished.has(id)) {
+      const refusal = refused.indexOf(tool);
+      if (refusal < 0) return progress.get(tool) ?? activityLabel(event, true);
+      refused.splice(refusal, 1);
+    }
   }
-  return "Thinking";
+  return undefined;
+}
+
+/**
+ * What happens now, while the task works. After a finished or failed tool that is not the tool
+ * any more: another one that still runs, or else the model, which has the turn. The start or end
+ * of a step is not something that happens either; the plan names the step.
+ */
+function currentActivityLabel(latest: TaskEvent, events: TaskEvent[]): string {
+  const type = getEffectiveTaskEventType(latest);
+  const isOver =
+    type === "tool_result" ||
+    type === "step_completed" ||
+    (type === "step_started" && latest.type !== "timeline_group_started") ||
+    eventIsFailure(latest);
+  return isOver ? (openToolCallLabel(events) ?? THINKING_LABEL) : activityLabel(latest, true);
+}
+
+/** The one line for what a working task does now, for the conversation and the status strip. */
+function deriveNowLabel(
+  task: Task | null | undefined,
+  events: TaskEvent[],
+  currentGroup: ActivityGroupViewModel | undefined,
+): string {
+  const openCall = openToolCallLabel(events);
+  if (openCall) return openCall;
+  // A group that ended says what was done, not what goes on.
+  const groupLabel =
+    currentGroup?.status === "running"
+      ? namedActivityLabel(currentGroup.latestActivityLabel)
+      : undefined;
+  if (groupLabel && groupLabel !== "Working") return groupLabel;
+  return task?.status === "planning" ? "Planning the approach" : THINKING_LABEL;
 }
 
 function eventIsFailure(event: TaskEvent): boolean {
@@ -480,8 +539,8 @@ export function deriveActivityGroups(args: {
         : running
           ? "running"
           : "completed";
-    const latestEvent =
-      findLatestActivityEvent(block.events) ?? block.events[block.events.length - 1];
+    const namedEvent = findLatestActivityEvent(block.events);
+    const latestEvent = namedEvent ?? block.events[block.events.length - 1];
     const planStepId = resolveGroupPlanStepId(block.events, descriptions, activeId);
     let stepLabel = "";
     const step = planStepId !== undefined ? descriptions.get(planStepId) : undefined;
@@ -503,7 +562,9 @@ export function deriveActivityGroups(args: {
       summary,
       latestActivityLabel: latestEvent
         ? status === "running"
-          ? currentActivityLabel(latestEvent, block.events)
+          ? namedEvent
+            ? currentActivityLabel(namedEvent, block.events)
+            : THINKING_LABEL
           : finishedActivityLabel(latestEvent, block.events)
         : stepLabel || summary,
       activityIds: block.events.map((event) => event.id).filter(Boolean),
@@ -771,7 +832,7 @@ export function deriveTaskStatusStrip(args: {
   activityGroups: ActivityGroupViewModel[];
   outcomeMetrics: TaskImpactMetric[];
   outputSummary: TaskOutputSummary | null;
-  /** Full event history to look for a pending model retry in; defaults to `events`. */
+  /** Full event history, for a pending model retry and the tool that runs; defaults to `events`. */
   retryEvents?: TaskEvent[];
 }): TaskStatusStripViewModel {
   const outcome = args.task ? classifyRunOutcome(args.task) : undefined;
@@ -862,39 +923,38 @@ export function deriveTaskStatusStrip(args: {
   else if (state === "paused") primaryLabel = "Paused";
   else if (state === "blocked") primaryLabel = "Blocked";
   else if (state === "completed") primaryLabel = "Completed";
-  else if (totalPlanSteps > 0 && ordinalIndex >= 0) {
+  // "Step 1 / 1" counts nothing.
+  else if (totalPlanSteps > 1 && ordinalIndex >= 0) {
     primaryLabel = `Step ${ordinalIndex + 1} / ${totalPlanSteps}`;
   }
 
   const retryLabel =
     taskRetryLabel ??
     (state === "working" ? deriveModelRetryLabel(args.retryEvents ?? args.events) : undefined);
-  const activityLabel =
-    !retryLabel && state === "working"
-      ? liveActivityLabel(args.retryEvents ?? args.events)
+  const nowLabel =
+    state === "working" && !automaticWait
+      ? (retryLabel ??
+        liveActivityLabel(args.retryEvents ?? args.events) ??
+        // `events` can be cut down to the newest tool event, without how the call ended.
+        deriveNowLabel(args.task, args.retryEvents ?? args.events, currentGroup))
       : undefined;
-  const nowLabel = retryLabel ?? activityLabel;
   let phaseLabel = guidance || waitedFor || undefined;
   if (!phaseLabel && !failureLabel && !automaticWait) {
-    const groupLabel = currentGroup?.latestActivityLabel;
+    const groupLabel = namedActivityLabel(currentGroup?.latestActivityLabel);
     if (nowLabel) phaseLabel = nowLabel;
-    // The strip already shows `primaryLabel`; a phase label that reads the same (a running
-    // group whose latest event resolves to "Working") would print the state twice.
+    // The strip already shows `primaryLabel`; a label that reads the same would print it twice.
     else if (
       groupLabel &&
       !labelsAreEquivalent(groupLabel, primaryLabel) &&
-      (state === "working" || !readsAsInProgress(groupLabel))
+      !readsAsInProgress(groupLabel)
     ) {
       phaseLabel = groupLabel;
     } else if (
       activeStep?.description &&
       !labelsAreEquivalent(activeStep.description, primaryLabel)
     ) {
-      phaseLabel =
-        state === "working"
-          ? planStepLabel(activeStep.description)
-          : // "Running …" would read as still running next to "Paused".
-            plainStepDescription(activeStep.description);
+      // "Running …" would read as still running next to "Paused".
+      phaseLabel = plainStepDescription(activeStep.description);
     }
   }
   return {
@@ -904,6 +964,7 @@ export function deriveTaskStatusStrip(args: {
     primaryLabel,
     ...(failureLabel ? { failureLabel } : {}),
     ...(phaseLabel ? { phaseLabel } : {}),
+    ...(nowLabel ? { nowLabel } : {}),
     compactMetricSlots: selectTaskStatusMetricSlots(
       args.outcomeMetrics,
       guidance || waitedFor ? 1 : 2,

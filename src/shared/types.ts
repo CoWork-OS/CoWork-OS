@@ -4727,6 +4727,11 @@ export interface TaskStatusStripViewModel {
   tone: "neutral" | "active" | "success" | "warning" | "danger";
   primaryLabel: string;
   phaseLabel?: string;
+  /**
+   * What happens now, while the task works. The conversation's live line shows it as well, so the
+   * two always say the same.
+   */
+  nowLabel?: string;
   failureLabel?: string;
   compactMetricSlots: TaskStatusMetricSlot[];
   planSteps: PlanStep[];

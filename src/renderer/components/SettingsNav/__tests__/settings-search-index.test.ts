@@ -21,7 +21,7 @@ const SOURCES: Record<string, readonly string[]> = {
   voice: ["VoiceSettings.tsx", "VoiceSettings/LiveSessionSettings.tsx"],
   "aimodels:llm": ["Settings.tsx#const renderLLMPanel =", "UsageLimit/UsageLimitSetting.tsx"],
   "aimodels:claude": ["ClaudeCodeSettings.tsx"],
-  "aimodels:agents": ["ConnectedAgentsSettings.tsx"],
+  "aimodels:agents": ["ConnectedAgentsSettings.tsx", "AgentRegistry.tsx"],
   "aimodels:image": ["Settings.tsx#const renderImagePanel ="],
   "aimodels:video": ["Settings.tsx#const renderVideoPanel ="],
   "aimodels:search": ["SearchSettings.tsx"],

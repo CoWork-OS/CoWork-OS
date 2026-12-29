@@ -138,7 +138,10 @@ export function Welcome({
   const direct =
     connected?.programs.filter((entry) => entry.installed).map((entry) => entry.program) ?? [];
   const readyProgram = connected?.agents.some(
-    (agent) => agent.enabled && agent.status.state === "ready" && direct.includes(agent.program),
+    (agent) =>
+      agent.enabled &&
+      agent.status.state === "ready" &&
+      direct.some((program) => program === agent.program),
   );
   const [programsOpen, setProgramsOpen] = useState(false);
   const search = useFindProjects();

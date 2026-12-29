@@ -65,6 +65,7 @@ describe("the added agents", () => {
     "DYLD_INSERT_LIBRARIES",
     "LD_PRELOAD",
     "PYTHONPATH",
+    "PI_ACP_PI_COMMAND",
     "BASH_ENV",
     "COWORK_USER_DATA_DIR",
     "ELECTRON_RUN_AS_NODE",
@@ -103,6 +104,41 @@ describe("the added agents", () => {
       "Work Droid",
     );
     expect(() => ConnectedAgentsStore.update({ id, name: " \n " })).toThrow("a name");
+  });
+
+  it("keeps how a registry agent starts, and drops one whose saved start was changed", () => {
+    const launch = { id: "goose", command: "goose", args: ["acp"], env: { GOOSE_MODE: "auto" } };
+    const { id } = ConnectedAgentsStore.add({ name: "goose", launch });
+    expect(ConnectedAgentsStore.add({ name: "goose", launch }).name).toBe("goose 2");
+    expect(ConnectedAgentsStore.get(id)).toMatchObject({ program: "registry", launch });
+    const view = toView(ConnectedAgentsStore.get(id)!);
+    expect(view).toMatchObject({ program: "registry", command: "GOOSE_MODE=auto goose acp" });
+    expect(view).not.toHaveProperty("launch");
+    const saved = (data!.agents as object[])[0];
+    for (const change of [
+      undefined,
+      { ...launch, command: "/tmp/goose" },
+      { ...launch, command: "sh" },
+      { ...launch, args: ["$(x)"] },
+      { ...launch, env: { GIT_SSH_COMMAND: "evil" } },
+      { ...launch, id: "claude-acp" },
+      { ...launch, cwd: "/tmp" },
+    ]) {
+      data = { agents: [{ ...saved, launch: change }] };
+      expect(ConnectedAgentsStore.list()).toEqual([]);
+    }
+  });
+
+  it("refuses a Claude subscription token as a variable", () => {
+    const { id } = ConnectedAgentsStore.add("pi");
+    const setVariable = { name: "ANTHROPIC_API_KEY", value: "sk-ant-oat01-example" };
+    expect(() => ConnectedAgentsStore.update({ id, setVariable })).toThrow("subscription tokens");
+    expect(ConnectedAgentsStore.get(id)!.variables).toEqual({});
+
+    // Saved by a version that still took it.
+    const [saved] = data!.agents as object[];
+    data = { agents: [{ ...saved, variables: { OLD: "sk-ant-oat01-example", MODE: "x" } }] };
+    expect(ConnectedAgentsStore.get(id)!.variables).toEqual({ MODE: "x" });
   });
 
   it("takes only choices the agent offers", () => {

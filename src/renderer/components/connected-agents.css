@@ -57,6 +57,32 @@
   min-width: 0;
 }
 
+.connected-agent-registry {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.connected-agent-missing .connected-agent-programs {
+  margin-top: 10px;
+}
+
+.connected-agent-by {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.connected-agent-programs code {
+  overflow-wrap: anywhere;
+}
+
+.connected-agent-programs a {
+  flex-shrink: 0;
+}
+
+.connected-agent-missing summary,
 .connected-agent-variables summary {
   width: fit-content;
   cursor: pointer;

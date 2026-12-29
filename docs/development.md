@@ -51,12 +51,12 @@ npm run setup
 # Build and package the app
 npm run build          # compile TypeScript and bundle the UI
 npm run build:cli      # compile the standalone cowork CLI
-npm run package        # package desktop installers (.dmg on macOS, .exe on Windows)
+npm run package        # package desktop installers (.dmg on macOS, .exe on Windows, .deb and .rpm on Linux)
 ```
 
 If a globally installed `cowork-os` command is linked to this source checkout, its runtime dependency repair preserves the checkout's development dependencies. Packaged npm installs continue to omit development-only packages.
 
-CI does not package installers for pull requests. The Installers workflow (`.github/workflows/installers.yml`) builds them after each merge to `main`. For a change that could break packaging, such as a dependency or `electron-builder` update, start that workflow by hand on the branch before merging.
+CI does not package macOS or Windows installers for pull requests. The Linux desktop package workflow (`.github/workflows/linux-desktop-package.yml`) builds, installs, starts and removes the `.deb` on Ubuntu and the `.rpm` on Fedora when a pull request changes the packaging or the dependencies. The Installers workflow (`.github/workflows/installers.yml`) builds all of them after each merge to `main`. For a change that could break packaging, such as a dependency or `electron-builder` update, start that workflow by hand on the branch before merging.
 
 Once complete, the packaged app will be in the `release/` folder:
 
@@ -168,7 +168,8 @@ history in the database.
 | `npm run dev:start`                   | Internal raw dev start command (used by wrappers)                                         |
 | `npm run build`                       | Production build                                                                          |
 | `npm run build:cli`                   | Compile the `cowork` CLI TypeScript output                                                |
-| `npm run package`                     | Package desktop installers (`.dmg` on macOS, `.exe` on Windows)                           |
+| `npm run package`                     | Package desktop installers (`.dmg` on macOS, `.exe` on Windows, `.deb` and `.rpm` on Linux) |
+| `npm run package:linux:smoke`         | Install, start and remove the Linux package built by `npm run package`                    |
 | `npm run package:linux:server`        | Build the Linux x64 server tarball and checksum on Linux                                  |
 | `npm run package:linux:server:smoke`  | Extract and boot-smoke the Linux server tarball on Linux                                  |
 | `npm run package:linux:cli`           | Build the standalone Linux x64 CLI tarball and checksum on Linux                          |
@@ -1022,5 +1023,5 @@ Publishing runs in CI, not from a workstation. Don't run `npm publish` locally.
 3. Push the version commit and its `v<version>` tag. The tag starts `.github/workflows/release.yml`, which fails if the tag and `package.json` disagree.
 4. The workflow runs the hardening gate and tests, builds, smoke-tests the npm tarball install, packages the desktop installers and the Linux server bundle, publishes to npm through trusted publishing (OIDC) and to GitHub Packages, and publishes the GitHub release once both registries verify.
 5. If a registry publication fails partway, rerun it with the `recover-registry-publication.yml` workflow (manual dispatch with the tag and source commit) rather than publishing by hand.
-6. Check that the GitHub release has the desktop assets (`.exe`, `.dmg`, `-mac.zip`, `latest.yml`, `latest-mac.yml`); the install scripts read the `latest*.yml` files.
+6. Check that the GitHub release has the desktop assets (`.exe`, `.dmg`, `-mac.zip`, `.deb`, `.rpm`, `latest.yml`, `latest-mac.yml`, `latest-linux.yml`); the install scripts and in-app updates read the `latest*.yml` files.
 7. On Windows, run the [npm smoke-test checklist](windows-npm-smoke-test.md) on a clean machine. Updates with new native dependencies need a full uninstall before reinstalling.

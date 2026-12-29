@@ -22,6 +22,11 @@ export default async ({ page, app, shot, seeded, model }) => {
   }
   await shot("home");
   await screen("home");
+  if (linux) {
+    console.log("tray", JSON.stringify(await page.evaluate(() => window.electronAPI.saveTraySettings({ enabled: true }).catch((e) => String(e)))));
+    await page.waitForTimeout(2500);
+    await screen("tray");
+  }
   console.log("menu bar visible:", await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMenuBarVisible()));
   console.log("sandbox:", await page.evaluate(() => window.electronAPI.getCommandSandboxStatus?.({ recheck: true }).catch((e) => String(e))));
   await page.getByRole("button", { name: "Settings", exact: true }).first().click();
@@ -32,9 +37,8 @@ export default async ({ page, app, shot, seeded, model }) => {
     await item.first().click();
     await page.waitForTimeout(700);
     if (id === "tools") {
-      const tab = page.getByRole("tab", { name: /built-in tools/i });
-      if (await tab.count()) await tab.first().click();
-      await page.waitForTimeout(900);
+      await page.getByRole("button", { name: "Built-in Tools", exact: true }).or(page.getByRole("tab", { name: "Built-in Tools", exact: true })).first().click();
+      await page.waitForTimeout(1500);
     }
     await shot(`settings-${id}`);
     if (id === "general") {
@@ -93,6 +97,7 @@ export default async ({ page, app, shot, seeded, model }) => {
     await page.waitForTimeout(400);
   }
   await shot("command-finished");
+  console.log("last model messages:", JSON.stringify(model.requests.at(-1)?.messages?.slice(-2)).slice(0, 1200));
   const made = path.join(seeded.workspace.path, "made-by-command.txt");
   console.log("task", task?.status, "approvals", approvals, "asked", asked, "file", fs.existsSync(made) && fs.readFileSync(made, "utf8").trim());
   assert(asked, "the model was never offered run_command");

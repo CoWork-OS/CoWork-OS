@@ -402,7 +402,7 @@ See [Architecture](architecture.md) for the full technical deep-dive.
 
 - **Configurable guardrails**: Token budgets, cost limits, iteration caps, dangerous command blocking
 - **Approval workflows**: User consent required for destructive operations
-- **Sandbox isolation**: macOS `sandbox-exec` (native), Docker containers, or process-level isolation on Windows
+- **Sandbox isolation**: macOS `sandbox-exec` (native) or Docker containers. Without either, on Windows and Linux, CoWork asks before each shell command
 - **Managed deployment hardening**: Headless Control Plane access is loopback-first and blocks unsafe public binds unless Tailscale, private container context, or an explicit break-glass override is configured
 - **Encrypted storage**: OS keychain + AES-256 fallback
 - **29,000+ automated tests**, including security suites under `tests/security/` and `src/electron/security/` and Control Plane suites under `src/electron/control-plane/`
@@ -413,7 +413,7 @@ See [Security Guide](security-guide.md) and [Security Architecture](security/REA
 
 | Mode                | Platform                                  | Guide                                      |
 | ------------------- | ----------------------------------------- | ------------------------------------------ |
-| **Desktop App**     | macOS, Windows                            | [Getting Started](getting-started.md) |
+| **Desktop App**     | macOS, Windows, Linux x64                 | [Getting Started](getting-started.md) |
 | **Packaged Server** | Linux x64 VPS                             | [VPS Guide](vps-linux.md)             |
 | **Self-Hosted**     | GitHub release tarball / Docker / systemd | [Self-Hosting](self-hosting.md)       |
 | **Remote Access**   | Tailscale / SSH                           | [Remote Access](remote-access.md)     |
@@ -424,7 +424,6 @@ See [Security Guide](security-guide.md) and [Security Architecture](security/REA
 
 - [ ] VM sandbox using macOS Virtualization.framework
 - [ ] Network egress controls with proxy
-- [ ] Linux desktop support
 
 See [CHANGELOG.md](../CHANGELOG.md) for the full history of completed features.
 

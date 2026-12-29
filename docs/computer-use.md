@@ -32,7 +32,7 @@ The planner and tool policy treat the computer-use lane as a **controlled, last-
 
 ## Platform requirements
 
-- **macOS and Windows desktop builds** are supported. Linux/headless builds do not expose this tool family.
+- **macOS and Windows desktop builds** are supported. The Linux desktop app and headless builds do not expose this tool family.
 - **macOS** uses a bundled Swift helper with Accessibility and Screen Recording permissions.
 - **Windows v1** uses a bundled PowerShell/Win32 helper for visible, non-minimized windows. Some protected or elevated apps may block capture or input unless CoWork is running with comparable privileges.
 

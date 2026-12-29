@@ -24,7 +24,7 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xfwm4 imagemagick dbus-x11 fonts-inter
+          sudo apt-get install -y xvfb xfwm4 xfce4-panel xdotool imagemagick dbus-x11 fonts-inter
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           node node_modules/electron/install.js
           npm rebuild node-pty --ignore-scripts=false
@@ -42,7 +42,8 @@ jobs:
           cat > /tmp/run.sh <<'SH'
           set -u
           xfwm4 --compositor=off >/tmp/xfwm4.log 2>&1 &
-          sleep 2
+          XFCE_PANEL_MIGRATE_DEFAULT=1 xfce4-panel >/tmp/panel.log 2>&1 &
+          sleep 5
           status=0
           go() { name=$1; shift; mkdir -p "shots/$name"; LX_SCREEN="$PWD/shots/$name" timeout 240 "$@" > "shots/$name/log.txt" 2>&1 || { echo "FAILED $name"; status=1; }; tail -60 "shots/$name/log.txt"; }
           go before node scripts/qa/drive-desktop.mjs probe/steps.mjs --theme=calm --size=1200x760 --shots=shots/before --app=../before
@@ -55,7 +56,7 @@ jobs:
           exit $status
           SH
           docker pull -q node:24-bookworm
-          xvfb-run -a -s "-screen 0 1360x860x24" dbus-run-session -- bash /tmp/run.sh
+          xvfb-run -a -s "-screen 0 1440x940x24" dbus-run-session -- bash /tmp/run.sh
       - if: always()
         uses: actions/upload-artifact@v6
         with:

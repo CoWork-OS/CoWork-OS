@@ -170,6 +170,7 @@ import {
 import { writeKitFileWithSnapshot } from "../context/kit-revisions";
 import { approvalRequestRevisionHash, approvalRevisionMatches } from "../agent/approval-revision";
 import { formatApprovalWindow } from "../agent/approval-timeouts";
+import { titleFromRequest } from "../../shared/session-title";
 export type { RouterConfig } from "./router-helpers";
 
 function quoteSkillSlashValue(value: string): string {
@@ -4968,7 +4969,7 @@ export class MessageRouter {
       return;
     }
 
-    const title = prompt.length > 50 ? `${prompt.slice(0, 50)}...` : prompt;
+    const title = titleFromRequest(prompt);
     await this.startBackgroundTask(adapter, message, sessionId, { title, prompt }, securityContext);
   }
 
@@ -7116,7 +7117,7 @@ export class MessageRouter {
       textBeforeAttachedFiles(message.text).trim() ||
       savedAttachments.map((att) => path.basename(att.relPath)).join(", ") ||
       message.text;
-    const taskTitle = titleText.length > 50 ? titleText.substring(0, 50) + "..." : titleText;
+    const taskTitle = titleFromRequest(titleText);
 
     const gatewayContext = contextType === "group" ? "group" : "private";
     const toolRestrictions = this.buildTaskToolRestrictions(

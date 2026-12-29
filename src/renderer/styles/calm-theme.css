@@ -10,7 +10,7 @@
 /* ---------- Tokens ---------- */
 
 html.visual-calm {
-  --calm-font-display: ui-serif, "New York", "Iowan Old Style", "Charter", Georgia, serif;
+  --calm-page-title: 600 28px/1.2 var(--font-ui);
   --calm-radius-pill: 999px;
   --calm-radius-card: 20px;
   --calm-radius-item: 10px;
@@ -255,11 +255,9 @@ html.visual-calm .calm-icon-button.open {
 }
 
 html.visual-calm .calm-greeting {
-  font-family: var(--calm-font-display);
-  font-weight: 400;
-  font-size: clamp(30px, 3vw, 38px);
-  line-height: 1.15;
-  letter-spacing: -0.018em;
+  /* The size and weight of the greeting on Home. */
+  font: 550 clamp(25px, 3vw, 32px)/1.16 var(--font-ui);
+  letter-spacing: -0.035em;
   text-wrap: balance;
   color: var(--calm-text);
   text-align: center;
@@ -1244,7 +1242,7 @@ html.visual-calm
 /* Work, Library, Build and Project plan share layout in every desktop appearance.
    Scope the aliases to these views so the rest of the selected theme is unchanged. */
 html:not(.visual-calm) .calm-view {
-  --calm-font-display: var(--font-ui);
+  --calm-page-title: 600 26px/1.2 var(--font-ui);
   --calm-radius-pill: var(--radius-md);
   --calm-radius-card: var(--radius-lg);
   --calm-radius-item: var(--radius-sm);
@@ -1275,11 +1273,6 @@ html:not(.visual-calm) .calm-view {
   --calm-sky-2: color-mix(in srgb, var(--color-accent) 4%, transparent);
 }
 
-html:not(.visual-calm) .calm-view .calm-view-title {
-  font-size: 26px;
-  font-weight: 600;
-}
-
 /* ---------- Library / Build views ---------- */
 
 /* The main-content card rule (`.app .app-layout > .main-content`) sets
@@ -1301,10 +1294,8 @@ html:root .calm-view-header {
 }
 
 html:root .calm-view-title {
-  font-family: var(--calm-font-display);
-  font-size: 32px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
+  font: var(--calm-page-title);
+  letter-spacing: -0.02em;
   color: var(--calm-text);
   margin: 0 0 6px;
 }
@@ -2352,8 +2343,7 @@ html.visual-calm .agents-showcase-eyebrow {
 html.visual-calm .agents-showcase-copy h2,
 html.visual-calm .agents-section-head h2,
 html.visual-calm .agents-library-header .agents-section-head h2 {
-  font-family: var(--calm-font-display);
-  font-weight: 400;
+  font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--calm-text);
 }
@@ -2562,11 +2552,8 @@ html.visual-calm .automation-studio {
 }
 
 html.visual-calm .studio-topbar h2 {
-  font-family: var(--calm-font-display);
-  font-size: clamp(28px, 3vw, 36px);
-  font-weight: 400;
-  letter-spacing: -0.01em;
-  line-height: 1.15;
+  font: var(--calm-page-title);
+  letter-spacing: -0.02em;
 }
 
 html.visual-calm .studio-eyebrow,
@@ -2577,14 +2564,6 @@ html.visual-calm .studio-section-index {
   letter-spacing: 0;
   text-transform: none;
   color: var(--calm-text-muted);
-}
-
-html.visual-calm .studio-prompt-block h3,
-html.visual-calm .studio-template-heading h3 {
-  font-family: var(--calm-font-display);
-  font-size: 24px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
 }
 
 html.visual-calm .studio-view-tabs {
@@ -2642,17 +2621,8 @@ html.visual-calm .studio-template:hover {
 /* ---------- Devices ---------- */
 
 html.visual-calm .dp-title {
-  font-family: var(--calm-font-display);
-  font-size: 32px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
-}
-
-html.visual-calm .dp-section-label {
-  font-family: var(--calm-font-display);
-  font-size: 22px;
-  font-weight: 400;
-  letter-spacing: -0.005em;
+  font: var(--calm-page-title);
+  letter-spacing: -0.02em;
 }
 
 html.visual-calm .dp-task-card,

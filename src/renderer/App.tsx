@@ -418,6 +418,7 @@ import { taskSurfaceStore } from "./state/task-surface-store";
 import { composerDraftStore } from "./state/composer-draft-store";
 import { draftGitHubSession } from "./utils/github-work-draft";
 import type { GitHubItem } from "../shared/github-work";
+import { titleFromRequest } from "../shared/session-title";
 import { prefetchWhenIdle } from "./utils/idle-prefetch";
 import { preloadableLazy } from "./utils/preloadable-lazy";
 import {
@@ -8307,7 +8308,7 @@ export function App() {
   const handleQuickTask = async (prompt: string) => {
     if (!currentWorkspace) return;
 
-    const title = prompt.slice(0, 50) + (prompt.length > 50 ? "..." : "");
+    const title = titleFromRequest(prompt);
     setCurrentView("main");
     clearRemoteTaskView();
     await handleCreateTask(title, prompt, { generateTitle: true });
@@ -8329,7 +8330,7 @@ export function App() {
         return false;
       }
     }
-    const title = prompt.slice(0, 50) + (prompt.length > 50 ? "..." : "");
+    const title = titleFromRequest(prompt);
     let message = prompt;
     let images: ImageAttachment[] | undefined;
     if (attachments.length > 0 && workspace) {
@@ -10609,7 +10610,7 @@ export function App() {
                     setCurrentView("main");
                   }}
                   onCreateTaskHere={async (prompt, options) => {
-                    const title = prompt.slice(0, 50) + (prompt.length > 50 ? "..." : "");
+                    const title = titleFromRequest(prompt);
                     clearRemoteTaskView();
                     await handleCreateTask(title, prompt, {
                       generateTitle: true,

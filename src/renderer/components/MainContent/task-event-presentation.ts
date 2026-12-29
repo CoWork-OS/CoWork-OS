@@ -13,7 +13,8 @@ import {
 import { deriveSlashCommandTaskTitle } from "../../utils/slash-command-title";
 import { formatTimelineActivityLabel } from "../../../shared/timeline-v2";
 import { formatUserFacingCompletionSummary } from "../../../shared/task-completion";
-import { TASK_TITLE_MAX_LENGTH, TITLE_ELLIPSIS_REGEX } from "./main-content-constants";
+import { plainTitle, sessionTitle, titleFromRequest } from "../../../shared/session-title";
+import { TITLE_ELLIPSIS_REGEX } from "./main-content-constants";
 
 type Payload = Record<string, unknown>;
 
@@ -264,11 +265,7 @@ export const getAssistantOrCompletionText = (event: TaskEvent | null | undefined
 };
 
 export const buildTaskTitle = (text: string): string => {
-  const trimmed = deriveSlashCommandTaskTitle(text) || text.trim();
-  if (trimmed.length <= TASK_TITLE_MAX_LENGTH) {
-    return trimmed;
-  }
-  return `${trimmed.slice(0, TASK_TITLE_MAX_LENGTH)}...`;
+  return titleFromRequest(deriveSlashCommandTaskTitle(text) || text);
 };
 
 export function normalizeInitialPromptText(text: string): string {
@@ -355,13 +352,12 @@ export function deriveTaskHeaderPresentation(
   const promptAttachmentNamesValue = displayPromptValue
     ? extractAttachmentNames(displayPromptValue)
     : [];
-  const baseTitleValue = task?.title || buildTaskTitle(trimmedPromptValue);
-  const normalizedTitle = baseTitleValue.replace(TITLE_ELLIPSIS_REGEX, "").trim();
-  const titleMatchesPrompt =
-    normalizedTitle.length > 0 &&
-    trimmedPromptValue.length > 0 &&
-    (trimmedPromptValue === normalizedTitle || trimmedPromptValue.startsWith(normalizedTitle));
-  const isTitleTruncated = titleMatchesPrompt && trimmedPromptValue.length > normalizedTitle.length;
+  const baseTitleValue = (task && sessionTitle(task)) || buildTaskTitle(trimmedPromptValue);
+  // A title is one line without link addresses, so compare it with the request in the same form.
+  const normalizedTitle = plainTitle(baseTitleValue.replace(TITLE_ELLIPSIS_REGEX, ""));
+  const plainPrompt = plainTitle(trimmedPromptValue);
+  const titleMatchesPrompt = normalizedTitle.length > 0 && plainPrompt.startsWith(normalizedTitle);
+  const isTitleTruncated = titleMatchesPrompt && plainPrompt.length > normalizedTitle.length;
   const headerTitleValue =
     isTitleTruncated && !TITLE_ELLIPSIS_REGEX.test(baseTitleValue)
       ? `${baseTitleValue}...`

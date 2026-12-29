@@ -228,8 +228,8 @@ html:root .work-view-row {
   align-items: center;
   gap: 5px 12px;
   width: 100%;
-  min-height: 54px;
-  padding: 12px 14px;
+  min-height: 46px;
+  padding: 11px 14px;
   border: 0;
   background: transparent;
   color: var(--calm-text);
@@ -292,10 +292,14 @@ html:root .work-view-row-title {
   font-weight: 500;
 }
 
+/* Two lines hold a title made from a request (72 characters) in a narrow list. A longer name
+   you gave a session ends in an ellipsis. */
 html:root .work-view-row-title > span:first-child {
+  display: -webkit-box;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 html:root .work-view-runs {
@@ -342,20 +346,19 @@ html:root .work-view-preview {
   white-space: nowrap;
 }
 
-html:root .work-view-row-meta .work-view-time {
-  flex-shrink: 0;
-  color: var(--calm-text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
-html:root .work-view-row > .work-view-status {
+html:root .work-view-row-end {
+  display: flex;
+  align-items: center;
   justify-self: end;
+  gap: 12px;
 }
 
-html:root .work-view-next {
-  text-align: right;
+html:root .work-view-time {
+  min-width: 26px;
+  color: var(--calm-text-muted);
   font-size: 12.5px;
-  color: var(--calm-text-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 html:root .work-view-row:has(+ .work-view-reviews) {
@@ -363,8 +366,12 @@ html:root .work-view-row:has(+ .work-view-reviews) {
   border-radius: 0;
 }
 
-html:root .work-view-row:not(:has(.work-view-next)) .work-view-row-meta {
+html:root .work-view-row-meta {
   grid-column: 1 / -1;
+}
+
+html:root .work-view-row-meta:empty {
+  display: none;
 }
 
 html:root .work-view-reviews {
@@ -431,21 +438,11 @@ html:root .work-view-body .work-view-row:focus-visible {
   outline-offset: -2px;
 }
 
-@container work-list (max-width: 475px) {
-  html:root .work-view-row-meta {
-    grid-column: 1 / -1;
-  }
-
-  html:root .work-view-row .work-view-next {
-    display: none;
-  }
-}
-
 @container work-list (max-width: 360px) {
   html:root .work-view-row {
     grid-template-columns: minmax(0, 1fr);
   }
-  html:root .work-view-row > .work-view-status {
+  html:root .work-view-row-end {
     justify-self: start;
   }
 }

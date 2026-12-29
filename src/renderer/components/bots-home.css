@@ -16,10 +16,13 @@
 
 .bots-home-header h1 {
   margin: 0;
-  font-size: 1.9rem;
-  line-height: 1.1;
-  font-weight: 600;
+  font: 600 26px/1.2 var(--font-ui);
+  letter-spacing: -0.02em;
   color: var(--agents-text);
+}
+
+html.visual-calm .bots-home-header h1 {
+  font: var(--calm-page-title);
 }
 
 .bots-home-header p {

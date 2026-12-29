@@ -1,3 +1,4 @@
+import { sessionTitle } from "../../shared/session-title";
 import type { Task } from "../../shared/types";
 
 export interface SessionMentionCandidate {
@@ -34,7 +35,7 @@ export function sessionMentionCandidates(
     )
     .map((task) => ({
       id: task.id,
-      title: (task.title || "").trim() || "Untitled session",
+      title: sessionTitle(task) || "Untitled session",
       updatedAt: task.updatedAt ?? task.createdAt ?? 0,
     }));
   if (!query) return candidates.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);

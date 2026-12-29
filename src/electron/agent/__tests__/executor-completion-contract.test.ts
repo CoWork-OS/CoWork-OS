@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import { PDFDocument } from "pdf-lib";
+import { titleFromRequest } from "../../../shared/session-title";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
 import { FileMutationVerifier } from "../file-mutation-verifier";
@@ -52,8 +53,8 @@ describe("a sample command's redirect", () => {
     ["Write a script. It is run as `uv run convert.py data.json > out.txt`.", [".py"]],
     ["Write a minifier. Example: `cat app.js | python3 -u minify.py > app.txt`.", [".js", ".py"]],
   ])("asks only for the script in: %s", (prompt, extensions) => {
-    // The app names a task after the first 50 characters of the request.
-    for (const title of ["Task", `${prompt.slice(0, 50)}...`]) {
+    // The app names a task after the start of the request; earlier versions after 50 characters.
+    for (const title of ["Task", `${prompt.slice(0, 50)}...`, titleFromRequest(prompt, 50)]) {
       expect(extractExplicitOutputRequirements(title, prompt).paths).toEqual([]);
       expect(extractExplicitOutputExtensions(title, prompt)).toEqual([]);
       expect(inferRequiredArtifactExtensions(title, prompt)).toEqual(extensions);

@@ -2439,7 +2439,7 @@ button.mc-v2-ops-row-main:hover .mc-v2-ops-row-title {
 }
 
 /* ── Calm theme ──
-   Align the header with the other Calm pages (Work, Team): a serif display title
+   Align the header with the other Calm pages (Work, Team): the same page title
    in sentence case, quiet pill controls, and a UI-font clock. Calm's generic
    `[class*="-icon-btn"] { padding: 0 }` reset (meant for square icon buttons)
    strips these text buttons to bare labels, so they set their own padding here
@@ -2449,11 +2449,8 @@ html.visual-calm .mc-v2-topbar {
 }
 
 html.visual-calm .mc-v2-topbar h1 {
-  font-family: var(--calm-font-display);
-  font-size: 28px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
-  line-height: 1.15;
+  font: var(--calm-page-title);
+  letter-spacing: -0.02em;
   color: var(--calm-text);
   text-transform: lowercase;
 }
@@ -2466,9 +2463,8 @@ html.visual-calm .mc-v2-topbar h1::first-letter {
 
 html.visual-calm .mc-v2-brief-hero h1,
 html.visual-calm .mc-v2-intelligence-header h1 {
-  font-family: var(--calm-font-display);
-  font-weight: 400;
-  letter-spacing: -0.01em;
+  font: 600 22px/1.2 var(--font-ui);
+  letter-spacing: -0.02em;
   color: var(--calm-text);
 }
 

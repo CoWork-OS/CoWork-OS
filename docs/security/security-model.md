@@ -362,6 +362,11 @@ read, and lines that are in the changes. Text from GitHub is shown without raw H
 never goes into a message to an agent. See
 [Reviewing a pull request](../pull-request-review.md#implementation).
 
+When the person opens a **phone screen**, they use the phone themselves, and agents get no access to
+it. The window names only a phone's id, which must be in a list the main process has just read, and
+only the window that opened a view can use it. Text is quoted for the phone's own shell. See
+[Phone screen](../phone-screen.md#implementation).
+
 ### Memory Write Governance
 
 Durable memory writes can be approval-gated before commit. The Memory Hub setting `memoryWriteApprovalMode` supports:

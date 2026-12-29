@@ -188,6 +188,8 @@ After reviewing your first output, try a document, presentation, web page, or br
 
 Generated documents, spreadsheets, presentations, and web pages appear as artifact cards and open in the right sidebar or fullscreen workbench. Live website testing opens the [Browser Workbench](browser-workbench.md), where you can follow browser actions and review the resulting page.
 
+If you build phone apps, **Open phone screen** in a session's **…** menu shows an iPhone simulator or an Android phone beside it. See [Phone screen](phone-screen.md).
+
 <p align="center">
   <img src="../resources/branding/images/cowork-os-4.webp" alt="Task execution timeline" width="700">
   <br><em>The task feed shows each turn's progress, the files it changed, and its outputs in one view.</em>

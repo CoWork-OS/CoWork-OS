@@ -47,6 +47,11 @@ import {
   useSharedCheckout,
 } from "./components/BranchReview/dock-controls";
 import {
+  openPhoneScreen,
+  usePhoneDock,
+  usePhoneScreenAvailable,
+} from "./components/PhoneScreen/open-phone-screen";
+import {
   listenForVisualCheck,
   type VisualCheckRequest,
 } from "./components/BrowserWorkbench/open-visual-check";
@@ -95,6 +100,7 @@ import {
   Globe,
   Moon,
   PanelTop,
+  Smartphone,
   SquareTerminal,
   Sun,
 } from "lucide-react";
@@ -505,6 +511,9 @@ const SessionTabStrip = lazy(() =>
 const SecondOpinionPanel = preloadableLazy(() =>
   import("./second-opinion/SecondOpinionPanel").then((module) => module.SecondOpinionPanel),
 );
+const PhoneScreenPanel = preloadableLazy(() =>
+  import("./components/PhoneScreen/PhoneScreenPanel").then((module) => module.PhoneScreenPanel),
+);
 const SideChatPanel = preloadableLazy(() =>
   import("./components/SideChatPanel").then((module) => module.SideChatPanel),
 );
@@ -621,6 +630,7 @@ const IDLE_PREFETCHED_SCREENS = [
   BotDetailsRail.preload,
   SideChatPanel.preload,
   SecondOpinionPanel.preload,
+  PhoneScreenPanel.preload,
   SpawnedAgentSidebar.preload,
 ];
 const IDLE_PREFETCH_DELAY_MS = 2_000;
@@ -1134,6 +1144,7 @@ type SelectedTaskWorkspaceViewProps = {
   runningSendMode: RunningSendMode;
   paneNavigation: PaneNavigation;
   windowCaptureRequest: WindowCaptureRequest | null;
+  onAttachPicture: (attachment: PendingAttachment) => void;
   onWindowCaptureConsumed: (id: number) => void;
   rendererPerfLoggingEnabled: boolean;
   taskSwitchId: string | null;
@@ -1357,6 +1368,7 @@ const SelectedTaskWorkspaceView = memo(
     runningSendMode,
     paneNavigation,
     windowCaptureRequest,
+    onAttachPicture,
     onWindowCaptureConsumed,
     rendererPerfLoggingEnabled,
     taskSwitchId,
@@ -1484,12 +1496,22 @@ const SelectedTaskWorkspaceView = memo(
     );
     const [isSpreadsheetResizing, setIsSpreadsheetResizing] = useState(false);
     const closeSecondOpinionRef = useRef<(() => void) | null>(null);
+    const phone = usePhoneDock(
+      workspace?.path && !remoteTaskView && !replayControls.isReplayMode ? task?.id : undefined,
+      () => {
+        closeSidePanels();
+        setBrowserWorkbench(null);
+        setSpawnedAgentSidebar(null);
+      },
+    );
+    const closePhone = phone.close;
     const showDiff = useCallback(() => {
+      closePhone();
       if (sideChat) onCloseSideChat();
       closeSecondOpinionRef.current?.();
       setBrowserWorkbench(null);
       setSpawnedAgentSidebar(null);
-    }, [sideChat, onCloseSideChat]);
+    }, [sideChat, onCloseSideChat, closePhone]);
     const sharedRepository = useSharedCheckout(
       !remoteTaskView ? sharedCheckoutId(task, workspace) : undefined,
     );
@@ -1510,6 +1532,7 @@ const SelectedTaskWorkspaceView = memo(
     useEffect(() => {
       if (!sideChat?.task?.id) return;
       closeDiff();
+      closePhone();
       // The side chat takes the slot temporarily. The hidden file dock stays mounted
       // so closing the chat returns to the same tabs and unsaved edits.
       setBrowserWorkbench(null);
@@ -1542,9 +1565,10 @@ const SelectedTaskWorkspaceView = memo(
     /** The side chat and the second opinion cover the side panel's files, browser and helpers. */
     const closeSidePanels = useCallback(() => {
       closeDiff();
+      closePhone();
       if (sideChatOpenRef.current) onCloseSideChat();
       closeSecondOpinionRef.current?.();
-    }, [onCloseSideChat, closeDiff]);
+    }, [onCloseSideChat, closeDiff, closePhone]);
     const secondOpinions = useSecondOpinions(
       task,
       isClaudeCodeRuntime(task?.agentConfig)
@@ -1554,6 +1578,7 @@ const SelectedTaskWorkspaceView = memo(
         enabled: !remoteTaskView,
         onOpen: () => {
           closeDiff();
+          closePhone();
           if (sideChatOpenRef.current) onCloseSideChat();
           setBrowserWorkbench(null);
           setSpawnedAgentSidebar(null);
@@ -1881,6 +1906,7 @@ const SelectedTaskWorkspaceView = memo(
         spawnedAgentSidebar ||
         sideChat ||
         diffDock?.visible ||
+        phone.visible ||
         secondOpinionPanel) &&
       workspace?.path &&
       !remoteTaskView,
@@ -2445,7 +2471,7 @@ const SelectedTaskWorkspaceView = memo(
                 />
               </DockContext.Provider>
             </Suspense>
-            {(sideChat || secondOpinionPanel || diffDock?.visible) &&
+            {(sideChat || secondOpinionPanel || phone.visible || diffDock?.visible) &&
             workspace?.path &&
             !remoteTaskView ? (
               <>
@@ -2458,7 +2484,9 @@ const SelectedTaskWorkspaceView = memo(
                       ? "Resize side conversation"
                       : secondOpinionPanel
                         ? "Resize second opinion"
-                        : "Resize changes pane"
+                        : phone.visible
+                          ? "Resize phone screen"
+                          : "Resize changes pane"
                   }
                   aria-valuemin={sidebarWidthConstraints.minWidth}
                   aria-valuemax={sidebarWidthConstraints.maxWidth}
@@ -2503,6 +2531,13 @@ const SelectedTaskWorkspaceView = memo(
                           secondOpinions.close();
                           return onOpenSideChatFullThread(id);
                         }}
+                      />
+                    ) : phone.visible && task ? (
+                      <PhoneScreenPanel
+                        key={task.id}
+                        workspaceId={task.workspaceId}
+                        onClose={phone.dismiss}
+                        onPicture={onAttachPicture}
                       />
                     ) : diffDock?.visible && task && (task.worktreeBranch || sharedRepository) ? (
                       <ChangesPane
@@ -2733,6 +2768,7 @@ const SelectedTaskWorkspaceView = memo(
     prev.runningSendMode === next.runningSendMode &&
     prev.paneNavigation === next.paneNavigation &&
     prev.windowCaptureRequest === next.windowCaptureRequest &&
+    prev.onAttachPicture === next.onAttachPicture &&
     prev.onWindowCaptureConsumed === next.onWindowCaptureConsumed &&
     prev.subAgentsFocusRequest === next.subAgentsFocusRequest &&
     prev.filesFocusRequest === next.filesFocusRequest &&
@@ -3290,6 +3326,12 @@ export function App() {
   // A window captured with the global shortcut, waiting for the open composer to take it.
   const [windowCaptureRequest, setWindowCaptureRequest] = useState<WindowCaptureRequest | null>(
     null,
+  );
+  // A picture from a panel beside the session goes to its message box the same way.
+  const handleAttachPicture = useCallback(
+    (attachment: PendingAttachment) =>
+      setWindowCaptureRequest({ id: Date.now(), attachments: [attachment] }),
+    [],
   );
   const handleWindowCaptureConsumed = useCallback((id: number) => {
     setWindowCaptureRequest((current) => (current?.id === id ? null : current));
@@ -8835,6 +8877,7 @@ export function App() {
   const unseenOutputCount = unseenOutputTaskIds.length;
   const showTitleBarTerminalToggle =
     currentView === "main" && Boolean(currentWorkspace?.path) && !remoteTaskView;
+  const phoneScreenAvailable = usePhoneScreenAvailable();
   const titleBarBrowserTaskId = showTitleBarTerminalToggle ? selectedTask?.id : undefined;
   const visibleRightPanelInput = effectiveRightCollapsed
     ? EMPTY_RIGHT_PANEL_INPUT
@@ -10567,6 +10610,16 @@ export function App() {
                     },
                   ]
                 : []),
+              ...(titleBarBrowserTaskId && phoneScreenAvailable
+                ? [
+                    {
+                      id: "phone-screen",
+                      label: "Open phone screen",
+                      icon: <Smartphone />,
+                      onSelect: () => openPhoneScreen(titleBarBrowserTaskId),
+                    },
+                  ]
+                : []),
               ...(showTitleBarTerminalToggle &&
               (!isBrowserHost || (Boolean(selectedTaskId) && hasHostMethod("createTerminalTab")))
                 ? [
@@ -11141,6 +11194,7 @@ export function App() {
                     runningSendMode={runningSendMode}
                     paneNavigation={paneNavigation}
                     windowCaptureRequest={windowCaptureRequest}
+                    onAttachPicture={handleAttachPicture}
                     onWindowCaptureConsumed={handleWindowCaptureConsumed}
                     rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
                     taskSwitchId={selectedTaskSwitchId}

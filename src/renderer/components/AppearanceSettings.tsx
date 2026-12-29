@@ -1,5 +1,7 @@
 import type { AccentColor, ThemeMode, UiDensity, VisualTheme } from "../../shared/types";
 import { ACCENT_COLORS } from "../../shared/types";
+import { useText } from "../i18n";
+import { appearance } from "../i18n/en/appearance";
 import { SettingsRow, SettingsSwitch } from "./memory/SettingsRow";
 import { TypographySettings, type TypographyProps } from "./TypographySettings";
 import "./memory-hub-settings.css";
@@ -31,13 +33,14 @@ export function AppearanceSettings({
   typography,
   onTypographyChange,
 }: AppearanceSettingsProps) {
+  const t = useText(appearance);
   const isModernVisualTheme = visualTheme === "warm" || visualTheme === "oblivion";
   const isMac = window.electronAPI?.getPlatform?.() === "darwin";
 
   return (
     <div className="appearance-settings">
       <div className="appearance-section">
-        <h4>Color mode</h4>
+        <h4>{t("colorMode")}</h4>
         <div className="theme-switcher">
           <button
             type="button"
@@ -71,7 +74,7 @@ export function AppearanceSettings({
               <div className="theme-option-preview-line" />
               <div className="theme-option-preview-line" />
             </div>
-            <span className="theme-option-label">Light</span>
+            <span className="theme-option-label">{t("colorModeLight")}</span>
           </button>
 
           <button
@@ -98,7 +101,7 @@ export function AppearanceSettings({
               <div className="theme-option-preview-line" />
               <div className="theme-option-preview-line" />
             </div>
-            <span className="theme-option-label">Dark</span>
+            <span className="theme-option-label">{t("colorModeDark")}</span>
           </button>
 
           <button
@@ -124,14 +127,16 @@ export function AppearanceSettings({
             </svg>
             <div className="theme-option-preview system" />
             <span className="theme-option-label">
-              System <span className="theme-option-sublabel">(Auto)</span>
+              {t("colorModeSystem", {
+                auto: <span className="theme-option-sublabel">{t("colorModeSystemAuto")}</span>,
+              })}
             </span>
           </button>
         </div>
       </div>
 
       <div className="appearance-section">
-        <h4>Visual style</h4>
+        <h4>{t("visualStyle")}</h4>
         <div className="theme-switcher">
           <button
             type="button"
@@ -144,7 +149,7 @@ export function AppearanceSettings({
               <div className="theme-option-preview-line code-line" />
               <div className="theme-option-preview-line code-line" />
             </div>
-            <span className="theme-option-label">Terminal</span>
+            <span className="theme-option-label">{t("visualStyleTerminal")}</span>
           </button>
 
           <button
@@ -158,7 +163,7 @@ export function AppearanceSettings({
               <div className="theme-option-preview-line ui-line" />
               <div className="theme-option-preview-line ui-line" />
             </div>
-            <span className="theme-option-label">Modern</span>
+            <span className="theme-option-label">{t("visualStyleModern")}</span>
           </button>
 
           <button
@@ -172,24 +177,24 @@ export function AppearanceSettings({
               <div className="theme-option-preview-line ui-line" />
               <div className="theme-option-preview-line ui-line" />
             </div>
-            <span className="theme-option-label">Calm</span>
+            <span className="theme-option-label">{t("visualStyleCalm")}</span>
           </button>
         </div>
       </div>
 
       <div className="appearance-section">
-        <h4>Accent color</h4>
+        <h4>{t("accentColor")}</h4>
         <div className="color-swatch-strip">
           {ACCENT_COLORS.map((color) => (
             <button
-              key={color.id}
-              className={`color-swatch-btn ${accentColor === color.id ? "selected" : ""}`}
-              onClick={() => onAccentChange(color.id)}
-              aria-label={color.label}
-              aria-pressed={accentColor === color.id}
+              key={color}
+              className={`color-swatch-btn ${accentColor === color ? "selected" : ""}`}
+              onClick={() => onAccentChange(color)}
+              aria-label={t(`accent.${color}`)}
+              aria-pressed={accentColor === color}
             >
-              <div className={`color-swatch ${color.id}`}>
-                {accentColor === color.id && (
+              <div className={`color-swatch ${color}`}>
+                {accentColor === color && (
                   <svg
                     className="color-check"
                     width="16"
@@ -208,37 +213,29 @@ export function AppearanceSettings({
             </button>
           ))}
         </div>
-        <span className="color-swatch-selected-label">
-          {ACCENT_COLORS.find((c) => c.id === accentColor)?.label}
-        </span>
+        <span className="color-swatch-selected-label">{t(`accent.${accentColor}`)}</span>
       </div>
 
       <TypographySettings typography={typography} onTypographyChange={onTypographyChange} />
 
       <section className="settings-group">
-        <h3>Interface</h3>
-        <SettingsRow
-          label="Interface density"
-          hint="Focused keeps to the essentials, Full adds the standard controls and Power shows everything."
-        >
+        <h3>{t("interface")}</h3>
+        <SettingsRow label={t("density")} hint={t("densityHint")}>
           <select
             className="settings-select"
-            aria-label="Interface density"
+            aria-label={t("density")}
             value={uiDensity}
             onChange={(event) => onUiDensityChange(event.target.value as UiDensity)}
           >
-            <option value="focused">Focused</option>
-            <option value="full">Full</option>
-            <option value="power">Power</option>
+            <option value="focused">{t("densityFocused")}</option>
+            <option value="full">{t("densityFull")}</option>
+            <option value="power">{t("densityPower")}</option>
           </select>
         </SettingsRow>
         {isMac && (
-          <SettingsRow
-            label="Transparency effects"
-            hint="Translucent macOS materials and blur. Turn off if dark mode looks washed out."
-          >
+          <SettingsRow label={t("transparency")} hint={t("transparencyHint")}>
             <SettingsSwitch
-              label="Transparency effects"
+              label={t("transparency")}
               checked={transparencyEffectsEnabled}
               onChange={onTransparencyEffectsEnabledChange}
             />

@@ -4,8 +4,11 @@ import {
   LANGUAGE_NAMES,
   SUPPORTED_LANGUAGES,
   changeLanguage,
+  useLanguage,
+  useText,
   type SupportedLanguage,
 } from "../i18n";
+import { general } from "../i18n/en/general";
 import { chooseCodeEditor, useCodeEditors } from "../state/code-editor-store";
 import { SettingsRow, SettingsSwitch } from "./memory/SettingsRow";
 import { TodayPrepSetting } from "./TodayPrepSetting";
@@ -35,66 +38,62 @@ export interface GeneralSettingsProps {
   onboardingCompletedAt?: string;
 }
 
-function completedDate(isoString?: string): string | null {
+function completedDate(isoString: string | undefined, locale: string): string | null {
   const date = isoString ? new Date(isoString) : null;
   if (!date || Number.isNaN(date.getTime())) return null;
-  return date.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+  return date.toLocaleDateString(locale, { year: "numeric", month: "long", day: "numeric" });
 }
 
 export function GeneralSettings(props: GeneralSettingsProps) {
+  const t = useText(general);
+  const language = useLanguage();
   const [predictionsEnabled, setPredictionsEnabled] = useComposerPredictionsEnabled();
   const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
   const isBrowserHost = window.coworkBrowserHost === true;
   const { editors, chosen, current: editor } = useCodeEditors();
-  const setupDate = completedDate(props.onboardingCompletedAt);
+  const setupDate = completedDate(props.onboardingCompletedAt, t.locale);
 
   return (
     <div className="general-settings">
       <section className="settings-group">
-        <h3>Messages</h3>
+        <h3>{t("messages")}</h3>
         <SettingsRow
-          label="Enter while the agent works"
-          hint={`${isMac ? "⌘Enter" : "Ctrl+Enter"} does the other one. You can edit a waiting message until it is sent.`}
+          label={t("runningSend")}
+          hint={t("runningSendHint", { shortcut: isMac ? "⌘Enter" : "Ctrl+Enter" })}
         >
           <select
             className="settings-select"
-            aria-label="Enter while the agent works"
+            aria-label={t("runningSend")}
             value={props.runningSendMode}
             onChange={(event) =>
               props.onRunningSendModeChange(event.target.value as RunningSendMode)
             }
           >
-            <option value="steer">Steers it now</option>
-            <option value="queue">Sends after this run</option>
+            <option value="steer">{t("runningSendSteer")}</option>
+            <option value="queue">{t("runningSendQueue")}</option>
           </select>
         </SettingsRow>
         <SettingsRow
-          label="Composer predictions"
-          hint={
-            <span id="composer-predictions-description">
-              Suggests your next message; Tab accepts it. Finishing or reopening a conversation can
-              send its first prompt and up to 12 recent messages to the session’s provider, or your
-              default provider if none is set. Suggestions can cost tokens even when ignored.
-            </span>
-          }
+          label={t("predictions")}
+          hint={<span id="composer-predictions-description">{t("predictionsHint")}</span>}
         >
           <SettingsSwitch
-            label="Composer predictions"
+            label={t("predictions")}
             checked={predictionsEnabled}
             onChange={setPredictionsEnabled}
           />
         </SettingsRow>
         {SUPPORTED_LANGUAGES.length > 1 && (
-          <SettingsRow label="Language">
+          <SettingsRow label={t("language")}>
             <select
               className="settings-select"
-              aria-label="Language"
-              defaultValue="en"
+              aria-label={t("language")}
+              value={language}
               onChange={(event) => void changeLanguage(event.target.value as SupportedLanguage)}
             >
-              {SUPPORTED_LANGUAGES.map((language) => (
-                <option key={language} value={language}>
-                  {LANGUAGE_NAMES[language]}
+              {SUPPORTED_LANGUAGES.map((option) => (
+                <option key={option} value={option}>
+                  {LANGUAGE_NAMES[option]}
                 </option>
               ))}
             </select>
@@ -103,42 +102,38 @@ export function GeneralSettings(props: GeneralSettingsProps) {
       </section>
 
       <section className="settings-group">
-        <h3>Sessions</h3>
-        <SettingsRow
-          label="Command output"
-          hint="What opens when you click a command: a full terminal with scrollback, or a compact card."
-        >
+        <h3>{t("sessions")}</h3>
+        <SettingsRow label={t("commandOutput")} hint={t("commandOutputHint")}>
           <select
             className="settings-select"
-            aria-label="Command output"
+            aria-label={t("commandOutput")}
             value={props.commandOutputStyle}
             onChange={(event) =>
               props.onCommandOutputStyleChange(event.target.value as CommandOutputStyle)
             }
           >
-            <option value="terminal">Terminal</option>
-            <option value="minimal">Minimal</option>
+            <option value="terminal">{t("commandOutputTerminal")}</option>
+            <option value="minimal">{t("commandOutputMinimal")}</option>
           </select>
         </SettingsRow>
         {!isBrowserHost && (
           <SettingsRow
-            label="Code editor"
-            hint={
-              editors.length > 0
-                ? "Where “Open in …” shows files, sessions and projects."
-                : "No code editor found on this computer."
-            }
+            label={t("codeEditor")}
+            hint={editors.length > 0 ? t("codeEditorHint") : t("codeEditorNone")}
           >
             <select
               className="settings-select"
-              aria-label="Code editor"
+              aria-label={t("codeEditor")}
               value={chosen ?? ""}
               disabled={editors.length === 0}
               onChange={(event) => void chooseCodeEditor(event.target.value || null)}
             >
               <option value="">
-                {isMac ? "Last used" : "Automatic"}
-                {!chosen && editor ? ` (${editor.name})` : ""}
+                {!chosen && editor
+                  ? t(isMac ? "codeEditorLastUsedNow" : "codeEditorAutomaticNow", {
+                      editor: editor.name,
+                    })
+                  : t(isMac ? "codeEditorLastUsed" : "codeEditorAutomatic")}
               </option>
               {editors.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -148,29 +143,23 @@ export function GeneralSettings(props: GeneralSettingsProps) {
             </select>
           </SettingsRow>
         )}
-        <SettingsRow
-          label="Open new files when a turn finishes"
-          hint="Shows a new document, sheet, deck or page beside the conversation."
-        >
+        <SettingsRow label={t("openNewFiles")} hint={t("openNewFilesHint")}>
           <SettingsSwitch
-            label="Open new files when a turn finishes"
+            label={t("openNewFiles")}
             checked={props.autoOpenTurnOutput}
             onChange={props.onAutoOpenTurnOutputChange}
           />
         </SettingsRow>
-        <SettingsRow label="Show cost receipt" hint="What a session cost, in the task panel.">
+        <SettingsRow label={t("costReceipt")} hint={t("costReceiptHint")}>
           <SettingsSwitch
-            label="Show cost receipt"
+            label={t("costReceipt")}
             checked={props.costReceiptEnabled}
             onChange={props.onCostReceiptEnabledChange}
           />
         </SettingsRow>
-        <SettingsRow
-          label="Show sub-agent stats"
-          hint="Time and tokens of each sub-agent, in the task panel."
-        >
+        <SettingsRow label={t("subAgentStats")} hint={t("subAgentStatsHint")}>
           <SettingsSwitch
-            label="Show sub-agent stats"
+            label={t("subAgentStats")}
             checked={props.subAgentStatsEnabled}
             onChange={props.onSubAgentStatsEnabledChange}
           />
@@ -178,28 +167,25 @@ export function GeneralSettings(props: GeneralSettingsProps) {
       </section>
 
       <section className="settings-group">
-        <h3>Home</h3>
-        <SettingsRow
-          label="Fuller Today list"
-          hint="Preview, in the Calm style. Shows what was checked and everything that waits, lets you start work from the list and rate suggestions."
-        >
+        <h3>{t("home")}</h3>
+        <SettingsRow label={t("todayFeed")} hint={t("todayFeedHint")}>
           <SettingsSwitch
-            label="Fuller Today list"
+            label={t("todayFeed")}
             checked={props.todayFeedEnabled}
             onChange={props.onTodayFeedEnabledChange}
           />
         </SettingsRow>
         <TodayPrepSetting disabled={!props.todayFeedEnabled} />
-        <SettingsRow label="Show research vault" hint="A workspace widget near the message box.">
+        <SettingsRow label={t("researchVault")} hint={t("homeWidgetHint")}>
           <SettingsSwitch
-            label="Show research vault"
+            label={t("researchVault")}
             checked={props.homeResearchVaultEnabled}
             onChange={props.onHomeResearchVaultEnabledChange}
           />
         </SettingsRow>
-        <SettingsRow label="Show next actions" hint="A workspace widget near the message box.">
+        <SettingsRow label={t("nextActions")} hint={t("homeWidgetHint")}>
           <SettingsSwitch
-            label="Show next actions"
+            label={t("nextActions")}
             checked={props.homeNextActionsEnabled}
             onChange={props.onHomeNextActionsEnabledChange}
           />
@@ -208,36 +194,34 @@ export function GeneralSettings(props: GeneralSettingsProps) {
 
       {!isBrowserHost && (
         <section className="settings-group">
-          <h3>App window</h3>
+          <h3>{t("appWindow")}</h3>
           <TraySettings section="app" />
         </section>
       )}
 
       <section className="settings-group">
-        <h3>Setup and support</h3>
+        <h3>{t("setupAndSupport")}</h3>
         <SettingsRow
-          label="Setup wizard"
-          hint={`Set up your AI provider and messaging channels again.${setupDate ? ` Completed on ${setupDate}.` : ""}`}
+          label={t("setup")}
+          hint={setupDate ? t("setupHintCompleted", { date: setupDate }) : t("setupHint")}
         >
           <button type="button" className="button-secondary" onClick={props.onShowOnboarding}>
-            Open setup
+            {t("setupOpen")}
           </button>
         </SettingsRow>
         <SettingsRow
-          label="Developer logging"
+          label={t("developerLogging")}
           hint={
-            isBrowserHost ? (
-              "Change this in the desktop app."
-            ) : (
-              <>
-                <code>npm run dev</code> writes redacted logs to <code>logs/</code> and cleans up
-                old ones.
-              </>
-            )
+            isBrowserHost
+              ? t("developerLoggingHintBrowser")
+              : t("developerLoggingHint", {
+                  command: <code>npm run dev</code>,
+                  folder: <code>logs/</code>,
+                })
           }
         >
           <SettingsSwitch
-            label="Developer logging"
+            label={t("developerLogging")}
             checked={props.devRunLoggingEnabled}
             disabled={isBrowserHost}
             onChange={props.onDevRunLoggingEnabledChange}

@@ -1144,12 +1144,19 @@ export class SkillRegistry {
   private findInstalledClawHubSkill({ slug, owner }: ClawHubSkillRef): CustomSkill | null {
     return (
       this.listManagedSkills().find((skill) => {
-        const installed = installedClawHubRef(skill.metadata);
+        const installed = this.clawHubOrigin(skill);
+        if (!installed) return false;
         // A renamed skill keeps the slug it was installed under as its id.
-        const sameSlug = skill.id === slug || installed?.slug === slug;
-        return sameSlug && (!owner || installed?.owner === owner);
+        const sameSlug = skill.id === slug || installed.slug === slug;
+        return sameSlug && (!owner || installed.owner === owner);
       }) ?? null
     );
+  }
+
+  /** Goes by the source CoWork recorded at install. A skill without a record predates them. */
+  private clawHubOrigin(skill: CustomSkill): ClawHubSkillRef | null {
+    const report = this.securityService.readActiveSkillReport(this.managedSkillsDir, skill.id);
+    return installedClawHubRef(skill, report?.source ?? "managed");
   }
 
   private async inspectClawHub(candidates: ClawHubSkillRef[]): Promise<SkillRegistryEntry | null> {
@@ -1574,10 +1581,10 @@ export class SkillRegistry {
     // Installed skills are kept by id, so two authors' skills can't share one.
     const sameId = this.listManagedSkills().find((skill) => skill.id === source.slug);
     if (sameId) {
-      const installedOwner = installedClawHubRef(sameId.metadata)?.owner;
+      const installedOwner = this.clawHubOrigin(sameId)?.owner;
       return {
         success: false,
-        error: `Another "${source.slug}" skill${installedOwner ? ` by @${installedOwner}` : ""} is already installed. Uninstall it first to install the one by @${source.owner}.`,
+        error: `Another "${source.slug}" skill${installedOwner ? ` by @${installedOwner}` : ""} is already installed. Uninstall it first to install the one ${source.owner ? `by @${source.owner}` : "from ClawHub"}.`,
       };
     }
 

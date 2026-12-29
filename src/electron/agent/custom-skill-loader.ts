@@ -28,6 +28,7 @@ import {
   SkillStatusReport,
   SkillsConfig,
 } from "../../shared/types";
+import { installedClawHubRef } from "../../shared/clawhub-skill-ref";
 import { SkillEligibilityChecker, getSkillEligibilityChecker } from "./skill-eligibility";
 import { getSkillRegistry as _getSkillRegistry } from "./skill-registry";
 import { InputSanitizer } from "./security";
@@ -1169,11 +1170,8 @@ export class CustomSkillLoader {
    */
   async getSkillStatus(): Promise<SkillStatusReport> {
     const skills = this.listSkills();
-    const statusEntries = (await this.eligibilityChecker.buildStatusEntries(skills)).map(
-      (entry) => ({
-        ...entry,
-        securityReport: this.securityReports.get(entry.id),
-      }),
+    const statusEntries = (await this.eligibilityChecker.buildStatusEntries(skills)).map((entry) =>
+      this.withRecordedOrigin(entry),
     );
 
     const summary = {
@@ -1203,10 +1201,18 @@ export class CustomSkillLoader {
     const skill = this.getSkill(skillId);
     if (!skill) return null;
 
-    const entry = await this.eligibilityChecker.buildStatusEntry(skill);
+    return this.withRecordedOrigin(await this.eligibilityChecker.buildStatusEntry(skill));
+  }
+
+  /** Always sets both fields, so a manifest that brings its own can't pass them off as CoWork's. */
+  private withRecordedOrigin(entry: SkillStatusEntry): SkillStatusEntry {
+    const securityReport = this.securityReports.get(entry.id);
     return {
       ...entry,
-      securityReport: this.securityReports.get(skillId),
+      securityReport,
+      clawHub:
+        (entry.source === "managed" && installedClawHubRef(entry, securityReport?.source)) ||
+        undefined,
     };
   }
 

@@ -11,6 +11,7 @@ import type { AccessProfileDefinition, AccessProfileId } from "./access-profiles
 import type { BotDesktopNetwork, BotWorksOn } from "./bot-computer";
 import type { BotFileAccess } from "./bot-containment";
 import type { GameBriefStatus } from "./game-brief";
+import type { ClawHubSkillRef } from "./clawhub-skill-ref";
 import { GPU_TOOL_NAMES } from "./gpu-machines";
 import { DEFAULT_OPENAI_SPEECH_VOICE, type OpenAISpeechVoice } from "./openai-voices";
 
@@ -11876,6 +11877,8 @@ export interface SkillStatusEntry extends CustomSkill {
     os: string[];
   };
   securityReport?: CapabilitySecurityReport;
+  /** The ClawHub skill this one was installed from, worked out by CoWork and never by the skill. */
+  clawHub?: ClawHubSkillRef;
 }
 
 /**

@@ -741,6 +741,38 @@ describe("browser navigation desktop methods", () => {
     expect(packs[0]).toMatchObject({ state: "error", enabled: false });
   });
 
+  it("takes a skill's ClawHub origin from the main process, not from its links", async () => {
+    const homepage = "https://clawhub.ai/alice/pdf";
+    const skill = (id: string, clawHub?: unknown) => ({
+      id,
+      source: "managed",
+      metadata: { author: "alice", homepage, repository: homepage },
+      clawHub,
+    });
+    const defs = definitions(undefined, {
+      getSkillStatus: vi.fn(async () => ({
+        skills: [
+          skill("claimed"),
+          skill("installed", { owner: "alice", slug: "pdf" }),
+          skill("unknown-author", { owner: "not a handle", slug: "pdf" }),
+          skill("malformed", { slug: "../pdf" }),
+        ],
+      })),
+    });
+
+    const report = (await invoke(defs, "getSkillStatus")) as {
+      skills: Array<{ id: string; clawHub?: unknown }>;
+    };
+
+    expect(report.skills.map((entry) => [entry.id, entry.clawHub])).toEqual([
+      ["claimed", undefined],
+      ["installed", { owner: "alice", slug: "pdf" }],
+      ["unknown-author", { slug: "pdf" }],
+      ["malformed", undefined],
+    ]);
+    expect(JSON.stringify(report.skills[0])).not.toContain("clawhub.ai");
+  });
+
   it("returns skill readiness without prompts, configuration values, security paths, or host directories", async () => {
     const defs = definitions(undefined, {
       getSkillStatus: vi.fn(async () => ({
@@ -763,6 +795,7 @@ describe("browser navigation desktop methods", () => {
               homepage: "https://clawhub.ai/owner/outline?token=private-token",
               repository: "https://example.test/private-repository",
             },
+            clawHub: { owner: "owner", slug: "outline", token: "private-token" },
             eligible: false,
             disabled: false,
             blockedByAllowlist: true,
@@ -796,9 +829,10 @@ describe("browser navigation desktop methods", () => {
       eligible: false,
       blockedByAllowlist: true,
       missing: { bins: ["python"], env: ["PRIVATE_API_TOKEN"] },
-      metadata: { version: "1.2.0", homepage: "https://clawhub.ai/owner/outline" },
       securityReport: { verdict: "warning" },
     });
+    expect(skills[0]?.metadata).toEqual({ version: "1.2.0" });
+    expect(skills[0]?.clawHub).toEqual({ owner: "owner", slug: "outline" });
     expect(report).toMatchObject({
       workspaceDir: "",
       managedSkillsDir: "",

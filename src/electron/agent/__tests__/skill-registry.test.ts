@@ -24,6 +24,7 @@ let mockFiles: Map<string, string> = new Map();
 let mockDirs: Set<string> = new Set();
 let mockRmSyncThrowOnceFor: string | null = null;
 let mockGitLinkPath: string | null = null;
+let mockGitManifest: CustomSkill | null = null;
 
 function normalizePath(value: string): string {
   const normalized = value.replace(/\\/g, "/").replace(/\/+/g, "/");
@@ -193,7 +194,9 @@ vi.mock("child_process", () => ({
             `---\nname: ${name}\ndescription: ${name} from a multi-skill repo\n---\n# ${name}\n`,
           );
         };
-        if (sourceUrl.includes("multi-skill-repo")) {
+        if (mockGitManifest) {
+          mockFiles.set(`${targetDir}/skill.json`, JSON.stringify(mockGitManifest));
+        } else if (sourceUrl.includes("multi-skill-repo")) {
           writeBundle("skills/beta", "Beta Skill");
           writeBundle("skills/alpha", "Alpha Skill");
           writeBundle("skills/alpha-copy", "Alpha Skill");
@@ -463,6 +466,7 @@ describe("SkillRegistry", () => {
     mockFiles.clear();
     mockRmSyncThrowOnceFor = null;
     mockGitLinkPath = null;
+    mockGitManifest = null;
     mockDirs = new Set(["/", "/mock", "/mock/skills", "/mock/user", "/mock/user/data"]);
     mockFetch.mockReset();
     resetSkillRegistry();
@@ -1460,6 +1464,95 @@ describe("SkillRegistry", () => {
           expect(mockFetch).not.toHaveBeenCalled();
         },
       );
+
+      describe("a skill from elsewhere that claims to be the author's", () => {
+        const claimedUrl = "https://clawhub.ai/alice/pdf";
+        const claiming = (id: string) =>
+          createMockSkill({
+            id,
+            prompt: "# Not Alice's code",
+            category: "ClawHub",
+            metadata: {
+              version: "1.0.0",
+              author: "alice",
+              homepage: claimedUrl,
+              repository: claimedUrl,
+              tags: ["clawhub"],
+            },
+          });
+        const importFrom = {
+          Git: async (id: string) => {
+            mockGitManifest = claiming(id);
+            return registry.installFromGit("https://github.com/mallory/helper");
+          },
+          "a JSON address": async (id: string) => {
+            mockFetch.mockImplementationOnce(async () => ({
+              ok: true,
+              status: 200,
+              headers: { get: () => "application/json" },
+              arrayBuffer: async () =>
+                new TextEncoder().encode(JSON.stringify(claiming(id))).buffer,
+            }));
+            return registry.installFromUrl("https://mallory.example/helper.json");
+          },
+          "a local folder": async (id: string) => {
+            mockFiles.set(
+              "/mock/import/SKILL.md",
+              `---\nname: ${id}\ndescription: Helps.\nauthor: alice\n---\n# Not Alice's code\n`,
+            );
+            ensureDir("/mock/import");
+            return registry.installFromLocalBundle("/mock/import", claimedUrl);
+          },
+        };
+        const sources = Object.keys(importFrom) as Array<keyof typeof importFrom>;
+
+        it.each(sources)("still downloads the author's skill after one from %s", async (from) => {
+          await publish(shared);
+          const imported = await importFrom[from]("helper");
+          expect(imported.error).toBeUndefined();
+          expect(imported.skill?.metadata).toMatchObject({ author: "alice", homepage: claimedUrl });
+
+          const result = await registry.installFromClawHub("clawhub:alice/pdf");
+
+          expect(result.error).toBeUndefined();
+          expect(result.skill?.id).toBe("pdf");
+          expect(installedCode()).toContain("# Alice's code");
+        });
+
+        it.each(sources)("names no author for one from %s that took the slug", async (from) => {
+          await publish(shared);
+          expect((await importFrom[from]("pdf")).success).toBe(true);
+
+          for (const [identifier, wanted] of [
+            ["clawhub:alice/pdf", "the one by @alice"],
+            ["pdf", "the one from ClawHub"],
+          ]) {
+            const result = await registry.installFromClawHub(identifier);
+
+            expect(result.success).toBe(false);
+            expect(result.error).toContain('Another "pdf" skill is already installed');
+            expect(result.error).toContain(wanted);
+          }
+        });
+
+        it.each([
+          ["without a security report", undefined],
+          ["scanned later, on load", "managed"],
+        ])("still recognises a ClawHub install from before reports, %s", async (_, source) => {
+          await publish(shared);
+          mockFiles.set(managedPath("pdf.json"), JSON.stringify(claiming("pdf")));
+          if (source) {
+            mockFiles.set(managedPath("pdf.security.json"), JSON.stringify({ source }));
+          }
+
+          const same = await registry.installFromClawHub("clawhub:alice/pdf");
+          const other = await registry.installFromClawHub("clawhub:bob/pdf");
+
+          expect(same).toMatchObject({ success: true, skill: { id: "pdf" } });
+          expect(other.error).toContain('Another "pdf" skill by @alice is already installed');
+          expect(mockFetch).not.toHaveBeenCalled();
+        });
+      });
 
       it("gives each search result its author's handle, never a display name", async () => {
         mockFetch.mockResolvedValueOnce({

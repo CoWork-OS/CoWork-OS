@@ -1,5 +1,5 @@
 import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
-import { normalizeClawHubOwner } from "../../shared/clawhub-skill-ref";
+import { normalizeClawHubOwner, type ClawHubSkillRef } from "../../shared/clawhub-skill-ref";
 import type Database from "better-sqlite3";
 import { PluginRegistry } from "../../electron/extensions/registry";
 import {
@@ -400,21 +400,13 @@ function safeSkillRegistryEntry(value: unknown): RecordLike | null {
   return metadata;
 }
 
-function safeClawHubSkillUrl(value: unknown): string | undefined {
-  const candidate = safeDiscoveryText(value, 2000);
-  if (!candidate) return undefined;
-  try {
-    const parsed = new URL(candidate);
-    const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
-    if (parsed.protocol !== "https:" || host !== "clawhub.ai") return undefined;
-    const parts = parsed.pathname.split("/").filter(Boolean);
-    if (parts.length < 2 || parts[0]?.toLowerCase() === "skills") return undefined;
-    const owner = safeDiscoveryId(parts[0]);
-    const slug = safeDiscoveryId(parts[parts.length - 1]);
-    return owner && slug ? `https://clawhub.ai/${owner}/${slug}` : undefined;
-  } catch {
-    return undefined;
-  }
+/** The ClawHub origin as the main process worked it out, never read from the skill's own links. */
+function safeClawHubOrigin(value: unknown): ClawHubSkillRef | undefined {
+  const origin = safeDiscoveryRecord(value);
+  const slug = safeDiscoveryId(origin?.slug);
+  if (!slug) return undefined;
+  const owner = normalizeClawHubOwner(origin?.owner);
+  return { slug, ...(owner ? { owner } : {}) };
 }
 
 function safeSkillSearchResult(
@@ -717,14 +709,9 @@ function safeSkillStatusReport(value: unknown) {
     if (category) safeEntry.category = category;
     const metadata = safeDiscoveryRecord(skill.metadata);
     const version = safeDiscoveryText(metadata?.version, 80);
-    const clawHubUrl =
-      safeClawHubSkillUrl(metadata?.homepage) || safeClawHubSkillUrl(metadata?.repository);
-    if (version || clawHubUrl) {
-      safeEntry.metadata = {
-        ...(version ? { version } : {}),
-        ...(clawHubUrl ? { homepage: clawHubUrl } : {}),
-      };
-    }
+    if (version) safeEntry.metadata = { version };
+    const clawHub = safeClawHubOrigin(skill.clawHub);
+    if (clawHub) safeEntry.clawHub = clawHub;
     if (securityReport && SKILL_VERDICTS.has(String(securityReport.verdict))) {
       safeEntry.securityReport = {
         verdict: securityReport.verdict,

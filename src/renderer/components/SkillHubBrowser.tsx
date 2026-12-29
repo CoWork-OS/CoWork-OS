@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
 import {
   formatClawHubSkillRef,
-  installedClawHubRef,
   parseClawHubSkillRef,
   skillEntryKey,
 } from "../../shared/clawhub-skill-ref";
@@ -152,9 +151,10 @@ export function SkillHubBrowser({
       status.skills.forEach((skill) => {
         if (skill.source === "managed") {
           installed.add(skill.id);
-          const clawHubRef = installedClawHubRef(skill.metadata);
-          if (clawHubRef) {
-            installed.add(clawHubRef.slug).add(formatClawHubSkillRef(clawHubRef));
+          if (skill.clawHub) {
+            installed
+              .add(formatClawHubSkillRef({ slug: skill.clawHub.slug }))
+              .add(formatClawHubSkillRef(skill.clawHub));
           }
         }
       });
@@ -527,7 +527,7 @@ export function SkillHubBrowser({
               </div>
             </div>
             <div className="skillhub-card-actions">
-              {installedSkills.has(skill.ownerHandle ? skillEntryKey(skill) : skill.id) ? (
+              {installedSkills.has(skillEntryKey(skill)) ? (
                 <span className="settings-badge settings-badge--success">Installed</span>
               ) : (
                 <button
@@ -853,7 +853,7 @@ export function SkillHubBrowser({
                         {getStatusBadge(skill)}
                         {getSecurityBadge(skill.securityReport)}
                         {getOverrideBadge(skill)}
-                        {skill.category === "ClawHub" && (
+                        {skill.clawHub && (
                           <span className="settings-badge settings-badge--outline">ClawHub</span>
                         )}
                       </div>

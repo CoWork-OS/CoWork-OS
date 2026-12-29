@@ -79,6 +79,7 @@ import { useInFlight } from "./hooks/useInFlight";
 import type { InFlightModel } from "./utils/in-flight";
 import { useBrowserTabAttention } from "./hooks/useBrowserTabAttention";
 import { useBrowserNotifications } from "./hooks/useBrowserNotifications";
+import { snoozedSessions, useSnoozeReturns, wakeSession } from "./state/session-snooze-store";
 import { attentionWaitingByTask, type AttentionItem } from "../shared/attention";
 import {
   ArrowLeft,
@@ -260,9 +261,9 @@ import {
 } from "./utils/artifact-revisions";
 import {
   TaskFilePrefixContext,
-  taskFilePath,
   taskFilePrefix,
   UNAVAILABLE_TASK_FILE,
+  useTaskFilePath,
 } from "./utils/task-file-path";
 import { getEffectiveTaskEventType, getStoredTaskEventType } from "./utils/task-event-compat";
 import {
@@ -1545,9 +1546,10 @@ const SelectedTaskWorkspaceView = memo(
     closeSecondOpinionRef.current = secondOpinions.close;
     const secondOpinionPanel = secondOpinions.panel;
     const filePrefix = taskFilePrefix(workspace?.path, task);
+    const resolveTaskFile = useTaskFilePath(filePrefix, workspace?.path);
     const openArtifact = useCallback(
       (kind: ArtifactTab["kind"], requestedPath: string) => {
-        const scoped = taskFilePath(filePrefix, workspace?.path, requestedPath);
+        const scoped = resolveTaskFile(requestedPath);
         if (!scoped) {
           window.alert(UNAVAILABLE_TASK_FILE);
           return;
@@ -1575,7 +1577,7 @@ const SelectedTaskWorkspaceView = memo(
         );
         showArtifact({ kind, path }, current?.mode ?? "sidebar");
       },
-      [closeSidePanels, filePrefix, showArtifact, workspace?.path],
+      [closeSidePanels, resolveTaskFile, showArtifact, workspace?.path],
     );
     const openSpreadsheetArtifact = useCallback(
       (path: string) => openArtifact("spreadsheet", path),
@@ -8183,6 +8185,8 @@ export function App() {
             : prev,
         );
       } else {
+        // Working on it again is the opposite of putting it aside.
+        wakeSession(selectedTaskId);
         setTasks((prev) =>
           updateTaskPreservingIdentity(prev, selectedTaskId, (task) =>
             mergeTaskPreservingIdentity(task, { updatedAt: sentAt }),
@@ -9588,8 +9592,13 @@ export function App() {
     const current = attentionNavigationRef.current;
     if (
       currentViewRef.current === "work" &&
-      !attentionSessionOrder(tasksRef.current, current.attentionWaiting, current.deferred, [])
-        .length &&
+      !attentionSessionOrder(
+        tasksRef.current,
+        current.attentionWaiting,
+        current.deferred,
+        [],
+        snoozedSessions().back,
+      ).length &&
       tryNextWorkReview()
     )
       return;
@@ -9598,6 +9607,7 @@ export function App() {
       current.attentionWaiting,
       current.deferred,
       current.unseenCompletedTaskIds,
+      snoozedSessions().back,
     );
     const next = nextAttentionSessionId(
       sidebarSessionOrderRef.current,
@@ -9994,6 +10004,7 @@ export function App() {
   );
   // Browser sessions only: opt-in system notifications that open what the bell would.
   useBrowserNotifications(handleNotificationClick);
+  useSnoozeReturns(currentView === "main" ? selectedTaskId : null);
   const canShowNotifications =
     !isBrowserHost ||
     (hasHostCapability("notifications.read") && hasHostCapability("notifications.manage"));

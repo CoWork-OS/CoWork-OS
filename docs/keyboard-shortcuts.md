@@ -143,6 +143,16 @@ Turn on **Settings > Voice Mode > Live session**. Then, in the app you want help
 
 See [Live session](live-session.md).
 
+## Bringing back an earlier message
+
+Press **Option+↑** (macOS) or **Alt+↑** (Windows, Linux) in the message box to bring back the last message you wrote. **↑** goes on to older ones and **↓** back to newer ones; below the newest, your draft returns.
+
+- In a session, its own messages come first, then the first messages of other sessions in the project, then those of other projects. In a bot's conversation or a session on another computer, only that conversation's messages come back.
+- Type a word first to get only the messages that contain it.
+- Nothing is sent until you press **Enter**. Once you change the text, or move the cursor away from its end, the arrow keys move the cursor again.
+- In an empty message box on Home, **↑** alone starts too. In a session it edits your latest waiting message, or moves to the actions of the last answer.
+- Attached files don't come back, only the text. Messages that arrived through a chat channel are left out, since other people may have written them.
+
 ## Sending while the agent works
 
 While the agent is working, a message you send can go three ways ([watch it (28 s)](https://coworkosapp.com/clips/steer-while-it-works.mp4)):

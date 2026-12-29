@@ -1,4 +1,4 @@
-import { createContext } from "react";
+import { createContext, useCallback, useRef } from "react";
 import type { Task } from "../../shared/types";
 import { normalizeWorkspacePathKey } from "./artifact-revisions";
 
@@ -35,7 +35,9 @@ export function taskFilePrefix(
       : "";
   }
   const merged = task.worktreeStatus === "merged";
-  if (!workspacePath || (task.worktreeStatus !== "active" && !merged)) return null;
+  // The automatic commit after a run leaves the files where they are.
+  const open = task.worktreeStatus === "active" || task.worktreeStatus === "committing";
+  if (!workspacePath || (!open && !merged)) return null;
   const path = workspaceKey(workspacePath, task.worktreePath).replace(/\/+$/, "");
   return path.startsWith(".cowork-worktrees/") && !path.split("/").includes("..")
     ? (merged ? MERGED : "") + path + "/"
@@ -59,4 +61,22 @@ export function taskFilePath(
   if (key.startsWith(prefix)) return key;
   if (key.startsWith(".cowork-worktrees/")) return null;
   return prefix + key;
+}
+
+/**
+ * `taskFilePath` for a press handler. The conversation keeps the rows it has drawn, so a file
+ * chip can hold the handler of an earlier render. This function never changes and reads the
+ * checkout as it is at the press, also after a commit or merge.
+ */
+export function useTaskFilePath(
+  prefix: string | null,
+  workspacePath: string | undefined,
+): (requestedPath: string) => string | null {
+  const latest = useRef({ prefix, workspacePath });
+  latest.current = { prefix, workspacePath };
+  return useCallback(
+    (requestedPath) =>
+      taskFilePath(latest.current.prefix, latest.current.workspacePath, requestedPath),
+    [],
+  );
 }

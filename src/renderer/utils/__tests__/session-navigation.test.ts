@@ -32,6 +32,13 @@ describe("attentionSessionOrder", () => {
       ]),
     ).toEqual(["other-project"]);
   });
+
+  it("goes to a session that is back from its snooze", () => {
+    const tasks = [{ id: "back", status: "completed", terminalStatus: "ok" }] as Task[];
+    expect(
+      attentionSessionOrder(tasks, new Map(), new Map(), ["unread"], new Set(["back"])),
+    ).toEqual(["back"]);
+  });
 });
 
 function taskRow(id: string, depth = 0, section: "user" | "automated" = "user", synthetic = false) {

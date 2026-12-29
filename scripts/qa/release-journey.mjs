@@ -62,6 +62,11 @@ assert.equal(fs.readFileSync("customer.csv","utf8"),${JSON.stringify(expected)})
   git(folder, "add", ...Object.keys(files));
   git(folder, "commit", "-m", "Duplicate orders in the CSV");
   if (ownerEdit) fs.writeFileSync(path.join(folder, "my-notes.md"), ownerText);
+  // Holds the automatic commit after the run once, so a file can be opened meanwhile.
+  fs.mkdirSync(path.join(folder, ".git/hooks"), { recursive: true });
+  fs.writeFileSync(path.join(folder, ".git/hooks/pre-commit"), '#!/bin/sh\nrm -- "$0"\nsleep 4\n', {
+    mode: 0o755,
+  });
   return git(folder, "rev-parse", "HEAD");
 }
 
@@ -208,6 +213,21 @@ export default async function run({ seeded, profile, model, relaunch, shot }) {
       "real tool completion",
       90000,
     );
+    await until(
+      async () => (await task()).worktreeStatus === "committing",
+      "the automatic commit to start",
+    );
+    const early = page.locator(".turn-outputs-file").filter({ hasText: "export.mjs" });
+    await enter(page, early);
+    await page.locator(".file-viewer-code").getByText("firstOrder").waitFor();
+    assert.equal(
+      (await task()).worktreeStatus,
+      "committing",
+      "The file opened only after the automatic commit",
+    );
+    console.log("A file of the session opened while its changes were committed.");
+    await page.keyboard.press("Escape");
+    await page.locator(".file-viewer-code").waitFor({ state: "detached" });
     await until(
       async () =>
         (await task()).worktreeStatus === "active" &&

@@ -832,7 +832,7 @@ async function exists(filePath) {
 }
 
 /**
- * The installed native files find every library they link to, so the package names all it needs,
+ * The installed native files find every library they link to, in the package or in one it names,
  * and ask for no newer C or C++ library than the oldest supported system has.
  */
 async function assertLinuxLibraries(installDir) {
@@ -848,6 +848,8 @@ async function assertLinuxLibraries(installDir) {
     await handle.read(magic, 0, 4, 0);
     await handle.close();
     if (!magic.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) continue;
+    // Builds for musl systems, such as Alpine, come along unused.
+    if (filePath.includes("musl")) continue;
     checked += 1;
     const linked = runStatus("ldd", [filePath], { shell: false });
     for (const match of linked.stdout.matchAll(/^\s*(\S+) => not found/gm)) {

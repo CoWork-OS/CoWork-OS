@@ -567,7 +567,8 @@
       "releaseType": "draft"
     },
     "asarUnpack": [
-      "**/native-session-probe"
+      "**/native-session-probe",
+      "**/node_modules/@img/sharp-libvips-linux-*/**"
     ]
   }
 }

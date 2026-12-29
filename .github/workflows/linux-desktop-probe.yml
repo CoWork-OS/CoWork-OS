@@ -36,6 +36,11 @@ jobs:
           list=$(node -p 'require("./package.json").build.deb.depends.join(", ")')
           sudo sed -i "s/^Depends:.*/Depends: $list/" /tmp/deb/DEBIAN/control
           cat /tmp/deb/DEBIAN/control
+          res="/tmp/deb/opt/CoWork OS/resources"
+          lib=node_modules/@img/sharp-libvips-linux-x64/lib
+          (cd /tmp && npx --prefix "$GITHUB_WORKSPACE" asar extract-file "$res/app.asar" "$lib/libvips-cpp.so.8.18.8")
+          sudo mkdir -p "$res/app.asar.unpacked/$lib"
+          sudo mv /tmp/libvips-cpp.so.8.18.8 "$res/app.asar.unpacked/$lib/"
           old=$(openssl dgst -sha512 -binary "$deb" | base64 -w0)
           size=$(stat -c %s "$deb")
           sudo dpkg-deb -Zgzip -z1 -b /tmp/deb "$deb" > /dev/null

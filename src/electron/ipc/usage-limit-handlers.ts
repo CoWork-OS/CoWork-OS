@@ -16,6 +16,7 @@ import { eventFields } from "../notifications/completion-alerts";
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
 import { UUIDSchema, validateInput } from "../utils/validation";
+import { sendToSessionViews } from "../windows/session-windows";
 
 const CATEGORY = "usage-limits";
 
@@ -65,8 +66,7 @@ export function setupUsageLimitHandlers(deps: {
       });
     },
     changed: (state) => {
-      const win = deps.getMainWindow();
-      if (win && !win.isDestroyed()) win.webContents.send(C.CHANGED, state);
+      sendToSessionViews(deps.getMainWindow(), C.CHANGED, state);
     },
   });
 

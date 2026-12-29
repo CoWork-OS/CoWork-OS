@@ -8,6 +8,7 @@ import { IPC_CHANNELS, type ToolAttempt } from "../../shared/types";
 import { connectorPauseStore } from "../mcp/connector-pause";
 import { MCPSettingsManager } from "../mcp/settings";
 import { validateInput } from "../utils/validation";
+import { sessionWindowOfSender } from "../windows/session-windows";
 
 const id = z.string().trim().min(1).max(256);
 const workspace = z.object({ workspaceId: id }).strict();
@@ -23,6 +24,8 @@ export function setupConnectorPauseHandlers(deps: {
   findWorkspace: (id: string) => Promise<{ id: string; name: string } | null | undefined>;
 }) {
   const trusted = (event: IpcMainInvokeEvent) => {
+    const own = sessionWindowOfSender(event);
+    if (own) return own;
     const win = deps.getMainWindow();
     if (
       !win ||

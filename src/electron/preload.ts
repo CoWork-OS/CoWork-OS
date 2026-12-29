@@ -89,6 +89,11 @@ import {
   type MessageRerunTarget,
   type MessageVersions,
 } from "../shared/message-rerun";
+import {
+  SESSION_WINDOW_CHANNELS,
+  type MainWindowTarget,
+  type SessionWindowsApi,
+} from "../shared/session-windows";
 import type { MergedCheckout } from "../shared/pull-request-follow-up";
 import {
   PULL_REQUEST_WATCH_CHANNELS,
@@ -2981,6 +2986,29 @@ contextBridge.exposeInMainWorld("electronAPI", {
     sideChat?: boolean;
     initialMessage?: string;
   }) => ipcRenderer.invoke(IPC_CHANNELS.TASK_FORK_SESSION, data),
+  sessionWindows: {
+    open: (taskId) => ipcRenderer.invoke(SESSION_WINDOW_CHANNELS.OPEN, taskId),
+    list: () => ipcRenderer.invoke(SESSION_WINDOW_CHANNELS.LIST),
+    returnToMain: (taskId) => ipcRenderer.invoke(SESSION_WINDOW_CHANNELS.RETURN, taskId),
+    showInMain: (target) => ipcRenderer.invoke(SESSION_WINDOW_CHANNELS.SHOW_IN_MAIN, target),
+    takeTarget: () => ipcRenderer.invoke(SESSION_WINDOW_CHANNELS.TAKE_TARGET),
+    answerClose: (close) => ipcRenderer.invoke(SESSION_WINDOW_CHANNELS.CLOSE_ANSWER, close),
+    onChanged: (listener) => {
+      const heard = (_event: unknown, taskIds: string[]) => listener(taskIds);
+      ipcRenderer.on(SESSION_WINDOW_CHANNELS.CHANGED, heard);
+      return () => ipcRenderer.removeListener(SESSION_WINDOW_CHANNELS.CHANGED, heard);
+    },
+    onCloseRequested: (listener) => {
+      const heard = () => listener();
+      ipcRenderer.on(SESSION_WINDOW_CHANNELS.CLOSE_REQUESTED, heard);
+      return () => ipcRenderer.removeListener(SESSION_WINDOW_CHANNELS.CLOSE_REQUESTED, heard);
+    },
+    onMainTarget: (listener) => {
+      const heard = (_event: unknown, target: MainWindowTarget) => listener(target);
+      ipcRenderer.on(SESSION_WINDOW_CHANNELS.MAIN_TARGET, heard);
+      return () => ipcRenderer.removeListener(SESSION_WINDOW_CHANNELS.MAIN_TARGET, heard);
+    },
+  } satisfies SessionWindowsApi,
   previewMessageRerun: (target: MessageRerunTarget) =>
     ipcRenderer.invoke(MESSAGE_RERUN_CHANNELS.PREVIEW, target) as Promise<MessageRerunPreview>,
   rerunMessage: (request: MessageRerunRequest) =>
@@ -6960,6 +6988,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     sideChat?: boolean;
     initialMessage?: string;
   }) => Promise<Any>;
+  sessionWindows: SessionWindowsApi;
   previewMessageRerun: (target: MessageRerunTarget) => Promise<MessageRerunPreview>;
   rerunMessage: (request: MessageRerunRequest) => Promise<Task>;
   listMessageVersions: (taskId: string) => Promise<MessageVersions[]>;

@@ -733,6 +733,8 @@ import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
 import { setupGpuMachineHandlers } from "./gpu-machine-handlers";
 import { isMainWindowSender, setupClaudeCodeHandlers } from "./claude-code-handlers";
+import { closeEndedSessionWindow, sendToSessionViews } from "../windows/session-windows";
+import { setupSessionWindowHandlers } from "./session-window-handlers";
 import { setupOnboardingHandlers } from "./onboarding-handlers";
 import { setupSecondOpinionHandlers } from "./second-opinion-handlers";
 import { setupAgentHandoffHandlers } from "./agent-handoff-handlers";
@@ -1525,8 +1527,7 @@ export async function setupIpcHandlers(
       if (botId) desktopViewers.get(botId)?.destroy();
     },
     notify: (state) => {
-      const win = computerUseMainWindow();
-      if (win && !win.isDestroyed()) win.webContents.send(IPC_CHANNELS.COMPUTER_VIEW_EVENT, state);
+      sendToSessionViews(computerUseMainWindow(), IPC_CHANNELS.COMPUTER_VIEW_EVENT, state);
     },
     logEvent: (taskId, type, payload) => agentDaemon.logEvent(taskId, type as Any, payload),
     captureBrowser: (taskId) => getBrowserWorkbenchService().capturePreview(taskId),
@@ -1540,10 +1541,7 @@ export async function setupIpcHandlers(
       computerView.noteWorking(event.taskId, "this_computer");
     else if (event.type === "session_ended")
       computerView.noteReleased(event.taskId, "this_computer");
-    const win = computerUseMainWindow();
-    if (win && !win.isDestroyed()) {
-      win.webContents.send(IPC_CHANNELS.COMPUTER_USE_EVENT, event);
-    }
+    sendToSessionViews(computerUseMainWindow(), IPC_CHANNELS.COMPUTER_USE_EVENT, event);
   });
   // Which tasks each app window watches (and how many of its views do), so a closed or
   // reloaded window stops its captures and one view closing leaves the others live.
@@ -1699,8 +1697,7 @@ export async function setupIpcHandlers(
   const composerPredictions = new ComposerPredictionCoordinator();
   const predictionOwners = new Set<number>();
   ipcMain.handle(COMPOSER_PREDICTION_CANCEL_CHANNEL, (event, requestId: string) => {
-    const senderWindow = BrowserWindow.fromWebContents(event.sender);
-    if (!senderWindow || senderWindow !== computerUseMainWindow())
+    if (!isMainWindowSender(event, computerUseMainWindow()))
       throw new Error("Predictions require the main app window");
     if (typeof requestId !== "string" || !requestId || requestId.length > 200) return;
     composerPredictions.cancel(event.sender.id, requestId);
@@ -1711,8 +1708,7 @@ export async function setupIpcHandlers(
       event,
       request: import("../../shared/composer-predictions").ComposerPredictionRequest,
     ) => {
-      const senderWindow = BrowserWindow.fromWebContents(event.sender);
-      if (!senderWindow || senderWindow !== computerUseMainWindow())
+      if (!isMainWindowSender(event, computerUseMainWindow()))
         throw new Error("Predictions require the main app window");
       if (!predictionOwners.has(event.sender.id)) {
         const owner = event.sender.id;
@@ -5893,6 +5889,7 @@ export async function setupIpcHandlers(
   ipcMain.handle(IPC_CHANNELS.TASK_DELETE, async (_, rawId: unknown) => {
     const id = validateInput(UUIDSchema, rawId, "task ID");
     await deleteTaskCompletely(id);
+    closeEndedSessionWindow(id);
   });
 
   // Temporary sessions left over from the last run (the app quit before you left them) are
@@ -7129,10 +7126,7 @@ export async function setupIpcHandlers(
     event: Electron.IpcMainInvokeEvent,
     taskId: string,
   ) => {
-    if (
-      BrowserWindow.fromWebContents(event.sender) !== computerUseMainWindow() ||
-      event.senderFrame !== event.sender.mainFrame
-    ) {
+    if (!isMainWindowSender(event, computerUseMainWindow())) {
       throw new Error("Skill reviews require the main desktop window.");
     }
     const task = await taskRepo.findById(taskId);
@@ -11693,6 +11687,10 @@ export async function setupIpcHandlers(
     getMainWindow: computerUseMainWindow,
     authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
     service: () => agentDaemon.getAgentHandoffs(),
+  });
+  setupSessionWindowHandlers({
+    isOwner: checkoutReview.isOwner,
+    authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "view"),
   });
   setupMessageRerunHandlers({
     getMainWindow: computerUseMainWindow,

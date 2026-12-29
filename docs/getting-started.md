@@ -293,6 +293,16 @@ Each finished turn ends with a line naming the files it wrote, the lines it adde
 - Only files in the session's workspace are put back. Copies of files over 25 MB aren't kept, so such changes can't be undone, and kept copies expire after 30 days unused.
 - Undo is not offered while the session is working.
 
+### A Session in Its Own Window
+
+Choose **Open in own window** in a session's **…** menu, in the sidebar or beside its title, to keep it next to your other work or on a second screen. The window has the conversation, the message box, the files and the terminal, without the sidebar.
+
+- A session is open in one place at a time. While it has its own window, choosing it in the sidebar brings that window forward. What you typed moves with it.
+- **Move to main window** in the session's **…** menu brings it back. After you close its window, the session opens in the main window again.
+- Settings, other sessions and the app's browser open in the main window. When an agent opens the browser in such a session, the session returns to the main window to show it.
+- Several sessions can have a window at the same time. After a restart they are all in the main window again.
+- Sub-agents, temporary sessions and sessions on another computer stay in the main window. The browser version of CoWork has no session windows.
+
 ### Editing a Message You Sent
 
 Point at a message you sent and press the pencil (**Edit and run again**) to change it and run the session again from there. The edited message runs in a new session, titled "Edit 2" with the first session's title, that knows the conversation up to that message. The first session is kept as it was. Arrows under the message, such as **1 / 2**, switch between the versions.

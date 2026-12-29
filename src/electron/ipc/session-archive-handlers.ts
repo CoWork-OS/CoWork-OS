@@ -2,6 +2,7 @@ import { ipcMain } from "electron";
 import { IPC_CHANNELS, type Task } from "../../shared/types";
 import type { SessionRetentionService } from "../sessions/SessionRetentionService";
 import { UUIDSchema, validateInput } from "../utils/validation";
+import { closeEndedSessionWindow } from "../windows/session-windows";
 
 interface SessionArchiveHandlerDeps {
   findTask: (taskId: string) => Promise<Pick<Task, "id" | "sessionId"> | undefined>;
@@ -22,9 +23,11 @@ export function setupSessionArchiveHandlers(deps: SessionArchiveHandlerDeps): vo
     return task.sessionId || task.id;
   };
 
-  ipcMain.handle(IPC_CHANNELS.TASK_ARCHIVE, async (_, rawTaskId: unknown) =>
-    deps.sessions.archiveSession(await resolveSessionId(rawTaskId)),
-  );
+  ipcMain.handle(IPC_CHANNELS.TASK_ARCHIVE, async (_, rawTaskId: unknown) => {
+    const archived = deps.sessions.archiveSession(await resolveSessionId(rawTaskId));
+    closeEndedSessionWindow(String(rawTaskId));
+    return archived;
+  });
 
   ipcMain.handle(IPC_CHANNELS.TASK_UNARCHIVE, async (_, rawTaskId: unknown) =>
     deps.sessions.unarchiveSession(await resolveSessionId(rawTaskId)),

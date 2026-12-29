@@ -14,6 +14,7 @@ import type { TaskPullRequestIndex } from "../git/task-pull-requests";
 import type { NotificationService } from "../notifications";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
 import { UUIDSchema, validateInput } from "../utils/validation";
+import { sendToSessionViews } from "../windows/session-windows";
 
 const CATEGORY = "pull-request-watches";
 
@@ -65,8 +66,7 @@ export function setupPullRequestWatchHandlers(deps: {
       });
     },
     changed: (watches) => {
-      const win = deps.getMainWindow();
-      if (win && !win.isDestroyed()) win.webContents.send(C.CHANGED, watches);
+      sendToSessionViews(deps.getMainWindow(), C.CHANGED, watches);
     },
     merged: (taskId, status) => void checkouts.settle(taskId, status),
     runGh,

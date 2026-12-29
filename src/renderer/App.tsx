@@ -61,6 +61,7 @@ import {
 } from "react";
 import { PulseConsentPrompt } from "./components/PulseConsentPrompt";
 import {
+  OPEN_IN_EDITOR_COMMAND,
   getSessionCommands,
   runSessionCommand,
   subscribeSessionCommands,
@@ -111,7 +112,12 @@ import {
   sessionPositionFromShortcut,
   shortcutKeys,
 } from "./components/CommandMenu/keyboard-shortcuts";
-import { useShortcutOverrides } from "./components/CommandMenu/shortcut-overrides";
+import { matchesShortcut, useShortcutOverrides } from "./components/CommandMenu/shortcut-overrides";
+import {
+  CODE_EDITOR_PROBLEM_EVENT,
+  openInCodeEditor,
+  shortcutProject,
+} from "./state/code-editor-store";
 import {
   attentionSessionOrder,
   nextAttentionSessionId,
@@ -4902,6 +4908,15 @@ export function App() {
 
     return id;
   };
+
+  useEffect(() => {
+    const onEditorProblem = (event: Event) => {
+      const message = (event as CustomEvent<unknown>).detail;
+      if (typeof message === "string") addToast({ type: "error", title: message });
+    };
+    window.addEventListener(CODE_EDITOR_PROBLEM_EVENT, onEditorProblem);
+    return () => window.removeEventListener(CODE_EDITOR_PROBLEM_EVENT, onEditorProblem);
+  }, [addToast]);
 
   useEffect(() => {
     if (!isBrowserHost) return;
@@ -9755,6 +9770,15 @@ export function App() {
         goToNextAttentionSession();
         return;
       }
+      if (matchesShortcut("open-in-editor", event, isMac)) {
+        if (isBrowserHost || event.repeat) return;
+        event.preventDefault();
+        if (runSessionCommand(OPEN_IN_EDITOR_COMMAND)) return;
+        const sessionOpen = currentView === "main" && Boolean(selectedTaskId || remoteTaskView);
+        const workspacePath = shortcutProject(sessionOpen, currentWorkspaceRef.current);
+        if (workspacePath) void openInCodeEditor({ workspacePath });
+        return;
+      }
       const position = sessionPositionFromShortcut(event, isMac);
       if (position === null) return;
       const taskId = sessionIdAtPosition(sidebarSessionOrderRef.current, position);
@@ -9764,7 +9788,15 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [goToNextAttentionSession, openCommandMenu, openTaskById]);
+  }, [
+    currentView,
+    goToNextAttentionSession,
+    isBrowserHost,
+    openCommandMenu,
+    openTaskById,
+    remoteTaskView,
+    selectedTaskId,
+  ]);
 
   const handleSelectBotConversation = useCallback(
     async (conversationId: string) => {

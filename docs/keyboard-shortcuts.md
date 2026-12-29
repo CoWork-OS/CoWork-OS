@@ -12,6 +12,7 @@ You can change these:
 - Show keyboard shortcuts
 - Next session that needs you
 - Close tab (the session tabs)
+- Open in your code editor
 - Show changes beside the conversation
 - Choose where to work, and search models, in a new Git session
 
@@ -43,6 +44,7 @@ The rest are fixed:
 |---|---|---|
 | Search draft models in a new Git session | Cmd+Shift+M | Ctrl+Shift+M |
 | Choose where to work, or compare approaches, in a new Git session | Cmd+Shift+O | Ctrl+Shift+O |
+| Open the session's folder, or the project, in your code editor | Cmd+Shift+E | Ctrl+Shift+E |
 | Toggle changes beside the conversation | Cmd+Shift+D | Ctrl+Shift+D |
 | Move between branches in Branch review | Option+↑ / Option+↓ | Alt+↑ / Alt+↓ |
 | Find text or a file in a patch | Cmd+F | Ctrl+F |

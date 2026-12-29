@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Open in** your code editor: a file opens with its project at the line the reply names, and a session opens its own checkout. It is in the menus of files, sessions and projects, on each file of a diff, and on **Cmd+Shift+E**. CoWork uses the editor you used last; pick another in **Settings > General**. See [Getting Started](getting-started.md#opening-files-and-projects-in-your-code-editor).
 - **A session in its own window**: choose **Open in own window** in a session's **…** menu to keep it beside your other work, for example on a second screen. It has the conversation, the message box and the files, without the sidebar. Its draft moves with it, and **Move to main window** brings it back. See [Getting Started](getting-started.md#a-session-in-its-own-window).
 - **Snooze a session** from its **…** menu: for an hour, until this evening, tomorrow or next week. It moves to **Snoozed** at the end of the sidebar and comes back under **Needs you** with a notification, or at once when it asks you something. See [Snoozing a Session](getting-started.md#snoozing-a-session).
 - **⌥↑** (**Alt+↑** on Windows and Linux) in the message box brings back earlier messages: this session's first, then those of the project and of other sessions. Type a word first to see only messages that contain it; **↓** brings your draft back. See [Keyboard shortcuts](keyboard-shortcuts.md#bringing-back-an-earlier-message).
@@ -25,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The file preview opens more files: any readable text file, whatever its name (`Dockerfile`, `LICENSE`, `.gitignore`, `.lua`), `.heic`, `.tiff` and `.avif` pictures, and `.m4v`, `.mkv`, `.avi` and `.mpg` videos. Pictures up to 50 MB open instead of 10 MB. Videos in those formats need `ffmpeg`, and HEIC photos need macOS or `heif-convert`.
 - Clicking a `.mov` file now plays it in the preview. Files the player can't decode, such as ProRes, are converted to a temporary copy first, with `ffmpeg` or, on a Mac without it, the converter that comes with macOS. Converted previews now keep their sound, and videos over 500 MB open too.
 
-- **Settings > Keyboard shortcuts** lists every shortcut and lets you change seven of them, among them the command menu, the next session that needs you and closing a tab. It refuses keys that are already taken and says by what. See [Changing a shortcut](keyboard-shortcuts.md#changing-a-shortcut).
+- **Settings > Keyboard shortcuts** lists every shortcut and lets you change eight of them, among them the command menu, the next session that needs you and closing a tab. It refuses keys that are already taken and says by what. See [Changing a shortcut](keyboard-shortcuts.md#changing-a-shortcut).
 - Settings search finds single settings, not only pages: type "dark mode", "alert sound" or "backups", press Enter, and the page opens at that setting. The command menu finds the same ones.
 
 ### Changed
@@ -53,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A link in a reply to a line of a file, such as `app.ts:42`, opens the file. Before, the preview looked for a file with that whole name, and a file at the top of the project gave a link that did nothing.
+- In a small window, a session's **…** menu no longer runs off the right side, and scrolls when it is too long.
 - In a narrow window, a pull request's details no longer run off the right edge, and its label no longer lies over the menu button beside it.
 - Installed packages such as `node_modules` no longer keep a merged worktree from being removed. Before, any file Git ignores did, so **Auto-Cleanup After Merge** rarely removed one in a project with dependencies.
 - Installing a ClawHub skill keeps to the author on its card or in the page address you paste. When several authors use one name, such as `pdf`, every card said "ClawHub skill not found", an address lost its author, and one author's installed skill counted as everyone's. Now the right one installs, only its card says **Installed**, and CoWork refuses when ClawHub answers with another author's skill. See [ClawHub](skill-store-and-external-skills.md#2-clawhub).

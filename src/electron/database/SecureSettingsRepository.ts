@@ -134,6 +134,8 @@ export type SettingsCategory =
   | `release-review:${string}`
   // Pull requests CoWork keeps watching, with what it last saw and did (all sessions).
   | "pull-request-watches"
+  // The code editor "Open in …" uses, when the person chose one.
+  | "code-editor"
   // Sessions that stopped at a plan's usage limit, and what happens after the reset.
   | "usage-limits"
   | "release-review-recipes"

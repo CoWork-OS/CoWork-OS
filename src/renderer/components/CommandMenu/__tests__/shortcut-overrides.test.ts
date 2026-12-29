@@ -16,6 +16,7 @@ import {
   type ChangeableShortcutId,
   clearAllShortcutOverrides,
   clearShortcutOverride,
+  matchesShortcut,
   readShortcutOverrides,
   setShortcutOverride,
 } from "../shortcut-overrides";
@@ -117,6 +118,10 @@ describe("matching", () => {
     "next-attention": {
       press: { key: "u", code: "KeyU", shiftKey: true },
       matches: isNextAttentionShortcut,
+    },
+    "open-in-editor": {
+      press: { key: "E", code: "KeyE", shiftKey: true },
+      matches: (event, isMac) => matchesShortcut("open-in-editor", event, isMac),
     },
     "session-tab-close": {
       press: { key: "∑", code: "KeyW", altKey: true },

@@ -33,6 +33,7 @@ import {
   Copy,
   Ellipsis,
   FileText,
+  CodeXml,
   Folder,
   GitFork,
   Globe,
@@ -241,7 +242,11 @@ import {
   type TranscriptSearchJump,
 } from "./transcript-search-jump";
 import { SESSION_FIND_PROMPT_KEY, requestSessionFind } from "../../utils/session-find";
-import { publishSessionCommands, type SessionCommand } from "../../utils/session-commands";
+import {
+  OPEN_IN_EDITOR_COMMAND,
+  publishSessionCommands,
+  type SessionCommand,
+} from "../../utils/session-commands";
 import {
   TASK_DIAGNOSTICS_EVENT,
   hasTaskDiagnostics,
@@ -262,6 +267,7 @@ import { SnoozeMenuItems } from "../sidebar/SnoozeMenuItems";
 import { withAttentionOverlay } from "../../utils/sidebar-session-state";
 import { usePromptHistory } from "../../hooks/usePromptHistory";
 import { useUsageLimitWait } from "../../state/usage-limit-store";
+import { openInCodeEditor, useCodeEditors } from "../../state/code-editor-store";
 import { TemporarySessionBadge } from "./TemporarySessionBadge";
 import {
   browserTabAddress,
@@ -8245,7 +8251,16 @@ function MainContentComponent({
   }, [diagnosticsTaskId]);
   const sessionHasDiagnostics = hasTaskDiagnostics(task);
 
+  const { current: codeEditor } = useCodeEditors();
+  const canOpenInEditor = Boolean(codeEditor && task && !remoteSession && !isBotConversation);
+  const openSessionInEditor = () => {
+    if (task) void openInCodeEditor({ taskId: task.id });
+  };
+  const editorCommandTitle = canOpenInEditor ? `Open in ${codeEditor?.name}` : "";
+  const openInEditorKeys = useShortcutKeys("open-in-editor", isMacPlatform).keys;
+
   const sessionCommandRunners = {
+    openInEditor: openSessionInEditor,
     rename: handleTaskHeaderRename,
     pin: handleTaskHeaderPin,
     archive: handleTaskHeaderArchive,
@@ -8332,6 +8347,15 @@ function MainContentComponent({
         run: run("copyLink"),
       },
     );
+    if (editorCommandTitle) {
+      commands.push({
+        id: OPEN_IN_EDITOR_COMMAND,
+        title: editorCommandTitle,
+        keywords: ["code editor", "ide", "folder", "project", "source"],
+        shortcut: openInEditorKeys,
+        run: run("openInEditor"),
+      });
+    }
     if (!isBotConversation && taskWorkingDirectory) {
       commands.push({
         id: "session-copy-directory",
@@ -8363,8 +8387,10 @@ function MainContentComponent({
     return commands;
   }, [
     canMutateSessionFromMenu,
+    editorCommandTitle,
     isBotConversation,
     onOpenSideChat,
+    openInEditorKeys,
     sessionCommandPinned,
     sessionCommandTaskId,
     sessionHasDiagnostics,
@@ -10666,6 +10692,20 @@ function MainContentComponent({
                     )}
                     {!isBotConversation && (
                       <>
+                        {canOpenInEditor && (
+                          <button
+                            type="button"
+                            className="main-header-task-menu-item"
+                            role="menuitem"
+                            onClick={() => {
+                              closeTaskHeaderMenu();
+                              openSessionInEditor();
+                            }}
+                          >
+                            <CodeXml size={17} aria-hidden="true" />
+                            <span>Open in {codeEditor?.name}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="main-header-task-menu-item"

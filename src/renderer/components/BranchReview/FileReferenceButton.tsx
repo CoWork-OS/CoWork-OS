@@ -23,7 +23,7 @@ export function fileReference(input: Reference, head: string, revision: string) 
   return JSON.stringify(path) + position + " (" + version + ")";
 }
 
-function selectedLines(button: HTMLElement): SelectionLine | undefined {
+export function selectedLines(button: HTMLElement): SelectionLine | undefined {
   const area = button.closest("details")?.querySelector(".br-code");
   const selection = window.getSelection();
   if (!area || !selection?.rangeCount || selection.isCollapsed) return;

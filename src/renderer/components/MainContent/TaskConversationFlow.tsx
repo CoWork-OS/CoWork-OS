@@ -117,6 +117,8 @@ import { TurnOutputsRow } from "./TurnOutputsRow";
 import { useTurnChanges } from "../../hooks/useTurnChanges";
 import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
 import { collectTurnProposalGroups } from "./turn-proposals";
+import { ConnectorScreenCard } from "./ConnectorScreenCard";
+import { collectConnectorScreens, type ShownConnectorScreen } from "./connector-screens";
 import { ConnectedSuggestedTasksCard } from "./SuggestedTasksCard";
 import {
   getAssistantBubbleStatusLabel,
@@ -1740,6 +1742,31 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       }
     };
 
+    const screensByAnchorEventId = new Map<string, ShownConnectorScreen[]>();
+    for (const screen of collectConnectorScreens(events)) {
+      const anchor = findShownAnchorEventId(events, screen.eventIndex, (id) =>
+        timelineEventIds.has(id),
+      );
+      if (!anchor) continue;
+      screensByAnchorEventId.set(anchor, [...(screensByAnchorEventId.get(anchor) ?? []), screen]);
+    }
+    const pushConnectorScreensForTimelineItem = (item: TaskTimelineItem) => {
+      for (const event of getTimelineItemEvents(item)) {
+        const screens = (event?.id && screensByAnchorEventId.get(event.id)) || [];
+        if (event?.id) screensByAnchorEventId.delete(event.id);
+        for (const screen of screens) {
+          rows.push({
+            kind: "connector-screen",
+            key: `connector-screen:${screen.screenId}`,
+            estimatedHeight: screen.superseded ? 32 : 350,
+            screen,
+            revision: screen.superseded ? "superseded" : "newest",
+            visiblePerfEventId: null,
+          });
+        }
+      }
+    };
+
     // Each finished turn gets one file line, placed after the last row that shows any of
     // the turn's events, so it sits under the turn's answer and never moves mid-turn.
     const turnOutputs = collectTurnOutputSummaries(events, {
@@ -1868,6 +1895,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         if (actionBlockState.renderableCount === 0 && !actionBlockState.hasBlockCommandOutputs) {
           // Generated images and turn file lines anchored in a hidden block still surface.
           pushImageStacksForTimelineItem(item);
+          pushConnectorScreensForTimelineItem(item);
           pushTurnOutputsAfterTimelineItem(timelineIndex);
           return;
         }
@@ -1947,6 +1975,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         visiblePerfEventId,
       });
       pushImageStacksForTimelineItem(item);
+      pushConnectorScreensForTimelineItem(item);
       pushTurnOutputsAfterTimelineItem(timelineIndex);
     });
 
@@ -2536,6 +2565,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               if (
                 row.kind === "image-stack" ||
                 row.kind === "suggested-tasks" ||
+                row.kind === "connector-screen" ||
                 row.kind === "turn-header"
               ) {
                 return row.revision;
@@ -2688,6 +2718,18 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     onToggle={() =>
                       toggleDisclosureIntent("group", row.run.id, row.run.opensByDefault)
                     }
+                  />
+                );
+              }
+              if (row.kind === "connector-screen") {
+                if (!task) return null;
+                return (
+                  <ConnectorScreenCard
+                    taskId={task.id}
+                    screenId={row.screen.screenId}
+                    serverName={row.screen.serverName}
+                    title={row.screen.title}
+                    superseded={row.screen.superseded}
                   />
                 );
               }
@@ -3618,15 +3660,18 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                       {(surfaceOrigin === "answer" ||
                         surfaceOrigin === "page" ||
                         surfaceOrigin === "browser_page" ||
+                        surfaceOrigin === "connector_screen" ||
                         surfaceOrigin === "suggested_task") && (
                         <div className="user-message-surface-origin">
                           {surfaceOrigin === "page"
                             ? "Sent from an interactive page"
                             : surfaceOrigin === "browser_page"
                               ? "Sent from the browser"
-                              : surfaceOrigin === "suggested_task"
-                                ? "Suggested task, sent with Do it here"
-                                : "Sent from a button in the answer"}
+                              : surfaceOrigin === "connector_screen"
+                                ? "Sent from a connector's screen"
+                                : surfaceOrigin === "suggested_task"
+                                  ? "Suggested task, sent with Do it here"
+                                  : "Sent from a button in the answer"}
                         </div>
                       )}
                       <UserMessageImageGallery

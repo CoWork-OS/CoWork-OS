@@ -228,6 +228,8 @@ function withSurfaceOriginNote(
 }
 import { hasAnswerSurfaceBlock } from "../../shared/answer-surfaces/blocks";
 import { AnswerSurfaceStateStore } from "../answer-surfaces/AnswerSurfaceStateStore";
+import { ConnectorScreenStore } from "../connector-screens/ConnectorScreenStore";
+import { formatConnectorScreenReports } from "../connector-screens/screen-reports";
 import { buildUserMessageAttachmentMetadata } from "../../shared/user-message-attachments";
 import * as fs from "fs";
 import * as fsPromises from "fs/promises";
@@ -22120,6 +22122,15 @@ ${transcript}
         changes.map((change) => change.key),
       );
       return formatAnswerSurfaceChanges(changes);
+    } catch {
+      return "";
+    }
+  }
+
+  /** What happened in connectors' screens since the last turn, as a note reported once. */
+  private async takeConnectorScreenReports(): Promise<string> {
+    try {
+      return formatConnectorScreenReports(await ConnectorScreenStore.takeReports(this.task.id));
     } catch {
       return "";
     }
@@ -46273,7 +46284,12 @@ Return ONLY a JSON object:
     }
     this.recordSubAgentEvent(opts?.messageContext, message);
     // Both the chat path and the task path below add this to the message the model sees.
-    const answerSurfaceNote = await this.takeAnswerSurfaceChanges();
+    const answerSurfaceNote = [
+      await this.takeAnswerSurfaceChanges(),
+      await this.takeConnectorScreenReports(),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     const modelHandoffNote =
       recoveredFromTurnLimit || opts?.transcriptAlreadyContainsMessage
         ? null

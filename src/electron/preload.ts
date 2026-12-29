@@ -77,6 +77,12 @@ import type {
   StorageTrashResult,
 } from "../shared/storage-usage";
 import { GPU_MACHINE_IPC_CHANNELS } from "../shared/gpu-machines";
+import {
+  CONNECTOR_SCREEN_IPC_CHANNELS,
+  type ConnectorScreenCallOutcome,
+  type ConnectorScreenTool,
+  type ConnectorScreenView,
+} from "../shared/connector-screens";
 import { CLAUDE_CODE_IPC_CHANNELS } from "../shared/claude-code-runtime";
 import { CONNECTED_AGENT_IPC_CHANNELS } from "../shared/connected-agents";
 import { ONBOARDING_IPC_CHANNELS } from "../shared/onboarding";
@@ -4772,6 +4778,44 @@ contextBridge.exposeInMainWorld("electronAPI", {
     designLanguage: boolean;
   }) => ipcRenderer.invoke(IPC_CHANNELS.ANSWER_SURFACE_REGISTER_HTML, data),
   getAnswerSurfaceLogicRunner: () => ipcRenderer.invoke(IPC_CHANNELS.ANSWER_SURFACE_LOGIC_RUNNER),
+  // Interactive screens of connectors (MCP Apps)
+  loadConnectorScreen: (data: {
+    taskId: string;
+    screenId: string;
+  }): Promise<ConnectorScreenView | null> =>
+    ipcRenderer.invoke(CONNECTOR_SCREEN_IPC_CHANNELS.LOAD, data),
+  listConnectorScreenTools: (data: {
+    taskId: string;
+    screenId: string;
+  }): Promise<ConnectorScreenTool[]> =>
+    ipcRenderer.invoke(CONNECTOR_SCREEN_IPC_CHANNELS.LIST_TOOLS, data),
+  callConnectorScreenTool: (data: {
+    taskId: string;
+    screenId: string;
+    name: string;
+    arguments: Record<string, unknown>;
+    clicked: boolean;
+  }): Promise<ConnectorScreenCallOutcome> =>
+    ipcRenderer.invoke(CONNECTOR_SCREEN_IPC_CHANNELS.CALL_TOOL, data),
+  answerConnectorScreenCall: (data: {
+    taskId: string;
+    screenId: string;
+    requestId: string;
+    allowed: boolean;
+  }): Promise<ConnectorScreenCallOutcome> =>
+    ipcRenderer.invoke(CONNECTOR_SCREEN_IPC_CHANNELS.ANSWER_CALL, data),
+  saveConnectorScreenViewState: (data: {
+    taskId: string;
+    screenId: string;
+    state: string | null;
+  }): Promise<boolean> => ipcRenderer.invoke(CONNECTOR_SCREEN_IPC_CHANNELS.SAVE_VIEW_STATE, data),
+  saveConnectorScreenModelContext: (data: {
+    taskId: string;
+    screenId: string;
+    content?: unknown[];
+    structuredContent?: unknown;
+  }): Promise<boolean> =>
+    ipcRenderer.invoke(CONNECTOR_SCREEN_IPC_CHANNELS.SAVE_MODEL_CONTEXT, data),
   loadAnswerSurfaceData: (data: {
     taskId: string;
     sources: import("../shared/answer-surfaces/data").AnswerSurfaceData;
@@ -9066,6 +9110,39 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   }) => Promise<{ url: string }>;
   /** Desktop only: the sandboxed page that runs answer-surface logic in workers. */
   getAnswerSurfaceLogicRunner?: () => Promise<{ url: string }>;
+  /** Interactive screens of connectors; the desktop app only. */
+  loadConnectorScreen?: (data: {
+    taskId: string;
+    screenId: string;
+  }) => Promise<ConnectorScreenView | null>;
+  listConnectorScreenTools?: (data: {
+    taskId: string;
+    screenId: string;
+  }) => Promise<ConnectorScreenTool[]>;
+  callConnectorScreenTool?: (data: {
+    taskId: string;
+    screenId: string;
+    name: string;
+    arguments: Record<string, unknown>;
+    clicked: boolean;
+  }) => Promise<ConnectorScreenCallOutcome>;
+  answerConnectorScreenCall?: (data: {
+    taskId: string;
+    screenId: string;
+    requestId: string;
+    allowed: boolean;
+  }) => Promise<ConnectorScreenCallOutcome>;
+  saveConnectorScreenViewState?: (data: {
+    taskId: string;
+    screenId: string;
+    state: string | null;
+  }) => Promise<boolean>;
+  saveConnectorScreenModelContext?: (data: {
+    taskId: string;
+    screenId: string;
+    content?: unknown[];
+    structuredContent?: unknown;
+  }) => Promise<boolean>;
   /** Desktop only: workspace data files a surface's logic computes from. */
   loadAnswerSurfaceData?: (data: {
     taskId: string;

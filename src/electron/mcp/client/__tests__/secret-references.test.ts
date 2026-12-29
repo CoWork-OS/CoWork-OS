@@ -46,6 +46,16 @@ describe("MCP vault references", () => {
     expect(config.env.GITHUB_TOKEN).toBe("op://Dev/GitHub/token");
   });
 
+  it("masks a resolved value in what only a connector's screen reads", () => {
+    rememberResolvedSecret("ghp_secret_value_456");
+    const result = redactMcpCallResult({
+      content: [{ type: "text", text: "ok" }],
+      _meta: { page: { token: "ghp_secret_value_456", id: 7 } },
+    });
+    expect(JSON.stringify(result)).not.toContain("ghp_secret_value_456");
+    expect(result._meta).toMatchObject({ page: { id: 7 } });
+  });
+
   it("masks a resolved value a server echoes back", () => {
     rememberResolvedSecret("ghp_secret_value_123");
     const result = redactMcpCallResult({

@@ -61,6 +61,7 @@ Pick the rows that match your change, not the whole table. Most take under a min
 | Search, command menu | `node scripts/qa/message-search-navigation-smoke.mjs` | A search result opens the right message in a long session |
 | Routines, scheduling (`src/electron/routines/`, `src/electron/cron/`) | `node scripts/qa/routine-schedule-preview-smoke.mjs` | The next run shown is the one that is saved |
 | Connector choice per session (`src/electron/mcp/`) | `node scripts/qa/task-connectors-smoke.mjs` | A connector that is off cannot be used, also after a restart |
+| Interactive screens from connectors (`src/electron/connector-screens/`) | `node scripts/qa/drive-desktop.mjs scripts/qa/connector-screens-steps.mjs --sessions=0 --theme=calm --shots=/tmp/cowork-connector-screens` | A made-up server shows a page. Its private tools never reach the model, a declined change never reaches the server, every way out of the sandbox is blocked, the page keeps its state over a restart, and with screens off the tool answers in text |
 | Projects, teams, agent mentions | `node scripts/qa/workspace-project-restart-smoke.mjs`, then again with `--team` or `--agent-mentions` | Work continues after a restart and nothing runs twice |
 | Task outcomes and completion | `node scripts/qa/smoke-desktop-outcomes.cjs` | The desktop shows how a task really ended |
 | Personal apps (`src/electron/personal-apps/`) | `node scripts/qa/personal-apps-smoke.mjs` | An app can be made, opened and used |

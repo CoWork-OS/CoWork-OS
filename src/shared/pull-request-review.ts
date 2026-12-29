@@ -201,7 +201,8 @@ export const PULL_REQUEST_CHECKS_QUERY = `query(${VARIABLES},$after:String!){${P
 export const PULL_REQUEST_STATE_QUERY = `query(${VARIABLES}){${PULL_REQUEST}{
   id state headRefOid viewerDidAuthor
   unfinished:reviews(first:1,states:[PENDING]){totalCount}
-  reviews(last:30){nodes{id state viewerDidAuthor commit{oid} comments{totalCount}}}
+  reviews(last:30){nodes{id state body viewerDidAuthor commit{oid}
+    comments(first:1){totalCount nodes{body}}}}
 }}}`;
 
 export const PULL_REQUEST_THREAD_QUERY = `query($id:ID!){node(id:$id){...on PullRequestReviewThread{

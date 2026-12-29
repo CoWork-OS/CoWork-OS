@@ -80,7 +80,11 @@ function github() {
         state: states[String(input.event)] ?? "CHANGES_REQUESTED",
         viewerDidAuthor: true,
         commit: { oid: input.commitOID },
-        comments: { totalCount: ((input.threads as Json[]) ?? []).length },
+        body: input.body ?? "",
+        comments: {
+          totalCount: ((input.threads as Json[]) ?? []).length,
+          nodes: ((input.threads as Json[]) ?? []).slice(0, 1).map(({ body }) => ({ body })),
+        },
       });
       return ok({ data: { addPullRequestReview: { pullRequestReview: { id: "r" } } } });
     }
@@ -286,6 +290,43 @@ describe("sending a review", () => {
     expect(server.sent).toHaveLength(1);
   });
 
+  it("doesn't post a review twice that arrived long after GitHub was asked for it", async () => {
+    const { server, service, open } = github();
+    await open();
+    let late = () => {};
+    server.send = (_input, apply) => {
+      late = () => void apply();
+      return DOWN;
+    };
+    expect(await service.submit(PR, review())).toMatchObject({ ok: false, reason: "failed" });
+    late();
+    expect(await service.submit(PR, review())).toMatchObject({
+      ok: true,
+      note: expect.stringContaining("already"),
+    });
+    expect(server.sent).toHaveLength(1);
+  });
+
+  it("doesn't take a reply for the review that never arrived", async () => {
+    const { server, service, open } = github();
+    await open();
+    server.send = () => DOWN;
+    const only = review({ body: "" });
+    expect(await service.submit(PR, only)).toMatchObject({ ok: false, reason: "failed" });
+    // What GitHub keeps for a reply: a review with one comment and no text.
+    server.pr.reviews.nodes.push({
+      id: "reply",
+      state: "COMMENTED",
+      body: "",
+      viewerDidAuthor: true,
+      commit: { oid: HEAD },
+      comments: { totalCount: 1, nodes: [{ body: "Good point" }] },
+    });
+    server.send = (_input, apply) => apply();
+    expect(await service.submit(PR, only)).toEqual({ ok: true });
+    expect(server.sent).toHaveLength(2);
+  });
+
   it("passes on why GitHub refused, at once", async () => {
     const { server, service, open } = github();
     await open();
@@ -315,6 +356,21 @@ describe("line conversations", () => {
       { pullRequestReviewThreadId: "T1", body: "Hi" },
       { threadId: "T1" },
     ]);
+  });
+
+  it("doesn't send a reply twice that arrived late, also when the page shows it by then", async () => {
+    const { server, service, open } = github();
+    await open();
+    let late = () => {};
+    server.send = (_input, apply) => {
+      late = () => void apply();
+      return DOWN;
+    };
+    expect(await service.reply(PR, "T1", "Hi")).toMatchObject({ ok: false, reason: "failed" });
+    late();
+    await service.read(PR);
+    expect(await service.reply(PR, "T1", "Hi")).toMatchObject({ ok: true });
+    expect(server.sent).toHaveLength(1);
   });
 
   it("finds a reply that arrived without an answer, and doesn't send it again", async () => {

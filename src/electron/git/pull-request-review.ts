@@ -70,6 +70,12 @@ interface SentReview {
   known: ReadonlySet<string>;
 }
 
+interface SentReply {
+  body: string;
+  /** The replies that were there before. */
+  known: ReadonlySet<string>;
+}
+
 const STATES = { COMMENT: "COMMENTED", APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED" };
 
 const PROBLEMS: Record<ReturnType<typeof ghProblem>, string> = {
@@ -100,7 +106,7 @@ export class PullRequestReviewService {
   private readonly sending = new Set<string>();
   /** Reviews and replies GitHub may have taken without saying so. */
   private readonly unclearReviews = new Map<string, SentReview>();
-  private readonly unclearReplies = new Map<string, string>();
+  private readonly unclearReplies = new Map<string, SentReply>();
 
   constructor(
     private readonly deps: {
@@ -235,7 +241,7 @@ export class PullRequestReviewService {
           return after.ok ? after.reviews.some((one) => arrivedAs(one, sent)) : undefined;
         },
       });
-      if (!result.ok && result.reason === "unclear") this.unclearReviews.set(key, sent);
+      if (mayStillArrive(result)) this.unclearReviews.set(key, sent);
       return result;
     });
   }
@@ -247,9 +253,12 @@ export class PullRequestReviewService {
       if (!thread.canReply) return fail("refused", "GitHub doesn't let you reply here.");
       if (!body.trim() || body.length > MAX_REVIEW_TEXT)
         return fail("refused", "Write a reply first, of at most 60,000 characters.");
-      const known = new Set(thread.notes.map((note) => note.id));
+      const earlier = this.unclearReplies.get(threadId);
+      // The page may have been read again since, and then shows a reply that arrived late.
+      const known =
+        earlier?.body === body ? earlier.known : new Set(thread.notes.map((note) => note.id));
       const arrived = () => this.hasReply(threadId, known, body);
-      if (this.unclearReplies.get(threadId) === body) {
+      if (earlier?.body === body) {
         const there = await arrived();
         if (there === undefined) return unclear("reply");
         this.unclearReplies.delete(threadId);
@@ -265,7 +274,7 @@ export class PullRequestReviewService {
         },
         arrived,
       });
-      if (!result.ok && result.reason === "unclear") this.unclearReplies.set(threadId, body);
+      if (mayStillArrive(result)) this.unclearReplies.set(threadId, { body, known });
       return result.ok && waiting
         ? {
             ok: true,
@@ -345,7 +354,11 @@ export class PullRequestReviewService {
       : fail("failed", `GitHub didn't take the ${what}. Nothing was sent; try again.`);
   }
 
-  private async hasReply(threadId: string, known: Set<string>, body: string): Promise<Arrived> {
+  private async hasReply(
+    threadId: string,
+    known: ReadonlySet<string>,
+    body: string,
+  ): Promise<Arrived> {
     const found = await this.thread(threadId);
     return (
       found &&
@@ -461,16 +474,27 @@ const unclear = (what: string) =>
     `GitHub didn't answer, so CoWork can't tell whether your ${what} arrived. Look on GitHub before you send it again.`,
   );
 
+/** GitHub can still take what it was sent after it was looked for, so the next try looks again. */
+const mayStillArrive = (result: PullRequestSendResult) =>
+  !result.ok && (result.reason === "unclear" || result.reason === "failed");
+
 const sameText = (a: unknown, b: string) =>
   typeof a === "string" && a.replace(/\r\n/g, "\n").trim() === b.replace(/\r\n/g, "\n").trim();
 
-/** Whether a review on GitHub is the one that was sent: new, the person's, and of the same kind. */
+/**
+ * Whether a review on GitHub is the one that was sent: new, the person's, and with the same words.
+ * A reply to a conversation is a review of its own there, so the words must be compared.
+ */
 function arrivedAs(found: Data, { review, known }: SentReview): boolean {
   return (
     found.viewerDidAuthor === true &&
     !known.has(String(found.id)) &&
     found.state === STATES[review.event] &&
     record(found.commit).oid === review.headSha &&
-    record(found.comments).totalCount === review.comments.length
+    record(found.comments).totalCount === review.comments.length &&
+    sameText(found.body, review.body) &&
+    nodes(found.comments).every((first) =>
+      review.comments.some((comment) => sameText(first.body, comment.body)),
+    )
   );
 }

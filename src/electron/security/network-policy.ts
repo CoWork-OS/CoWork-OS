@@ -57,6 +57,26 @@ export function domainMatches(hostname: string, pattern: string): boolean {
   return normalizedHostname === normalizedPattern.replace(/\.$/, "");
 }
 
+/**
+ * Whether a deny rule covers some host below `name`. For a grant like `*.example.com`, which would
+ * open `files.example.com` too, however the rules judge any one name below it.
+ */
+export function isAnyNameBelowDenied(
+  name: string,
+  profileDomainRules: readonly AccessDomainRule[] = [],
+): boolean {
+  const denied = [
+    ...profileDomainRules.filter((rule) => rule.access === "deny").map((rule) => rule.pattern),
+    ...loadPolicies().runtime.network.blockedDomains,
+  ];
+  return denied.some((pattern) => {
+    const bare = normalizeDomainPattern(pattern)
+      .replace(/^\*{1,2}\./, "")
+      .replace(/\.$/, "");
+    return domainMatches(`any.${name}`, pattern) || bare.endsWith(`.${name}`);
+  });
+}
+
 export function toLogSafeNetworkPolicyUrl(url: URL): string {
   const safe = new URL(url.toString());
   safe.username = "";

@@ -116,7 +116,7 @@ describe("TaskExecutor entrypoint guards", () => {
     executor.applyRuntimeTaskProjectionToTask = () => ({});
     executor.daemon = followUpCompletionHost();
     executor.emitEvent = vi.fn();
-    executor.buildFollowUpResultSummary = () => "Updated and verified the budget.";
+    executor.turnReplies = ["Updated and verified the budget."];
     await executor.finalizeFollowUpCompletion("Completed");
     expect(executor.task.terminalStatus).toBe("partial_success");
     expect(executor.task.resultSummary).toContain("expected 135.00");
@@ -942,7 +942,7 @@ describe("TaskExecutor entrypoint guards", () => {
     executor.cancelled = true;
     executor.task = { id: "cancelled-follow-up", status: "cancelled" };
     executor.applyRuntimeTaskProjectionToTask = vi.fn();
-    executor.buildFollowUpResultSummary = vi.fn(() => "I will run the command");
+    executor.turnReplies = ["I will run the command"];
     executor.daemon = { updateTask: vi.fn() };
     executor.emitEvent = vi.fn();
     executor.finalizeFollowUpCompletion("Follow-up completed (2 tool calls)");
@@ -963,7 +963,7 @@ describe("TaskExecutor entrypoint guards", () => {
       };
       executor.task = { ...savedTask, agentConfig: {} }; // The binding was allocated after the turn began.
       executor.applyRuntimeTaskProjectionToTask = () => ({});
-      executor.buildFollowUpResultSummary = () => "Guest work finished";
+      executor.turnReplies = ["Guest work finished"];
       executor.applyGoalTerminalState = () => undefined;
       executor.getCompletionProjectionFields = () => ({});
       let settle!: (value: boolean) => void;
@@ -1014,7 +1014,7 @@ describe("TaskExecutor entrypoint guards", () => {
     } satisfies TaskBestKnownOutcome;
     executor.buildResultSummary = vi.fn(() => freshSummary);
     executor.getContentFallback = vi.fn(() => "");
-    executor.lastAssistantText = freshSummary;
+    executor.turnReplies = [freshSummary];
     executor.daemon = followUpCompletionHost();
     executor.emitEvent = vi.fn();
 
@@ -1079,8 +1079,9 @@ describe("TaskExecutor entrypoint guards", () => {
   it("ends an approval-blocked follow-up as action needed and blocks its in-progress checklist item", async () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = { id: "task-follow-up-denied", status: "executing" };
-    executor.lastAssistantText =
-      "Approval for the shell command was denied, so it was not executed. The workbook is unchanged.";
+    executor.turnReplies = [
+      "Approval for the shell command was denied, so it was not executed. The workbook is unchanged.",
+    ];
     executor.getContentFallback = vi.fn(() => "");
     executor.daemon = followUpCompletionHost();
     executor.emitEvent = vi.fn();
@@ -1118,7 +1119,7 @@ describe("TaskExecutor entrypoint guards", () => {
       status: "executing",
       agentConfig: { botConversation: true },
     };
-    executor.lastAssistantText = "Partial teammate work";
+    executor.turnReplies = ["Partial teammate work"];
     executor.getContentFallback = vi.fn(() => "");
     executor.daemon = {
       reconcileBotHandoffBeforeFollowUpCompletion: vi.fn(() => ({

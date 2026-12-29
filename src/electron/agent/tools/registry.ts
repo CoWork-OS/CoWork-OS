@@ -142,6 +142,11 @@ import { VisionTools } from "./vision-tools";
 import { SystemTools } from "./system-tools";
 import { EventWaitTools } from "./event-wait-tools";
 import { TASK_PROPOSAL_TOOL_NAMES, TaskProposalTools } from "./task-proposal-tools";
+import {
+  CONNECTOR_SCREEN_MODEL_NOTE,
+  keepConnectorScreen,
+} from "../../connector-screens/keep-screen";
+import { isFollowedInApp } from "../../../shared/automated-task-detection";
 import { TaskProposalService } from "../../task-proposals/TaskProposalService";
 import { SpeculativeRunTools } from "./speculative-run-tools";
 import { WatchdogTools } from "./watchdog-tools";
@@ -198,7 +203,7 @@ import {
   nativeIntegrationTools,
 } from "../../mcp/connect/native-integration-connect";
 import { MCPRegistryManager } from "../../mcp/registry/MCPRegistryManager";
-import type { MCPServerConfig, MCPTool, MCPToolProperty } from "../../mcp/types";
+import type { MCPCallResult, MCPServerConfig, MCPTool, MCPToolProperty } from "../../mcp/types";
 import { getConfiguredMcpToolPolicy, resolveMcpToolPolicy } from "../../mcp/tool-policy";
 import {
   CONNECTOR_BLOCKED_ERROR_CODE,
@@ -853,6 +858,13 @@ export class ToolRegistry {
   private _deepWorkMode = false;
   private _codeExecTools?: CodeExecTools;
   private toolRestrictionSet: ParsedToolRestrictions = parseToolRestrictions();
+  /** Set when a connector's own screen makes the calls, not the agent. See setScreenCaller. */
+  private screenCaller?: {
+    serverId: string;
+    /** True once every check passed and the call goes out, false while they run. */
+    onSending: (admitted: boolean) => void;
+    onResult: (result: MCPCallResult) => void;
+  };
   /** MCP servers the user turned off for this conversation (agentConfig.connectorsOff). */
   private connectorsOff: ReadonlySet<string> = new Set();
   /** MCP servers whose tools are deferred to tool_search (see getMCPToolDefinitions). */
@@ -1021,6 +1033,15 @@ export class ToolRegistry {
       return;
     this.connectorsOff = next;
     this.invalidateToolCaches();
+  }
+
+  /**
+   * This registry calls tools for a connector's screen (connector-screens/ConnectorScreenService):
+   * only that connector's tools run, the ones it keeps for its screens included, and the raw
+   * result goes to `onResult` instead of the agent. Every policy check still applies.
+   */
+  setScreenCaller(caller: NonNullable<ToolRegistry["screenCaller"]>): void {
+    this.screenCaller = caller;
   }
 
   /** Whether the tool belongs to a connector turned off for this conversation. */
@@ -2694,6 +2715,14 @@ export class ToolRegistry {
     }
   }
 
+  /** A tool by exposed name; the ones kept for a connector's screens only when a screen calls. */
+  private findMcpTool(manager: MCPClientManager, toolName: string): MCPTool | undefined {
+    return (
+      manager.getAllTools().find((tool) => tool.name === toolName) ??
+      (this.screenCaller ? manager.findScreenOnlyTool(toolName) : undefined)
+    );
+  }
+
   /** The declared cost of an MCP tool call for this task's tally, when its server declares one. */
   private getMcpToolCharge(toolName: string, input: unknown): PendingCharge | null {
     const settings = MCPSettingsManager.loadSettings();
@@ -2706,7 +2735,7 @@ export class ToolRegistry {
       if (!serverId) return null;
       const policy = costPolicyForServer(MCPSettingsManager.getServer(serverId));
       if (!policy) return null;
-      const tool = manager.getAllTools().find((entry) => entry.name === rawToolName);
+      const tool = this.findMcpTool(manager, rawToolName);
       return pendingCharge(
         policy,
         this.taskId,
@@ -7650,10 +7679,14 @@ ${skillDescriptions}`;
     }
 
     // Check if the tool is registered
-    if (!mcpManager.hasTool(mcpToolName)) {
+    const fromScreen = this.screenCaller !== undefined;
+    if (!mcpManager.hasTool(mcpToolName, { fromScreen })) {
       return null;
     }
     const routedServerId = mcpManager.getServerIdForTool(mcpToolName);
+    if (this.screenCaller && routedServerId !== this.screenCaller.serverId) {
+      throw new Error("A screen can only use its own connector.");
+    }
     const routedServer = settings.servers?.find((server) => server.id === routedServerId);
     const blockedConnectorId = routedServer ? findBlockedConnectorId(routedServer) : null;
     if (routedServer && blockedConnectorId) {
@@ -7675,7 +7708,7 @@ ${skillDescriptions}`;
     if (endpointDecision?.action === "deny") {
       throw new Error(`MCP endpoint access denied for "${name}": ${endpointDecision.reason}`);
     }
-    const mcpToolDefinition = mcpManager.getAllTools().find((tool) => tool.name === mcpToolName);
+    const mcpToolDefinition = this.findMcpTool(mcpManager, mcpToolName);
     const scopeFingerprint = (workspace: Workspace) =>
       JSON.stringify({
         id: workspace.id,
@@ -7699,6 +7732,7 @@ ${skillDescriptions}`;
     const admittedAuthority = readAuthority ? await readAuthority() : undefined;
     if (readAuthority && !admittedAuthority) throw new Error("MCP task authority unavailable");
     const beforeSend = async () => {
+      this.screenCaller?.onSending(false);
       const check = () => {
         if (runtime?.signal instanceof AbortSignal && runtime.signal.aborted)
           throw new Error("MCP tool call cancelled");
@@ -7737,6 +7771,7 @@ ${skillDescriptions}`;
         if (currentAuthority !== admittedAuthority)
           throw new Error("MCP task authority changed before send; request approval again");
       }
+      this.screenCaller?.onSending(true);
     };
 
     if (mcpToolName === MCP_PAYMENT_TOOL_NAME) {
@@ -7799,6 +7834,7 @@ ${skillDescriptions}`;
           typeof runtime?.pauseRevision === "number" ? runtime.pauseRevision : undefined,
         signal,
         beforeSend,
+        ...(fromScreen ? { fromScreen } : {}),
         // The same call retried carries the same key, so the server can avoid acting twice.
         ...(toolAttempt
           ? { idempotencyKey: toolAttempt.idempotencyKey, attemptId: toolAttempt.attemptId }
@@ -7919,7 +7955,28 @@ ${skillDescriptions}`;
             : {}),
         });
       }
+      if (this.screenCaller) {
+        // For the page, as the server sent it: nothing is saved to the workspace or cited.
+        if (result) this.screenCaller.onResult(result);
+        return { success: verdict.success };
+      }
       if (!verdict.success && (toolAttempt || !result)) return projectToolResult(result, verdict);
+      const hasScreen =
+        verdict.success &&
+        admittedConfiguration &&
+        mcpToolDefinition &&
+        result &&
+        isFollowedInApp(await this.daemon.getTaskById?.(this.taskId))
+          ? await keepConnectorScreen({
+              taskId: this.taskId,
+              server: admittedConfiguration,
+              tool: mcpToolDefinition,
+              input,
+              result,
+              readPage: (uri) => mcpManager.readScreenPage(admittedConfiguration.id, uri),
+              logEvent: (taskId, type, payload) => this.daemon.logEvent(taskId, type, payload),
+            })
+          : false;
       // Format MCP result and process any generated files
       const formatted = await this.formatMCPResult(result, mcpToolName, input, tracker, signal);
       if (
@@ -7970,7 +8027,9 @@ ${skillDescriptions}`;
           formatted,
         );
       }
-      return formatted;
+      return hasScreen && typeof formatted === "string"
+        ? `${formatted}\n\n${CONNECTOR_SCREEN_MODEL_NOTE}`
+        : formatted;
     } catch (error: Any) {
       const message = String(error?.message || "");
       if (isConnectorBlockedError(error)) {
@@ -8386,7 +8445,7 @@ ${skillDescriptions}`;
       if (!name.startsWith(prefix)) return null;
       const mcpManager = MCPClientManager.getInstance();
       const mcpToolName = name.slice(prefix.length);
-      const tool = mcpManager.getAllTools().find((candidate) => candidate.name === mcpToolName);
+      const tool = this.findMcpTool(mcpManager, mcpToolName);
       if (!supportsWritePreview(tool)) return null;
       const serverId = mcpManager.getServerIdForTool(mcpToolName);
       const server = settings.servers?.find((candidate) => candidate.id === serverId);
@@ -8396,6 +8455,7 @@ ${skillDescriptions}`;
           workspaceId: this.workspace.id,
           taskId: this.taskId,
           preview: true,
+          ...(this.screenCaller ? { fromScreen: true } : {}),
           ...(pauseRevision !== undefined ? { pauseRevision } : {}),
           ...(signal ? { signal } : {}),
         }),

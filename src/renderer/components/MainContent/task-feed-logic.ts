@@ -17,6 +17,7 @@ import {
   isReadableAssistantMessage,
   type GeneratedImageCard,
 } from "./artifact-logic";
+import type { ShownConnectorScreen } from "./connector-screens";
 import type { StepRun } from "./step-run-fold";
 import type { TurnOutputFile } from "./turn-outputs";
 import type { BaseTimelineItem, CommandOutputSession } from "../../utils/task-event-derived";
@@ -77,6 +78,15 @@ export type TaskFeedRow =
       images: GeneratedImageCard[];
       /** Only the newest show, with a tile that opens the rest: the work of a finished turn. */
       folded?: boolean;
+      revision: string;
+      visiblePerfEventId: null;
+    }
+  | {
+      /** An interactive screen a connector showed for a tool call. */
+      kind: "connector-screen";
+      key: string;
+      estimatedHeight: number;
+      screen: ShownConnectorScreen;
       revision: string;
       visiblePerfEventId: null;
     }
@@ -675,6 +685,7 @@ export function selectVisibleTaskFeedRows(
       if (row.kind === "history-control" || row.kind === "turn-header") continue;
       if (
         row.kind === "image-stack" ||
+        (row.kind === "connector-screen" && !row.screen.superseded) ||
         row.kind === "turn-outputs" ||
         row.kind === "suggested-tasks"
       ) {
@@ -1304,6 +1315,11 @@ export function applyTurnDisclosures(
               .join("|")}`,
             visiblePerfEventId: null,
           });
+          continue;
+        }
+        if (row.kind === "connector-screen") {
+          // Something to use, not a step: it stays, but only the newest of each page.
+          if (!row.screen.superseded) rows.push(row);
           continue;
         }
         const keptEventId = getTaskFeedRowEvent(row)?.id;

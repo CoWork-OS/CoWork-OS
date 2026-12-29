@@ -2761,6 +2761,7 @@ export const MCPServerConfigSchema = z.object({
     .optional(),
   disabledTools: z.array(z.string().min(1).max(200)).max(1000).optional(),
   rules: z.string().max(4000).optional(),
+  showScreens: z.boolean().optional(),
 
   // Metadata
   version: z.string().max(100).optional(),

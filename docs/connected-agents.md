@@ -15,7 +15,7 @@ CoWork talks to the agent over the [Agent Client Protocol](https://agentclientpr
 
 1. Install a supported program and sign in with it. CoWork doesn't download, bundle or update these programs. Check the [required command](#what-cowork-starts) for your version.
 2. On first start, choose **Review programs** under **Installed programs**. Later, open **Settings > AI & Models > Agents** and choose **Refresh programs** if needed. Discovery only finds the executable. It cannot verify your plan, account or the program's support for this protocol.
-3. Choose **Add** beside the program. CoWork starts it in an empty folder and asks for its version, available models and account status. No task is sent. If sign-in is required for Codex ACP, Antigravity or Muse Code, use the program in your own terminal, then choose **Check again** in Settings. Other agents can offer a sign-in command or browser flow.
+3. Choose **Add** beside the program. CoWork starts it in an empty folder and asks for its version, available models and account status. No task is sent. If sign-in is required for Codex ACP, Antigravity or Muse Code, use the program in your own terminal, then choose **Check again** in Settings. Other agents can offer a sign-in command or browser flow. CoWork uses the sign-in you already have in Cursor, whose page opens in your browser only after you choose **Sign in**. Cursor also works only in folders you trust in it: if it refuses one, run `cursor-agent` in that folder in a terminal and choose to trust it. CoWork doesn't do that for you; it tells Cursor to trust only the empty folder of the check.
 4. Choose **Open workspace** if prompted. In New session or Build, open the model menu and choose the agent beside the providers, then one of its models. **Shift + Down** on the model button opens the full list. **Default** leaves the choice to the agent. Options such as reasoning effort appear when the agent offers them.
 5. Choose **Full access** in the access menu (the shield). CoWork never switches it for you.
 
@@ -72,7 +72,7 @@ While the session is working, a switch is refused. Sessions in Claude Code, bots
 
 **Antigravity** requires a CLI version that supports `agy acp`. **Muse Code** offers experimental ACP. The command can change or disappear, and some releases or configurations disable it. Check availability with `agy acp --help` or `muse acp --help` in your terminal. CoWork does not pass extra trust flags or enable unavailable features.
 
-**Pi** doesn't speak this protocol itself. It needs the separate `pi-acp` adapter, which is not made by Pi's authors and starts the `pi` you installed. **GitHub Copilot**'s support for the protocol is a public preview. The plain `agent` command that Cursor also installs is not used, because other programs use that name too.
+**Pi** doesn't speak this protocol itself. It needs the separate `pi-acp` adapter, which is not made by Pi's authors and starts the `pi` you installed. The adapter needs Pi 0.99 or later. An older Pi may still come from the retired package `@mariozechner/pi-coding-agent`; the current one is `@earendil-works/pi-coding-agent`. **GitHub Copilot**'s support for the protocol is a public preview. The plain `agent` command that Cursor also installs is not used, because other programs use that name too.
 
 The commands are fixed in the app, or [saved from the registry](#more-agents-from-the-registry) when you add an agent. The window can only name an agent, never a command. CoWork looks for the program on your `PATH`, in the folder of the agent's own installer and in the usual folders of package managers. A program inside any of your CoWork workspaces is ignored, so a repository can't plant its own. CoWork does not verify the program's signature.
 
@@ -111,7 +111,7 @@ CoWork's suggested replies, automatic titles and icons, and the watchdog's progr
 
 ## What was tested
 
-GitHub Copilot, Cursor, Grok Build, Kiro, Pi and the agents of the registry were tried only with stand-ins for their documented commands, not with the real programs or accounts.
+GitHub Copilot 1.0, Cursor (December 2026), Grok Build 1.0, Kiro 3.14 and Pi 1.12 were started for real on macOS, but without an account: each said it wasn't signed in, and Settings showed how to sign in. Sessions in them, and the agents of the registry, were tried only with stand-ins for their commands.
 
 OpenCode 1.18 was run for real on macOS: a command, a new file, a restart of the app in between, and a switch to another provider. Hermes Agent connected and continued a conversation, but no tool call was tried. Factory Droid was asked only whether it is signed in. Windows and Linux were not tried.
 

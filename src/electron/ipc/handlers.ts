@@ -142,7 +142,12 @@ import {
   type PptxPreviewRenderMode,
 } from "../utils/PptxPreviewService";
 import { extractPdfReviewData } from "../utils/pdf-review";
-import { createLocalPreviewFileUrl, createMediaPlaybackUrl, createWebPreviewUrl } from "../media";
+import {
+  createConnectorScreenUrl,
+  createLocalPreviewFileUrl,
+  createMediaPlaybackUrl,
+  createWebPreviewUrl,
+} from "../media";
 import {
   buildDelimitedSpreadsheetPreview,
   buildSpreadsheetPreviewFromFile,
@@ -735,6 +740,8 @@ import { setupMemoryHealthHandlers } from "./memory-health-handlers";
 import { setupPersonalAppHandlers } from "../personal-apps/ipc";
 import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
+import { setupConnectorScreenHandlers } from "./connector-screen-handlers";
+import { ConnectorScreenService } from "../connector-screens/ConnectorScreenService";
 import { setupGpuMachineHandlers } from "./gpu-machine-handlers";
 import { isMainWindowSender, setupClaudeCodeHandlers } from "./claude-code-handlers";
 import {
@@ -11784,6 +11791,17 @@ export async function setupIpcHandlers(
     },
   });
 
+  setupConnectorScreenHandlers({
+    service: new ConnectorScreenService({
+      daemon: agentDaemon,
+      createPageUrl: createConnectorScreenUrl,
+    }),
+    authorizeTask: (event, taskId, capability) =>
+      capability === "view"
+        ? principalCapabilities.authorizeTaskRead(taskId, principalForEvent(event))
+        : authorizeTaskForEvent(event, taskId, capability),
+  });
+
   // Interactive answer surfaces: saved control values and photos found by description.
   setupAnswerSurfaceHandlers({
     taskExists: async (taskId) => Boolean(await taskRepo.findById(taskId)),
@@ -12237,6 +12255,19 @@ function setupMCPHandlers(): void {
         MCPClientManager.getInstance().refreshToolCatalog();
       } catch {
         // Not running yet: the catalog is built with the setting when servers connect.
+      }
+    }
+    // A server hears once, when it connects, whether screens can be shown. Turning them off
+    // needs no reconnect: none is drawn from then on.
+    if (validatedUpdates.showScreens === true && current?.showScreens === false) {
+      try {
+        const manager = MCPClientManager.getInstance();
+        if (manager.getServerStatus(validatedId)?.status === "connected") {
+          await manager.disconnectServer(validatedId);
+          await manager.connectServer(validatedId);
+        }
+      } catch (error) {
+        logger.warn("Could not reconnect the connector after turning its screens on:", error);
       }
     }
     return updated ? { ...maskSalesforceEnv(updated), reviewedReadOnlyRoute: undefined } : null;

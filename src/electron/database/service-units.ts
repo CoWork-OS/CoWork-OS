@@ -20,6 +20,7 @@ import { BRIEFING_UNITS } from "../briefing/briefing-units";
 import { YOUTUBE_UNITS } from "../youtube/youtube-units";
 import { PERSONAL_APP_UNITS } from "../personal-apps/units";
 import { ANSWER_SURFACE_UNITS } from "../answer-surfaces/answer-surface-units";
+import { CONNECTOR_SCREEN_UNITS } from "../connector-screens/screen-units";
 import { TASK_PROPOSAL_UNITS } from "../task-proposals/task-proposal-units";
 import { USAGE_TELEMETRY_UNITS } from "../agent/llm/usage-telemetry-units";
 import { CHANNEL_HISTORY_UNITS } from "../agent/tools/channel-history-units";
@@ -72,6 +73,7 @@ export const SERVICE_UNITS = {
   ...ANSWER_SURFACE_UNITS,
   ...PERSONAL_APP_UNITS,
   ...TASK_PROPOSAL_UNITS,
+  ...CONNECTOR_SCREEN_UNITS,
   ...USAGE_TELEMETRY_UNITS,
   ...CHANNEL_HISTORY_UNITS,
   ...PULSE_REPORT_UNITS,

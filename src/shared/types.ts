@@ -915,6 +915,9 @@ export type EventType =
   // Suggested tasks (propose_task): payload TaskProposalEventPayload
   | "task_proposal_created"
   | "task_proposal_updated"
+  // Connector screens (MCP Apps): payload ConnectorScreenEventPayload
+  | "connector_screen_created"
+  | "connector_screen_call" // A screen ran one of its connector's tools (audit only)
   // Deep work mode events
   | "progress_journal" // Periodic human-readable status update for long-running tasks
   | "research_recovery_started" // Agent began researching error before retry
@@ -3754,6 +3757,7 @@ export const MESSAGE_SURFACE_ORIGINS = [
   "code_block",
   "browser_page",
   "suggested_task",
+  "connector_screen",
 ] as const;
 export type MessageSurfaceOrigin = (typeof MESSAGE_SURFACE_ORIGINS)[number];
 
@@ -3841,8 +3845,9 @@ export interface TaskFollowUpInput {
    * ("code_block"). "browser_page": the user sent it from the in-app browser and it carries
    * web page content they did not type (a selection, console output, element values, an
    * answer drawn from a video). "suggested_task": the user clicked Do it here on a task the
-   * agent proposed, so the text is the agent's brief. Set only by the desktop app's own send
-   * paths.
+   * agent proposed, so the text is the agent's brief. "connector_screen": a connector's
+   * interactive screen asked for it and the user agreed. Set only by the desktop app's own
+   * send paths.
    */
   surfaceOrigin?: MessageSurfaceOrigin;
   /**

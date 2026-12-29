@@ -267,7 +267,11 @@ async function launch({ electron, root, home, profile, size, notifications, onPa
       main.setContentSize(width, height);
     }, size);
     // The sidebar fills before the main area does, so wait for the message box too.
-    await page.locator(".main-body textarea, .main-body [contenteditable=true]").first().waitFor();
+    // After a restart the app opens the last session, whose box is outside the main body.
+    await page
+      .locator(".main-body textarea, .main-body [contenteditable=true], .input-textarea")
+      .first()
+      .waitFor();
     return { app, page };
   } catch (error) {
     // The caller never sees this app, so close it here.

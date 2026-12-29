@@ -64,6 +64,42 @@ function blockRow(id: string, events: TaskEvent[]): TaskFeedRow {
 
 const keysOf = (rows: TaskFeedRow[]) => rows.map((row) => row.key);
 
+describe("connector screens in a folded turn", () => {
+  const screenRow = (id: string, superseded: boolean): TaskFeedRow => ({
+    kind: "connector-screen",
+    key: `connector-screen:${id}`,
+    estimatedHeight: 350,
+    screen: { screenId: id, serverName: "Tickets", title: "Board", eventIndex: 120, superseded },
+    revision: superseded ? "superseded" : "newest",
+    visiblePerfEventId: null,
+  });
+  const rows = [
+    eventRow("user-1", 100, "user_message", { message: "Show the board" }),
+    blockRow("block-1", [makeEvent("call-1", 120, "tool_call", { tool: "mcp_show_board" })]),
+    screenRow("old", true),
+    screenRow("new", false),
+    eventRow("answer-1", 200, "assistant_message", { message: "Three are open." }),
+    eventRow("user-2", 300, "user_message", { message: "Thanks" }),
+    eventRow("answer-2", 400, "assistant_message", { message: "Sure." }),
+  ];
+
+  it("stay in view, but only the newest of each page", () => {
+    const project = (expanded: boolean) =>
+      keysOf(
+        applyTurnDisclosures(rows, {
+          isTaskWorking: false,
+          taskStartedAt: 90,
+          isTurnExpanded: () => expanded,
+        }).rows,
+      );
+    const folded = project(false);
+    expect(folded).toContain("connector-screen:new");
+    expect(folded).not.toContain("connector-screen:old");
+    expect(folded).not.toContain("action-block:block-1");
+    expect(project(true)).toContain("connector-screen:old");
+  });
+});
+
 describe("applyTurnDisclosures", () => {
   const firstTurn = [
     eventRow("commentary-1", 110, "assistant_message", { message: "Listing handlers." }),

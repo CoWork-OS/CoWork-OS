@@ -364,6 +364,29 @@ describe("the report", () => {
     expect((await read({ maxEntries: 2 })).partial).toBe("size");
   });
 
+  it("makes room for a short period after a long one was too much", async () => {
+    for (const id of ["a", "b", "c", "d", "e", "f", "g", "h"]) {
+      const at = NOW - 20 * DAY;
+      await put(`claude/projects/-work-app/${id}.jsonl`, jsonl([answer({ id, at })]), at);
+    }
+    expect((await read({ startMs: NOW - 30 * DAY, maxEntries: 2 })).partial).toBe("size");
+    await put("claude/projects/-work-app/new.jsonl", jsonl([answer({ id: "new" })]));
+    const short = await read({ maxEntries: 2 });
+    expect(short.partial).toBeUndefined();
+    expect(agentUsageTokens(rowOf(short, "claude").outside)).toBe(1050);
+  });
+
+  it("doesn't say where the records begin when it didn't read them all", async () => {
+    for (const id of ["a", "b", "c", "d", "e", "f", "g", "h"]) {
+      const at = NOW - 3 * DAY;
+      await put(`claude/projects/-work-app/${id}.jsonl`, jsonl([answer({ id, at })]));
+    }
+    const short = await read({ maxEntries: 2 });
+    expect(short.partial).toBe("size");
+    expect(rowOf(short, "claude").recordsSince).toBeUndefined();
+    expect(rowOf(await read(), "claude").recordsSince).toBe(NOW - 3 * DAY);
+  });
+
   it("holds nothing that was said, and leaves out an agent without records", async () => {
     await put("claude/projects/-work-app/s1.jsonl", jsonl([answer({ id: "m1" })]));
     const report = await read({ codexHome: undefined });

@@ -161,6 +161,11 @@ export function AgentUsageView({
               dates from the session records on this computer, and nothing you wrote. The numbers
               stay here.
             </p>
+            {error && (
+              <p className="insights-agents-note" role="alert">
+                {error}
+              </p>
+            )}
             <div className="insights-agents-actions">
               <button
                 type="button"

@@ -1,11 +1,5 @@
 import type Database from "better-sqlite3";
-import {
-  ACPX_SESSION_FIELD,
-  CLAUDE_CODE_SESSION_FIELD,
-  CONNECTED_AGENT_SESSION_FIELD,
-} from "../agent/saved-session-fields";
-
-const FIELDS = [CLAUDE_CODE_SESSION_FIELD, CONNECTED_AGENT_SESSION_FIELD, ACPX_SESSION_FIELD];
+import { SAVED_SESSION_FIELDS as FIELDS } from "../agent/saved-session-fields";
 
 /** The conversation ids that agents reported for sessions CoWork started. */
 export class OwnAgentSessionsStore {

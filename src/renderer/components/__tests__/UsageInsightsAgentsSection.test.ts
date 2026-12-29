@@ -66,6 +66,13 @@ describe("AgentUsageView", () => {
     expect(markup).toContain("Show usage");
     expect(markup).not.toContain("Claude Code");
     expect(markup).not.toContain("Turn off");
+    const failed = render({
+      state: { agents: ["codex"], enabled: false },
+      report: null,
+      error: "Wait a moment, then try again.",
+    });
+    expect(failed).toContain("Wait a moment, then try again.");
+    expect(failed).toContain("Show usage");
   });
 
   it("shows each agent's share, and CoWork's own sessions apart", () => {

@@ -956,8 +956,9 @@ here too; a project counts what ran in its folder.
 
 What it can't know, it says or leaves out: models without a known price and answers in fast mode
 have no price, records that were deleted are missing (Claude Code removes old ones by itself), and
-the card shows when the records start later than the period. A session you deleted in CoWork, and
-Claude Code or Codex started by a command in a CoWork session, count as outside.
+the card shows when the records start later than the period. Three things count as outside although
+they came from CoWork: a session you deleted, Claude Code or Codex started by a command in a session,
+and sessions older than 90 days whose history an earlier version of CoWork already cleaned up.
 
 ### Agentic Work Units (AWU)
 

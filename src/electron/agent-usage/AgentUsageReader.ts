@@ -184,6 +184,16 @@ export class AgentUsageReader {
       else held += known.record.entries.size;
     }
 
+    if (held > maxEntries) {
+      // A longer period filled the memory. Make room for the one asked for now.
+      const needed = new Set(wanted.map(({ file }) => file));
+      for (const [file, known] of this.files) {
+        if (needed.has(file)) continue;
+        held -= known.record.entries.size;
+        this.files.delete(file);
+      }
+    }
+
     wanted.sort((a, b) => b.modifiedAt - a.modifiedAt);
     let next = 0;
     await Promise.all(
@@ -206,7 +216,8 @@ export class AgentUsageReader {
         this.row(
           agent,
           read.filter((entry) => entry.agent === agent),
-          older.has(agent),
+          // What wasn't read can be older than everything that was.
+          older.has(agent) || partial !== undefined || unreadFiles > 0,
           options,
         ),
       ),
@@ -288,7 +299,7 @@ export class AgentUsageReader {
   private row(
     agent: HistoryAgent,
     files: ReadFile[],
-    hasOlderFiles: boolean,
+    mayHaveOlder: boolean,
     options: AgentUsageReadOptions,
   ): AgentUsageRow {
     const own = new Set(options.ownSessions);
@@ -341,7 +352,7 @@ export class AgentUsageReader {
       outside,
       inCowork,
       models: [...models.values()].sort((a, b) => b.tokens - a.tokens),
-      ...(!hasOlderFiles && Number.isFinite(oldest) && oldest > options.startMs + DAY_MS
+      ...(!mayHaveOlder && Number.isFinite(oldest) && oldest > options.startMs + DAY_MS
         ? { recordsSince: oldest }
         : {}),
     };

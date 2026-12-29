@@ -5,3 +5,9 @@
 export const CLAUDE_CODE_SESSION_FIELD = "claudeCodeSession";
 export const CONNECTED_AGENT_SESSION_FIELD = "connectedAgentSession";
 export const ACPX_SESSION_FIELD = "acpxAgentSession";
+
+export const SAVED_SESSION_FIELDS = [
+  CLAUDE_CODE_SESSION_FIELD,
+  CONNECTED_AGENT_SESSION_FIELD,
+  ACPX_SESSION_FIELD,
+];

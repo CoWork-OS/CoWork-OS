@@ -1665,7 +1665,13 @@ export class AgentDaemon extends EventEmitter {
     return this.worktreeManager;
   }
 
-  markWorktreeClosed(taskId: string, worktreeStatus: "merged" | "cleaned", sha?: string): void {
+  markWorktreeClosed(
+    taskId: string,
+    worktreeStatus: "merged" | "cleaned",
+    sha?: string,
+    /** Merged on GitHub: once its checkout is removed, and again once the project was pulled. */
+    pullRequest?: number,
+  ): void {
     // Removing the checkout after a merge does not undo the merge. The session still needs
     // to know that its files are in the project folder.
     if (worktreeStatus === "merged" || this.taskRepo.findById(taskId)?.worktreeStatus !== "merged")
@@ -1674,10 +1680,18 @@ export class AgentDaemon extends EventEmitter {
     if (worktreeStatus === "merged") {
       this.logEvent(taskId, "worktree_merged", {
         sha,
-        message: `Merged the checked commit${sha ? " " + sha.slice(0, 7) : ""} into the target branch.`,
+        pullRequest,
+        message: pullRequest
+          ? `The project folder has pull request #${pullRequest} now.`
+          : `Merged the checked commit${sha ? " " + sha.slice(0, 7) : ""} into the target branch.`,
       });
     } else {
-      this.logEvent(taskId, "worktree_cleaned", { message: "Removed the clean checkout." });
+      this.logEvent(taskId, "worktree_cleaned", {
+        pullRequest,
+        message: pullRequest
+          ? `Pull request #${pullRequest} was merged. Removed its checkout.`
+          : "Removed the clean checkout.",
+      });
     }
   }
 

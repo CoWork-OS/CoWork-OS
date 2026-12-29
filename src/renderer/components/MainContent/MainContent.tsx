@@ -232,6 +232,7 @@ import {
 } from "../../utils/renderer-perf";
 import { shouldShowPersistentNeedsUserActionBanner } from "../../utils/task-completion-ux";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
+import { checkoutMergedOnGitHub } from "../../utils/task-run-update";
 import { buildTaskTranscriptMarkdown } from "./task-transcript-markdown";
 import { announceSessionArchived } from "../../utils/session-archive-events";
 import {
@@ -8182,6 +8183,7 @@ function MainContentComponent({
 
   // Pull requests this session opened, shown as chips beside the title.
   const sessionPullRequests = useTaskPullRequests(isBotConversation ? undefined : task?.id, events);
+  const mergedOnGitHub = useMemo(() => checkoutMergedOnGitHub(events), [events]);
   const [keepCurrentPath, setKeepCurrentPath] = useState<string | null>(null);
   useEffect(() => {
     setKeepCurrentPath(null);
@@ -10241,6 +10243,7 @@ function MainContentComponent({
   const canInspectBranch =
     task?.worktreeBranch &&
     ["active", "merged", "cleaned", "conflict"].includes(task.worktreeStatus || "") &&
+    !mergedOnGitHub &&
     !remoteSession &&
     !isBotConversation;
   const reviewResult =

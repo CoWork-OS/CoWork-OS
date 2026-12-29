@@ -179,6 +179,8 @@ export default async function run({ seeded, profile, model, relaunch, shot }) {
     await composer.fill(prompt);
     await shot("01-start");
     console.log("Before run", git(folder, "status", "--short", "-uall"));
+    // The start commit is read first; Enter does nothing before that.
+    await page.getByText("Starts at").waitFor();
     await composer.press("Enter");
     id = await until(
       async () => (await list()).find((t) => t.id !== seeded.task.id)?.id,

@@ -660,6 +660,20 @@ describe("AgentDaemon structured input requests", () => {
     task.worktreeStatus = "active";
     daemonLike.markWorktreeClosed("task-1", "cleaned");
     expect(task.worktreeStatus).toBe("cleaned");
+
+    // Merged on GitHub: the checkout goes first, the files arrive with a later pull.
+    daemonLike.markWorktreeClosed("task-1", "cleaned", undefined, 42);
+    expect(daemonLike.logEvent).toHaveBeenLastCalledWith("task-1", "worktree_cleaned", {
+      pullRequest: 42,
+      message: "Pull request #42 was merged. Removed its checkout.",
+    });
+    daemonLike.markWorktreeClosed("task-1", "merged", "b".repeat(40), 42);
+    expect(task.worktreeStatus).toBe("merged");
+    expect(daemonLike.logEvent).toHaveBeenLastCalledWith(
+      "task-1",
+      "worktree_merged",
+      expect.objectContaining({ message: "The project folder has pull request #42 now." }),
+    );
   });
 
   it("preserves work without requeuing a task when only verification was interrupted", async () => {

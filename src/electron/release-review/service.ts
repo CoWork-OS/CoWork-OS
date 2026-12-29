@@ -160,6 +160,11 @@ export class ReleaseReviewService {
     return (await this.current(taskId, access)).board;
   }
 
+  /** Whether decisions were saved for this session. Its checkout is part of their evidence. */
+  started(taskId: string): boolean {
+    return this.read(taskId).seq > 0;
+  }
+
   /** Receive only a status that the task's PR index actually read. An older cached
    * success cannot overwrite newer evidence or silently reinstate an approval. */
   observePullRequest(taskId: string, url: string, result: PullRequestStatusResult) {
@@ -204,7 +209,7 @@ export class ReleaseReviewService {
       ids,
       this.sources,
       access,
-      (id) => this.read(id).seq > 0,
+      (id) => this.started(id),
       (id) => this.get(id, access),
     );
   }

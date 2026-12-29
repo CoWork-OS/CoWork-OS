@@ -112,6 +112,10 @@ export async function inspectPatch(
     info.branchName !== task.worktreeBranch
   )
     throw new Error("Open an isolated branch to review its changes.");
+  if (info.mergeResult?.pullRequest)
+    throw new Error(
+      `Pull request #${info.mergeResult.pullRequest.number} was merged on GitHub. Release review covers branches merged on this computer.`,
+    );
   if (info.mergeResult?.success && ["merged", "cleaned"].includes(info.status)) {
     const { check, repo } = checkedMerge(host, task, info, accepted);
     const present = (await GitService.getHeadCommit(repo, info.baseBranch)) === check.head;

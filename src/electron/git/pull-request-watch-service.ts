@@ -10,6 +10,7 @@ import {
   parsePullRequestUrl,
   pullRequestHeadline,
   type PullRequestRef,
+  type PullRequestStatus,
   type PullRequestStatusResult,
 } from "../../shared/pull-request-follow-up";
 import {
@@ -47,6 +48,8 @@ export interface PullRequestWatchDeps {
   ask(taskId: string, message: string, messageId: string): Promise<void>;
   tell(taskId: string, notice: PullRequestWatchNotice): void | Promise<void>;
   changed(watches: PullRequestWatch[]): void;
+  /** A pull request was found merged, by whoever merged it. */
+  merged?(taskId: string, status: PullRequestStatus): void;
   runGh: RunGh;
   now?: () => number;
 }
@@ -133,7 +136,7 @@ export class PullRequestWatchService {
       if (!before.ok) return { merged: false, message: before.message };
       latest = before;
       const { status } = before;
-      if (status.state === "merged") return this.merged(key);
+      if (status.state === "merged") return this.merged(key, taskId, status);
       if (status.headSha !== headSha)
         return {
           merged: false,
@@ -164,7 +167,8 @@ export class PullRequestWatchService {
       ]);
       const after = await this.deps.read(pr, { force: true });
       if (after.ok) latest = after;
-      if (after.ok && after.status.state === "merged") return this.merged(key);
+      if (after.ok && after.status.state === "merged")
+        return this.merged(key, taskId, after.status);
       if (out.code === 0)
         return {
           merged: false,
@@ -186,8 +190,9 @@ export class PullRequestWatchService {
     }
   }
 
-  private merged(key: string): PullRequestMergeResult {
+  private merged(key: string, taskId: string, status: PullRequestStatus): PullRequestMergeResult {
     if (this.drop(key)) this.publish();
+    this.deps.merged?.(taskId, status);
     return { merged: true };
   }
 
@@ -240,6 +245,7 @@ export class PullRequestWatchService {
     if (step.ended) {
       this.drop(key);
       this.publish();
+      if (step.ended === "merged" && result.ok) this.deps.merged?.(watch.taskId, result.status);
     } else {
       // Stored before the message goes out: after a crash the session isn't asked twice.
       this.put(key, step.watch);

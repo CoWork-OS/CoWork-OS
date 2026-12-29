@@ -48,6 +48,8 @@ export interface PullRequestStatus extends PullRequestRef {
   headBranch: string;
   headSha?: string;
   baseSha?: string;
+  /** The commit the merge made on the target branch. */
+  mergeSha?: string;
   /** Named checks with an explicit success outcome. Neutral and skipped are excluded. */
   successfulChecks?: string[];
   rollupComplete?: boolean;
@@ -65,8 +67,19 @@ export interface PullRequestStatus extends PullRequestRef {
   fetchedAt: number;
 }
 
+/** What became of the session's own checkout once its pull request was merged. */
+export interface MergedCheckout {
+  state: "removed" | "kept";
+  /** One sentence for the person. */
+  text: string;
+  /** Something still uses it, so it's looked at again. */
+  busy?: true;
+  /** Set when only the person's word is missing. Names exactly what `text` describes. */
+  removal?: string;
+}
+
 export type PullRequestStatusResult =
-  | { ok: true; status: PullRequestStatus }
+  | { ok: true; status: PullRequestStatus; checkout?: MergedCheckout }
   | { ok: false; reason: "gh_missing" | "gh_signed_out" | "not_found" | "failed"; message: string };
 
 export type PullRequestRepairKind =
@@ -97,6 +110,7 @@ export const GH_PR_VIEW_FIELDS = [
   "headRefOid",
   "baseRefOid",
   "baseRefName",
+  "mergeCommit",
   "comments",
   "reviews",
   "author",
@@ -387,8 +401,11 @@ export function summarizePullRequest(
     if (state === "draft") blockers.push("draft");
   }
 
+  const mergeSha =
+    state === "merged" ? oid((data.mergeCommit as { oid?: unknown } | null)?.oid) : undefined;
   return {
     ...expected,
+    ...(mergeSha ? { mergeSha } : {}),
     title: visibleText(data.title, MAX_TITLE_CHARS) || `Pull request #${expected.number}`,
     state,
     headBranch: visibleText(data.headRefName, MAX_BRANCH_CHARS),

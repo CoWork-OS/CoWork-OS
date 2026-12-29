@@ -48,7 +48,13 @@ const details = (props: Partial<Parameters<typeof PullRequestDetails>[0]>) =>
     />,
   );
 const withApi = () =>
-  vi.stubGlobal("window", { electronAPI: { sendMessage: vi.fn(), mergePullRequest: vi.fn() } });
+  vi.stubGlobal("window", {
+    electronAPI: {
+      sendMessage: vi.fn(),
+      mergePullRequest: vi.fn(),
+      removeMergedCheckout: vi.fn(),
+    },
+  });
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -92,6 +98,27 @@ describe("watching from the pull request's details", () => {
     expect(
       details({ result: { ok: true, status: status("SUCCESS") }, canWatch: false }),
     ).not.toContain("Merge…");
+  });
+
+  it("says what became of the checkout after the merge, and asks only where it must", () => {
+    withApi();
+    const merged = status("SUCCESS", { state: "MERGED" });
+    const kept = {
+      state: "kept" as const,
+      text: "Checkout kept: dist/ exists only there.",
+      removal: "a".repeat(64),
+    };
+    const shown = details({ result: { ok: true, status: merged, checkout: kept } });
+    expect(shown).toContain("dist/ exists only there");
+    expect(shown).toContain("Remove checkout…");
+    const busy = { state: "kept" as const, text: "Checkout kept: in use.", busy: true as const };
+    expect(details({ result: { ok: true, status: merged, checkout: busy } })).not.toContain(
+      "Remove checkout…",
+    );
+    // A guest's window neither sees nor removes the owner's checkout.
+    expect(
+      details({ result: { ok: true, status: merged, checkout: kept }, canWatch: false }),
+    ).not.toContain("dist/");
   });
 
   it("shows the app's own words of a refused request", () => {

@@ -161,7 +161,8 @@ describe("PullRequestWatchService", () => {
 
   it("ends when the session is deleted or archived, or the pull request is merged", async () => {
     for (const end of ["session", "merged"]) {
-      const t = setup();
+      const merged = vi.fn();
+      const t = setup({ merged });
       t.service.start();
       await t.service.watch("task-1", PR.url);
       if (end === "session") t.session(null);
@@ -169,6 +170,9 @@ describe("PullRequestWatchService", () => {
       await vi.advanceTimersByTimeAsync(3 * 60_000);
       expect(t.service.list()).toEqual([]);
       expect(t.deps.save).toHaveBeenLastCalledWith({ watches: [] });
+      expect(merged.mock.calls.map(([taskId, status]) => [taskId, status.state])).toEqual(
+        end === "merged" ? [["task-1", "merged"]] : [],
+      );
       t.service.stop();
     }
   });
@@ -218,9 +222,11 @@ describe("merging", () => {
     run.mock.calls.map(([args]) => args).filter((args) => args[0] === "pr");
 
   it("merges exactly the commit that was shown, the way the repository allows", async () => {
-    const t = setup();
+    const merged = vi.fn();
+    const t = setup({ merged });
     t.deps.read.mockResolvedValue(reading({ state: "MERGED" }));
     expect(await t.service.merge("task-1", PR.url, HEAD)).toEqual({ merged: true });
+    expect(merged).toHaveBeenCalledWith("task-1", expect.objectContaining({ state: "merged" }));
     expect(merges(t.deps.runGh)).toEqual([
       ["pr", "merge", PR.url, "--squash", "--match-head-commit", HEAD],
     ]);

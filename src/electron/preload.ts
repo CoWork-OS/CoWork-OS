@@ -89,6 +89,7 @@ import {
   type MessageRerunTarget,
   type MessageVersions,
 } from "../shared/message-rerun";
+import type { MergedCheckout } from "../shared/pull-request-follow-up";
 import {
   PULL_REQUEST_WATCH_CHANNELS,
   type PullRequestMergeResult,
@@ -3111,6 +3112,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
       url,
       headSha,
     }) as Promise<PullRequestMergeResult>,
+  removeMergedCheckout: (taskId: string, url: string, removal: string) =>
+    ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.REMOVE_CHECKOUT, {
+      taskId,
+      url,
+      removal,
+    }) as Promise<MergedCheckout | null>,
   listGitHubProjects: () =>
     ipcRenderer.invoke(GITHUB_WORK_CHANNELS.PROJECTS) as Promise<GitHubProject[]>,
   readGitHubWork: (options?: { force?: boolean }) =>
@@ -7047,6 +7054,12 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     url: string,
     headSha: string,
   ) => Promise<PullRequestMergeResult>;
+  /** Removes a merged pull request's checkout, only as `removal` described it. */
+  removeMergedCheckout: (
+    taskId: string,
+    url: string,
+    removal: string,
+  ) => Promise<MergedCheckout | null>;
   onPullRequestWatchesChanged: (callback: (watches: PullRequestWatch[]) => void) => () => void;
   /** Projects with a repository on GitHub. Asks nobody; {@link readGitHubWork} does. */
   listGitHubProjects: () => Promise<GitHubProject[]>;

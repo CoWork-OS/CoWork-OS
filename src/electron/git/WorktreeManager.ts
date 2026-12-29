@@ -2,6 +2,7 @@ import type { AgentDaemon } from "../agent/daemon";
 import { WorktreeReview } from "./worktree-review";
 import { WorktreeInfoRepository } from "../database/repository-facades";
 import { execFile } from "child_process";
+import { createHash } from "crypto";
 import { copyRecipeFiles, type RecipeCopyResult } from "./worktree-recipe-files";
 import { normalizeRecipe, type WorktreeSetupRecipe } from "../../shared/worktree-recipe";
 import * as path from "path";
@@ -16,9 +17,12 @@ import {
   WorktreeInfo,
   WorktreeReviewAction,
   WorktreeReviewResult,
+  MergedPullRequest,
   MergeResult,
   PullRequestResult,
 } from "../../shared/types";
+import type { MergedCheckout } from "../../shared/pull-request-follow-up";
+import { leftoversState, nameFiles } from "./checkout-leftovers";
 import { createLogger } from "../utils/logger";
 import { relativePathEscapes } from "../utils/path-containment";
 
@@ -38,6 +42,8 @@ export class WorktreeManager {
   private gitignoreUpdated = new Set<string>();
 
   private readonly reviewing = new Set<string>();
+  /** Checkouts being removed right now. No run may start in one. */
+  private readonly closing = new Set<string>();
 
   constructor(
     private db: Database.Database,
@@ -368,6 +374,111 @@ export class WorktreeManager {
         error: error instanceof Error ? error.message : "Could not verify this revision.",
       };
     }
+  }
+
+  isClosing(taskId: string): boolean {
+    return this.closing.has(taskId);
+  }
+
+  /**
+   * Removes a session's checkout and its local branch after its pull request was merged on
+   * GitHub. Only what the pull request has may go. Anything else keeps the checkout, with the
+   * reason, until the person removes exactly what `removal` stands for.
+   * Null when there is no open checkout to look at.
+   */
+  async closeMergedCheckout(
+    taskId: string,
+    pullRequest: MergedPullRequest,
+    options: {
+      /** Whether a commit is in the merged pull request. */
+      merged(commit: string): Promise<boolean>;
+      /** Who needs the checkout now, such as "a terminal is open in it". */
+      usedBy(info: WorktreeInfo): Promise<string | undefined>;
+      removal?: string;
+    },
+  ): Promise<MergedCheckout | null> {
+    const kept = (reason: string, more: Partial<MergedCheckout> = {}): MergedCheckout => ({
+      state: "kept",
+      text: `Checkout kept: ${reason}.`,
+      ...more,
+    });
+    const found = await this.getWorktreeInfo(taskId);
+    if (!found || !["active", "conflict"].includes(found.status)) return null;
+    if (this.reviewing.has(taskId)) return kept("Branch review is using it", { busy: true });
+    this.closing.add(taskId);
+    try {
+      return await this.exclusive(taskId, async (info) => {
+        const repo = await this.resolveRepoPath(info);
+        // Inside a folder that is no longer a checkout, Git would answer for the project instead.
+        const root = await fs.promises.realpath(info.worktreePath).catch(() => null);
+        const linked = root
+          ? (await GitService.listWorktrees(repo)).find((item) => path.resolve(item.path) === root)
+          : undefined;
+        if (!root || !linked) return null;
+        const user = await options.usedBy(info);
+        if (user) return kept(user, { busy: true });
+        // Another branch here may mean that this one is checked out in the project folder.
+        if (linked.branch !== info.branchName)
+          return kept(`it isn't on its own branch ${info.branchName}`);
+        const { head } = linked;
+        if (!(await options.merged(head)))
+          return kept("its last commit isn't in the merged pull request");
+        const pending = await GitService.pendingPaths(root);
+        if (pending.length)
+          return kept(
+            `${nameFiles(pending)} ${pending.length === 1 ? "isn't" : "aren't"} committed`,
+          );
+        const left = await GitService.checkoutLeftovers(repo, root);
+        if (left.length || !this.getSettings().autoCleanOnMerge) {
+          const names = `${nameFiles(left)} ${left.length === 1 ? "exists" : "exist"} only there`;
+          const state = await leftoversState(root, left);
+          if (!state) return kept(`${names}, with too many files to check`);
+          const removal = createHash("sha256")
+            .update(JSON.stringify([root, head, left, state]))
+            .digest("hex");
+          if (options.removal !== removal)
+            return left.length
+              ? kept(names, { removal })
+              : { state: "kept", text: "The checkout is no longer needed.", removal };
+        }
+        // Asked again: the checks above take a moment, and the person may have come back to it.
+        const cameBack = await options.usedBy(info);
+        if (cameBack) return kept(cameBack, { busy: true });
+        await GitService.removeCleanCheckout(repo, info.worktreePath, left);
+        const mergeResult: MergeResult = { success: false, pullRequest };
+        await this.worktreeInfoRepo.update(taskId, { status: "cleaned", mergeResult });
+        this.host?.markWorktreeClosed(taskId, "cleaned", undefined, pullRequest.number);
+        try {
+          // Only the branch CoWork made, and only without commits the pull request lacks.
+          const tip = await GitService.getHeadCommit(repo, info.branchName);
+          if (tip === head || (await GitService.containsCommit(repo, head, tip)))
+            await GitService.deleteMergedBranch(repo, info.branchName, tip);
+        } catch (error) {
+          logger.warn(`Left the merged branch ${info.branchName} in place.`, error);
+        }
+        return this.closedCheckout({ ...info, status: "cleaned", mergeResult }, pullRequest.url);
+      });
+    } finally {
+      this.closing.delete(taskId);
+    }
+  }
+
+  /** What to say about a checkout removed after this pull request was merged on GitHub. */
+  async closedCheckout(info: WorktreeInfo, url: string): Promise<MergedCheckout | null> {
+    const merged = info.mergeResult?.pullRequest;
+    if (info.status !== "cleaned" || merged?.url.toLowerCase() !== url.toLowerCase()) return null;
+    const repo = await this.resolveRepoPath(info);
+    const pulled =
+      !!merged.mergeSha && (await GitService.containsCommit(repo, "HEAD", merged.mergeSha));
+    // From here on the session's files are the project's.
+    if (pulled && this.host?.getTask(info.taskId)?.worktreeStatus === "cleaned")
+      this.host.markWorktreeClosed(info.taskId, "merged", merged.mergeSha, merged.number);
+    return {
+      state: "removed",
+      text: pulled
+        ? "This session's checkout was removed. The merged files are in your project folder."
+        : `This session's checkout was removed. Pull ${merged.baseBranch} to get the merged files in your project folder.`,
+    };
   }
 
   async openPullRequest(

@@ -93,6 +93,36 @@ describe("PullRequestStatusReader", () => {
     });
   });
 
+  it("knows which commits a pull request has, and says no when it can't tell", async () => {
+    const answers = [
+      { ...ok(), stdout: JSON.stringify({ commits: [{ oid: "a" }, null, { oid: "b" }] }) },
+      { ...ok(), stdout: JSON.stringify({ commits: [{ oid: "a" }] }) },
+      { ...ok(), stdout: "{}" },
+      { ...ok(), stdout: "not JSON" },
+      { code: 1, stdout: JSON.stringify({ commits: [{ oid: "b" }] }), stderr: "offline" },
+    ];
+    const run = vi.fn<RunGh>(async () => answers.shift()!);
+    const reader = new PullRequestStatusReader(run);
+    expect(await reader.hasCommit(PR, "b")).toBe(true);
+    expect(run).toHaveBeenCalledWith(["pr", "view", PR.url, "--json", "commits"]);
+    for (let i = 0; i < 4; i += 1) expect(await reader.hasCommit(PR, "b")).toBe(false);
+  });
+
+  it("reads the merge commit only of a merged pull request", async () => {
+    const mergeCommit = { oid: "c".repeat(40) };
+    const read = (body: Record<string, unknown>) =>
+      new PullRequestStatusReader(vi.fn<RunGh>(async () => ok(body))).read(PR);
+    expect(await read({ state: "MERGED", mergeCommit })).toMatchObject({
+      status: { mergeSha: mergeCommit.oid },
+    });
+    for (const body of [
+      { state: "OPEN", mergeCommit },
+      { state: "MERGED", mergeCommit: null },
+      { state: "MERGED", mergeCommit: { oid: "--upload-pack=x" } },
+    ])
+      expect((await read(body)) as object).not.toHaveProperty("status.mergeSha");
+  });
+
   it("rejects output that isn't this pull request", async () => {
     const reader = new PullRequestStatusReader(async () => ok({ number: 7 }));
     expect(await reader.read(PR)).toMatchObject({ ok: false, reason: "failed" });

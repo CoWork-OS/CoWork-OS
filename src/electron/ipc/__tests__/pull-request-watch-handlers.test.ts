@@ -3,11 +3,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PULL_REQUEST_WATCH_CHANNELS as names } from "../../../shared/pull-request-watch";
 import { setupPullRequestWatchHandlers } from "../pull-request-watch-handlers";
 
-const { handlers, access, owner, service } = vi.hoisted(() => ({
+const { handlers, access, owner, service, checkouts, opened } = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, data?: unknown) => Promise<unknown>>(),
   access: vi.fn(),
   owner: vi.fn(),
   service: { start: vi.fn(), list: vi.fn(), watch: vi.fn(), unwatch: vi.fn(), merge: vi.fn() },
+  checkouts: { settle: vi.fn(), answer: vi.fn() },
+  opened: { status: vi.fn() },
 }));
 vi.mock("electron", () => ({
   ipcMain: {
@@ -26,6 +28,7 @@ vi.mock("../../git/pull-request-watch-service", () => ({
 const taskId = randomUUID();
 const url = "https://github.com/acme/widgets/pull/42";
 const headSha = "a".repeat(40);
+const removal = "b".repeat(64);
 const event = { sender: { id: 5 } };
 const send = (name: string, data?: unknown) => handlers.get(name)!(event, data);
 
@@ -38,7 +41,8 @@ describe("pull request watch IPC", () => {
       agentDaemon: {} as never,
       settings: {} as never,
       reader: {} as never,
-      pullRequests: {} as never,
+      pullRequests: opened as never,
+      checkouts,
       getNotifications: () => null,
       getMainWindow: () => null,
       isOwner: owner,
@@ -52,8 +56,12 @@ describe("pull request watch IPC", () => {
     await expect(send(names.START, { taskId, url })).rejects.toThrow("desktop app");
     await expect(send(names.STOP, { taskId, url })).rejects.toThrow("desktop app");
     await expect(send(names.MERGE, { taskId, url, headSha })).rejects.toThrow("desktop app");
+    await expect(send(names.REMOVE_CHECKOUT, { taskId, url, removal })).rejects.toThrow(
+      "desktop app",
+    );
     expect(service.list).not.toHaveBeenCalled();
     expect(service.merge).not.toHaveBeenCalled();
+    expect(checkouts.answer).not.toHaveBeenCalled();
   });
 
   it("asks for manage access before it starts, stops or merges", async () => {
@@ -79,5 +87,24 @@ describe("pull request watch IPC", () => {
     expect(service.merge).not.toHaveBeenCalled();
     await send(names.MERGE, { taskId, url, headSha });
     expect(service.merge).toHaveBeenCalledWith(taskId, url, headSha);
+  });
+
+  it("removes a checkout only for its manager, the files shown and the session's own merge", async () => {
+    const ask = (input = {}) => send(names.REMOVE_CHECKOUT, { taskId, url, removal, ...input });
+    for (const input of [{ removal: undefined }, { removal: "yes" }, { path: "/tmp/a" }])
+      await expect(ask(input)).rejects.toThrow();
+    access.mockRejectedValueOnce(new Error("No access"));
+    await expect(ask()).rejects.toThrow("No access");
+    expect(access).toHaveBeenCalledWith(event, taskId, "manage");
+    expect(opened.status).not.toHaveBeenCalled();
+    opened.status.mockResolvedValueOnce({ ok: false, message: "GitHub didn't answer" });
+    await expect(ask()).rejects.toThrow("GitHub didn't answer");
+    expect(checkouts.answer).not.toHaveBeenCalled();
+
+    const status = { state: "merged" };
+    opened.status.mockResolvedValueOnce({ ok: true, status });
+    await ask();
+    expect(opened.status).toHaveBeenLastCalledWith(taskId, url, true);
+    expect(checkouts.answer).toHaveBeenCalledWith(taskId, status, removal);
   });
 });

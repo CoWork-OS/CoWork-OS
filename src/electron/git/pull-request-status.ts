@@ -144,6 +144,21 @@ export class PullRequestStatusReader {
     return request;
   }
 
+  /** Whether a commit is part of a pull request. GitHub may have added others after it. */
+  async hasCommit(ref: PullRequestRef, commit: string): Promise<boolean> {
+    const out = await this.run(["pr", "view", ref.url, "--json", "commits"]);
+    if (out.code !== 0) return false;
+    try {
+      const { commits } = JSON.parse(out.stdout) as { commits?: unknown };
+      return (
+        Array.isArray(commits) &&
+        commits.some((item: { oid?: unknown } | null) => item?.oid === commit)
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private async fetch(ref: PullRequestRef): Promise<PullRequestStatusResult> {
     const out = await this.run(["pr", "view", ref.url, "--json", GH_PR_VIEW_FIELDS]);
     let result: PullRequestStatusResult;

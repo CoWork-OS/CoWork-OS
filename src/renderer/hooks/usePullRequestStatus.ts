@@ -9,13 +9,15 @@ const REFUSED_RETRY_MS = 4_000;
 type Entry = { result: PullRequestStatusResult | null; loading: boolean };
 
 function isSettled(entry: Entry | undefined): boolean {
-  const state = entry?.result?.ok ? entry.result.status.state : null;
+  if (!entry?.result?.ok || entry.result.checkout?.busy) return false;
+  const { state } = entry.result.status;
   return state === "merged" || state === "closed";
 }
 
 /**
  * Live status of the pull requests a session opened. Read when the session opens, then every
- * minute while it's on screen and the pull request is still open; `refresh` asks GitHub now.
+ * minute while it's on screen and the pull request is still open, or its merged checkout is still
+ * in use; `refresh` asks GitHub now.
  */
 export function usePullRequestStatus(taskId: string, refs: readonly PullRequestRef[]) {
   const visible = usePageVisible();

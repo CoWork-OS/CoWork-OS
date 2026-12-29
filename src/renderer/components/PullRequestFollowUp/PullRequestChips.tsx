@@ -13,8 +13,10 @@ import {
   type PullRequestStatusResult,
 } from "../../../shared/pull-request-follow-up";
 import type { PullRequestWatch } from "../../../shared/pull-request-watch";
+import { usePositionUpdates } from "../../hooks/usePositionUpdates";
 import { usePullRequestStatus } from "../../hooks/usePullRequestStatus";
 import { findPullRequestWatch, usePullRequestWatches } from "../../state/pull-request-watch-store";
+import { MergedCheckoutNote } from "./MergedCheckoutNote";
 import { PullRequestMerge } from "./PullRequestMerge";
 import { PullRequestWatchControl } from "./PullRequestWatchControl";
 import "./pull-request-follow-up.css";
@@ -82,6 +84,20 @@ export function PullRequestDetails({
   const watchable = watch || status?.state === "open" || status?.state === "draft";
   const canSend = typeof window.electronAPI?.sendMessage === "function";
 
+  // In a narrow window the details move left until all of their text shows.
+  const popover = useRef<HTMLDivElement>(null);
+  usePositionUpdates(
+    true,
+    () => {
+      const panel = popover.current;
+      const chip = panel?.offsetParent;
+      if (!panel || !chip) return;
+      const room = window.innerWidth - 12 - panel.offsetWidth - chip.getBoundingClientRect().left;
+      panel.style.left = `${Math.min(0, room)}px`;
+    },
+    popover,
+  );
+
   const repair = (kind: PullRequestRepairKind) => {
     setFailed(false);
     void Promise.resolve(window.electronAPI.sendMessage(taskId, repairMessage(kind, pr)))
@@ -93,7 +109,12 @@ export function PullRequestDetails({
   };
 
   return (
-    <div className="prfu-popover" role="dialog" aria-label={`Pull request #${pr.number}`}>
+    <div
+      ref={popover}
+      className="prfu-popover"
+      role="dialog"
+      aria-label={`Pull request #${pr.number}`}
+    >
       <div className="prfu-popover-head">
         <span className="prfu-popover-repo">
           {pr.owner}/{pr.repo} #{pr.number}
@@ -147,6 +168,15 @@ export function PullRequestDetails({
       {/* Merging, like watching, is the owner's: a guest's window has neither. */}
       {canWatch && status && (
         <PullRequestMerge taskId={taskId} status={status} onChanged={onRefresh} />
+      )}
+
+      {canWatch && result?.ok && result.checkout && (
+        <MergedCheckoutNote
+          taskId={taskId}
+          pr={pr}
+          checkout={result.checkout}
+          onChanged={onRefresh}
+        />
       )}
 
       {canWatch && watchable && (

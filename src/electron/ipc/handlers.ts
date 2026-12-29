@@ -318,6 +318,9 @@ import { setupVisualCheckHandlers } from "./visual-check-handlers";
 import { setupRelatedBranchHandlers } from "./related-branch-handlers";
 import { setupGitHubWorkHandlers } from "./github-work-handlers";
 import { setupPullRequestWatchHandlers } from "./pull-request-watch-handlers";
+import { checkoutUser, MergedCheckouts } from "../git/merged-checkouts";
+import { getBackgroundProcessManager } from "../agent/tools/background-processes";
+import { TerminalPtyManager } from "../terminal/TerminalPtyManager";
 import { setupUsageLimitHandlers } from "./usage-limit-handlers";
 import { setupReleaseReviewHandlers } from "./release-review-handlers";
 import { setupRepositoryPreflight } from "./repository-preflight";
@@ -6228,6 +6231,10 @@ export async function setupIpcHandlers(
     if (typeof body.url === "string" && checkoutReview.isOwner(event)) {
       await authorizeTaskForEvent(event, taskId, "manage");
       releaseReviewService.observePullRequest(taskId, body.url, status);
+      if (status.ok && status.status.state === "merged") {
+        const checkout = await mergedCheckouts.answer(taskId, status.status);
+        if (checkout) return { ...status, checkout };
+      }
     }
     return status;
   });
@@ -7008,11 +7015,36 @@ export async function setupIpcHandlers(
     getMainWindow: computerUseMainWindow,
     ownerLabel: () => sessionMembershipService.getLocalPrincipal().displayName,
   });
+  const mergedCheckouts = new MergedCheckouts({
+    manager: agentDaemon.getWorktreeManager(),
+    reader: pullRequestReader,
+    pullRequests: taskPullRequests,
+    workspaceIds: async () => (await workspaceRepo.findAll()).map((workspace) => workspace.id),
+    usedBy: async (info) => {
+      const terminals = TerminalPtyManager.getInstance();
+      const running = (status: string) => status === "starting" || status === "running";
+      return checkoutUser(agentDaemon, info, {
+        terminals: terminals
+          .listTabs(info.workspaceId)
+          .filter((tab) => terminals.hasLiveProcess(tab.id))
+          .flatMap((tab) => [tab.cwd, tab.checkout?.root ?? tab.cwd]),
+        previews: localPreviewService
+          .list(info.workspaceId)
+          .filter((preview) => running(preview.status))
+          .map((preview) => preview.workingDirectory),
+        processes: getBackgroundProcessManager().activeFolders(),
+        release: releaseReviewService.started(info.taskId),
+      });
+    },
+  });
+  mergedCheckouts.start();
+  _app.on("will-quit", () => mergedCheckouts.stop());
   const pullRequestWatch = setupPullRequestWatchHandlers({
     agentDaemon,
     settings: secureSettingsRepo,
     reader: pullRequestReader,
     pullRequests: taskPullRequests,
+    checkouts: mergedCheckouts,
     getNotifications: getNotificationService,
     getMainWindow: computerUseMainWindow,
     isOwner: checkoutReview.isOwner,

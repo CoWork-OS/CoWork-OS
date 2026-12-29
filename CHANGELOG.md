@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- When a session's pull request is merged on GitHub, its checkout and local branch are removed, as after a merge in CoWork. A checkout with anything the pull request doesn't have stays, and the pull request's menu says what it is. **Start a new branch** then continues from the merged work, even before you pull. See [After the merge](docs/worktrees.md#after-the-merge).
 - **Linux desktop app**: a `.deb` for Ubuntu and Debian and an `.rpm` for Fedora, both 64-bit and with in-app updates. The window uses your desktop's own frame, and the tray icon, alerts and background settings work as on Windows. **Settings > Security > Permissions** now says when a computer has no sandbox for shell commands and what CoWork does then. Computer use and live sessions stay on macOS and Windows or macOS only. See [Linux Installation](docs/linux-installation.md).
 - **Edit and run again**: point at a message you sent, press the pencil, change it and run the session again from there. The new version runs in its own session with the conversation up to that message, and the first one is kept. Files changed since the message stay unless you tick **Put back**; a session with its own branch gets a new branch from the last commit before the message. The arrows under the message switch between versions. See [Editing a Message You Sent](docs/getting-started.md#editing-a-message-you-sent).
 - **Work** has a **GitHub** tab with the open pull requests and issues of your projects, what waits for you first. **Start**, **Review** or **Continue** writes the request in a new session of that project, on its own branch, and leaves sending to you. A row leads to the session that is on it already. See [Work](docs/getting-started.md#today-work-and-team-calm).
@@ -58,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In a narrow window, a pull request's details no longer run off the right edge, and its label no longer lies over the menu button beside it.
+- Installed packages such as `node_modules` no longer keep a merged worktree from being removed. Before, any file Git ignores did, so **Auto-Cleanup After Merge** rarely removed one in a project with dependencies.
 - On a Mac, a file that an outside agent makes in a session without a folder now counts as made. The session was reported as "Partly done", because the agent and CoWork wrote the temporary folder's path differently.
 - Claude Code plan limits no longer show outdated figures as if they were current. A limit that has reset shows no percentage until it is read again, and another account's figures are removed. The panel updates about every five minutes while it is open, says how old its figures are, and tells you when a refresh failed or a limit could not be read. See [Plan limits](docs/claude-code-runtime.md#plan-limits).
 - A Claude Code session in **Full access** no longer stands still for hours when nobody answers an approval. After 15 minutes the step counts as not allowed, and the work goes on without it. See [Full access while you are away](docs/claude-code-runtime.md#full-access-while-you-are-away).

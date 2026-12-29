@@ -21,12 +21,15 @@ const result = {
   _meta: { note: "page only" },
 };
 
-function setup(serverId = server.id) {
+function setup(serverId = server.id, task: Record<string, unknown> = {}) {
   vi.spyOn(MCPSettingsManager, "loadSettings").mockReturnValue({
     toolNamePrefix: "mcp_",
     servers: [server],
   } as Any);
-  const callTool = vi.fn(async () => result);
+  const callTool = vi.fn(async (_name: string, _input: unknown, options: Any) => {
+    await options.beforeSend();
+    return result;
+  });
   vi.spyOn(MCPClientManager, "getInstance").mockReturnValue({
     hasTool: (name: string, options?: { fromScreen?: boolean }) =>
       name === "show_board" || (name === "close_ticket" && options?.fromScreen === true),
@@ -40,7 +43,7 @@ function setup(serverId = server.id) {
   const registry = Object.create(ToolRegistry.prototype) as Any;
   Object.assign(registry, {
     taskId: "task-1",
-    daemon: { logEvent: vi.fn() },
+    daemon: { logEvent: vi.fn(), getTaskById: async () => ({ id: "task-1", ...task }) },
     workspace: {
       id: "fixture-workspace",
       path: "/tmp/fixture-workspace",
@@ -71,6 +74,21 @@ describe("a connector's screen and the agent's tool call", () => {
     expect(await registry.tryExecuteMCPTool("mcp_show_board", {}, {})).not.toContain("[on screen]");
   });
 
+  it("leaves the answer whole where nobody sees the screen", async () => {
+    for (const task of [
+      { agentConfig: { gatewayContext: "private" } },
+      { parentTaskId: "main" },
+      { source: "cron" },
+      { agentConfig: { cli: { owner: "cowork-run" } } },
+    ]) {
+      const { registry } = setup(server.id, task);
+      const text = await registry.tryExecuteMCPTool("mcp_show_board", {}, {});
+      expect(text).toContain("2 open");
+      expect(text).not.toContain("[on screen]");
+    }
+    expect(keep).not.toHaveBeenCalled();
+  });
+
   it("does not know a tool kept for screens", async () => {
     const { registry, callTool } = setup();
     expect(await registry.tryExecuteMCPTool("mcp_close_ticket", { id: "T-1" }, {})).toBeNull();
@@ -82,13 +100,15 @@ describe("a call from the screen", () => {
   it("runs a screen's tool and hands the server's own result to the page only", async () => {
     const { registry, callTool } = setup();
     const onResult = vi.fn();
-    registry.setScreenCaller({ serverId: server.id, onResult });
+    const onSending = vi.fn();
+    registry.setScreenCaller({ serverId: server.id, onSending, onResult });
     const answer = await registry.tryExecuteMCPTool("mcp_close_ticket", { id: "T-1" }, {});
     expect(callTool.mock.calls[0]).toMatchObject([
       "close_ticket",
       { id: "T-1" },
       { fromScreen: true },
     ]);
+    expect(onSending.mock.calls).toEqual([[false], [true]]);
     expect(onResult).toHaveBeenCalledWith(result);
     expect(answer).toEqual({ success: true });
     // A screen's call never opens another screen.
@@ -97,7 +117,7 @@ describe("a call from the screen", () => {
 
   it("can't reach another connector", async () => {
     const { registry, callTool } = setup("other");
-    registry.setScreenCaller({ serverId: server.id, onResult: vi.fn() });
+    registry.setScreenCaller({ serverId: server.id, onSending: vi.fn(), onResult: vi.fn() });
     await expect(registry.tryExecuteMCPTool("mcp_close_ticket", {}, {})).rejects.toThrow(
       "own connector",
     );

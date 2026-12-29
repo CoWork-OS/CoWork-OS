@@ -22,7 +22,8 @@ model only ever sees the tool's text answer.
 - To turn screens off for one connector, open **Settings > Tools & Integrations**, choose **View Tools**
   for the server and switch off **Interactive screens**. Its tools then answer in text.
 
-The agent's next turn is told what you did in a screen, so it doesn't repeat it, and may be given a
+The agent's next turn is told what you did in a screen, and which calls never got a clear answer, so
+it doesn't repeat them. It may be given a
 short text that the page reports about itself, marked as untrusted.
 
 ## What a page can and can't do
@@ -30,7 +31,7 @@ short text that the page reports about itself, marked as untrusted.
 | A page | Rule |
 | --- | --- |
 | Runs in | A sandboxed frame without an origin. It can't reach the app, the conversation, other pages, cookies or files |
-| Internet | Nothing, unless its connector names public `https` or `wss` hosts and the session's network rules allow them. Local and private addresses are always refused |
+| Internet | Nothing, unless its connector names public `https` or `wss` hosts and the session's network rules allow them. Local and private addresses are always refused, and so is a wildcard that would open an address the rules deny |
 | Peer connections, pop-ups, frames, `eval` | Not available |
 | Storage | `localStorage` lasts as long as the page. Up to 64 KB of view state is kept with the conversation when the page asks for it |
 | Tools | Only its own connector's, except those the connector keeps for the agent. Each call takes the same policy, approval, pause and spending checks as a call by the agent |
@@ -47,6 +48,7 @@ once per screen.
 
 - Full-screen and picture-in-picture modes: a page is up to 720 px high, in the conversation.
 - Pages inside a page (`frameDomains`), and access to the camera, microphone, location or clipboard.
+- Sessions nobody follows in the app: messaging channels, sub-agents and scheduled runs get the text.
 - The browser app, the CLI and the daemon. They don't offer screens to connectors, so tools answer in
   text there. The browser app says where a screen is shown.
 

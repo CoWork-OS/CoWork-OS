@@ -61,6 +61,14 @@ export function continuesAfterTurn(task: Task): boolean {
 }
 
 /**
+ * Whether the person reads this conversation in the app. A messaging channel, a sub-agent's main
+ * task and a scheduled run get the text alone, so what only the app can draw is lost on them.
+ */
+export function isFollowedInApp(task: Task | null | undefined): boolean {
+  return Boolean(task) && continuesAfterTurn(task!) && !task!.agentConfig?.gatewayContext;
+}
+
+/**
  * Whether CoWork may ask this session to continue. Agents the person installed or added only take
  * messages the person sends (their admission checks refuse anything else), and a scheduled task or
  * a sub-agent doesn't continue after its turn. Those sessions are never started for the person.

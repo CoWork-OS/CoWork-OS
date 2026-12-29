@@ -4,7 +4,7 @@ import {
   filterVerboseTimelineNoise,
   shouldShowTaskEventInStepFeed,
 } from "../../../utils/task-event-visibility";
-import { collectConnectorScreens } from "../connector-screens";
+import { collectConnectorScreens, connectorScreenStatus } from "../connector-screens";
 
 const event = (id: string, type: string, payload: Record<string, unknown> = {}): TaskEvent =>
   ({ id, taskId: "task-1", timestamp: 1, type, payload }) as unknown as TaskEvent;
@@ -52,4 +52,15 @@ it("shows screen events as the screen only, never as rows of their own", () => {
   const events = [shown("a"), event("c1", "connector_screen_call", { tool: "close_ticket" })];
   expect(filterVerboseTimelineNoise(events)).toEqual([]);
   expect(events.some(shouldShowTaskEventInStepFeed)).toBe(false);
+});
+
+it("says first of all that a copy's screen is there to look at", () => {
+  const view = { own: true, hosts: ["a.example.com", "b.example.com"] };
+  expect(connectorScreenStatus(view, true)).toBe("Can reach a.example.com and 1 more");
+  expect(connectorScreenStatus({ ...view, hosts: [] }, true)).toBe("No internet access");
+  expect(connectorScreenStatus(view, false)).toMatch(/connector is off/);
+  for (const connected of [true, false])
+    expect(connectorScreenStatus({ ...view, own: false }, connected)).toBe(
+      "View only in this copy",
+    );
 });

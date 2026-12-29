@@ -19,6 +19,7 @@ import {
   SURFACE_ACTION_CONFIRM_DELAY_MS,
   useSurfaceActions,
 } from "../AnswerSurface/SurfaceActions";
+import { connectorScreenStatus } from "./connector-screens";
 import "./connector-screen.css";
 
 /** Questions the person declined, after which this showing of the screen can't ask again. */
@@ -39,12 +40,6 @@ type Question = {
   preview?: { label: string; text: string };
   decide: (allowed: boolean) => void;
 };
-
-function reachLabel(view: ConnectorScreenView): string {
-  if (view.hosts.length === 0) return "No internet access";
-  const [first, ...rest] = view.hosts;
-  return rest.length === 0 ? `Can reach ${first}` : `Can reach ${first} and ${rest.length} more`;
-}
 
 function reachDetail(view: ConnectorScreenView): string {
   return [
@@ -223,14 +218,7 @@ function ScreenFrame({
   );
 
   useEffect(() => {
-    if (!leaving) return;
-    let current = true;
-    void bridge.teardown(TEARDOWN_MS).then(() => {
-      if (current) onLeft();
-    });
-    return () => {
-      current = false;
-    };
+    if (leaving) bridge.close(TEARDOWN_MS, onLeft);
   }, [bridge, leaving, onLeft]);
 
   useEffect(() => {
@@ -371,11 +359,7 @@ export function ConnectorScreenCard({
       <span className="connector-screen-source">{serverName}</span>
       {view && (
         <span title={reachDetail(view)}>
-          {(connectedNow ?? view.connected)
-            ? reachLabel(view)
-            : view.own
-              ? "The connector is off, so buttons may not work"
-              : "View only in this copy"}
+          {connectorScreenStatus(view, connectedNow ?? view.connected)}
         </span>
       )}
       <button
@@ -403,7 +387,7 @@ export function ConnectorScreenCard({
           <AppWindow size={14} aria-hidden="true" />
           <span>{note}</span>
         </div>
-      ) : folded ? (
+      ) : folded && !view ? (
         <button
           type="button"
           className="connector-screen-line connector-screen-open"

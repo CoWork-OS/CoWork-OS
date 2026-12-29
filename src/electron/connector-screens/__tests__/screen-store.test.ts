@@ -102,8 +102,8 @@ describeWithNativeDb("kept connector screens", () => {
     await ConnectorScreenStore.insert(screen("s2", { createdAt: 2 }), "<p>a");
     await ConnectorScreenStore.setModelContext("s1", "first");
     await ConnectorScreenStore.setModelContext("s1", "2 open");
-    await ConnectorScreenStore.addAction("s1", { title: "Close a ticket", ok: true });
-    await ConnectorScreenStore.addAction("s1", { title: "Reopen a ticket", ok: false });
+    await ConnectorScreenStore.addAction("s1", { title: "Close a ticket", outcome: "done" });
+    await ConnectorScreenStore.addAction("s1", { title: "Reopen a ticket", outcome: "failed" });
 
     expect(await ConnectorScreenStore.takeReports("other")).toEqual([]);
     expect(await ConnectorScreenStore.takeReports("task-1")).toEqual([
@@ -112,8 +112,8 @@ describeWithNativeDb("kept connector screens", () => {
         serverName: "Tickets",
         context: "2 open",
         actions: [
-          { title: "Close a ticket", ok: true },
-          { title: "Reopen a ticket", ok: false },
+          { title: "Close a ticket", outcome: "done" },
+          { title: "Reopen a ticket", outcome: "failed" },
         ],
       },
     ]);

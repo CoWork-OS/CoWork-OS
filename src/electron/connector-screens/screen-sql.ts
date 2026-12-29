@@ -55,7 +55,8 @@ export interface ConnectorScreenRecord {
 /** Something a screen did through its connector since the agent's last turn. */
 export interface ConnectorScreenAction {
   title: string;
-  ok: boolean;
+  /** "unknown": it was sent, and no clear answer came back. */
+  outcome: "done" | "failed" | "unknown";
 }
 
 /** What a screen has to tell the agent on its next turn. */

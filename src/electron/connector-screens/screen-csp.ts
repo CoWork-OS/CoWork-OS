@@ -20,7 +20,9 @@ const ORIGIN = new RegExp(
   `^(https|wss)://(\\*\\.)?(${HOST_LABEL}(?:\\.${HOST_LABEL})+)(?::(\\d{1,5}))?/?$`,
 );
 
-function parseOrigin(raw: string): { source: string; host: string; probe: string } | null {
+function parseOrigin(
+  raw: string,
+): { source: string; host: string; probe: string; below?: string } | null {
   const match = ORIGIN.exec(raw.trim().toLowerCase());
   if (!match) return null;
   const [, scheme, wildcard = "", name, port] = match;
@@ -35,12 +37,15 @@ function parseOrigin(raw: string): { source: string; host: string; probe: string
     host: `${wildcard}${name}${suffix}`,
     // The rules see an ordinary address; for a wildcard, one below the named host.
     probe: `https://${wildcard ? "any." : ""}${name}${suffix}/`,
+    ...(wildcard ? { below: name } : {}),
   };
 }
 
 export function buildConnectorScreenPolicy(
   meta: Pick<ConnectorScreenPageMeta, "connectDomains" | "resourceDomains">,
   isAllowed: (url: string) => boolean,
+  /** Whether a rule refuses some name below this one; a wildcard would open that name too. */
+  deniesBelow: (name: string) => boolean,
 ): ConnectorScreenPolicy {
   const hosts = new Set<string>();
   const blockedHosts = new Set<string>();
@@ -52,7 +57,7 @@ export function buildConnectorScreenPolicy(
         // Shown to the person as text, so only something short and printable is kept.
         const shown = entry.replace(/[^\x21-\x7e]/g, "").slice(0, 80);
         if (shown) blockedHosts.add(shown);
-      } else if (isAllowed(origin.probe)) {
+      } else if (isAllowed(origin.probe) && !(origin.below && deniesBelow(origin.below))) {
         sources.add(origin.source);
         hosts.add(origin.host);
       } else {

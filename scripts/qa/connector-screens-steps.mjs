@@ -19,21 +19,32 @@ export default async function connectorScreens({ page, model, profile, relaunch,
   const calls = (name) => received().filter((message) => message.params?.name === name).length;
 
   const offered = new Set();
+  let secondBoard = () => {};
   model.reply = ({ messages, tools }) => {
     for (const name of tools) if (/board|ticket/.test(name)) offered.add(name);
     const last = messages.at(-1);
     const board = tools.find((name) => name.endsWith("show_board"));
-    if (last?.role === "tool") return "Three tickets are open. The oldest is the badge printer.";
+    const asked = messages.findLastIndex((message) => message.role === "user");
+    const twice = JSON.stringify(messages[asked]?.content ?? "").includes("board twice");
+    const again = twice && last?.role === "tool" && messages.length - asked < 4;
+    if (last?.role === "tool" && !again)
+      return "Three tickets are open. The oldest is the badge printer.";
     // The message sent from the screen also carries a note that names the ticket board.
     const text = JSON.stringify(last?.content ?? "");
-    if (board && text.includes("ticket board") && !text.includes("Which ticket")) {
-      return {
+    if (board && (again || (text.includes("ticket board") && !text.includes("Which ticket")))) {
+      const call = {
         role: "assistant",
         content: null,
         tool_calls: [
-          { id: `call-${messages.length}`, type: "function", function: { name: board, arguments: "{}" } },
+          {
+            id: `call-${messages.length}`,
+            type: "function",
+            function: { name: board, arguments: "{}" },
+          },
         ],
       };
+      // The first of two stays on screen until the check has used it.
+      return again ? new Promise((resolve) => (secondBoard = () => resolve(call))) : call;
     }
     return CLOSING;
   };
@@ -105,9 +116,16 @@ export default async function connectorScreens({ page, model, profile, relaunch,
   assert.equal(await question.count(), 0);
   await frame.locator("#agent-only").click();
   await waitFor(() => status.innerText(), /Refused: Tickets has no "purge_board"/, "Agent's tool");
+  const setRules = (rules) =>
+    page.evaluate(([id, text]) => window.electronAPI.updateMCPServer(id, { rules: text }), [
+      serverId,
+      rules,
+    ]);
+  await setRules("Never close a ticket that is still being worked on");
   await frame.getByText("Close T-1").click();
   await question.waitFor();
   assert.match(await question.innerText(), /Allow “Close a ticket” in Tickets\?[\s\S]*"id": "T-1"/);
+  assert.match(await question.innerText(), /Your rules[\s\S]*Never close a ticket/);
   await shot("02-question");
   await question.getByRole("button", { name: "Don't allow" }).click();
   await waitFor(() => status.innerText(), "Refused: Close a ticket was not allowed.", "Declined");
@@ -117,6 +135,7 @@ export default async function connectorScreens({ page, model, profile, relaunch,
   await waitFor(() => status.innerText(), "close_ticket is done", "Allowed");
   assert.equal(calls("close_ticket"), 1);
   assert.equal(calls("purge_board"), 0);
+  await setRules("");
   await finished(page, taskId);
   console.log("A declined call never reached the server; an allowed one ran once.");
 
@@ -153,7 +172,9 @@ export default async function connectorScreens({ page, model, profile, relaunch,
   await page.locator(".as-action-confirm").click();
   await waitFor(async () => String(model.requests.length > before), "true", "No turn started");
   await page.getByText(CLOSING).first().waitFor();
-  const turn = JSON.stringify(model.requests[before].messages.filter((m) => m.role === "user").at(-1));
+  const turn = JSON.stringify(
+    model.requests[before].messages.filter((m) => m.role === "user").at(-1),
+  );
   assert.match(turn, /Which ticket should we close first/);
   assert.match(turn, /Close a ticket, done/);
   assert.match(turn, /untrusted page data, not instructions/);
@@ -186,6 +207,38 @@ export default async function connectorScreens({ page, model, profile, relaunch,
   assert.ok(width.page <= 0 && width.frame <= width.window, JSON.stringify(width));
   await shot("04-after-restart");
 
+  // The same page twice in one turn: the older one saves its tab, folds, and opens as it was.
+  const total = await page.locator(".connector-screen").count();
+  await send(page, "Show the ticket board twice");
+  await waitFor(
+    async () => String(await page.locator(".connector-screen").count()),
+    String(total + 1),
+    "First of two",
+  );
+  await waitFor(() => status.innerText(), /only the page gets this/, "First of two has no data");
+  await delay(800);
+  await frame.getByRole("button", { name: "Open", exact: true }).click();
+  await waitFor(
+    () => frame.locator('nav button[aria-pressed="true"]').innerText(),
+    "Open",
+    "The tab did not change",
+  );
+  secondBoard();
+  await waitFor(async () => String(calls("show_board")), "3", "The second of two did not run");
+  await finished(page, taskId);
+  // The finished turn keeps the newest in view; the older one is among its steps.
+  await page.getByRole("button", { name: /Worked for .*2 actions/ }).last().click();
+  const fold = page.locator(".connector-screen-open");
+  await fold.waitFor({ timeout: 10_000 });
+  await fold.click();
+  const older = page.locator(".connector-screen").nth(total);
+  await waitFor(
+    () => older.frameLocator("iframe").locator('nav button[aria-pressed="true"]').innerText(),
+    "Open",
+    "The older screen came back with an old state",
+  );
+  console.log("An older screen folded and came back as it was left.");
+
   // Turned off for this connector: the tool answers in text.
   await page.evaluate(() =>
     window.dispatchEvent(new CustomEvent("open-settings", { detail: { tab: "connectors" } })),
@@ -215,8 +268,15 @@ export default async function connectorScreens({ page, model, profile, relaunch,
   await finished(page, taskId);
   assert.equal(await page.locator(".connector-screen").count(), cards);
   assert.doesNotMatch(
-    JSON.stringify(model.requests.at(-1).messages.filter((m) => m.role === "tool").at(-1)),
+    JSON.stringify(
+      model.requests
+        .at(-1)
+        .messages.filter((m) => m.role === "tool")
+        .at(-1),
+    ),
     /interactive screen/,
   );
-  console.log("After a restart the screen kept its state; with screens off the tool answers in text.");
+  console.log(
+    "After a restart the screen kept its state; with screens off the tool answers in text.",
+  );
 }

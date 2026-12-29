@@ -5,7 +5,8 @@ const build = (
   connectDomains: string[],
   resourceDomains: string[] = [],
   allowed: (url: string) => boolean = () => true,
-) => buildConnectorScreenPolicy({ connectDomains, resourceDomains }, allowed);
+  deniesBelow: (name: string) => boolean = () => false,
+) => buildConnectorScreenPolicy({ connectDomains, resourceDomains }, allowed, deniesBelow);
 
 describe("the content policy of a connector screen", () => {
   it("gives a page that names nothing no network at all", () => {
@@ -68,6 +69,18 @@ describe("the content policy of a connector screen", () => {
     expect(csp).toContain("connect-src https://ok.example.com;");
     expect(hosts).toEqual(["ok.example.com"]);
     expect(blockedHosts).toEqual(["no.example.com"]);
+  });
+
+  it("refuses a wildcard that would open a denied name below it", () => {
+    const denies = (name: string) => name === "example.com";
+    const { hosts, blockedHosts } = build(
+      ["https://*.example.com", "https://example.com", "https://*.other.com"],
+      [],
+      undefined,
+      denies,
+    );
+    expect(hosts).toEqual(["example.com", "*.other.com"]);
+    expect(blockedHosts).toEqual(["*.example.com"]);
   });
 
   it("does not take a websocket address for scripts", () => {

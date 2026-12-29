@@ -1,4 +1,7 @@
-import type { ConnectorScreenEventPayload } from "../../../shared/connector-screens";
+import type {
+  ConnectorScreenEventPayload,
+  ConnectorScreenView,
+} from "../../../shared/connector-screens";
 import type { TaskEvent } from "../../../shared/types";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 
@@ -38,4 +41,16 @@ export function collectConnectorScreens(events: readonly TaskEvent[]): ShownConn
     screens.push(screen);
   });
   return screens;
+}
+
+/** The app's words under a screen: what it is good for here, and what it can reach. */
+export function connectorScreenStatus(
+  view: Pick<ConnectorScreenView, "own" | "hosts">,
+  connected: boolean,
+): string {
+  if (!view.own) return "View only in this copy";
+  if (!connected) return "The connector is off, so buttons may not work";
+  const [first, ...rest] = view.hosts;
+  if (!first) return "No internet access";
+  return rest.length === 0 ? `Can reach ${first}` : `Can reach ${first} and ${rest.length} more`;
 }

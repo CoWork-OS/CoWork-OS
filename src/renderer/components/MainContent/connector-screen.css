@@ -131,10 +131,14 @@
 }
 
 .connector-screen-question-title {
+  max-height: 180px;
   margin: 0;
+  overflow: auto;
   color: var(--color-text-primary);
   font-size: 13px;
   font-weight: 500;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .connector-screen-question-preview {

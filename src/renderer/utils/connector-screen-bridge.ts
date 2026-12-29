@@ -65,6 +65,7 @@ export class ConnectorScreenBridge {
   private windowCount = 0;
   private hostRequestId = 0;
   private ready = false;
+  private closing = false;
   private readonly waiting = new Map<RequestId, () => void>();
 
   constructor(
@@ -107,6 +108,16 @@ export class ConnectorScreenBridge {
 
   contextChanged(change: Params): void {
     if (this.ready) this.notify("ui/notifications/host-context-changed", change);
+  }
+
+  /**
+   * Puts the page away once. A page told to close has stopped, so `done` follows even when the
+   * screen is wanted again meanwhile: it is loaded anew.
+   */
+  close(ms: number, done: () => void): void {
+    if (this.closing) return;
+    this.closing = true;
+    void this.teardown(ms).then(done);
   }
 
   /** Lets the page save before it goes; resolves when it answered or `ms` passed. */

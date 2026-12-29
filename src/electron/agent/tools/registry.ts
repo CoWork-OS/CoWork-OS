@@ -146,6 +146,7 @@ import {
   CONNECTOR_SCREEN_MODEL_NOTE,
   keepConnectorScreen,
 } from "../../connector-screens/keep-screen";
+import { isFollowedInApp } from "../../../shared/automated-task-detection";
 import { TaskProposalService } from "../../task-proposals/TaskProposalService";
 import { SpeculativeRunTools } from "./speculative-run-tools";
 import { WatchdogTools } from "./watchdog-tools";
@@ -858,7 +859,12 @@ export class ToolRegistry {
   private _codeExecTools?: CodeExecTools;
   private toolRestrictionSet: ParsedToolRestrictions = parseToolRestrictions();
   /** Set when a connector's own screen makes the calls, not the agent. See setScreenCaller. */
-  private screenCaller?: { serverId: string; onResult: (result: MCPCallResult) => void };
+  private screenCaller?: {
+    serverId: string;
+    /** True once every check passed and the call goes out, false while they run. */
+    onSending: (admitted: boolean) => void;
+    onResult: (result: MCPCallResult) => void;
+  };
   /** MCP servers the user turned off for this conversation (agentConfig.connectorsOff). */
   private connectorsOff: ReadonlySet<string> = new Set();
   /** MCP servers whose tools are deferred to tool_search (see getMCPToolDefinitions). */
@@ -1034,7 +1040,7 @@ export class ToolRegistry {
    * only that connector's tools run, the ones it keeps for its screens included, and the raw
    * result goes to `onResult` instead of the agent. Every policy check still applies.
    */
-  setScreenCaller(caller: { serverId: string; onResult: (result: MCPCallResult) => void }): void {
+  setScreenCaller(caller: NonNullable<ToolRegistry["screenCaller"]>): void {
     this.screenCaller = caller;
   }
 
@@ -7726,6 +7732,7 @@ ${skillDescriptions}`;
     const admittedAuthority = readAuthority ? await readAuthority() : undefined;
     if (readAuthority && !admittedAuthority) throw new Error("MCP task authority unavailable");
     const beforeSend = async () => {
+      this.screenCaller?.onSending(false);
       const check = () => {
         if (runtime?.signal instanceof AbortSignal && runtime.signal.aborted)
           throw new Error("MCP tool call cancelled");
@@ -7764,6 +7771,7 @@ ${skillDescriptions}`;
         if (currentAuthority !== admittedAuthority)
           throw new Error("MCP task authority changed before send; request approval again");
       }
+      this.screenCaller?.onSending(true);
     };
 
     if (mcpToolName === MCP_PAYMENT_TOOL_NAME) {
@@ -7954,7 +7962,11 @@ ${skillDescriptions}`;
       }
       if (!verdict.success && (toolAttempt || !result)) return projectToolResult(result, verdict);
       const hasScreen =
-        verdict.success && admittedConfiguration && mcpToolDefinition && result
+        verdict.success &&
+        admittedConfiguration &&
+        mcpToolDefinition &&
+        result &&
+        isFollowedInApp(await this.daemon.getTaskById?.(this.taskId))
           ? await keepConnectorScreen({
               taskId: this.taskId,
               server: admittedConfiguration,

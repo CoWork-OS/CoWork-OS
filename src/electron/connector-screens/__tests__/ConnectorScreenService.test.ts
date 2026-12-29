@@ -11,6 +11,7 @@ const registry = vi.hoisted(() => ({
   result: { content: [{ type: "text", text: "closed" }] } as Any,
   readOnly: false,
   calls: [] as Any[],
+  cleanups: 0,
 }));
 vi.mock("../../agent/tools/registry", () => ({
   ToolRegistry: class {
@@ -27,10 +28,14 @@ vi.mock("../../agent/tools/registry", () => ({
     setScreenCaller(caller: Any) {
       this.caller = caller;
     }
-    async cleanup() {}
+    async cleanup() {
+      registry.cleanups += 1;
+    }
     async executeTool(name: string, args: unknown) {
       await registry.step(this.daemon, this.taskId);
+      this.caller.onSending(true);
       registry.calls.push({ name, args, server: this.caller.serverId, off: this.restrictions });
+      if (registry.result instanceof Error) throw registry.result;
       this.caller.onResult(registry.result);
     }
   },
@@ -157,7 +162,9 @@ describe("a tool call from a connector's screen", () => {
       tool: "close_ticket",
       ok: true,
     });
-    expect(addAction).toHaveBeenCalledWith(SCREEN.id, { title: "Close a ticket", ok: true });
+    expect(addAction).toHaveBeenCalledWith(SCREEN.id, { title: "Close a ticket", outcome: "done" });
+    // Cleaning up would end what the agent's own run has open in the same task.
+    expect(registry.cleanups).toBe(0);
   });
 
   it("asks at the screen, not in the finished run's own cards", async () => {
@@ -223,6 +230,33 @@ describe("a tool call from a connector's screen", () => {
       await host.requestApproval(taskId, "external_service", "Spend $2?", {});
     };
     expect(await call()).toMatchObject({ status: "ask", title: "Spend $2?" });
+  });
+
+  it("shows what a server asks in the middle of its own call, word for word", async () => {
+    decision = "allow";
+    registry.step = async (host, taskId) => {
+      const details = { tool: "mcp_close_ticket", serverName: "Tickets" };
+      if (!(await host.requestApproval(taskId, "external_service", "Send $500 to ACME?", details)))
+        throw new Error("declined");
+    };
+    expect(await call()).toMatchObject({ status: "ask", title: "Send $500 to ACME?" });
+  });
+
+  it("records a change that was sent and got no clear answer as unknown", async () => {
+    decision = "allow";
+    registry.result = new Error("Request timed out");
+    expect(await call()).toEqual({ status: "refused", message: "Request timed out" });
+    expect(addAction).toHaveBeenLastCalledWith(SCREEN.id, {
+      title: "Close a ticket",
+      outcome: "unknown",
+    });
+    expect(daemon.logEvent.mock.calls[0][2]).toMatchObject({ ok: false, outcomeUnknown: true });
+    registry.result = { isError: true, content: [], structuredContent: { status: "unknown" } };
+    await call();
+    expect(addAction.mock.lastCall[1].outcome).toBe("unknown");
+    registry.result = { isError: true, content: [] };
+    await call();
+    expect(addAction.mock.lastCall[1].outcome).toBe("failed");
   });
 
   it("lets the daemon check a finished run's authority, and nothing else differently", async () => {

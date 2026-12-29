@@ -20,12 +20,19 @@ export function modelContextText(report: {
     : text;
 }
 
+const OUTCOME = {
+  done: "done",
+  failed: "failed",
+  unknown:
+    "sent, but no clear answer came back; it may have happened, so check before you repeat it",
+} as const;
+
 /** The note for the agent's next turn about what happened in the conversation's screens. */
 export function formatConnectorScreenReports(reports: readonly ConnectorScreenReport[]): string {
   const name = (report: ConnectorScreenReport) => `"${report.title}" (${report.serverName})`;
   const actions = reports.flatMap((report) =>
     report.actions.map(
-      (action) => `- In ${name(report)}: ${action.title}, ${action.ok ? "done" : "failed"}`,
+      (action) => `- In ${name(report)}: ${action.title}, ${OUTCOME[action.outcome]}`,
     ),
   );
   const contexts = reports.flatMap((report) =>

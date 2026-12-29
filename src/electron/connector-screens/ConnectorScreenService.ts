@@ -14,14 +14,14 @@ import { MCPClientManager } from "../mcp/client/MCPClientManager";
 import { connectorScreensOn } from "../mcp/client/screen-capability";
 import { MCPSettingsManager } from "../mcp/settings";
 import type { MCPCallResult, MCPTool } from "../mcp/types";
-import { evaluateNetworkPolicy } from "../security/network-policy";
+import { evaluateNetworkPolicy, isAnyNameBelowDenied } from "../security/network-policy";
 import { createLogger } from "../utils/logger";
 import { ConnectorScreenStore } from "./ConnectorScreenStore";
 import { screenToolDefinition, screenToolResult } from "./keep-screen";
+import type { ConnectorScreenAction, ConnectorScreenRecord } from "./screen-sql";
 import { buildConnectorScreenPolicy } from "./screen-csp";
 import { prepareConnectorScreenDocument } from "./screen-document";
 import { modelContextText } from "./screen-reports";
-import type { ConnectorScreenRecord } from "./screen-sql";
 
 const logger = createLogger("ConnectorScreens");
 
@@ -59,21 +59,16 @@ class ScreenCall {
  */
 function screenCallHost(
   daemon: AgentDaemon,
-  /** The called tool, and how to ask about it in the screen's own words. */
-  call: { toolName: string; question: string },
+  /** How to ask whether the called tool may run, in the screen's own words. */
+  callQuestion: string,
   neverAsks: () => boolean,
   ask: (question: Question) => Promise<boolean>,
 ): AgentDaemon {
-  const askPerson = async (description: unknown, details: unknown): Promise<boolean> => {
+  const askPerson = async (title: string, details: unknown): Promise<boolean> => {
     if (neverAsks()) return false;
-    const { tool, approvalPreview: preview } = (details ?? {}) as {
-      tool?: unknown;
-      approvalPreview?: Question["preview"];
-    };
-    return ask({
-      title: tool === call.toolName ? call.question : String(description ?? call.question),
-      ...(preview ? { preview } : {}),
-    });
+    const preview = (details as { approvalPreview?: Question["preview"] } | undefined)
+      ?.approvalPreview;
+    return ask({ title, ...(preview ? { preview } : {}) });
   };
   const own: Partial<Record<keyof AgentDaemon, unknown>> = {
     getToolEffectAuthority: (taskId: string, details: unknown) =>
@@ -99,8 +94,10 @@ function screenCallHost(
         request.allowAutoApprove !== false
       )
         return true;
-      return askPerson(request.description, { ...request.details, tool: request.toolName });
+      // The preview carries the arguments, their cost and the person's rules for the connector.
+      return askPerson(callQuestion, request.details);
     },
+    // Asked from inside the call, by its server or for a payment: its own words say what for.
     requestApproval: (_taskId: string, _type: string, description: string, details: unknown) =>
       askPerson(description, details),
   };
@@ -111,6 +108,16 @@ function screenCallHost(
       return typeof value === "function" ? value.bind(target) : value;
     },
   });
+}
+
+/** What came of a call that was sent. Without a clear answer the change may have been made. */
+function actionOutcome(result: MCPCallResult | undefined): ConnectorScreenAction["outcome"] {
+  if (!result) return "unknown";
+  if (!result.isError) return "done";
+  // The connector contract's word for a write it could not confirm.
+  return (result.structuredContent as { status?: unknown } | undefined)?.status === "unknown"
+    ? "unknown"
+    : "failed";
 }
 
 export class ConnectorScreenService {
@@ -138,6 +145,7 @@ export class ConnectorScreenService {
       screen.pageMeta,
       (url) =>
         evaluateNetworkPolicy({ url, toolName: "connector_screen", ...network }).action === "allow",
+      (name) => isAnyNameBelowDenied(name, network.profileDomainRules),
     );
     return {
       id: screen.id,
@@ -319,13 +327,14 @@ export class ConnectorScreenService {
     let needsClick = false;
     let result: MCPCallResult | undefined;
     let failure: string | undefined;
+    let sent = false;
     try {
       const { ToolRegistry } = await import("../agent/tools/registry");
       const { getConfiguredMcpToolPolicy } = await import("../mcp/tool-policy");
       const name = `${MCPSettingsManager.loadSettings().toolNamePrefix || "mcp_"}${tool.name}`;
       const host = screenCallHost(
         daemon,
-        { toolName: name, question: `Allow “${title}” in ${screen.serverName}?` },
+        `Allow “${title}” in ${screen.serverName}?`,
         () => daemon.neverAsksPerson(task.id),
         async (question) => {
           if (!request.clicked) {
@@ -353,6 +362,9 @@ export class ConnectorScreenService {
       // writes is in doubt. Nothing repeats a screen's call but the person.
       registry.setScreenCaller({
         serverId: screen.serverId,
+        onSending: (admitted) => {
+          sent = admitted;
+        },
         onResult: (answer) => {
           result = answer;
         },
@@ -361,19 +373,20 @@ export class ConnectorScreenService {
       try {
         await registry.executeTool(name, request.arguments, { toolUseId: randomUUID() });
       } finally {
-        await registry.cleanup();
-        if ((changes && result) || answered !== undefined) {
+        // No registry.cleanup(): it ends what the task has open, such as a sign-in question of the
+        // agent's own run, and a connector's call opens none of it.
+        const outcome = actionOutcome(result);
+        if ((changes && sent) || answered !== undefined) {
           daemon.logEvent(task.id, "connector_screen_call", {
             screenId: screen.id,
             serverName: screen.serverName,
             tool: tool.serverToolName ?? tool.name,
             ...(answered !== undefined ? { allowed: answered } : {}),
-            ok: Boolean(result && !result.isError),
+            ok: outcome === "done",
+            ...(changes && sent && outcome === "unknown" ? { outcomeUnknown: true } : {}),
           });
         }
-        if (changes && result) {
-          await ConnectorScreenStore.addAction(screen.id, { title, ok: !result.isError });
-        }
+        if (changes && sent) await ConnectorScreenStore.addAction(screen.id, { title, outcome });
       }
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);

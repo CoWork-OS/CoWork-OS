@@ -222,6 +222,19 @@ describe("ConnectorScreenBridge", () => {
     expect(done).toBe(true);
   });
 
+  it("finishes putting a page away once it was told to close", async () => {
+    const { bridge, send } = start();
+    send({ jsonrpc: "2.0", method: "ui/notifications/initialized" });
+    const gone = vi.fn();
+    bridge.close(500, gone);
+    const asked = posted.filter((message) => message.method === "ui/resource-teardown");
+    // The card changed its mind and back again: the page still goes, and is told once.
+    bridge.close(500, gone);
+    send({ jsonrpc: "2.0", id: asked[0].id, result: {} });
+    await vi.waitFor(() => expect(gone).toHaveBeenCalledTimes(1));
+    expect(posted.filter((message) => message.method === "ui/resource-teardown")).toHaveLength(1);
+  });
+
   it("tells a ready page about a new theme", () => {
     const { bridge, send } = start();
     bridge.contextChanged({ theme: "light" });

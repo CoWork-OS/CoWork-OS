@@ -265,6 +265,7 @@ import { claudeCodeTurnPermits } from "./claude-code/provenance";
 import { assertConnectedAgentMode } from "./connected-agents/admission";
 import { closeTaskConnection } from "./connected-agents/connection";
 import { ENTERED_AGENT_FIELD } from "./connected-agents/history";
+import type { NewSessionFromChat } from "../outside-chats/OutsideChats";
 import { connectedAgentRuntime } from "./connected-agents/settings";
 import {
   getConnectedAgentRuntime,
@@ -5968,6 +5969,42 @@ export class AgentDaemon extends EventEmitter {
       save: (taskId, patch) => this.taskRepo.update(taskId, patch),
     });
     return this.handoffs;
+  }
+
+  /**
+   * An idle session that goes on with a chat from outside CoWork. The messages are a copy to read;
+   * the program has its own. Nothing runs until the person writes.
+   */
+  createSessionFromChat(input: NewSessionFromChat): Task {
+    const { task } = this.createTaskRecord({
+      title: input.title,
+      prompt: input.messages[0].text,
+      workspaceId: input.workspaceId,
+      agentConfig: input.agentConfig,
+      source: "manual",
+    });
+    input.messages.forEach(({ role, text, at }, index) =>
+      this.eventRepo.create({
+        taskId: task.id,
+        timestamp: at,
+        type: role === "user" ? "user_message" : "assistant_message",
+        payload: { message: text, fromOutsideChat: true },
+        schemaVersion: 2,
+        eventId: crypto.randomUUID(),
+        seq: index + 1,
+        ts: at,
+      }),
+    );
+    this.taskSeqById.set(task.id, input.messages.length);
+    this.logEvent(task.id, "log", input.saved);
+    // Its work so far is done, so it waits for a message like any session that has finished.
+    const done = {
+      status: "completed",
+      terminalStatus: "ok",
+      completedAt: input.messages.at(-1)!.at,
+    } as const;
+    this.taskRepo.update(task.id, done);
+    return Object.assign(task, done);
   }
 
   /** Reviews of a session's replies by another model, each in a hidden session of its own. */

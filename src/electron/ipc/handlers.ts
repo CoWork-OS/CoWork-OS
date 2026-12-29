@@ -754,6 +754,10 @@ import { setupSessionWindowHandlers } from "./session-window-handlers";
 import { setupOnboardingHandlers } from "./onboarding-handlers";
 import { setupSecondOpinionHandlers } from "./second-opinion-handlers";
 import { setupAgentHandoffHandlers } from "./agent-handoff-handlers";
+import { setupOutsideChatHandlers } from "./outside-chat-handlers";
+import { findWorkspaceOf, OutsideChats } from "../outside-chats/OutsideChats";
+import { assertAgentAccess, startsWithFullAccess } from "../outside-chats/agent-access";
+import { isProtectedWorkspaceRoot } from "../utils/workspace-roots";
 import { setupMessageRerunHandlers } from "./message-rerun-handlers";
 import { setupWorktreeHandlers } from "./worktree-handlers";
 import { setWorkspaceRootsSource } from "../agent/claude-code/locate";
@@ -763,7 +767,8 @@ import {
   isPersonalRuntime,
   personalRuntimeName,
 } from "../../shared/connected-agents";
-import { connectedAgentRuntime } from "../agent/connected-agents/settings";
+import { ClaudeCodeSettingsManager } from "../agent/claude-code/settings";
+import { connectedAgentRuntime, ConnectedAgentsStore } from "../agent/connected-agents/settings";
 import { setupConnectedAgentHandlers } from "./connected-agent-handlers";
 import { setupMeshyHandlers } from "./meshy-handlers";
 import { AnswerDataError, readAnswerDataTable } from "../answer-surfaces/answer-data";
@@ -4604,8 +4609,7 @@ export async function setupIpcHandlers(
     const { name, path: workspacePath, permissions } = validated;
 
     const resolvedPath = path.resolve(workspacePath);
-    const PROTECTED_ROOTS = ["/", "/etc", "/usr", "/bin", "/sbin", "/System", "/Library"];
-    if (PROTECTED_ROOTS.includes(resolvedPath)) {
+    if (isProtectedWorkspaceRoot(resolvedPath)) {
       throw new Error(`Cannot create a workspace at a protected system path: "${resolvedPath}".`);
     }
 
@@ -7104,14 +7108,15 @@ export async function setupIpcHandlers(
     sessions: () => taskRepo.findGitHubSessions(),
     isOwner: checkoutReview.isOwner,
   });
+  const ownAgentSessions = async () => {
+    const { reportsStatements } = await import("../reports/reports-statement-port");
+    return reportsStatements(db).unit("usage_ownAgentSessions", []);
+  };
   const agentUsage = new AgentUsage({
     loadEnabled: () =>
       secureSettingsRepo.load<{ enabled: boolean }>("agent-usage")?.enabled === true,
     saveEnabled: (enabled) => secureSettingsRepo.save("agent-usage", { enabled }),
-    ownSessions: async () => {
-      const { reportsStatements } = await import("../reports/reports-statement-port");
-      return reportsStatements(db).unit("usage_ownAgentSessions", []);
-    },
+    ownSessions: ownAgentSessions,
   });
   setupAgentUsageHandlers({
     usage: agentUsage,
@@ -11741,6 +11746,36 @@ export async function setupIpcHandlers(
   });
 
   setupOnboardingHandlers({ getMainWindow: computerUseMainWindow, workspaces: workspaceRepo });
+  setupOutsideChatHandlers({
+    getMainWindow: computerUseMainWindow,
+    isOwner: isLocalOwner,
+    chats: new OutsideChats({
+      claudeDir: () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"),
+      codexHome: () => process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
+      isClaudeCodeOn: () => ClaudeCodeSettingsManager.isEnabled(),
+      agents: () => ConnectedAgentsStore.list(),
+      ownSessions: ownAgentSessions,
+      getTask: async (taskId) => (await taskRepo.findById(taskId)) ?? undefined,
+      startsWithFullAccess,
+      assertAgentAccess,
+      findWorkspace: async (folder) =>
+        findWorkspaceOf(
+          folder,
+          (await workspaceRepo.findAll()).filter(
+            (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
+          ),
+        ),
+      addWorkspace: async (folder) => {
+        if (isProtectedWorkspaceRoot(folder)) {
+          throw new Error("This chat ran in a folder of the system, which can't be a project.");
+        }
+        return workspaceRepo.create(path.basename(folder), path.resolve(folder), {
+          ...DEFAULT_WORKSPACE_PERMISSIONS,
+        });
+      },
+      createSession: (input) => agentDaemon.createSessionFromChat(input),
+    }),
+  });
   setupRepositoryPreflight(agentDaemon, checkoutReview.isOwner);
 
   setupWorktreeHandlers(agentDaemon, {

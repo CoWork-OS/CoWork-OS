@@ -21,5 +21,5 @@ export const REPORTS_UNITS = {
   briefing_countTasks: storeUnit(briefing, "countTasks", report),
   briefing_countScheduledTasks: storeUnit(briefing, "countScheduledTasks", report),
   usage_getEarliestActivityMs: storeUnit(usage, "getEarliestActivityMs", report),
-  usage_ownAgentSessions: storeUnit(ownSessions, "ids", report),
+  usage_ownAgentSessions: storeUnit(ownSessions, "list", report),
 } satisfies UnitCatalog;

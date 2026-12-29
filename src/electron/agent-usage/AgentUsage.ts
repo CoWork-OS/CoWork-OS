@@ -5,7 +5,7 @@ import { Worker } from "node:worker_threads";
 import type { AgentUsageReport, AgentUsageState } from "../../shared/agent-usage";
 import type { HistoryAgent } from "../../shared/onboarding";
 import { createLogger } from "../utils/logger";
-import type { AgentUsageReadOptions } from "./AgentUsageReader";
+import type { AgentUsageReadOptions, OwnConversation } from "./AgentUsageReader";
 
 const log = createLogger("AgentUsage");
 /** The worker stops by itself after a minute and says what is missing. This is for a stuck one. */
@@ -17,8 +17,8 @@ const MAX_WORKER_MEMORY_MB = 768;
 export interface AgentUsageDeps {
   loadEnabled(): boolean;
   saveEnabled(enabled: boolean): void;
-  /** Conversation ids of the sessions CoWork started. */
-  ownSessions(): Promise<string[]>;
+  /** The conversations that CoWork's own sessions hold. */
+  ownSessions(): Promise<OwnConversation[]>;
   env?: NodeJS.ProcessEnv;
   home?: string;
   startWorker?(): Worker;

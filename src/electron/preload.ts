@@ -85,6 +85,7 @@ import {
 } from "../shared/connector-screens";
 import { CLAUDE_CODE_IPC_CHANNELS } from "../shared/claude-code-runtime";
 import { CONNECTED_AGENT_IPC_CHANNELS } from "../shared/connected-agents";
+import { OUTSIDE_CHAT_IPC_CHANNELS } from "../shared/outside-chats";
 import { ONBOARDING_IPC_CHANNELS } from "../shared/onboarding";
 import { SECOND_OPINION_IPC_CHANNELS } from "../shared/second-opinion";
 import { GITHUB_WORK_CHANNELS, type GitHubProject, type GitHubWork } from "../shared/github-work";
@@ -4860,6 +4861,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ) => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.SET_NEW_SESSION, data),
   setTaskConnectedAgent: (data: import("../shared/connected-agents").ConnectedAgentForTask) =>
     ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.SET_TASK_AGENT, data),
+  getOutsideChatSources: () => ipcRenderer.invoke(OUTSIDE_CHAT_IPC_CHANNELS.SOURCES),
+  listOutsideChats: (data: { source: string }) =>
+    ipcRenderer.invoke(OUTSIDE_CHAT_IPC_CHANNELS.LIST, data),
+  openOutsideChat: (data: import("../shared/outside-chats").OutsideChatToOpen) =>
+    ipcRenderer.invoke(OUTSIDE_CHAT_IPC_CHANNELS.OPEN, data),
   setClaudeCodeEnabled: (
     data: { enabled: true; acceptedDisclosureVersion: number } | { enabled: false },
   ) => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SET_ENABLED, data),
@@ -9221,6 +9227,15 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   setTaskConnectedAgent?: (
     data: import("../shared/connected-agents").ConnectedAgentForTask,
   ) => Promise<import("../shared/types").Task>;
+  /** Desktop only: chats the person had with Claude Code or an added agent outside CoWork. */
+  getOutsideChatSources?: () => Promise<import("../shared/outside-chats").OutsideChatSources>;
+  listOutsideChats?: (data: {
+    source: string;
+  }) => Promise<import("../shared/outside-chats").OutsideChatList>;
+  /** Makes the session that goes on with one, or finds the one that already does. */
+  openOutsideChat?: (
+    data: import("../shared/outside-chats").OutsideChatToOpen,
+  ) => Promise<import("../shared/outside-chats").OpenedOutsideChat>;
   /** Desktop only: the person's own Claude Code as a runtime. Status fields only, no account. */
   getClaudeCodeState?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
   checkClaudeCode?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;

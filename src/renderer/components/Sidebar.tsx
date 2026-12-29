@@ -1,5 +1,9 @@
-import { SIDEBAR_WORKSPACE_SETTINGS_KEY } from "../utils/sidebar-shown-projects";
+import {
+  SIDEBAR_PROJECTS_EVENT,
+  SIDEBAR_WORKSPACE_SETTINGS_KEY,
+} from "../utils/sidebar-shown-projects";
 import { hasHostMethod, hasHostMethods } from "../host/browser-capabilities";
+import { canContinueChats, requestContinueChat } from "./ContinueChat/open-continue-chat";
 import { SessionWindowMenuItem } from "./SessionWindowMenuItem";
 import { SnoozeMenuItems } from "./sidebar/SnoozeMenuItems";
 import { useSnoozedSessions } from "../state/session-snooze-store";
@@ -57,6 +61,7 @@ import {
   FolderOpen,
   GitBranch,
   HardDrive,
+  History,
   Layers,
   ListChecks,
   ListTree,
@@ -1171,6 +1176,15 @@ function SidebarComponent({
   useEffect(() => {
     void loadSidebarWorkspaces();
   }, [loadSidebarWorkspaces, workspace?.id]);
+
+  useEffect(() => {
+    const update = () => {
+      setWorkspaceNavSettings(readSidebarWorkspaceSettings());
+      void loadSidebarWorkspaces();
+    };
+    window.addEventListener(SIDEBAR_PROJECTS_EVENT, update);
+    return () => window.removeEventListener(SIDEBAR_PROJECTS_EVENT, update);
+  }, [loadSidebarWorkspaces]);
 
   const updateWorkspaceNavSettings = useCallback(
     (update: (current: SidebarWorkspaceSettings) => SidebarWorkspaceSettings) => {
@@ -3214,22 +3228,39 @@ function SidebarComponent({
         onMouseDown={(event) => event.stopPropagation()}
       >
         {isCalm && onNewProjectSession && (
-          <>
-            <button
-              type="button"
-              className="sidebar-workspace-menu-option"
-              role="menuitem"
-              data-menu-option="new-session"
-              onClick={() => {
-                setWorkspaceMenuOpenId(null);
-                onNewProjectSession(candidate);
-              }}
-            >
-              <SquarePen size={16} aria-hidden="true" />
-              <span>New session</span>
-            </button>
-            <div className="sidebar-workspace-menu-separator" role="separator" />
-          </>
+          <button
+            type="button"
+            className="sidebar-workspace-menu-option"
+            role="menuitem"
+            data-menu-option="new-session"
+            onClick={() => {
+              setWorkspaceMenuOpenId(null);
+              onNewProjectSession(candidate);
+            }}
+          >
+            <SquarePen size={16} aria-hidden="true" />
+            <span>New session</span>
+          </button>
+        )}
+        {canContinueChats() && (
+          <button
+            type="button"
+            className="sidebar-workspace-menu-option"
+            role="menuitem"
+            data-menu-option="continue-chat"
+            onClick={() => {
+              setWorkspaceMenuOpenId(null);
+              requestContinueChat({
+                project: { name: getWorkspaceLabel(candidate), path: candidate.path },
+              });
+            }}
+          >
+            <History size={16} aria-hidden="true" />
+            <span>Continue a chat…</span>
+          </button>
+        )}
+        {((isCalm && onNewProjectSession) || canContinueChats()) && (
+          <div className="sidebar-workspace-menu-separator" role="separator" />
         )}
         <button
           type="button"

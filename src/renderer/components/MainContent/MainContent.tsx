@@ -258,6 +258,7 @@ import { ErrorDiagnosisStrip } from "../ErrorDiagnosis/ErrorDiagnosisStrip";
 import { UsageLimitCard } from "../UsageLimit/UsageLimitCard";
 import { takesUnattendedTurns } from "../../../shared/automated-task-detection";
 import { choseAnotherModel } from "../../../shared/usage-limit-wait";
+import { usePromptHistory } from "../../hooks/usePromptHistory";
 import { useUsageLimitWait } from "../../state/usage-limit-store";
 import { TemporarySessionBadge } from "./TemporarySessionBadge";
 import {
@@ -6952,6 +6953,8 @@ function MainContentComponent({
   };
 
   const handleInputCursorChange = (cursor: number) => {
+    // The key that brought an earlier command back must not open its menu when it is released.
+    if (promptHistory.isShown(inputValue)) return;
     updateMentionState(inputValue, cursor);
     updateSlashState(inputValue, cursor);
   };
@@ -7213,6 +7216,25 @@ function MainContentComponent({
     );
   };
 
+  const promptHistory = usePromptHistory({
+    events,
+    task,
+    workspaceId: task?.workspaceId ?? workspace?.id,
+    includeOthers: !remoteSession && !isBotConversation,
+    value: inputValue,
+    extra: integrationMentionSpans,
+    cursor: () => promptInputRef.current?.getSelectionStart() ?? 0,
+    show: (text, mentions) => {
+      handleInputChange(text, text.length, mentions ?? [], true);
+      // An earlier command must not open its menu, whose keys are ↑ and ↓ too.
+      startTransition(() => {
+        setMentionOpen(false);
+        setSlashOpen(false);
+      });
+      promptInputRef.current?.setSelectionRange(text.length, text.length);
+    },
+  });
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (mentionOpen && mentionOptions.length > 0) {
       switch (e.key) {
@@ -7280,6 +7302,7 @@ function MainContentComponent({
         return;
       }
     }
+    if (!isReplayMode && promptHistory.step(e)) return;
 
     if (canSendInBackground && isBackgroundSendChord(e, isMacPlatform)) {
       e.preventDefault();

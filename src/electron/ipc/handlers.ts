@@ -322,6 +322,7 @@ import { requirePreviewScript } from "../preview/checkout-manifest";
 import { setupVisualCheckHandlers } from "./visual-check-handlers";
 import { setupRelatedBranchHandlers } from "./related-branch-handlers";
 import { setupGitHubWorkHandlers } from "./github-work-handlers";
+import { setupPhoneScreenHandlers } from "./phone-screen-handlers";
 import { setupPullRequestReviewHandlers } from "./pull-request-review-handlers";
 import { setupPullRequestWatchHandlers } from "./pull-request-watch-handlers";
 import { checkoutUser, MergedCheckouts } from "../git/merged-checkouts";
@@ -7145,6 +7146,8 @@ export async function setupIpcHandlers(
     authorizeTask: authorizeTaskForEvent,
   });
   _app.on("will-quit", () => usageLimits.stop());
+  const phoneScreens = setupPhoneScreenHandlers({ isOwner: checkoutReview.isOwner });
+  _app.on("will-quit", () => phoneScreens.quit());
   const loadSkillsConfig = (): SkillsConfig => {
     const stored = secureSettingsRepo.load<Partial<SkillsConfig>>("skills") || {};
     return {

@@ -2,6 +2,8 @@
 
 CoWork controls a selected Android phone or emulator through `phone-harness==0.3.2` and ADB. The initial integration supports opening an installed package, taps, swipes, ASCII text, Home, Back, and Recents. No companion app or model-written Python is required.
 
+This page is about agents. To see and use a phone yourself beside a session, see [Phone screen](phone-screen.md).
+
 ## Setup
 
 1. Install Android platform-tools (`adb`) and `uv` on the CoWork host.

@@ -322,6 +322,7 @@ import { requirePreviewScript } from "../preview/checkout-manifest";
 import { setupVisualCheckHandlers } from "./visual-check-handlers";
 import { setupRelatedBranchHandlers } from "./related-branch-handlers";
 import { setupGitHubWorkHandlers } from "./github-work-handlers";
+import { setupPullRequestReviewHandlers } from "./pull-request-review-handlers";
 import { setupPullRequestWatchHandlers } from "./pull-request-watch-handlers";
 import { checkoutUser, MergedCheckouts } from "../git/merged-checkouts";
 import { getBackgroundProcessManager } from "../agent/tools/background-processes";
@@ -7100,13 +7101,24 @@ export async function setupIpcHandlers(
       return realPath || resolvedPath;
     },
   });
-  setupGitHubWorkHandlers({
+  const gitHubWork = setupGitHubWorkHandlers({
     workspaces: async () =>
       (await workspaceRepo.findAll()).filter(
         (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
       ),
     sessions: () => taskRepo.findGitHubSessions(),
     isOwner: checkoutReview.isOwner,
+  });
+  setupPullRequestReviewHandlers({
+    projects: () => gitHubWork.projects(),
+    sessionsOn: (pr, branch) => gitHubWork.sessionsOn(pr, branch),
+    opened: async (taskId, pr) =>
+      (await taskPullRequests.list(taskId, { fresh: true })).some(
+        (opened) => opened.url.toLowerCase() === pr.url.toLowerCase(),
+      ),
+    merge: (openedBy, url, headSha) => pullRequestWatch.merge(openedBy, url, headSha),
+    isOwner: checkoutReview.isOwner,
+    authorizeTask: authorizeTaskForEvent,
   });
   const ownAgentSessions = async () => {
     const { reportsStatements } = await import("../reports/reports-statement-port");

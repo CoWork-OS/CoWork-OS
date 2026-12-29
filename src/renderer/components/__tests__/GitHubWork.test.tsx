@@ -54,6 +54,8 @@ const list = (work: GitHubWork | null, filters = NO_GITHUB_FILTERS, extra = {}) 
   return renderToStaticMarkup(
     <GitHubWorkList
       filters={filters}
+      expanded={new Set()}
+      onExpand={() => undefined}
       watches={[]}
       tasks={[]}
       onOpenTask={() => undefined}

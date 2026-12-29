@@ -45,3 +45,37 @@ export function splitPatch(text: string) {
       return { title, content, binary };
     });
 }
+
+/** Every line of a patch, with its number in the old and in the new version of the file. */
+export function changedLines(text: string) {
+  let left = 0;
+  let right = 0;
+  return text
+    .replace(/\n$/, "")
+    .split("\n")
+    .map((line) => {
+      const location = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (location) {
+        left = Number(location[1]);
+        right = Number(location[2]);
+        return { line, tone: "hunk", before: "", after: "" };
+      }
+      if (line.startsWith("diff --git")) {
+        left = 0;
+        right = 0;
+      }
+      const inside = left || right;
+      return {
+        line,
+        tone: !inside
+          ? "info"
+          : line.startsWith("+")
+            ? "add"
+            : line.startsWith("-")
+              ? "delete"
+              : "",
+        before: inside && /^[ -]/.test(line) ? String(left++) : "",
+        after: inside && /^[ +]/.test(line) ? String(right++) : "",
+      };
+    });
+}

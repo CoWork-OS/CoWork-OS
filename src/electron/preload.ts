@@ -90,6 +90,14 @@ import { ONBOARDING_IPC_CHANNELS } from "../shared/onboarding";
 import { SECOND_OPINION_IPC_CHANNELS } from "../shared/second-opinion";
 import { GITHUB_WORK_CHANNELS, type GitHubProject, type GitHubWork } from "../shared/github-work";
 import {
+  PULL_REQUEST_REVIEW_CHANNELS,
+  type PullRequestFilesResult,
+  type PullRequestPageResult,
+  type PullRequestReview,
+  type PullRequestSendResult,
+  type PullRequestTarget,
+} from "../shared/pull-request-review";
+import {
   MESSAGE_RERUN_CHANNELS,
   type MessageRerunPreview,
   type MessageRerunRequest,
@@ -3173,6 +3181,35 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(GITHUB_WORK_CHANNELS.PROJECTS) as Promise<GitHubProject[]>,
   readGitHubWork: (options?: { force?: boolean }) =>
     ipcRenderer.invoke(GITHUB_WORK_CHANNELS.READ, options ?? {}) as Promise<GitHubWork>,
+  readPullRequest: (target: PullRequestTarget) =>
+    ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.READ, target) as Promise<PullRequestPageResult>,
+  readPullRequestFiles: (target: PullRequestTarget, headSha: string) =>
+    ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.FILES, {
+      ...target,
+      headSha,
+    }) as Promise<PullRequestFilesResult>,
+  submitPullRequestReview: (target: PullRequestTarget, review: PullRequestReview) =>
+    ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.SUBMIT, {
+      ...target,
+      ...review,
+    }) as Promise<PullRequestSendResult>,
+  replyToPullRequestThread: (target: PullRequestTarget, threadId: string, body: string) =>
+    ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.REPLY, {
+      ...target,
+      threadId,
+      body,
+    }) as Promise<PullRequestSendResult>,
+  resolvePullRequestThread: (target: PullRequestTarget, threadId: string, resolved: boolean) =>
+    ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.RESOLVE, {
+      ...target,
+      threadId,
+      resolved,
+    }) as Promise<PullRequestSendResult>,
+  mergeReadPullRequest: (target: PullRequestTarget, headSha: string) =>
+    ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.MERGE, {
+      ...target,
+      headSha,
+    }) as Promise<PullRequestMergeResult>,
   onPullRequestWatchesChanged: (callback: (watches: PullRequestWatch[]) => void) => {
     const listener = (_: unknown, watches: PullRequestWatch[]) => callback(watches);
     ipcRenderer.on(PULL_REQUEST_WATCH_CHANNELS.CHANGED, listener);
@@ -7171,6 +7208,32 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   listGitHubProjects: () => Promise<GitHubProject[]>;
   /** Their open pull requests and issues, and the session that is on each one already. */
   readGitHubWork: (options?: { force?: boolean }) => Promise<GitHubWork>;
+  /** One pull request of these projects, or one that a session opened: its texts and checks. */
+  readPullRequest: (target: PullRequestTarget) => Promise<PullRequestPageResult>;
+  readPullRequestFiles: (
+    target: PullRequestTarget,
+    headSha: string,
+  ) => Promise<PullRequestFilesResult>;
+  /** Sends one review of exactly this commit, in the person's name. */
+  submitPullRequestReview: (
+    target: PullRequestTarget,
+    review: PullRequestReview,
+  ) => Promise<PullRequestSendResult>;
+  replyToPullRequestThread: (
+    target: PullRequestTarget,
+    threadId: string,
+    body: string,
+  ) => Promise<PullRequestSendResult>;
+  resolvePullRequestThread: (
+    target: PullRequestTarget,
+    threadId: string,
+    resolved: boolean,
+  ) => Promise<PullRequestSendResult>;
+  /** As {@link mergePullRequest}, also for a pull request that no session opened. */
+  mergeReadPullRequest: (
+    target: PullRequestTarget,
+    headSha: string,
+  ) => Promise<PullRequestMergeResult>;
   getCodeEditors: () => Promise<CodeEditorState>;
   chooseCodeEditor: (id: string | null) => Promise<CodeEditorState>;
   openInCodeEditor: (target: CodeEditorTarget) => Promise<void>;

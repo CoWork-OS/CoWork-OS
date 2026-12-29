@@ -41,7 +41,7 @@ export interface PullRequestWatchDeps {
   save(value: { watches: PullRequestWatch[] }): boolean;
   /** Reads a pull request the session opened; throws for any other. */
   readOpened(taskId: string, url: string, force: boolean): Promise<PullRequestStatusResult>;
-  /** Reads a pull request that was checked when its watch began. */
+  /** Reads a pull request that the caller checked: when its watch began, or before its merge. */
   read(pr: PullRequestRef, options?: { force?: boolean }): Promise<PullRequestStatusResult>;
   /** What the session can take now; null when it was deleted or archived. */
   session(taskId: string): WatchedSession | null;
@@ -122,17 +122,25 @@ export class PullRequestWatchService {
 
   /**
    * Merges for the person, only the commit they were shown and only while nothing stands in the
-   * way. The repository's own rules still apply: this never bypasses them.
+   * way. The repository's own rules still apply: this never bypasses them. Without the session
+   * that opened it, the caller has checked that the person may merge it from here.
    */
-  async merge(taskId: string, url: string, headSha: string): Promise<PullRequestMergeResult> {
+  async merge(
+    openedBy: string | null,
+    url: string,
+    headSha: string,
+  ): Promise<PullRequestMergeResult> {
     const pr = parsePullRequestUrl(url);
     if (!pr) throw new Error("Invalid pull request URL");
     const key = keyOf(pr);
+    const taskId = openedBy ?? this.watches.get(key)?.taskId ?? null;
     if (this.merging.has(key)) return { merged: false, message: "Already merging." };
     this.merging.add(key);
     let latest: PullRequestStatusResult | undefined;
     try {
-      const before = await this.deps.readOpened(taskId, pr.url, true);
+      const before = taskId
+        ? await this.deps.readOpened(taskId, pr.url, true)
+        : await this.deps.read(pr, { force: true });
       if (!before.ok) return { merged: false, message: before.message };
       latest = before;
       const { status } = before;
@@ -151,7 +159,7 @@ export class PullRequestWatchService {
               ? "GitHub is still checking whether it can be merged. Try again in a moment."
               : `Not merged: ${pullRequestHeadline(status)}.`,
         };
-      const session = this.deps.session(taskId);
+      const session = taskId ? this.deps.session(taskId) : null;
       if (session?.state === "busy" || session?.state === "waiting")
         return { merged: false, message: "The session is still working. Merge once it's done." };
 
@@ -190,9 +198,13 @@ export class PullRequestWatchService {
     }
   }
 
-  private merged(key: string, taskId: string, status: PullRequestStatus): PullRequestMergeResult {
+  private merged(
+    key: string,
+    taskId: string | null,
+    status: PullRequestStatus,
+  ): PullRequestMergeResult {
     if (this.drop(key)) this.publish();
-    this.deps.merged?.(taskId, status);
+    if (taskId) this.deps.merged?.(taskId, status);
     return { merged: true };
   }
 

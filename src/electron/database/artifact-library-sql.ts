@@ -18,16 +18,31 @@ type LibraryArtifactRow = {
   task_title: string;
 };
 
+/** Keeps a session's records of a file it renamed with that file. */
+export function moveArtifacts(
+  db: Database.Database,
+  { taskId, from, to }: { taskId: string; from: string; to: string },
+): void {
+  db.prepare("UPDATE artifacts SET path = ? WHERE task_id = ? AND path = ?").run(to, taskId, from);
+}
+
 /**
- * The newest saved task artifacts across every workspace, with the workspace
- * folder each one belongs to, for the Library's Artifacts source.
+ * The newest saved task artifacts across every workspace, one per file, with the
+ * workspace folder each one belongs to, for the Library's Artifacts source.
  */
 export function listRecentArtifacts(
   db: Database.Database,
   limit: number,
   filter: LibraryArtifactFilter = {},
 ): LibraryArtifact[] {
-  const conditions: string[] = [];
+  const conditions = [
+    // A file written again is still one file, and only its newest record matches what is on disk.
+    `NOT EXISTS (
+       SELECT 1 FROM artifacts AS newer
+       WHERE newer.task_id = artifacts.task_id AND newer.path = artifacts.path
+         AND (newer.created_at, newer.id) > (artifacts.created_at, artifacts.id)
+     )`,
+  ];
   const params: (number | string)[] = [];
   if (filter.visibleTaskIds) {
     if (!filter.visibleTaskIds.length) return [];
@@ -62,7 +77,7 @@ export function listRecentArtifacts(
        FROM artifacts
        JOIN tasks ON tasks.id = artifacts.task_id
        JOIN workspaces ON workspaces.id = tasks.workspace_id
-       ${conditions.length ? "WHERE " + conditions.join(" AND ") : ""}
+       WHERE ${conditions.join(" AND ")}
        ORDER BY artifacts.created_at DESC, artifacts.id DESC
        LIMIT ?`,
     )

@@ -232,6 +232,7 @@ import { APPLICATION_DECISION_PREFIX, resolveApplicationInput } from "./tools/ap
 import { AnnotationResultService } from "../annotations/AnnotationResultService";
 import { RevisionSnapshotStore } from "../annotations/revision-snapshots";
 import { TurnChangeJournal, type TurnStart } from "../turn-changes/turn-change-journal";
+import { mayEndTurn, SessionOutputRecorder } from "../file-hub/SessionOutputRecorder";
 import type {
   TurnFileRevertResult,
   TurnChangeSet,
@@ -1198,6 +1199,7 @@ export class AgentDaemon extends EventEmitter {
   private annotationRepo: AnnotationRepository;
   private annotationResults?: AnnotationResultService;
   private turnChangeJournal?: TurnChangeJournal;
+  private sessionOutputs?: SessionOutputRecorder;
   private secondOpinions?: SecondOpinionService;
   private messageReruns?: MessageRerunService;
   private handoffs?: AgentHandoffService;
@@ -2256,6 +2258,10 @@ export class AgentDaemon extends EventEmitter {
   private async runDatabaseMaintenance(): Promise<void> {
     try {
       const repo = new TaskEventRepository(this.dbManager.getDatabase());
+      // Before old events are cleared: they are the only record of these files.
+      await this.recordMissedSessionOutputs().catch((error) =>
+        log.warn("Could not save the files of earlier sessions to the Library:", error),
+      );
       // DB2 pilot: with the opt-in database worker, pruning runs off the host thread.
       // The backend is fixed for the run; a worker failure fails this run explicitly.
       const worker = await getDatabaseClient();
@@ -2282,6 +2288,15 @@ export class AgentDaemon extends EventEmitter {
     } catch (error) {
       log.error("DB maintenance failed:", error);
     }
+  }
+
+  private async recordMissedSessionOutputs(): Promise<void> {
+    const sql = serviceStatements(this.dbManager.getDatabase());
+    await this.getSessionOutputs().recordMissed({
+      tasksWithFilesSince: (since) => sql.unit("fileHub_tasksWithFilesSince", [since]),
+      get: () => sql.unit("fileHub_outputsRecordedUntil", []),
+      set: (until) => sql.unit("fileHub_setOutputsRecordedUntil", [until]),
+    });
   }
 
   /**
@@ -14107,6 +14122,7 @@ export class AgentDaemon extends EventEmitter {
       this.settleAnnotationsSoon?.(taskId);
     }
     if (type === "task_completed") this.runSessionEndHooksSoon?.(taskId);
+    if (mayEndTurn(type, payload)) this.getSessionOutputs?.().recordSoon(taskId);
     const payloadObj: Record<string, unknown> =
       payload && typeof payload === "object" && !Array.isArray(payload)
         ? ({ ...(payload as Record<string, unknown>) } as Record<string, unknown>)
@@ -21154,6 +21170,18 @@ export class AgentDaemon extends EventEmitter {
     return this.getAnnotationResults().undo(annotationId, undoToken);
   }
 
+  /** Saves the files a session made to the Library when its turn is over. */
+  private getSessionOutputs(): SessionOutputRecorder {
+    this.sessionOutputs ??= new SessionOutputRecorder({
+      getTask: (taskId) => this.taskRepo.findById(taskId),
+      getWorkspace: (taskId) => this.getEffectiveWorkspaceForTask(taskId),
+      getEvents: (taskId, types, limit) =>
+        this.eventRepo.findByTaskIdAndTypes(taskId, types, limit),
+      artifacts: this.artifactRepo,
+    });
+    return this.sessionOutputs;
+  }
+
   /** What each turn changed through the file tools, kept so a turn can be undone. */
   getTurnChangeJournal(): TurnChangeJournal {
     this.turnChangeJournal ??= new TurnChangeJournal({
@@ -25048,6 +25076,7 @@ export class AgentDaemon extends EventEmitter {
     // Consent pollers stop; their durable rows resume (or expire) on the next start.
     // Optional chaining: prototype-built test daemons have no field initializers.
     this.livePactAuthorizationWaits?.clear();
+    this.sessionOutputs?.stop();
     void this.pactRuntime?.shutdown().catch(() => undefined);
 
     // Save conversation snapshots and mark active tasks as "interrupted" so they

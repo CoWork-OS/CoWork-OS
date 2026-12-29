@@ -89,6 +89,19 @@ describe("AgentDaemon.logEvent artifact normalization", () => {
     expect(daemonLike.activeTimelineStageByTask.has("task-1")).toBe(false);
   });
 
+  it("records the files of a session for the Library when its turn ends", () => {
+    const daemonLike = createDaemonLike({ status: "completed" });
+    const recordSoon = vi.fn();
+    daemonLike.getSessionOutputs = () => ({ recordSoon });
+    const log = (type: string, payload: object) =>
+      AgentDaemon.prototype.logEvent.call(daemonLike, "task-1", type, payload);
+    log("file_created", { path: "report.docx" });
+    log("task_status", { status: "executing" });
+    expect(recordSoon).not.toHaveBeenCalled();
+    log("task_completed", { message: "Done" });
+    expect(recordSoon).toHaveBeenCalledWith("task-1");
+  });
+
   it("closes delivery when the follow-up has already persisted its completed status", () => {
     const daemonLike = createDaemonLike({ status: "completed" });
     daemonLike.activeTimelineStageByTask.set("task-1", "DELIVER");

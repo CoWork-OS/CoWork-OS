@@ -58,6 +58,23 @@ describe("AgentDaemon database maintenance backend", () => {
     ).toBe(true);
   });
 
+  it("records the files of earlier sessions before it clears their events", async () => {
+    const order: string[] = [];
+    vi.spyOn(TaskEventRepository.prototype, "pruneOldEvents").mockImplementation(async () => {
+      order.push("prune");
+      return 0;
+    });
+    const daemon = createDaemon();
+    daemon.recordMissedSessionOutputs = async () => {
+      order.push("record");
+      throw new Error("disk full");
+    };
+
+    await daemon.runDatabaseMaintenance();
+
+    expect(order).toEqual(["record", "prune"]);
+  });
+
   it("uses the host backend when this run has no worker", async () => {
     const hostPrune = vi
       .spyOn(TaskEventRepository.prototype, "pruneOldEvents")

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "crypto";
 import { execFile } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
-import { promisify } from "util";
+import { isDeepStrictEqual, promisify } from "util";
 import type {
   CapabilityBundleKind,
   CapabilitySecurityFinding,
@@ -978,6 +978,13 @@ function buildSkillDigest(stageDir: string): string {
   return hashEntries(entries);
 }
 
+/** True when two versions of a skill differ at most in the on/off switch. */
+function isSameSkillContent(before: CustomSkill, after: CustomSkill): boolean {
+  const content = ({ enabled: _e, filePath: _f, source: _s, ...rest }: CustomSkill) =>
+    JSON.parse(JSON.stringify(rest)) as unknown;
+  return typeof after.enabled === "boolean" && isDeepStrictEqual(content(before), content(after));
+}
+
 function buildActiveSkillDigest(manifestPath: string, bundleDir?: string | null): string {
   const entries: Array<{ relativePath: string; content: Buffer | string }> = [];
   entries.push({
@@ -1530,6 +1537,79 @@ export class CapabilityBundleSecurityService {
     } finally {
       removeIfExists(stageDir);
     }
+  }
+
+  /**
+   * Saves an edit the app makes to an installed skill, with a report that matches it. Without one
+   * the next integrity check takes the app's own edit for tampering and quarantines the skill.
+   *
+   * The installed copy is checked first, so an edit can't approve a change made outside the app.
+   * Throws and keeps the installed copy when that check or the scan of the edit fails.
+   */
+  async applyManagedSkillEdit(managedSkillsDir: string, skill: CustomSkill): Promise<void> {
+    const manifestPath = path.join(managedSkillsDir, `${skill.id}.json`);
+    const bundleDir = path.join(managedSkillsDir, skill.id);
+    const { allowed, report: installedReport } = await this.verifyManagedSkillIntegrity(
+      managedSkillsDir,
+      skill.id,
+      skill.name,
+    );
+    if (!allowed || !installedReport) {
+      throw new Error(
+        installedReport
+          ? `The change was not saved. The skill's files don't pass the security check, so it is in quarantine now. ${installedReport.summary}.`
+          : "The change was not saved. The skill is no longer installed.",
+      );
+    }
+
+    const stageDir = path.join(managedSkillsDir, `.security-edit-${skill.id}-${randomUUID()}`);
+    ensureDir(stageDir);
+    try {
+      const stagedManifest = path.join(stageDir, "manifest.json");
+      const installed = fs.readFileSync(manifestPath, "utf-8");
+      fs.writeFileSync(stagedManifest, installed, "utf-8");
+      if (fs.existsSync(bundleDir)) copyPath(bundleDir, path.join(stageDir, "bundle"));
+      const isInstalledCopy = buildSkillDigest(stageDir) === installedReport.bundleDigest;
+
+      fs.writeFileSync(stagedManifest, JSON.stringify(skill, null, 2), "utf-8");
+      // The switch adds no content. A new scan could only keep a skill from being switched off.
+      const report = isSameSkillContent(JSON.parse(installed) as CustomSkill, skill)
+        ? { ...installedReport, bundleDigest: buildSkillDigest(stageDir) }
+        : await this.scanSkillStage({
+            bundleId: skill.id,
+            displayName: skill.name,
+            source: installedReport.source,
+            managed: true,
+            stageDir,
+          });
+      if (report.verdict === "quarantined") {
+        const reasons = report.findings
+          .filter((finding) => finding.severity === "critical")
+          .map((finding) => finding.message);
+        throw new Error(
+          `The change was not saved because it fails the security scan. ${reasons.join(" ")}`,
+        );
+      }
+      // The scan takes a while, and the skill can be uninstalled or changed meanwhile.
+      if (
+        !isInstalledCopy ||
+        !fs.existsSync(manifestPath) ||
+        fs.readFileSync(manifestPath, "utf-8") !== installed
+      ) {
+        throw new Error("The change was not saved because the skill's files changed meanwhile.");
+      }
+      fs.copyFileSync(stagedManifest, manifestPath);
+      this.persistActiveSkillReport(managedSkillsDir, skill.id, report);
+    } finally {
+      removeIfExists(stageDir);
+    }
+  }
+
+  /** Removes an installed skill's manifest, companion folder and report. */
+  removeManagedSkill(managedSkillsDir: string, skillId: string): void {
+    removeIfExists(path.join(managedSkillsDir, `${skillId}.json`));
+    removeIfExists(path.join(managedSkillsDir, skillId));
+    removeIfExists(this.getSkillReportPath(managedSkillsDir, skillId));
   }
 
   async inspectUnmanagedSkill(skill: CustomSkill): Promise<CapabilitySecurityReport | null> {

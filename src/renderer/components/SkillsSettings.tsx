@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { FolderOpen, RefreshCw, Plus } from "lucide-react";
 import { CustomSkill, SkillParameter } from "../../shared/types";
 import { getEmojiIcon } from "../utils/emoji-icon-map";
+import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { announceMessageShortcutsChanged } from "../utils/message-slash-options";
 
 interface SkillsSettingsProps {
@@ -99,8 +100,8 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
       await window.electronAPI.deleteCustomSkill(id);
       setSkills((prev) => prev.filter((s) => s.id !== id));
       announceMessageShortcutsChanged();
-    } catch {
-      setError("Failed to delete skill");
+    } catch (err) {
+      setError(ipcErrorMessage(err) || "Failed to delete skill");
     }
   };
 
@@ -139,7 +140,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
       setIsCreating(false);
       setError(null);
     } catch (err: Any) {
-      setError(err.message || "Failed to save skill");
+      setError(ipcErrorMessage(err) || "Failed to save skill");
     }
   };
 
@@ -303,8 +304,11 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
                                     prev.map((s) => (s.id === updated.id ? updated : s)),
                                   );
                                   announceMessageShortcutsChanged();
+                                  setError(null);
                                 } catch (err) {
-                                  console.error("Failed to toggle skill:", err);
+                                  // The skill may be in quarantine now, so read the list again.
+                                  await loadSkills();
+                                  setError(ipcErrorMessage(err) || "Failed to change skill");
                                 }
                               }}
                             />

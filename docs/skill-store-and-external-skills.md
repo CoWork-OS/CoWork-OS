@@ -148,6 +148,7 @@ Each managed import keeps a sidecar security report so CoWork can:
 - show warning badges in the Skills UI
 - keep a review trail for imported bundles
 - detect if a managed import changes after install and re-quarantine it on the next load
+- scan an edit you make to an installed skill in CoWork again, and save it only if it passes; the installed copy stays as it was when it doesn't. Switching a skill on or off adds no content, so it needs no new scan
 
 ## Optional External Skill Directories
 
@@ -251,6 +252,7 @@ Important safeguards and behaviors:
 - package references discovered in imported content can be checked against live package-malware intelligence
 - temporary intelligence outages fail open with a visible warning rather than silently downgrading trust
 - managed imports are rechecked by digest on load so post-install tampering can be quarantined automatically
+- an edit made in CoWork first checks the installed copy, so it can't approve a change something else made to the skill's files
 - optional external skill directories remain loadable, but warning-only findings are surfaced in the status UI because CoWork does not take ownership of those files
 
 This does **not** mean every third-party skill is safe by default.

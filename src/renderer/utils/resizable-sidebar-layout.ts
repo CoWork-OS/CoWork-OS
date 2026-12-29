@@ -92,3 +92,12 @@ export function clampResizableSidebarWidth(
   const requestedWidth = Number.isFinite(width) ? width : minWidth;
   return Math.min(Math.max(requestedWidth, minWidth), maxWidth);
 }
+
+/** False where both columns are at or below their minimums, so the divider cannot move. */
+export function canResizeSidebar(containerWidth: number, reservedRightWidth = 0): boolean {
+  const { minWidth, maxWidth } = getResizableSidebarWidthConstraints(
+    containerWidth,
+    reservedRightWidth,
+  );
+  return maxWidth > minWidth;
+}

@@ -260,6 +260,7 @@ import {
 } from "./utils/task-file-path";
 import { getEffectiveTaskEventType, getStoredTaskEventType } from "./utils/task-event-compat";
 import {
+  canResizeSidebar,
   clampResizableSidebarWidth,
   getResizableSidebarWidthConstraints,
   getWorkbenchSidebarWidth,
@@ -1940,6 +1941,8 @@ const SelectedTaskWorkspaceView = memo(
           (resizeHandle.nextElementSibling as HTMLElement | null)?.getBoundingClientRect().right ??
           rect.right;
         const reserved = reservedRightWidthRef.current;
+        // Without room to move, a press would only replace the width chosen for wider windows.
+        if (!canResizeSidebar(rect.width, reserved)) return;
         const clampWidth = (width: number) =>
           toPreferredSidebarWidth(
             clampResizableSidebarWidth(width, rect.width, reserved),
@@ -1977,6 +1980,7 @@ const SelectedTaskWorkspaceView = memo(
       (event: ReactKeyboardEvent<HTMLDivElement>) => {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
+        if (!canResizeSidebar(layoutWidth, reservedRightWidth)) return;
         setPreferredSidebarWidth(
           toPreferredSidebarWidth(
             clampResizableSidebarWidth(
@@ -8387,11 +8391,12 @@ export function App() {
   const handleNewProjectSession = useCallback(
     (workspace: Workspace) => {
       void selectWorkspaceForDraft(workspace, () => {
+        closeSidebarDrawer();
         clearRemoteTaskView();
         setCurrentView("main");
       });
     },
-    [selectWorkspaceForDraft, clearRemoteTaskView],
+    [closeSidebarDrawer, selectWorkspaceForDraft, clearRemoteTaskView],
   );
 
   const handleNewSession = async () => {
@@ -8850,6 +8855,7 @@ export function App() {
         if (botTask && !matchesBotConversation(botTask, workspaceId, bot.id)) {
           throw new Error("Restart CoWork OS to load the updated bot transcript service.");
         }
+        closeSidebarDrawer();
         clearRemoteTaskView();
         if (botTask) {
           setBotConversationTasks((prev) =>
@@ -8891,6 +8897,7 @@ export function App() {
     [
       addToast,
       clearRemoteTaskView,
+      closeSidebarDrawer,
       continueBotConversationInWorkspace,
       currentWorkspace?.id,
       handleCreateTask,
@@ -9111,10 +9118,22 @@ export function App() {
     ],
   );
 
-  const handleOpenWorkspacePlan = useCallback((workspace: Workspace) => {
-    setProjectWorkspace(workspace);
-    setCurrentView("project");
-  }, []);
+  const handleOpenSidebarApp = useCallback(
+    (appId: string) => {
+      closeSidebarDrawer();
+      openPersonalApp(appId);
+    },
+    [closeSidebarDrawer, openPersonalApp],
+  );
+
+  const handleOpenWorkspacePlan = useCallback(
+    (workspace: Workspace) => {
+      closeSidebarDrawer();
+      setProjectWorkspace(workspace);
+      setCurrentView("project");
+    },
+    [closeSidebarDrawer],
+  );
 
   const handleSidebarRailOpenSettings = useCallback(() => {
     if (!hasHostMethod("getLLMSettings") || !hasHostMethod("getLLMConfigStatus")) {
@@ -10451,7 +10470,7 @@ export function App() {
                 )}
                 onNavigate={handleSidebarNavigate}
                 pinnedPersonalApps={pinnedPersonalApps}
-                onOpenPersonalApp={openPersonalApp}
+                onOpenPersonalApp={handleOpenSidebarApp}
                 isDevicesActive={currentView === "devices"}
                 isLoadingSessions={isInitialTaskListLoading}
                 isLoadingMoreTasks={isLoadingMoreTasks}

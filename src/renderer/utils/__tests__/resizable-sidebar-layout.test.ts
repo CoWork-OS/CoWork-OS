@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  canResizeSidebar,
   clampResizableSidebarWidth,
   getResizableSidebarWidthConstraints,
   getWorkbenchSidebarWidth,
@@ -31,6 +32,13 @@ describe("resizable sidebar layout", () => {
     // The smallest window: 680px less the 48px rail.
     expect(getResizableSidebarWidthConstraints(632)).toEqual({ minWidth: 324, maxWidth: 324 });
     expect(clampResizableSidebarWidth(720, 632)).toBe(324);
+  });
+
+  it("lets the divider move only when a column has room to spare", () => {
+    expect(canResizeSidebar(632)).toBe(false);
+    expect(canResizeSidebar(818)).toBe(false);
+    expect(canResizeSidebar(819)).toBe(true);
+    expect(canResizeSidebar(1100, 292)).toBe(false);
   });
 
   it("retains the standard sidebar minimum when the container has room", () => {

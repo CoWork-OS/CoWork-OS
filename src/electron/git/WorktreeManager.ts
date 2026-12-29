@@ -22,7 +22,7 @@ import {
   PullRequestResult,
 } from "../../shared/types";
 import type { MergedCheckout } from "../../shared/pull-request-follow-up";
-import { nameFiles } from "./checkout-leftovers";
+import { leftoversState, nameFiles } from "./checkout-leftovers";
 import { createLogger } from "../utils/logger";
 import { relativePathEscapes } from "../utils/path-containment";
 
@@ -417,6 +417,9 @@ export class WorktreeManager {
         if (!root || !linked) return null;
         const user = await options.usedBy(info);
         if (user) return kept(user, { busy: true });
+        // Another branch here may mean that this one is checked out in the project folder.
+        if (linked.branch !== info.branchName)
+          return kept(`it isn't on its own branch ${info.branchName}`);
         const { head } = linked;
         if (!(await options.merged(head)))
           return kept("its last commit isn't in the merged pull request");
@@ -427,14 +430,15 @@ export class WorktreeManager {
           );
         const left = await GitService.checkoutLeftovers(repo, root);
         if (left.length || !this.getSettings().autoCleanOnMerge) {
+          const names = `${nameFiles(left)} ${left.length === 1 ? "exists" : "exist"} only there`;
+          const state = await leftoversState(root, left);
+          if (!state) return kept(`${names}, with too many files to check`);
           const removal = createHash("sha256")
-            .update(JSON.stringify([root, head, left]))
+            .update(JSON.stringify([root, head, left, state]))
             .digest("hex");
           if (options.removal !== removal)
             return left.length
-              ? kept(`${nameFiles(left)} ${left.length === 1 ? "exists" : "exist"} only there`, {
-                  removal,
-                })
+              ? kept(names, { removal })
               : { state: "kept", text: "The checkout is no longer needed.", removal };
         }
         // Asked again: the checks above take a moment, and the person may have come back to it.

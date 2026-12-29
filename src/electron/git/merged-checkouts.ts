@@ -180,8 +180,8 @@ export function checkoutUser(
     terminals: string[];
     /** Folders that local previews run from. */
     previews: string[];
-    /** Whether the session's agent left a process running. */
-    process: boolean;
+    /** Folders that agents' background processes run in, a sub-agent's included. */
+    processes: string[];
     /** Whether a release review reads the checkout. */
     release: boolean;
   },
@@ -209,7 +209,7 @@ export function checkoutUser(
       .some((id) => inside(daemon.getEffectiveWorkspaceForTask(id)?.path))
   )
     return "another session is working in it";
-  if (places.process) return "a process the session started is still running";
+  if (places.processes.some(inside)) return "a process still runs in it";
   if (places.previews.some(inside)) return "a preview runs from it";
   if (places.terminals.some(inside)) return "a terminal is open in it";
   if (places.release) return "its release review needs it";

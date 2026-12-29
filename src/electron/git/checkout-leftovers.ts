@@ -29,6 +29,8 @@ const SCRATCH = ".cowork/tmp";
 const MAX_COMPARED_BYTES = 1024 * 1024;
 /** Entries looked at before a folder counts as something to keep. */
 const MAX_ENTRIES = 300;
+/** Entries a person's answer can cover. A checkout with more is theirs to clear out. */
+const MAX_STATED_ENTRIES = 50_000;
 
 async function sameFile(copy: string, original: string, size: number): Promise<boolean> {
   if (size > MAX_COMPARED_BYTES) return false;
@@ -77,6 +79,28 @@ export async function checkoutLeftovers(
   const left: string[] = [];
   for (const entry of ignored) left.push(...(await look(entry.replace(/\/+$/, ""))));
   return left;
+}
+
+/**
+ * Changes when any file below these entries is added, removed or written. The entries can be
+ * folders, whose names alone would hide that. Null when there is too much to look through.
+ */
+export async function leftoversState(
+  checkout: string,
+  entries: readonly string[],
+): Promise<string[] | null> {
+  const state: string[] = [];
+  const queue = entries.map((entry) => entry.replace(/\/+$/, ""));
+  for (let relative = queue.pop(); relative !== undefined; relative = queue.pop()) {
+    if (state.length >= MAX_STATED_ENTRIES) return null;
+    const full = path.join(checkout, ...relative.split("/"));
+    const stat = await fs.lstat(full, { bigint: true });
+    if (stat.isDirectory()) {
+      state.push(`${relative}/`);
+      for (const child of await fs.readdir(full)) queue.push(`${relative}/${child}`);
+    } else state.push(`${relative}\0${stat.size}\0${stat.mtimeNs}\0${stat.ctimeNs}`);
+  }
+  return state.sort();
 }
 
 /** "a", "a and b", "a, b and 3 more". */

@@ -7032,7 +7032,7 @@ export async function setupIpcHandlers(
           .list(info.workspaceId)
           .filter((preview) => running(preview.status))
           .map((preview) => preview.workingDirectory),
-        process: getBackgroundProcessManager().activeTaskIds().includes(info.taskId),
+        processes: getBackgroundProcessManager().activeFolders(),
         release: releaseReviewService.started(info.taskId),
       });
     },

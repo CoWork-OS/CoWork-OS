@@ -34,6 +34,7 @@ Only what the merge has is removed. The checkout stays, and the pull request's m
 session says why, when:
 
 - it has a commit that isn't in the pull request, or an uncommitted file;
+- it was switched to another branch;
 - a file that Git ignores exists only there, such as an export or an `.env` you changed.
   Installed packages, tool caches and files that are the same in the project folder don't count.
   **Remove checkout…** deletes it anyway, after you confirm;

@@ -264,8 +264,25 @@ describe.skipIf(!nativeSqliteAvailable)("after a merge on GitHub", { timeout: 30
     const second = (await service.settle(task.id, status, first.removal))!;
     expect(second.text).toBe("Checkout kept: dist/ exists only there.");
     expect(open()).toBe(true);
-    expect((await service.settle(task.id, status, second.removal))?.state).toBe("removed");
+    // "dist/" also covers files that come or change after the person read it.
+    write("dist/later.pdf", "another result");
+    const third = (await service.settle(task.id, status, second.removal))!;
+    expect(third.text).toBe(second.text);
+    write("dist/later.pdf", "changed result");
+    const fourth = (await service.settle(task.id, status, third.removal))!;
+    expect(open()).toBe(true);
+    expect((await service.settle(task.id, status, fourth.removal))?.state).toBe("removed");
     expect(open()).toBe(false);
+  });
+
+  it("leaves a branch alone that the project folder has checked out", async () => {
+    const status = merged();
+    inCheckout("checkout", "-q", "--detach");
+    run(project, "checkout", "-q", task.worktreeBranch!);
+    expect((await checkouts().settle(task.id, status))?.text).toContain("isn't on its own branch");
+    expect(open()).toBe(true);
+    expect(run(project, "rev-parse", "HEAD")).toBe(prCommits[0]);
+    expect(run(project, "status", "--porcelain", "--untracked-files=no")).toBe("");
   });
 
   it("only offers the removal when automatic clean-up is off", async () => {
@@ -337,7 +354,7 @@ describe("who still uses a checkout", () => {
     autoResumable: true,
   };
   const info = { taskId: "t1", worktreePath: "/repo/.cowork-worktrees/t1" };
-  const none = { terminals: [], previews: [], process: false, release: false };
+  const none = { terminals: [], previews: [], processes: [] as string[], release: false };
   const ask = (
     status: string,
     runtime: Partial<typeof idle> = {},
@@ -380,8 +397,10 @@ describe("who still uses a checkout", () => {
     expect(ask("completed", {}, { previews: [`${info.worktreePath}/web`] })).toBe(
       "a preview runs from it",
     );
-    expect(ask("completed", {}, { process: true })).toBe(
-      "a process the session started is still running",
+    expect(ask("completed", {}, { processes: ["/repo"] })).toBeUndefined();
+    // Started by a sub-agent, whose own turn is over.
+    expect(ask("completed", {}, { processes: [`${info.worktreePath}/web`] })).toBe(
+      "a process still runs in it",
     );
     expect(ask("completed", {}, { release: true })).toBe("its release review needs it");
   });

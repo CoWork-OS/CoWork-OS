@@ -310,6 +310,7 @@ Put a session aside until you need it: open its **…** menu, in the sidebar or 
 - The session moves to **Snoozed** at the end of the sidebar, with the time it comes back. Open the group to see it; a search still finds it.
 - When its time comes, it stands under **Needs you** as **Back from snooze** until you open it, and CoWork sends a notification. If the app was closed, that happens at the next start.
 - A snoozed session keeps working. If it asks for an approval or an answer, it is under **Needs you** at once.
+- A session that already waits for you can't be snoozed; answer it first.
 - **Bring back now** in the same menu ends the snooze, and so does sending the session a message.
 
 Work and Home still list a snoozed session. Snoozes are kept on this computer.

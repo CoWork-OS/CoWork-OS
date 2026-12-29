@@ -78,7 +78,7 @@ import { useInFlight } from "./hooks/useInFlight";
 import type { InFlightModel } from "./utils/in-flight";
 import { useBrowserTabAttention } from "./hooks/useBrowserTabAttention";
 import { useBrowserNotifications } from "./hooks/useBrowserNotifications";
-import { useSnoozeReturns, wakeSession } from "./state/session-snooze-store";
+import { snoozedSessions, useSnoozeReturns, wakeSession } from "./state/session-snooze-store";
 import { attentionWaitingByTask, type AttentionItem } from "../shared/attention";
 import {
   ArrowLeft,
@@ -9576,8 +9576,13 @@ export function App() {
     const current = attentionNavigationRef.current;
     if (
       currentViewRef.current === "work" &&
-      !attentionSessionOrder(tasksRef.current, current.attentionWaiting, current.deferred, [])
-        .length &&
+      !attentionSessionOrder(
+        tasksRef.current,
+        current.attentionWaiting,
+        current.deferred,
+        [],
+        snoozedSessions().back,
+      ).length &&
       tryNextWorkReview()
     )
       return;
@@ -9586,6 +9591,7 @@ export function App() {
       current.attentionWaiting,
       current.deferred,
       current.unseenCompletedTaskIds,
+      snoozedSessions().back,
     );
     const next = nextAttentionSessionId(
       sidebarSessionOrderRef.current,

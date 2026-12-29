@@ -70,6 +70,8 @@ export function attentionSessionOrder(
   waiting: ReadonlyMap<string, string>,
   deferred: ReadonlyMap<string, number>,
   unread: readonly string[],
+  /** Sessions whose snooze ended: the sidebar lists them with those that need the person. */
+  back: ReadonlySet<string> = new Set(),
 ) {
   const activityOf = withAttentionOverlay(waiting, deferred);
   const decisions = new Set([...waiting.keys()].filter((id) => !deferred.has(id)));
@@ -77,6 +79,7 @@ export function attentionSessionOrder(
     if (activityOf(task)?.category === "needs-you") decisions.add(task.id);
     else decisions.delete(task.id);
   }
+  for (const id of back) decisions.add(id);
   return decisions.size ? [...decisions] : unread.filter((id) => !deferred.has(id));
 }
 

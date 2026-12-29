@@ -259,6 +259,7 @@ import { UsageLimitCard } from "../UsageLimit/UsageLimitCard";
 import { takesUnattendedTurns } from "../../../shared/automated-task-detection";
 import { choseAnotherModel } from "../../../shared/usage-limit-wait";
 import { SnoozeMenuItems } from "../sidebar/SnoozeMenuItems";
+import { withAttentionOverlay } from "../../utils/sidebar-session-state";
 import { useUsageLimitWait } from "../../state/usage-limit-store";
 import { TemporarySessionBadge } from "./TemporarySessionBadge";
 import {
@@ -10553,6 +10554,11 @@ function MainContentComponent({
                               taskId={task.id}
                               itemClassName="main-header-task-menu-item"
                               iconSize={17}
+                              waiting={
+                                withAttentionOverlay(
+                                  new Map(attentionLabel ? [[task.id, attentionLabel]] : []),
+                                )(task)?.category === "needs-you"
+                              }
                               onDone={closeTaskHeaderMenu}
                             />
                           )}

@@ -118,7 +118,9 @@ export function settleSnoozeReturns(openTaskId: string | null): void {
 
 export function useSnoozeReturns(openTaskId: string | null): void {
   const { back } = useSnoozedSessions();
-  useEffect(() => settleSnoozeReturns(openTaskId), [back, openTaskId]);
+  // An open session counts as seen only in a window with the focus. Getting it back publishes the
+  // sessions again, so `back` is new then.
+  useEffect(() => settleSnoozeReturns(document.hasFocus() ? openTaskId : null), [back, openTaskId]);
 }
 
 async function tell(taskId: string): Promise<void> {

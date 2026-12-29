@@ -9,11 +9,14 @@ export function SnoozeMenuItems({
   taskId,
   itemClassName,
   iconSize,
+  waiting,
   onDone,
 }: {
   taskId: string;
   itemClassName: string;
   iconSize: number;
+  /** It asks for something, which a snooze would not hide. */
+  waiting: boolean;
   onDone: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -43,6 +46,8 @@ export function SnoozeMenuItems({
         role="menuitem"
         data-menu-option="snooze"
         aria-expanded={open}
+        disabled={waiting}
+        title={waiting ? "This session waits for you. Answer it first." : undefined}
         onClick={(event) => {
           event.stopPropagation();
           setOpen(!open);
@@ -51,7 +56,7 @@ export function SnoozeMenuItems({
         <AlarmClock size={iconSize} aria-hidden="true" />
         <span>Snooze</span>
       </button>
-      {open && (
+      {open && !waiting && (
         <div role="group" aria-label="Snooze until">
           {snoozeChoices(now).map((choice) => (
             <button

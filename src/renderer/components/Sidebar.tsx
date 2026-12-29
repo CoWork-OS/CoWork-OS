@@ -2388,20 +2388,39 @@ function SidebarComponent({
     const menu = menuRef.current;
     if (!button || !menu) return;
     const anchor = button.getBoundingClientRect();
-    const bounds = menu.getBoundingClientRect();
-    const fitsBelow = anchor.bottom + bounds.height + 8 <= window.innerHeight;
-    setTaskMenuPosition({
-      top: Math.max(8, fitsBelow ? anchor.bottom + 4 : anchor.top - bounds.height - 4),
-      left: Math.max(
-        8,
-        Math.min(anchor.right - bounds.width, window.innerWidth - bounds.width - 8),
-      ),
+    const place = () => {
+      const bounds = menu.getBoundingClientRect();
+      const fitsBelow = anchor.bottom + bounds.height + 8 <= window.innerHeight;
+      setTaskMenuPosition({
+        top: Math.max(8, fitsBelow ? anchor.bottom + 4 : anchor.top - bounds.height - 4),
+        left: Math.max(
+          8,
+          Math.min(anchor.right - bounds.width, window.innerWidth - bounds.width - 8),
+        ),
+      });
+    };
+    place();
+    // The snooze times open inside the menu and make it longer. It only moves up for them.
+    let height = menu.offsetHeight;
+    const grown = new ResizeObserver(() => {
+      if (menu.offsetHeight === height) return;
+      height = menu.offsetHeight;
+      setTaskMenuPosition((at) => ({
+        ...at,
+        top: Math.max(8, Math.min(at.top, window.innerHeight - height - 8)),
+      }));
     });
-    const closeOnMove = () => setMenuOpenTaskId(null);
+    grown.observe(menu);
+    const closeOnMove = (event?: Event) => {
+      // The menu itself scrolls in a low window.
+      if (event?.type === "scroll" && event.target === menu) return;
+      setMenuOpenTaskId(null);
+    };
     const unbindKeyboard = bindMenuKeyboard(menu, button, closeOnMove, true);
     window.addEventListener("scroll", closeOnMove, true);
     window.addEventListener("resize", closeOnMove);
     return () => {
+      grown.disconnect();
       unbindKeyboard();
       window.removeEventListener("scroll", closeOnMove, true);
       window.removeEventListener("resize", closeOnMove);
@@ -2894,6 +2913,7 @@ function SidebarComponent({
                   taskId={task.id}
                   itemClassName="sidebar-workspace-menu-option"
                   iconSize={16}
+                  waiting={!snoozed.back.has(task.id) && sidebarSessionNeedsYou(node, activityOf)}
                   onDone={() => setMenuOpenTaskId(null)}
                 />
               )}

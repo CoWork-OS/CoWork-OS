@@ -11,7 +11,7 @@ import type { LocateOptions } from "../claude-code/locate";
 import { redactForHistory, redactForLog, spawnClaude, stopClaude } from "../claude-code/process";
 import { connectedAgentErrors } from "./errors";
 import { readSessionOptions, type SessionOption } from "./options";
-import { buildAgentEnvironment, locateAgent, PROGRAMS } from "./programs";
+import { buildAgentEnvironment, locateAgent, programOf } from "./programs";
 import {
   AUTH_REQUIRED,
   isRecord,
@@ -122,13 +122,13 @@ export class AgentConnection {
     } = {},
   ): Promise<AgentConnection> {
     const source = input.source ?? process.env;
-    const launcher = await locateAgent(agent.program, {
+    const launcher = await locateAgent(agent, {
       env: source,
       ...input.locate,
       excludedRoots: [cwd, ...(input.locate?.excludedRoots ?? [])],
     });
     if (!launcher) throw connectedAgentErrors.notInstalled(agent.name);
-    const child = spawnClaude(launcher, PROGRAMS[agent.program].args, {
+    const child = spawnClaude(launcher, programOf(agent).args, {
       cwd,
       env: buildAgentEnvironment(source, launcher, agent),
     });
@@ -155,7 +155,12 @@ export class AgentConnection {
       "initialize",
       {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientCapabilities: {
+          fs: { readTextFile: false, writeTextFile: false },
+          terminal: false,
+          // The person gets the command for it. Many agents offer their sign-in only then.
+          auth: { terminal: true },
+        },
         clientInfo: { name: "cowork-os", title: "CoWork OS", version: "1" },
       },
       INITIALIZE_TIMEOUT_MS,
@@ -174,8 +179,8 @@ export class AgentConnection {
   }
 
   private readSignIn(methods: unknown): ConnectedAgentSignIn[] {
-    const { command, signInCommands = {} } = PROGRAMS[this.agent.program];
-    return (Array.isArray(methods) ? methods : [])
+    const { command, args: own, signInCommands = {}, signIn } = programOf(this.agent);
+    const offered = (Array.isArray(methods) ? methods : [])
       .filter(isRecord)
       .slice(0, 10)
       .flatMap((method) => {
@@ -184,8 +189,8 @@ export class AgentConnection {
         const args = (Array.isArray(method.args) ? method.args : []).map(String);
         // Only shown to the person, who runs it. An argument that needs quoting is left out.
         const plain = args.every((arg) => /^[\w./:=@-]+$/.test(arg));
-        const own = method.type === "terminal" ? [command, ...(plain ? args : [])].join(" ") : "";
-        const run = signInCommands[id] ?? own;
+        const terminal = signIn ?? [command, ...own, ...(plain ? args : [])].join(" ");
+        const run = signInCommands[id] ?? (method.type === "terminal" ? terminal : "");
         const description = agentWords(text(method.description), 300);
         return [
           {
@@ -196,6 +201,8 @@ export class AgentConnection {
           },
         ];
       });
+    if (offered.length > 0 || !signIn) return offered;
+    return [{ id: "terminal", name: "Sign in from a terminal", command: signIn }];
   }
 
   /** Asks the agent to sign in, which usually opens a page in the person's browser. */
@@ -293,7 +300,7 @@ export class AgentConnection {
 export function connectionKey(agent: SavedAgent, cwd: string): string {
   const variables = Object.entries(agent.variables).sort(([a], [b]) => (a < b ? -1 : 1));
   return createHash("sha256")
-    .update(JSON.stringify([agent.id, agent.program, cwd, variables]))
+    .update(JSON.stringify([agent.id, agent.program, agent.launch ?? null, cwd, variables]))
     .digest("hex");
 }
 

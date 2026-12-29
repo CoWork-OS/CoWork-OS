@@ -137,7 +137,8 @@ These are not checked mechanically. Follow them in new and changed code.
   sign-in for it, or start it without `admitClaudeCodeTurn`.
 - Agents the person added run only through `src/electron/agent/connected-agents/`. Never take a
   command for one from the renderer, answer it with an "always allow", or start it without
-  `admitConnectedAgentTurn` and the Full access check.
+  `admitConnectedAgentTurn` and the Full access check. An agent from the public registry starts only
+  from a launch that passed `launchSchema` in `registry.ts` there, and only when it is installed.
 
 ## IPC and the renderer
 

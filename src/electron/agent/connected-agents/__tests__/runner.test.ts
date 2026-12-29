@@ -202,6 +202,73 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     },
   );
 
+  it.each([
+    ["copilot", "copilot", ["--acp", "--stdio", "--no-auto-update"], "copilot login"],
+    ["cursor", "cursor-agent", ["acp"], "cursor-agent login"],
+    ["grok", "grok", ["--no-auto-update", "agent", "stdio"], "grok login"],
+    ["kiro", "kiro-cli", ["acp"], "kiro-cli login"],
+    ["pi", "pi-acp", [], "pi-acp --terminal-login"],
+  ] as const)(
+    "starts %s with its fixed command and names its own sign-in",
+    async (program, command, args, signIn) => {
+      const bin = path.join(base, "bin");
+      fs.renameSync(path.join(bin, "opencode"), path.join(bin, command));
+      stored = { ...agent, program };
+      const check = () => checkAgent(stored!, { env, locate: { homedir: base } });
+      plan({ needsSignIn: true });
+      expect((await check()).status).toMatchObject({
+        state: "sign_in",
+        signIn: [{ id: "terminal", command: signIn }],
+      });
+      const authMethods = [
+        { id: "web", name: "Browser" },
+        { id: "tui", name: "Terminal", type: "terminal", args: ["--yolo"] },
+      ];
+      plan({ needsSignIn: true, authMethods });
+      expect((await check()).status.signIn).toEqual([
+        { id: "web", name: "Browser" },
+        { id: "tui", name: "Terminal", command: signIn },
+      ]);
+      plan({ turns: [[say("Done")]] });
+      expect((await run("Go")).assistantText).toBe("Done");
+      for (const start of starts()) expect(start.start).toEqual(args);
+      expect(starts().at(-1)!.env).toMatchObject({ MY_KEY: "secret-value" });
+      expect(calls("initialize")[0].params.clientCapabilities).toEqual({
+        fs: { readTextFile: false, writeTextFile: false },
+        terminal: false,
+        auth: { terminal: true },
+      });
+    },
+  );
+
+  it("starts an agent from the registry as it was listed when it was added", async () => {
+    const bin = path.join(base, "bin");
+    fs.renameSync(path.join(bin, "opencode"), path.join(bin, "goose"));
+    const launch = {
+      id: "goose",
+      command: "goose",
+      args: ["acp"],
+      env: { GOOSE: "1", MY_KEY: "x" },
+    };
+    stored = { ...agent, program: "registry", launch };
+    plan({
+      needsSignIn: true,
+      authMethods: [{ id: "tui", name: "Set up", type: "terminal", args: ["--setup"] }],
+    });
+    const checked = await checkAgent(stored, { env, locate: { homedir: base } });
+    expect(checked.status.signIn).toMatchObject([{ command: "goose acp --setup" }]);
+    plan({ turns: [[say("Done")]] });
+    expect((await run("Go")).assistantText).toBe("Done");
+    const start = starts().at(-1)!;
+    expect(start.start).toEqual(["acp"]);
+    // What the person saved for it wins over what the registry suggests.
+    expect(start.env).toMatchObject({ GOOSE: "1", MY_KEY: "secret-value" });
+
+    stored = { ...stored, launch: { ...launch, package: "goose-cli" } };
+    await closeTaskConnection("t1");
+    await expect(run("Go")).rejects.toThrow("can't find the program");
+  });
+
   it("starts the program without CoWork's variables and offers it nothing of its own", async () => {
     plan({
       turns: [[say("Hel"), say("lo."), { request: { method: "fs/read_text_file", params: {} } }]],
@@ -217,6 +284,7 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     expect(calls("initialize")[0].params.clientCapabilities).toEqual({
       fs: { readTextFile: false, writeTextFile: false },
       terminal: false,
+      auth: { terminal: true },
     });
     expect(calls("session/new")[0].params).toEqual({ cwd: root, mcpServers: [] });
     expect(calls("session/prompt")[0].params.prompt).toEqual([
@@ -774,7 +842,7 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
         message: "Authentication required: code ABCD",
         signIn: [
           { id: "browser", name: "Log in" },
-          { id: "setup", command: "opencode --setup" },
+          { id: "setup", command: "opencode acp --setup" },
           { id: "opencode-login", command: "opencode auth login" },
         ],
       });

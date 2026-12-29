@@ -198,8 +198,19 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   ...at({ tab: "aimodels", sub: "agents" }, [
     {
       title: "Add an agent",
-      keywords: ["coding agent", "external agent", "installed agent", "codex", "factory droid"],
+      keywords: [
+        "coding agent",
+        "external agent",
+        "installed agent",
+        "codex",
+        "factory droid",
+        "copilot cli",
+        "cursor",
+        "grok build",
+        "kiro",
+      ],
     },
+    { title: "More agents", keywords: ["agent registry", "gemini cli", "goose", "cline", "acp"] },
   ]),
   ...at({ tab: "aimodels", sub: "image" }, [
     { title: "Image Provider", keywords: ["picture generator", "dall-e", "gemini", "openrouter"] },

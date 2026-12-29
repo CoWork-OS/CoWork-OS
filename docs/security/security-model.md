@@ -311,6 +311,7 @@ convenience.
 | Saving | `LLMProviderFactory.saveSettings` rejects provider settings that contain a token, whoever the caller is. |
 | Loading | `LLMProviderFactory.loadSettings` deletes a saved token and writes the cleaned settings. It writes nothing when there is nothing to remove or the settings can't be decrypted. If the write fails, the token is still left out of the settings in use. |
 | Importing | Imports from other assistants, `.env` files and the process environment skip a token and report it. |
+| Added agents | `ConnectedAgentsStore` refuses a token as an agent's variable and leaves out one saved earlier. |
 | Agent commands | `ShellTools` does not pass a token in `ANTHROPIC_API_KEY` to the command-line agents it starts. |
 
 Deleting a token does not revoke it at Anthropic. Copies of the database made before the upgrade,
@@ -343,8 +344,10 @@ Installed programs using the Agent Client Protocol run outside CoWork's sandbox 
 what they ask about. CoWork can't see or stop anything else, so they need Full access, and only
 messages the person sends in the desktop window can start a turn. What an agent asks still passes
 protected paths, blocked commands and the permission rules, and is only ever allowed once. The
-window names one of the known programs, never a command, and gets the names of saved variables, not
-their values. The checks and their tests are in
+window names one of the known programs or an entry of the public agent registry, never a command, and
+gets the names of saved variables, not their values. A registry entry can only start a program that is
+already installed. Shells, script runtimes and system tools are refused, a program from a package must
+belong to that package, and its arguments are fixed when the person adds it. The checks and their tests are in
 [Running a session in another agent](../connected-agents.md).
 
 ### Memory Write Governance

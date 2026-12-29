@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Interactive screens from connectors**: a connector can show its own page in the conversation, such as a ticket board or a form, and you work in it directly, with any model. It follows the MCP Apps standard. The page runs in a sandbox, asks under the same permissions as the agent before it changes something, and stays with the conversation. Each connector has a switch for it. See [Interactive screens](connector-screens.md).
+- **More coding agents**: a session can also run in GitHub Copilot, Cursor, Grok Build, Kiro or Pi, with the agent's own sign-in and models. For others, such as Gemini CLI, Goose or Cline, choose **Browse the registry** in **Settings > AI & Models > Agents**, which searches the public list of agents. CoWork installs nothing: it shows the install command, and before you add an agent, the program and command it would start. See [More agents from the registry](connected-agents.md#more-agents-from-the-registry).
 - **Claude Code and Codex outside CoWork**: **Settings > Usage & Diagnostics > Usage Insights** can show how much you use them in a terminal, an editor or their own apps: tokens, sessions, models and the cost at API prices, for any period or project. Sessions CoWork started are kept apart. Off until you press **Show usage**; only counts are read from the records on your computer, and nothing is sent anywhere. See [Usage Insights](features.md#claude-code-and-codex-outside-cowork).
 - **Open in** your code editor: a file opens with its project at the line the reply names, and a session opens its own checkout. It is in the menus of files, sessions and projects, on each file of a diff, and on **Cmd+Shift+E**. CoWork uses the editor you used last; pick another in **Settings > General**. See [Getting Started](getting-started.md#opening-files-and-projects-in-your-code-editor).
 - **A session in its own window**: choose **Open in own window** in a session's **…** menu to keep it beside your other work, for example on a second screen. It has the conversation, the message box and the files, without the sidebar. Its draft moves with it, and **Move to main window** brings it back. See [Getting Started](getting-started.md#a-session-in-its-own-window).
@@ -56,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The agent settings show the right command to set up Hermes Agent in a terminal, `hermes acp --setup`. Before, they showed one that doesn't exist.
 - A link in a reply to a line of a file, such as `app.ts:42`, opens the file. Before, the preview looked for a file with that whole name, and a file at the top of the project gave a link that did nothing.
 - In a small window, a session's **…** menu no longer runs off the right side, and scrolls when it is too long.
 - In a narrow window, a pull request's details no longer run off the right edge, and its label no longer lies over the menu button beside it.

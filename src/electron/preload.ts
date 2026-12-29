@@ -4844,9 +4844,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getClaudeCodeState: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.GET_STATE),
   checkClaudeCode: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.CHECK_STATUS),
   getConnectedAgents: () => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.GET_STATE),
-  addConnectedAgent: (data: {
-    program: import("../shared/connected-agents").ConnectedAgentProgram;
-  }) => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.ADD, data),
+  addConnectedAgent: (data: import("../shared/connected-agents").ConnectedAgentAddition) =>
+    ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.ADD, data),
+  searchAgentRegistry: () => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.SEARCH_REGISTRY),
   updateConnectedAgent: (data: import("../shared/connected-agents").ConnectedAgentUpdate) =>
     ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.UPDATE, data),
   removeConnectedAgent: (data: { id: string }) =>
@@ -9196,9 +9196,11 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   addFoundProjects?: (data: { paths: string[] }) => Promise<string[]>;
   /** Desktop only: agents the person added. The values of their variables never come back. */
   getConnectedAgents?: () => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
-  addConnectedAgent?: (data: {
-    program: import("../shared/connected-agents").ConnectedAgentProgram;
-  }) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
+  addConnectedAgent?: (
+    data: import("../shared/connected-agents").ConnectedAgentAddition,
+  ) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
+  /** Reads the public agent registry; an entry is added by its id. */
+  searchAgentRegistry?: () => Promise<import("../shared/connected-agents").RegistryAgentView[]>;
   updateConnectedAgent?: (
     data: import("../shared/connected-agents").ConnectedAgentUpdate,
   ) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;

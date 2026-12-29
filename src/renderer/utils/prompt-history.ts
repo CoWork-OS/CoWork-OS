@@ -1,12 +1,14 @@
 import type { Task, TaskEvent } from "../../shared/types";
+import { approvalReplyDisplayText } from "../../shared/approval-reply-message";
 import { isAutomatedTaskLike } from "../../shared/automated-task-detection";
-import {
-  getUserEventDisplayMessage,
-  normalizeInitialPromptText,
-} from "../components/MainContent/task-event-presentation";
+import { normalizeInitialPromptText } from "../components/MainContent/task-event-presentation";
 import { getEffectiveTaskEventType } from "./task-event-compat";
 
 const LIMIT = 200;
+
+/** Its messages came through a chat channel, where anyone in the chat may have written them. */
+const fromChannel = (task: Task) =>
+  Boolean(task.agentConfig?.originChannel || task.agentConfig?.gatewayContext);
 
 /** What the person wrote before, newest first: this session, then this project, then the rest. */
 export function earlierPrompts(input: {
@@ -15,7 +17,8 @@ export function earlierPrompts(input: {
   task?: Task | null;
   workspaceId?: string;
 }): string[] {
-  const said = input.events
+  const channel = Boolean(input.task && fromChannel(input.task));
+  const said = (channel ? [] : input.events)
     .filter(
       (event) =>
         getEffectiveTaskEventType(event) === "user_message" &&
@@ -23,13 +26,22 @@ export function earlierPrompts(input: {
         event.payload?.messageSource !== "agent",
     )
     .sort((a, b) => b.timestamp - a.timestamp)
-    .map(getUserEventDisplayMessage);
+    .map((event) =>
+      typeof event.payload?.message === "string"
+        ? normalizeInitialPromptText(approvalReplyDisplayText(event.payload.message))
+        : "",
+    );
   const first = (task: Task) =>
     normalizeInitialPromptText(task.userPrompt || task.rawPrompt || task.prompt || "");
-  const own = input.task && !isAutomatedTaskLike(input.task) ? [first(input.task)] : [];
+  const own = input.task && !channel && !isAutomatedTaskLike(input.task) ? [first(input.task)] : [];
   const others = input.tasks
     .filter(
-      (task) => task.id !== input.task?.id && !task.parentTaskId && !isAutomatedTaskLike(task),
+      (task) =>
+        task.id !== input.task?.id &&
+        !task.parentTaskId &&
+        !fromChannel(task) &&
+        !task.agentConfig?.botConversation &&
+        !isAutomatedTaskLike(task),
     )
     .sort((a, b) => b.createdAt - a.createdAt);
   const here = (task: Task) => task.workspaceId === input.workspaceId;

@@ -6951,6 +6951,8 @@ function MainContentComponent({
   };
 
   const handleInputCursorChange = (cursor: number) => {
+    // The key that brought an earlier command back must not open its menu when it is released.
+    if (promptHistory.isShown(inputValue)) return;
     updateMentionState(inputValue, cursor);
     updateSlashState(inputValue, cursor);
   };
@@ -7212,7 +7214,7 @@ function MainContentComponent({
     );
   };
 
-  const recallPrompt = usePromptHistory({
+  const promptHistory = usePromptHistory({
     events,
     task,
     workspaceId: task?.workspaceId ?? workspace?.id,
@@ -7298,7 +7300,7 @@ function MainContentComponent({
         return;
       }
     }
-    if (!isReplayMode && recallPrompt(e)) return;
+    if (!isReplayMode && promptHistory.step(e)) return;
 
     if (canSendInBackground && isBackgroundSendChord(e, isMacPlatform)) {
       e.preventDefault();

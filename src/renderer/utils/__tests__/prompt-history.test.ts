@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { buildApprovalReplyMessage } from "../../../shared/approval-reply-message";
 import type { Task, TaskEvent } from "../../../shared/types";
 import { earlierPrompts, promptStep, stepPrompt } from "../prompt-history";
 
@@ -36,6 +37,25 @@ describe("earlier prompts", () => {
       "Count the stock",
       "Plan a trip",
     ]);
+  });
+
+  it("leaves out what other people wrote and the app's words around an approval reply", () => {
+    const slack = task("slack", "From a colleague", 5, { agentConfig: { originChannel: "slack" } });
+    const tasks = [
+      slack,
+      task("bot", "To a bot", 4, { agentConfig: { botConversation: true } }),
+      task("mine", "My own", 1),
+    ];
+    expect(
+      earlierPrompts({
+        events: [said(buildApprovalReplyMessage("Use the copy"), 6)],
+        tasks,
+        workspaceId: "shop",
+      }),
+    ).toEqual(["Use the copy", "My own"]);
+    expect(
+      earlierPrompts({ events: [said("Also theirs", 6)], tasks, task: slack, workspaceId: "shop" }),
+    ).toEqual(["My own"]);
   });
 
   it("steps to prompts that contain the draft, and gives the draft back", () => {

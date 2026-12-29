@@ -57,5 +57,20 @@ export default async function run({ page, shot, seeded }) {
   await press("Alt+ArrowUp", "Add the totals too");
   await shot("2-session");
   await press("ArrowDown", "");
+
+  // An earlier command comes back without its menu, so the arrow goes on to older messages.
+  const command = await page.evaluate(
+    (workspaceId) =>
+      window.electronAPI.createTask({ title: "Command", prompt: "/doctor", workspaceId }),
+    saved[0].workspaceId,
+  );
+  assert.ok(command.id);
+  await box().pressSequentially("/doc");
+  await page.locator(".mention-autocomplete-dropdown").waitFor();
+  await box().press("Escape");
+  await press("Alt+ArrowUp", "/doctor");
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator(".mention-autocomplete-dropdown").count(), 0);
+  await press("ArrowDown", "/doc");
   console.log("Earlier prompts came back at Home and in a session.");
 }

@@ -149,7 +149,7 @@ Press **Option+↑** (macOS) or **Alt+↑** (Windows, Linux) in the message box 
 - Type a word first to get only the messages that contain it.
 - Nothing is sent until you press **Enter**. Once you change the text, or move the cursor away from its end, the arrow keys move the cursor again.
 - In an empty message box on Home, **↑** alone starts too. In a session it edits your latest waiting message, or moves to the actions of the last answer.
-- Attached files don't come back, only the text.
+- Attached files don't come back, only the text. Messages that arrived through a chat channel are left out, since other people may have written them.
 
 ## Sending while the agent works
 

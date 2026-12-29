@@ -19,6 +19,7 @@ import { UUIDSchema, validateInput } from "../utils/validation";
 const position = {
   path: z.string().min(1).max(4096).optional(),
   line: z.number().int().min(1).max(9_999_999).optional(),
+  editor: z.string().min(1).max(60).optional(),
 };
 const targetSchema = z.union([
   z.object({ taskId: UUIDSchema, ...position }).strict(),
@@ -110,6 +111,6 @@ export function setupCodeEditorHandlers(deps: CodeEditorHandlerDeps): void {
       "taskId" in target ? await taskPlace(deps, event, target) : await projectPlace(deps, target);
     // A link can name a folder: the editor then shows that folder.
     const folder = place.file && (await fs.stat(place.file)).isDirectory();
-    await deps.editors.open(folder && place.file ? { root: place.file } : place);
+    await deps.editors.open(folder && place.file ? { root: place.file } : place, target.editor);
   });
 }

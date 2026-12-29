@@ -81,14 +81,13 @@ describe("code editor IPC", () => {
   });
 
   it("opens a session's folder, or a file in it at a line", async () => {
-    await send(names.OPEN, { taskId });
-    expect(editors.open).toHaveBeenLastCalledWith({ root });
+    await send(names.OPEN, { taskId, editor: "zed" });
+    expect(editors.open).toHaveBeenLastCalledWith({ root }, "zed");
     await send(names.OPEN, { taskId, path: "app.ts", line: 3 });
-    expect(editors.open).toHaveBeenLastCalledWith({
-      root,
-      file: path.join(root, "app.ts"),
-      line: 3,
-    });
+    expect(editors.open).toHaveBeenLastCalledWith(
+      { root, file: path.join(root, "app.ts"), line: 3 },
+      undefined,
+    );
     editors.open.mockClear();
     await expect(send(names.OPEN, { taskId, path: "gone.ts" })).rejects.toThrow("isn't there");
     for (const file of ["link.txt", "../x", path.join(outside, "secret.txt")])
@@ -99,7 +98,7 @@ describe("code editor IPC", () => {
     expect(editors.open).not.toHaveBeenCalled();
     task.worktreeStatus = "merged";
     await send(names.OPEN, { taskId });
-    expect(editors.open).toHaveBeenLastCalledWith({ root });
+    expect(editors.open).toHaveBeenLastCalledWith({ root }, undefined);
   });
 
   it("reads the line off a link, and opens a checkout's file with its checkout", async () => {

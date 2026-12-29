@@ -142,8 +142,8 @@ export function launchPlan(
   if (!file || spec.kind === "plain") return { file: open, args: ["-a", program, ...args] };
   if (spec.kind === "sublime")
     return { file: path.posix.join(program, "Contents/SharedSupport/bin/subl"), args };
-  if (spec.kind === "zed")
-    return { file: open, args: ["-a", program, `zed://file${encodeURI(file)}${position}`] };
+  // Zed's own command: a zed:// link would leave out the project.
+  if (spec.kind === "zed") return { file: path.posix.join(program, "Contents/MacOS/cli"), args };
   // With -n the arguments reach an app that is already running, which then shows the file.
   return { file: open, args: ["-n", "-a", program, "--args", ...args] };
 }

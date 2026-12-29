@@ -19,9 +19,11 @@ export interface CodeEditorState {
 }
 
 /** What to open: a session's folder, a project, or one file in either. */
-export type CodeEditorTarget =
-  | { taskId: string; path?: string; line?: number }
-  | { workspacePath: string; path?: string; line?: number };
+export type CodeEditorTarget = {
+  path?: string;
+  line?: number;
+  /** An editor's id. */ editor?: string;
+} & ({ taskId: string } | { workspacePath: string });
 
 /** "src/app.ts:42:7" as its path and position. A plain path has no line. */
 export function splitFilePosition(value: string): { path: string; line?: number; column?: number } {

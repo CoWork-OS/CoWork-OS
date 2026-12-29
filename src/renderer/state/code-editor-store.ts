@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { CodeEditorState, CodeEditorTarget } from "../../shared/code-editors";
+import { isTempWorkspaceId, type Workspace } from "../../shared/types";
 import { isBrowserHost } from "../host/browser-capabilities";
 
 /** The app shows `detail` as a notice: the reason an editor didn't open. */
@@ -31,9 +32,14 @@ function refresh(): void {
 }
 
 function subscribe(listener: () => void): () => void {
+  // Another editor may have been used since the person was last here.
+  if (listeners.size === 0) window.addEventListener("focus", refresh);
   listeners.add(listener);
   refresh();
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) window.removeEventListener("focus", refresh);
+  };
 }
 
 /** The installed code editors and the one "Open in …" uses. */
@@ -63,9 +69,21 @@ export async function chooseCodeEditor(id: string | null): Promise<void> {
   }
 }
 
+/**
+ * The project the shortcut opens when the screen offers no session to open. An open session
+ * without that command is on another computer or a bot's: its folder isn't this project.
+ */
+export function shortcutProject(
+  sessionOpen: boolean,
+  project: Pick<Workspace, "id" | "path" | "isTemp"> | null,
+): string | null {
+  if (sessionOpen || !project || project.isTemp || isTempWorkspaceId(project.id)) return null;
+  return project.path;
+}
+
 export async function openInCodeEditor(target: CodeEditorTarget): Promise<void> {
   try {
-    await window.electronAPI.openInCodeEditor(target);
+    await window.electronAPI.openInCodeEditor({ editor: snapshot.current?.id, ...target });
   } catch (error) {
     problem(error);
   }

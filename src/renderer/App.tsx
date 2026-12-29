@@ -112,7 +112,11 @@ import {
   shortcutKeys,
 } from "./components/CommandMenu/keyboard-shortcuts";
 import { matchesShortcut, useShortcutOverrides } from "./components/CommandMenu/shortcut-overrides";
-import { CODE_EDITOR_PROBLEM_EVENT, openInCodeEditor } from "./state/code-editor-store";
+import {
+  CODE_EDITOR_PROBLEM_EVENT,
+  openInCodeEditor,
+  shortcutProject,
+} from "./state/code-editor-store";
 import {
   attentionSessionOrder,
   nextAttentionSessionId,
@@ -9705,9 +9709,9 @@ export function App() {
         if (isBrowserHost || event.repeat) return;
         event.preventDefault();
         if (runSessionCommand(OPEN_IN_EDITOR_COMMAND)) return;
-        const project = currentWorkspaceRef.current;
-        if (project && !project.isTemp && !isTempWorkspaceId(project.id))
-          void openInCodeEditor({ workspacePath: project.path });
+        const sessionOpen = currentView === "main" && Boolean(selectedTaskId || remoteTaskView);
+        const workspacePath = shortcutProject(sessionOpen, currentWorkspaceRef.current);
+        if (workspacePath) void openInCodeEditor({ workspacePath });
         return;
       }
       const position = sessionPositionFromShortcut(event, isMac);
@@ -9719,7 +9723,15 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [goToNextAttentionSession, isBrowserHost, openCommandMenu, openTaskById]);
+  }, [
+    currentView,
+    goToNextAttentionSession,
+    isBrowserHost,
+    openCommandMenu,
+    openTaskById,
+    remoteTaskView,
+    selectedTaskId,
+  ]);
 
   const handleSelectBotConversation = useCallback(
     async (conversationId: string) => {

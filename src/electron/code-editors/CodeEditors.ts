@@ -175,8 +175,11 @@ export class CodeEditors {
     return this.state();
   }
 
-  async open(place: EditorPlace): Promise<void> {
-    const { current } = await this.pick();
+  /** `named` is the editor the menu showed: the last used one may have changed since. */
+  async open(place: EditorPlace, named?: string): Promise<void> {
+    const picked = await this.pick();
+    const current = named ? picked.all.find((item) => item.spec.id === named) : picked.current;
+    if (!current && named) throw new Error("That editor isn't installed on this computer.");
     if (!current) throw new Error("CoWork found no code editor on this computer.");
     const plan = launchPlan(current.spec, current.program, place, this.platform);
     try {

@@ -42,11 +42,11 @@ describe("how each editor is started", () => {
       file: `${vscode}/Contents/SharedSupport/bin/subl`,
       args: [root, `${file}:42`],
     });
-    expect(plan("zed", { ...place, file: "/work/shop/my notes.md" }).args).toEqual([
-      "-a",
-      vscode,
-      "zed://file/work/shop/my%20notes.md:42",
-    ]);
+    // Plain arguments: in a link, "#" would end the path.
+    expect(plan("zed", { ...place, file: "/work/C#/my notes.md" })).toEqual({
+      file: `${vscode}/Contents/MacOS/cli`,
+      args: [root, "/work/C#/my notes.md:42"],
+    });
     expect(plan("plain").args).toEqual(["-a", vscode, file]);
   });
 
@@ -110,6 +110,21 @@ describe("the editors on this computer", () => {
     await service.open({ root });
     expect(launch).toHaveBeenCalledExactlyOnceWith("/usr/bin/open", ["-a", vscode, root], {});
     expect((await service.choose(null)).current?.name).toBe("Cursor");
+  });
+
+  it("opens the editor the menu named, even when another was used since", async () => {
+    let latest = cursor;
+    const service = editors([vscode, cursor], {
+      lastUsed: async (apps) => apps.map((app) => (app === latest ? 200 : 100)),
+    });
+    const named = (await service.state()).current?.id;
+    latest = vscode;
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    expect((await service.state()).current?.id).toBe("vscode");
+    vi.restoreAllMocks();
+    await service.open({ root }, named);
+    expect(launch).toHaveBeenCalledWith("/usr/bin/open", ["-a", cursor, root], {});
+    await expect(service.open({ root }, "zed")).rejects.toThrow("isn't installed");
   });
 
   it("refuses an editor that isn't here, and forgets one that was removed", async () => {

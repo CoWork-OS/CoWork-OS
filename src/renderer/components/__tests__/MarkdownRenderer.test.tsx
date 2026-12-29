@@ -210,6 +210,10 @@ describe("MarkdownRenderer workspace image links", () => {
     expect(markup).toMatch(
       /<span class="clickable-file-path-label"><code[^>]*>MainContent\.tsx:42<\/code><\/span>/,
     );
+    // A file at the top of the project: its name must not read as a URL scheme.
+    expect(renderMarkdown("See [the fix](app.ts:42).")).toContain('href="./app.ts:42"');
+    for (const url of ["example.com:8080", "127.0.0.1:3000", "app.ts:alert(1)", "javascript:1"])
+      expect(renderMarkdown(`[x](${url})`)).not.toContain("clickable-file-path");
     expect(renderMarkdown("[docs](https://example.com/a.ts)")).not.toContain(
       "clickable-file-path-icon",
     );

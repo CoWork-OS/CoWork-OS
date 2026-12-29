@@ -10,7 +10,7 @@ const { TaskStore, TaskEventRepository, WorktreeInfoStore } = req(
   "./dist/electron/electron/database/repositories.js",
 );
 
-export async function makeCheckoutFixture({ relaunch, seeded, profile }, { previewScript } = {}) {
+export async function makeCheckoutFixture({ relaunch, seeded, profile }, { previewScript, summary = "Review checkout.txt" } = {}) {
   const ws = seeded.workspace;
   assert.equal(ws.path, path.join(profile, "workspace"));
   assert.ok(path.basename(profile).startsWith("cowork-drive-"));
@@ -72,7 +72,6 @@ export async function makeCheckoutFixture({ relaunch, seeded, profile }, { previ
               git(wt, "-c", "commit.gpgsign=false", "commit", "-m", "Prepare " + branch);
             }
           }
-          const summary = "Review checkout.txt";
           [
             ["user_message", { message: "Inspect checkout.txt" }],
             ["file_modified", { path: "checkout.txt", filePath: "checkout.txt" }],

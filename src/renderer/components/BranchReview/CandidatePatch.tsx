@@ -7,6 +7,7 @@ import {
   MessageSquareText,
   Check,
   ChevronDown,
+  CodeXml,
   Columns2,
   FileDiff,
   Rows3,
@@ -19,7 +20,9 @@ import { changedLines } from "./verdict";
 import { usePatchColors } from "./patch-colors";
 import { patchLineText } from "./patch-header";
 import type { WorktreeReviewResult } from "../../../shared/types";
-import { FileReferenceButton, type ReferenceAction } from "./FileReferenceButton";
+import { openInCodeEditor, useCodeEditors } from "../../state/code-editor-store";
+import { opensInCodeEditor } from "../../../shared/code-editors";
+import { FileReferenceButton, selectedLines, type ReferenceAction } from "./FileReferenceButton";
 
 function linesFor(text: string, whitespace: boolean) {
   const lines = changedLines(text);
@@ -143,6 +146,15 @@ export function PatchLines({
   );
 }
 
+/** The first line the change touched, as numbered in the file now. */
+export function firstChangedLine(text: string): number | undefined {
+  const lines = changedLines(text);
+  const at = lines.findIndex(({ tone }) => tone === "add" || tone === "delete");
+  if (at < 0) return undefined;
+  // After a removal, the line that took its place.
+  return Number(lines.slice(at).find(({ after }) => after)?.after) || undefined;
+}
+
 export type PatchFocus = { file: string; line?: number };
 export function CandidatePatch({
   row,
@@ -169,6 +181,7 @@ export function CandidatePatch({
   const [base, setBase] = useState<"commit" | "pending">(
     focus ? "commit" : patch.pendingDiff ? "pending" : "commit",
   );
+  const { current: editor } = useCodeEditors();
   const [split, setSplit] = useState(false);
   const [wrap, setWrap] = useState(true);
   const [hideSpace, setHideSpace] = useState(false);
@@ -469,6 +482,27 @@ export function CandidatePatch({
         <details key={(checkpoint || base) + part.title + i} open className="br-file">
           <summary>
             <span>{part.title}</span>
+            {editor && !checkpoint && opensInCodeEditor(part.title) && (
+              <button
+                type="button"
+                className="br-review-file"
+                title={`Open in ${editor.name}, at the selected line or the first change`}
+                aria-label={`Open ${part.title} in ${editor.name}`}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  const lines = selectedLines(event.currentTarget);
+                  void openInCodeEditor({
+                    taskId: row.taskId,
+                    path: part.title,
+                    line: lines && !lines.removed ? lines.start : firstChangedLine(part.content),
+                  });
+                }}
+              >
+                <CodeXml size={13} aria-hidden="true" />
+              </button>
+            )}
             {addReference && !part.binary && (
               <FileReferenceButton
                 path={part.title}

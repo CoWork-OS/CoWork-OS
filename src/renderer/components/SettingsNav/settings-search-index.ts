@@ -47,6 +47,10 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
       keywords: ["steer", "queue", "follow-up", "send message", "enter key"],
     },
     { title: "Composer predictions", keywords: ["suggested reply", "autocomplete", "tab key"] },
+    {
+      title: "Code editor",
+      keywords: ["vs code", "cursor", "zed", "sublime", "jetbrains", "xcode", "ide", "open in"],
+    },
     { title: "Command output", keywords: ["terminal", "compact", "shell"] },
     {
       title: "Open new files when a turn finishes",

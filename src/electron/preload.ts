@@ -89,6 +89,11 @@ import {
   type MessageRerunTarget,
   type MessageVersions,
 } from "../shared/message-rerun";
+import {
+  CODE_EDITOR_CHANNELS,
+  type CodeEditorState,
+  type CodeEditorTarget,
+} from "../shared/code-editors";
 import type { MergedCheckout } from "../shared/pull-request-follow-up";
 import {
   PULL_REQUEST_WATCH_CHANNELS,
@@ -3127,6 +3132,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.on(PULL_REQUEST_WATCH_CHANNELS.CHANGED, listener);
     return () => ipcRenderer.removeListener(PULL_REQUEST_WATCH_CHANNELS.CHANGED, listener);
   },
+  getCodeEditors: () => ipcRenderer.invoke(CODE_EDITOR_CHANNELS.LIST) as Promise<CodeEditorState>,
+  chooseCodeEditor: (id: string | null) =>
+    ipcRenderer.invoke(CODE_EDITOR_CHANNELS.CHOOSE, { id }) as Promise<CodeEditorState>,
+  openInCodeEditor: (target: CodeEditorTarget) =>
+    ipcRenderer.invoke(CODE_EDITOR_CHANNELS.OPEN, target) as Promise<void>,
   getUsageLimits: () => ipcRenderer.invoke(USAGE_LIMIT_CHANNELS.GET) as Promise<UsageLimitState>,
   waitForUsageLimit: (taskId: string, at?: number) =>
     ipcRenderer.invoke(USAGE_LIMIT_CHANNELS.WAIT, { taskId, at }) as Promise<UsageLimitState>,
@@ -7066,6 +7076,9 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   /** Their open pull requests and issues, and the session that is on each one already. */
   readGitHubWork: (options?: { force?: boolean }) => Promise<GitHubWork>;
   /** Sessions stopped at a plan's usage limit, and whether they continue by themselves. */
+  getCodeEditors: () => Promise<CodeEditorState>;
+  chooseCodeEditor: (id: string | null) => Promise<CodeEditorState>;
+  openInCodeEditor: (target: CodeEditorTarget) => Promise<void>;
   getUsageLimits: () => Promise<UsageLimitState>;
   /** Continue (or remind, for agents that only take the person's messages) after the reset or `at`. */
   waitForUsageLimit: (taskId: string, at?: number) => Promise<UsageLimitState>;

@@ -49,6 +49,7 @@ import {
   FlaskConical,
   Archive,
   Folder,
+  CodeXml,
   FolderOpen,
   GitBranch,
   HardDrive,
@@ -76,6 +77,7 @@ import {
 } from "lucide-react";
 import { describeUsageLimit } from "../../shared/usage-limit-text";
 import { useUsageLimits } from "../state/usage-limit-store";
+import { openInCodeEditor, useCodeEditors } from "../state/code-editor-store";
 import { showInFileManagerLabel } from "../utils/file-manager-label";
 import { resolveTwinIcon } from "../utils/twin-icons";
 import { stripAllEmojis } from "../utils/emoji-replacer";
@@ -1432,6 +1434,7 @@ function SidebarComponent({
     [getWorkspaceLabel, updateWorkspaceNavSettings],
   );
 
+  const { current: codeEditor } = useCodeEditors();
   const handleRevealWorkspace = useCallback(async (candidate: Workspace) => {
     setWorkspaceMenuOpenId(null);
     if (!window.electronAPI?.showInFinder) return;
@@ -3197,6 +3200,21 @@ function SidebarComponent({
           <FolderOpen size={16} />
           <span>{showInFileManagerLabel()}</span>
         </button>
+        {codeEditor && (
+          <button
+            type="button"
+            className="sidebar-workspace-menu-option"
+            role="menuitem"
+            data-menu-option="editor"
+            onClick={() => {
+              setWorkspaceMenuOpenId(null);
+              void openInCodeEditor({ workspacePath: candidate.path });
+            }}
+          >
+            <CodeXml size={16} aria-hidden="true" />
+            <span>Open in {codeEditor.name}</span>
+          </button>
+        )}
         <button
           type="button"
           className="sidebar-workspace-menu-option sidebar-workspace-menu-option-disabled"

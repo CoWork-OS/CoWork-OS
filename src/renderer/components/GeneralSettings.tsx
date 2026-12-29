@@ -6,6 +6,7 @@ import {
   changeLanguage,
   type SupportedLanguage,
 } from "../i18n";
+import { chooseCodeEditor, useCodeEditors } from "../state/code-editor-store";
 import { SettingsRow, SettingsSwitch } from "./memory/SettingsRow";
 import { TodayPrepSetting } from "./TodayPrepSetting";
 import { TraySettings } from "./TraySettings";
@@ -44,6 +45,7 @@ export function GeneralSettings(props: GeneralSettingsProps) {
   const [predictionsEnabled, setPredictionsEnabled] = useComposerPredictionsEnabled();
   const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
   const isBrowserHost = window.coworkBrowserHost === true;
+  const { editors, chosen, current: editor } = useCodeEditors();
   const setupDate = completedDate(props.onboardingCompletedAt);
 
   return (
@@ -118,6 +120,34 @@ export function GeneralSettings(props: GeneralSettingsProps) {
             <option value="minimal">Minimal</option>
           </select>
         </SettingsRow>
+        {!isBrowserHost && (
+          <SettingsRow
+            label="Code editor"
+            hint={
+              editors.length > 0
+                ? "Where “Open in …” shows files, sessions and projects."
+                : "No code editor found on this computer."
+            }
+          >
+            <select
+              className="settings-select"
+              aria-label="Code editor"
+              value={chosen ?? ""}
+              disabled={editors.length === 0}
+              onChange={(event) => void chooseCodeEditor(event.target.value || null)}
+            >
+              <option value="">
+                {isMac ? "Last used" : "Automatic"}
+                {!chosen && editor ? ` (${editor.name})` : ""}
+              </option>
+              {editors.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </SettingsRow>
+        )}
         <SettingsRow
           label="Open new files when a turn finishes"
           hint="Shows a new document, sheet, deck or page beside the conversation."

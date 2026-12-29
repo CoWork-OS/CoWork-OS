@@ -293,6 +293,16 @@ Each finished turn ends with a line naming the files it wrote, the lines it adde
 - Only files in the session's workspace are put back. Copies of files over 25 MB aren't kept, so such changes can't be undone, and kept copies expire after 30 days unused.
 - Undo is not offered while the session is working.
 
+### Opening Files and Projects in Your Code Editor
+
+CoWork finds the code editors on your computer, such as VS Code, Cursor, Zed, Sublime Text, Xcode and the JetBrains apps, and names the one you used last in its menus:
+
+- **A file**: right-click it in a reply or on the turn's file line and choose **Open in …**. The project opens with it, at the line the link names. In the changes beside a conversation, the **</>** button on a file goes to the line you selected, or to the first change.
+- **A session**: choose **Open in …** in the session's **…** menu, or press **Cmd+Shift+E** (**Ctrl+Shift+E** on Windows and Linux). A session with its own branch opens its own checkout, not the main project.
+- **A project**: choose **Open in …** in the project's menu in the sidebar.
+
+Pick another editor in **Settings > General > Code editor**. Nova, BBEdit and Xcode open the file without going to the line. Windows and Linux can't tell which editor you used last, so CoWork uses the first one it finds until you pick one.
+
 ### Editing a Message You Sent
 
 Point at a message you sent and press the pencil (**Edit and run again**) to change it and run the session again from there. The edited message runs in a new session, titled "Edit 2" with the first session's title, that knows the conversation up to that message. The first session is kept as it was. Arrows under the message, such as **1 / 2**, switch between the versions.

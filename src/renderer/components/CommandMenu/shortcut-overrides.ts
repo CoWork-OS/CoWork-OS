@@ -18,6 +18,7 @@ export const CHANGEABLE_SHORTCUT_IDS = [
   "shortcut-list",
   "next-attention",
   "session-tab-close",
+  "open-in-editor",
   "repository-diff",
   "repository-checkout",
   "repository-model",
@@ -58,6 +59,8 @@ const DEFAULT_CHECKS: Record<
     event.altKey === isMac &&
     event.shiftKey !== isMac &&
     event.code === "KeyW",
+  "open-in-editor": (event, isMac) =>
+    primaryHeld(event, isMac) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "e",
   "repository-diff": (event) =>
     eitherHeld(event) && event.shiftKey && !event.altKey && event.key.toLowerCase() === "d",
   "repository-checkout": (event, isMac) =>

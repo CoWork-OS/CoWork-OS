@@ -126,6 +126,9 @@
   left: 0;
   z-index: var(--layer-popover);
   min-width: 220px;
+  /* The title bar is above it. The list scrolls in a low window. */
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
   padding: 4px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: var(--radius-md, 8px);
@@ -138,6 +141,13 @@
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   -webkit-app-region: no-drag;
+}
+
+@media (max-width: 899px) {
+  .main-header-task-menu {
+    right: 0;
+    left: auto;
+  }
 }
 
 .main-header-task-menu-item {

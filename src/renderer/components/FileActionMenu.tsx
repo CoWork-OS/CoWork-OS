@@ -8,7 +8,9 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Copy, ExternalLink, FolderOpen, PanelRight, RefreshCw } from "lucide-react";
+import { CodeXml, Copy, ExternalLink, FolderOpen, PanelRight, RefreshCw } from "lucide-react";
+import { opensInCodeEditor, splitFilePosition } from "../../shared/code-editors";
+import { openInCodeEditor, useCodeEditors } from "../state/code-editor-store";
 import { showInFileManagerLabel } from "../utils/file-manager-label";
 import { getSidePanelViewerKind } from "../utils/open-file-in-panel";
 import {
@@ -59,11 +61,16 @@ function FileActionMenu({
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [position, setPosition] = useState({ top: state.y, left: state.x });
-  const { path, extras } = state;
-  const scopedPath = taskFilePath(useContext(TaskFilePrefixContext), workspacePath, path);
+  const { extras } = state;
+  // Only the editor can go to the line that a link such as "src/app.ts:42" names.
+  const { path } = splitFilePosition(state.path);
+  const prefix = useContext(TaskFilePrefixContext);
+  const scopedPath = taskFilePath(prefix, workspacePath, path);
+  const scopedPosition = taskFilePath(prefix, workspacePath, state.path);
   const opensInPanel = Boolean(getSidePanelViewerKind(path));
   const keepCurrent = useKeepFileCurrent();
   const kept = keepCurrent?.keptCurrent(path) ?? null;
+  const { current: editor } = useCodeEditors();
 
   useLayoutEffect(() => {
     const rect = menuRef.current?.getBoundingClientRect();
@@ -171,6 +178,20 @@ function FileActionMenu({
           {opensInPanel ? "Open in side panel" : "Preview"}
         </button>
       )}
+      {editor &&
+        workspacePath &&
+        scopedPosition &&
+        !extras?.artifactId &&
+        opensInCodeEditor(path) && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => run(() => openInCodeEditor({ workspacePath, path: scopedPosition }))}
+          >
+            <CodeXml size={14} aria-hidden="true" />
+            Open in {editor.name}
+          </button>
+        )}
       <button
         type="button"
         role="menuitem"

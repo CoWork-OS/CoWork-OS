@@ -323,6 +323,8 @@ import { getBackgroundProcessManager } from "../agent/tools/background-processes
 import { TerminalPtyManager } from "../terminal/TerminalPtyManager";
 import { setupUsageLimitHandlers } from "./usage-limit-handlers";
 import { setupReleaseReviewHandlers } from "./release-review-handlers";
+import { CodeEditors } from "../code-editors/CodeEditors";
+import { setupCodeEditorHandlers } from "./code-editor-handlers";
 import { setupRepositoryPreflight } from "./repository-preflight";
 import { assertTerminalShellAllowed } from "../terminal/terminal-shell-policy";
 import { getBrowserWorkbenchService } from "../browser/browser-workbench-service";
@@ -7051,6 +7053,29 @@ export async function setupIpcHandlers(
     authorizeTask: authorizeTaskForEvent,
   });
   _app.on("will-quit", () => pullRequestWatch.stop());
+  setupCodeEditorHandlers({
+    agentDaemon,
+    editors: new CodeEditors({
+      loadChosen: () => secureSettingsRepo.load<{ id: string | null }>("code-editor")?.id,
+      saveChosen: (id) => secureSettingsRepo.save("code-editor", { id }),
+    }),
+    isOwner: checkoutReview.isOwner,
+    authorizeTask: authorizeTaskForEvent,
+    projectRoot: async (workspacePath) => {
+      const workspace = await workspaceRepo.findByPath(
+        path.resolve(normalizePotentialPath(workspacePath)),
+      );
+      return workspace && fs.realpath(workspace.path).catch(() => undefined);
+    },
+    resolveFile: async (filePath, workspacePath) => {
+      const { resolvedPath, realPath } = await resolveExistingPathForViewer(
+        filePath,
+        workspacePath,
+        { requireWorkspaceContainment: true },
+      );
+      return realPath || resolvedPath;
+    },
+  });
   setupGitHubWorkHandlers({
     workspaces: async () =>
       (await workspaceRepo.findAll()).filter(

@@ -105,6 +105,13 @@ const SHORTCUTS: readonly ShortcutDefinition[] = [
     action: { type: "next-attention-session" },
   },
   {
+    id: "open-in-editor",
+    title: "Open the session's folder, or the project, in your code editor",
+    keys: mod("⌘⇧E", "Ctrl+Shift+E"),
+    where: "Anywhere",
+    keywords: ["vs code", "cursor", "zed", "ide", "xcode", "files", "source"],
+  },
+  {
     id: "session-position",
     title: "Open session 1–9 in the sidebar list",
     keys: mod("⌃1 … ⌃9", "Alt+1 … Alt+9"),

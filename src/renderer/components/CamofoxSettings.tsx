@@ -25,7 +25,7 @@ function originOf(url: string | undefined): string | null {
 }
 
 /**
- * Settings > Browser > Camofox: an opt-in browser the user runs on this Mac. The key fields
+ * Settings > Browser > Camofox: an opt-in browser the user runs on this computer. The key fields
  * are write-only; the main process reports only whether a key is stored.
  */
 export function CamofoxSettingsGroup() {
@@ -102,7 +102,7 @@ export function CamofoxSettingsGroup() {
     <div className="settings-group" aria-label="Camofox">
       <h3 className="settings-label">Camofox</h3>
       <p className="settings-description">
-        An optional Firefox-based browser with fingerprint spoofing that you run on this Mac
+        An optional Firefox-based browser with fingerprint spoofing that you run on this computer
         (github.com/jo-inc/camofox-browser). CoWork uses it only when you ask for Camofox, and only
         while its traffic goes through CoWork&apos;s network policy. Respect each site&apos;s terms
         when you use it.
@@ -125,7 +125,7 @@ export function CamofoxSettingsGroup() {
           disabled={busy || !settings}
           onChange={(e) => setServerUrl(e.target.value)}
         />
-        <p className="settings-description">Must be on this Mac (127.0.0.1 or [::1]).</p>
+        <p className="settings-description">Must be on this computer (127.0.0.1 or [::1]).</p>
       </div>
       <div className="settings-field">
         <label className="settings-label" htmlFor="camofox-proxy-port">

@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import type { MeshyGallery, MeshyGalleryItem, MeshyLocalModel } from "../../../shared/meshy";
+import { showInFileManagerLabel } from "../../utils/file-manager-label";
 import { MeshyFormatMenu, MeshyNextMenu } from "./MeshyMenus";
 import { closeModelGallery, type ModelGalleryRequest } from "./model-gallery-store";
 import { ModelViewer } from "./ModelViewer";
@@ -346,8 +347,8 @@ export function ModelGallery({ request }: { request: ModelGalleryRequest }) {
               <button
                 type="button"
                 className="model-glass-btn is-icon"
-                title="Show in Finder"
-                aria-label="Show in Finder"
+                title={showInFileManagerLabel()}
+                aria-label={showInFileManagerLabel()}
                 onClick={() =>
                   void window.electronAPI.revealMeshyModel?.({ filePath: selection.path })
                 }

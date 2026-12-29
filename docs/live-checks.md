@@ -82,6 +82,7 @@ Pick the rows that match your change, not the whole table. Most take under a min
 | Always-on inbox | `node scripts/qa/smoke-always-on-inbox.mjs` | Desktop, daemon and browser work together. Takes about 2 minutes, opens the development app and fails if another one is running |
 | Bots, triggers, notifications | the `scripts/qa/bot-*-smoke.mjs` script closest to the change, or `node scripts/qa/notification-inbox-smoke.mjs` | See the comment at the top of each script |
 | Database schema or stored settings | `npm run qa:memory:upgrade`, `npm run qa:bots:upgrade` | A profile from the previous release still opens. Needs that release installed first and takes about 8 minutes; the steps are at the top of `scripts/qa/release-upgrade-memory-smoke.mjs` |
+| Linux packages (`scripts/smoke-desktop-artifacts.mjs`, `build.linux` in `package.json`) | On an x64 Linux computer `npm run package`, then `npm run package:linux:smoke`. A pull request that changes the packaging runs both by itself | The package installs, starts with Chromium's sandbox on and is removed without leftovers |
 | Speed of switching or opening sessions | `npm run qa:perf:profile`, before and after | Timings on a generated profile. It rebuilds the app, so run it alone. It fails when one budget is missed, so compare the numbers of both runs |
 
 Set `COWORK_QA_SCREENSHOTS=<folder>` to keep pictures from the desktop checks.
@@ -105,7 +106,7 @@ export default async ({ page, shot, model, seeded }) => {
 node scripts/qa/drive-desktop.mjs steps.mjs --shots=<folder>
 ```
 
-The comment at the top of the script lists what a steps file receives, including how to script the model's replies and restart the app. Keep steps files out of the repository. If a check is worth keeping, add it as a test or a new script in `scripts/qa/` and list it here.
+On Linux without a screen, start it with `xvfb-run -a`. The comment at the top of the script lists what a steps file receives, including how to script the model's replies and restart the app. Keep steps files out of the repository. If a check is worth keeping, add it as a test or a new script in `scripts/qa/` and list it here.
 
 ## 4. Show a visible change before and after
 

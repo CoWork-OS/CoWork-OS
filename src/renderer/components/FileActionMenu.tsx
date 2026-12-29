@@ -9,6 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Copy, ExternalLink, FolderOpen, PanelRight, RefreshCw } from "lucide-react";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import { getSidePanelViewerKind } from "../utils/open-file-in-panel";
 import {
   TaskFilePrefixContext,
@@ -201,7 +202,7 @@ function FileActionMenu({
         }
       >
         <FolderOpen size={14} aria-hidden="true" />
-        Show in Finder
+        {showInFileManagerLabel()}
       </button>
       {keepCurrent?.canKeepCurrent(path) && (
         <button type="button" role="menuitem" onClick={() => run(() => keepCurrent.open(path))}>

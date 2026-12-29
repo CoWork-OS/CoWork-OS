@@ -1165,7 +1165,7 @@ const FolderSection = memo(
                       type="button"
                       className="cli-file-more"
                       aria-label={`More actions for ${fileLabels.get(file.path) ?? file.path}`}
-                      title="Open with another app, show in Finder…"
+                      title="Open with another app, show in its folder…"
                       onClick={(event) => {
                         event.stopPropagation();
                         openFileActionMenuAt(event.currentTarget, file.path);

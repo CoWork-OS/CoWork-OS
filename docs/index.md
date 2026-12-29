@@ -198,6 +198,8 @@ features:
     details: Local-first runtime with approvals, guardrails, and governance controls for production agent workflows.
   - title: Governed Access Profiles
     details: Choose Ask for approval, Approve for me, Full access, or a validated Custom profile. Each profile combines sandbox, approvals, reviewer behavior, network, filesystem, and domain boundaries; command tools do not have a separate shell toggle.
+  - title: Linux Desktop App
+    details: A .deb for Ubuntu and Debian and an .rpm for Fedora, both 64-bit, with in-app updates. Every build is installed and started on both systems before a release is published.
   - title: Linux Server Package
     details: GitHub Releases can ship a Linux x64 server tarball for VPS/systemd installs, with built daemon assets, full resources, connector runtimes, checksum verification, Control Plane smoke tests, and fail-closed managed deployment posture checks. It runs `coworkd-node` without launching the desktop UI.
   - title: Dozens of Model Routes

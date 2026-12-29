@@ -14,21 +14,15 @@ This changes the installed application version; it does not remove the CoWork da
 
 An **unsupported operating system** message is not a Gatekeeper/signing problem. Gatekeeper messages mention Apple verification, malware checking, or **Open Anyway**. The macOS version requirement cannot be bypassed with `xattr`, `codesign`, or Privacy & Security settings; upgrade macOS or use `0.5.51`.
 
-## WSL/WSLg title bar or window controls look wrong
+## Linux title bar or window buttons look different
 
-When the Electron process is running on Linux under WSL, CoWork keeps the native window frame enabled and renders the in-app toolbar as a normal non-draggable row. Detection requires `process.platform === "linux"` plus either `WSL_DISTRO_NAME` or a kernel release containing `Microsoft`.
+On Linux, also under WSL, the window uses the frame and buttons of your desktop, so they follow your theme and window manager. CoWork's own toolbar is a normal row below them. The menu bar is hidden; its shortcuts keep working.
 
-Check the environment from the same shell that launches CoWork:
+When you run CoWork from source, use `npm run dev`, not `npm run dev:react`, so the page receives the Electron preload APIs and platform flags. WSL is not part of the release checks.
 
-```bash
-echo "$WSL_DISTRO_NAME"
-uname -r
-npm run dev
-```
+## The tray icon doesn't show on Linux
 
-Use `npm run dev`, not `npm run dev:react`, so the renderer receives the Electron preload APIs and platform flags. Restart CoWork after moving between a native Linux session and WSL. If neither WSL signal is present, native-frame mode is not selected automatically.
-
-This is a best-effort WSL/WSLg compatibility path, not a claim of general Linux desktop support. Title-bar appearance and control placement depend on the Windows host, WSLg, desktop theme, and window manager, so release validation still requires a real WSL visual check.
+GNOME has no tray of its own. Ubuntu includes the AppIndicator extension that adds one; on Fedora, install `gnome-shell-extension-appindicator` and turn it on in the Extensions app. Without a tray icon, open CoWork again from the app menu to bring its window back.
 
 ## Windows says "Windows protected your PC"
 

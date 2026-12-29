@@ -56,6 +56,7 @@ import {
 import { SIDEBAR_ICONS_PICK_CHANNEL } from "../shared/sidebar-icons";
 import type {
   ApprovalRequest,
+  CommandSandboxStatus,
   SpaceSandboxConfig,
   SandboxType,
   WatchdogSettings,
@@ -4274,6 +4275,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
     >,
   getAppIcon: (app: { bundleId?: string; name?: string }) =>
     ipcRenderer.invoke(IPC_CHANNELS.COMPUTER_USE_APP_ICON, app) as Promise<string | null>,
+  getCommandSandboxStatus: (request?: { recheck?: boolean }) =>
+    ipcRenderer.invoke(
+      IPC_CHANNELS.COMMAND_SANDBOX_STATUS,
+      request,
+    ) as Promise<CommandSandboxStatus>,
   removeAlwaysAllowedApp: (bundleId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.COMPUTER_USE_ALLOWED_APPS_REMOVE, bundleId) as Promise<
       AlwaysAllowedComputerUseApp[]
@@ -5677,12 +5683,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   windowMaximize: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_MAXIMIZE),
   windowClose: () => ipcRenderer.invoke(IPC_CHANNELS.WINDOW_CLOSE),
   getPlatform: () => process.platform,
-  getNativeFrameMode: () =>
-    shouldUseNativeWindowFrame({
-      platform: process.platform,
-      wslDistroName: process.env.WSL_DISTRO_NAME,
-      osRelease: os.release(),
-    }),
+  getNativeFrameMode: () => shouldUseNativeWindowFrame(process.platform),
 });
 
 // Type declarations for TypeScript
@@ -8540,6 +8541,8 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   removeAlwaysAllowedApp: (bundleId: string) => Promise<AlwaysAllowedComputerUseApp[]>;
   /** The installed app's icon as a data URL, or null when there is none to show. */
   getAppIcon: (app: { bundleId?: string; name?: string }) => Promise<string | null>;
+  /** Which sandbox shell commands get on this computer; `recheck` looks for Docker again. */
+  getCommandSandboxStatus: (request?: { recheck?: boolean }) => Promise<CommandSandboxStatus>;
   getBuiltinToolsCategories: () => Promise<Record<string, string[]>>;
   getChronicleSettings: () => Promise<ChronicleSettings>;
   saveChronicleSettings: (

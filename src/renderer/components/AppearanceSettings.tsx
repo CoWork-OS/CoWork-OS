@@ -32,6 +32,7 @@ export function AppearanceSettings({
   onTypographyChange,
 }: AppearanceSettingsProps) {
   const isModernVisualTheme = visualTheme === "warm" || visualTheme === "oblivion";
+  const isMac = window.electronAPI?.getPlatform?.() === "darwin";
 
   return (
     <div className="appearance-settings">
@@ -231,16 +232,18 @@ export function AppearanceSettings({
             <option value="power">Power</option>
           </select>
         </SettingsRow>
-        <SettingsRow
-          label="Transparency effects"
-          hint="Translucent macOS materials and blur. Turn off if dark mode looks washed out."
-        >
-          <SettingsSwitch
+        {isMac && (
+          <SettingsRow
             label="Transparency effects"
-            checked={transparencyEffectsEnabled}
-            onChange={onTransparencyEffectsEnabledChange}
-          />
-        </SettingsRow>
+            hint="Translucent macOS materials and blur. Turn off if dark mode looks washed out."
+          >
+            <SettingsSwitch
+              label="Transparency effects"
+              checked={transparencyEffectsEnabled}
+              onChange={onTransparencyEffectsEnabledChange}
+            />
+          </SettingsRow>
+        )}
       </section>
     </div>
   );

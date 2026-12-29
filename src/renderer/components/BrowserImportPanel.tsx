@@ -254,7 +254,7 @@ export function BrowserImportPanel({
           </div>
           {!canStore && (
             <p className="settings-description">
-              Saved logins are unavailable because this Mac&apos;s secure storage can&apos;t be
+              Saved logins are unavailable because this computer&apos;s secure storage can&apos;t be
               used.
             </p>
           )}
@@ -323,7 +323,8 @@ export function BrowserImportPanel({
       {fileToken && (
         <div className="browser-import-review">
           <p>
-            The {fileHoldsCookies ? "cookies" : "password"} file is still on your Mac in plain text.
+            The {fileHoldsCookies ? "cookies" : "password"} file is still on this computer in plain
+            text.
           </p>
           <div className="browser-settings-row">
             <button

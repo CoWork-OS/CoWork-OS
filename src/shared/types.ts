@@ -5524,6 +5524,13 @@ export function isTempWorkspaceId(id: string | null | undefined): boolean {
  */
 export type SandboxType = "auto" | "macos" | "docker" | "space" | "none";
 
+/** The sandbox shell commands get on this computer, for Settings. */
+export interface CommandSandboxStatus {
+  type: "macos" | "docker" | "none";
+  /** Administrator policy lets a command run without a sandbox once the user approves it. */
+  unsandboxedAllowed: boolean;
+}
+
 /** Explicit workspace file selection for the opt-in remote SPACE backend.
  * Connection credentials live in the host environment, never in workspace JSON. */
 export interface SpaceSandboxConfig {
@@ -9419,6 +9426,8 @@ export const IPC_CHANNELS = {
   COMPUTER_USE_ALLOWED_APPS_LIST: "computerUse:allowedApps:list",
   COMPUTER_USE_ALLOWED_APPS_REMOVE: "computerUse:allowedApps:remove",
   COMPUTER_USE_APP_ICON: "computerUse:appIcon",
+  // Which sandbox shell commands get on this computer
+  COMMAND_SANDBOX_STATUS: "commandSandbox:status",
 
   // Chronicle (desktop passive screen context)
   CHRONICLE_GET_SETTINGS: "chronicle:getSettings",

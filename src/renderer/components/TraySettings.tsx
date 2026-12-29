@@ -1,6 +1,7 @@
 import { useState, useEffect, type ReactNode } from "react";
 import { DictationSetupChecklist } from "./DictationSetupChecklist";
 import { SettingsRow, SettingsSwitch } from "./memory/SettingsRow";
+import { hasHostMethod } from "../host/browser-capabilities";
 import "./memory-hub-settings.css";
 import {
   NOTIFICATION_SOUND_NAMES,
@@ -44,7 +45,10 @@ function detectPlatform(): string {
 export function TraySettings({ section }: TraySettingsProps) {
   const [platform] = useState(detectPlatform);
   const isMacOS = platform === "darwin";
-  const supported = platform === "darwin" || platform === "win32";
+  const isLinux = platform === "linux";
+  // In a browser these belong to the computer CoWork runs on, which may have no desktop.
+  const supported =
+    (isMacOS || isLinux || platform === "win32") && hasHostMethod("getTraySettings");
   const [settings, setSettings] = useState<TraySettingsType | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,7 +122,7 @@ export function TraySettings({ section }: TraySettingsProps) {
           {switchRow({
             setting: "enabled",
             label: isMacOS ? "Show menu bar icon" : "Show system tray icon",
-            hint: `Adds the CoWork leopard to the ${trayLabel}, with your channels, workspaces and a quick task. Quick Task works without it.`,
+            hint: `Adds the CoWork leopard to the ${trayLabel}, with your channels, workspaces and a quick task. Quick Task works without it.${isLinux ? " GNOME shows it only with the AppIndicator extension, which Ubuntu includes." : ""}`,
             fallback: false,
           })}
           {isMacOS &&
@@ -135,7 +139,7 @@ export function TraySettings({ section }: TraySettingsProps) {
           {switchRow({
             setting: "startMinimized",
             label: "Start with window closed",
-            hint: `CoWork starts in the background. Open its window from the ${trayLabel}${isMacOS ? " or the Dock" : ""}.`,
+            hint: `CoWork starts in the background. Open its window from the ${trayLabel}${isMacOS ? " or the Dock" : isLinux ? ", or by opening CoWork again" : ""}.`,
             fallback: false,
           })}
           {switchRow({

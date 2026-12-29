@@ -9,7 +9,7 @@ Rent the model. Own everything else. CoWork OS is the free, open-source AI app f
 
 ## Quick Start
 
-The desktop app requires **macOS 13 Ventura or later** or Windows 10/11. CoWork OS `0.5.51` is the final release compatible with macOS 12 Monterey.
+The desktop app requires **macOS 13 Ventura or later**, Windows 10/11, or 64-bit Linux (Ubuntu 22.04, Debian 12 or a current Fedora). CoWork OS `0.5.51` is the final release compatible with macOS 12 Monterey.
 
 ### Step 1: Install and open the desktop app
 
@@ -25,9 +25,11 @@ curl -fsSL https://coworkosapp.com/install.sh | bash
 irm https://coworkosapp.com/install.ps1 | iex
 ```
 
+**Linux** (64-bit): download the `.deb` or `.rpm` from [GitHub Releases](https://github.com/CoWork-OS/CoWork-OS/releases/latest) (from the first release after 0.5.66) and install it with `sudo apt install ./cowork-os_*_amd64.deb` or `sudo dnf install ./cowork-os-*.x86_64.rpm`. [Linux Installation](linux-installation.md) lists what differs there.
+
 **With Node.js 24** on any supported system, including Intel Macs: `npm install -g cowork-os`, then `cowork-os`.
 
-The installers fetch the latest release from GitHub, verify its checksum, and open the app. No Git checkout or compiler is needed. If you would rather download the DMG or EXE in a browser, follow [macOS Installation](macos-installation.md) or [Windows Installation](windows-installation.md) for the one-time security prompt. For the terminal interface see the [CLI guide](cli.md); to build from source see the [development guide](development.md).
+The macOS and Windows installers fetch the latest release from GitHub, verify its checksum, and open the app. No Git checkout or compiler is needed. If you would rather download the DMG or EXE in a browser, follow [macOS Installation](macos-installation.md) or [Windows Installation](windows-installation.md) for the one-time security prompt. For the terminal interface see the [CLI guide](cli.md); to build from source see the [development guide](development.md).
 
 First launch opens one page, **Welcome to CoWork**. Connect an AI: accounts already
 signed in on your computer are listed, and **Add more agents** has the rest. If you

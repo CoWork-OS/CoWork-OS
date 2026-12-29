@@ -71,17 +71,17 @@ function whereRow(summary: BotCapabilitySummary): BotCapabilityRow {
       text = "Only the in-app browser";
       break;
     case "own_desktop":
-      text = `Its own desktop ${desktop?.host ? `on ${desktop.host}` : "on this Mac"}`;
+      text = `Its own desktop ${desktop?.host ? `on ${desktop.host}` : "on this computer"}`;
       if (desktop) text += desktop.network === "off" ? " · no network" : " · internet only";
       break;
     case "this_computer":
-      text = "Apps on this Mac and the in-app browser";
+      text = "Apps on this computer and the in-app browser";
       break;
     default:
-      text = "This Mac or the in-app browser, as the task needs";
+      text = "This computer or the in-app browser, as the task needs";
   }
   const reachable = [
-    reach.host ? "apps on this Mac" : null,
+    reach.host ? "apps on this computer" : null,
     reach.browser ? "the in-app browser" : null,
     reach.desktop ? "its own desktop" : null,
   ].filter((entry): entry is string => Boolean(entry));
@@ -94,7 +94,7 @@ function whereRow(summary: BotCapabilitySummary): BotCapabilityRow {
   if (desktop?.group) details.push(`Shares its desktop with bots set to "${desktop.group}".`);
   if (desktop?.network === "off") details.push("Its desktop has no network at all.");
   else if (desktop) {
-    details.push("Its desktop reaches the internet, not this Mac or your local network.");
+    details.push("Its desktop reaches the internet, not this computer or your local network.");
   }
   if (computer) {
     const where = computer.backend === "cua" ? "a Cua Space" : "its Docker or Podman computer";

@@ -43,6 +43,7 @@
   },
   "license": "MIT",
   "author": "CoWork OS Contributors",
+  "desktopName": "cowork-os.desktop",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/CoWork-OS/CoWork-OS.git"
@@ -129,6 +130,7 @@
     "package:desktop:smoke": "node scripts/smoke-desktop-artifacts.mjs",
     "package:mac:smoke": "node scripts/smoke-desktop-artifacts.mjs --platform=mac",
     "package:win:smoke": "node scripts/smoke-desktop-artifacts.mjs --platform=win",
+    "package:linux:smoke": "node scripts/smoke-desktop-artifacts.mjs --platform=linux",
     "package:linux:server": "npm run numbat:build -- --target=linux-x64 && npm run build:web && npm run build:daemon && npm run build:connectors && node scripts/package-linux-server.mjs",
     "package:linux:server:smoke": "node scripts/smoke-linux-server-package.mjs",
     "package:linux:cli": "npm run build:cli && npm run build:connectors && node scripts/package-linux-cli.mjs",
@@ -509,6 +511,66 @@
       ],
       "icon": "build/icon.ico"
     },
+    "linux": {
+      "target": [
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "rpm",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "protocols": [
+        {
+          "name": "CoWork OS Task Link",
+          "schemes": [
+            "cowork"
+          ]
+        }
+      ],
+      "category": "Office",
+      "icon": "build/icon.icns",
+      "maintainer": "CoWork OS Contributors <CoWork-OS@users.noreply.github.com>",
+      "syncDesktopName": true
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libgbm1",
+        "libasound2 (>= 1.0.17)"
+      ]
+    },
+    "rpm": {
+      "depends": [
+        "gtk3",
+        "libnotify",
+        "nss",
+        "libXScrnSaver",
+        "(libXtst or libXtst6)",
+        "xdg-utils",
+        "at-spi2-core",
+        "(libuuid or libuuid1)",
+        "mesa-libgbm",
+        "alsa-lib"
+      ],
+      "fpm": [
+        "--directories=/opt/CoWork OS"
+      ]
+    },
     "publish": {
       "provider": "github",
       "owner": "CoWork-OS",
@@ -516,7 +578,8 @@
       "releaseType": "draft"
     },
     "asarUnpack": [
-      "**/native-session-probe"
+      "**/native-session-probe",
+      "**/node_modules/@img/sharp-libvips-linux-*/**"
     ]
   }
 }

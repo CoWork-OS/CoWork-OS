@@ -721,7 +721,7 @@ export function BuildPanel({
           onBranch={(branch) => setCheckout({ branch })}
           onRefresh={refreshRepository}
         />
-        {checkoutMode !== "local" && (
+        {(checkoutMode !== "local" || worktreeWorkspace?.isSubfolder) && (
           <LaunchOptions
             preview={preview ?? { workspaceId: workspace?.id ?? "", checkout }}
             firstModel={firstModel}

@@ -223,14 +223,18 @@ export function LaunchOptions(props: LaunchOptionsProps) {
   const { preview, busy, problem, access, manualCheck, checkRequired, onCheckout } = props;
   const { offerCheck = true } = props;
   const { info, checkout, commit } = preview;
-  if (checkout.mode === "local") return null;
+  // Git actions reach the whole repository, so a subfolder says so wherever the work goes.
+  const scope = info?.isSubfolder && <span className="repository-note">{SUBFOLDER_SCOPE}</span>;
+  if (checkout.mode === "local")
+    return scope ? <div className="repository-launch">{scope}</div> : null;
   const compare = checkout.mode === "compare";
   const change = (patch: Partial<DraftCheckout>) => onCheckout({ ...checkout, ...patch });
   return (
     <section className="repository-launch" aria-label="Branch options">
       <div className="repository-pair">
         {compare && <ApproachB {...props} />}
-        {compare && props.offerThirdRun && (
+        {/* Three chosen versions keep their menu: some pairs of programs allow only two. */}
+        {compare && (props.offerThirdRun || checkout.variants === 3) && (
           <LaunchMenu
             name="Number of versions"
             label={checkout.variants === 3 ? "3 versions" : "2 versions"}
@@ -310,7 +314,7 @@ export function LaunchOptions(props: LaunchOptionsProps) {
           </span>
         )
       )}
-      {info?.isSubfolder && <span className="repository-note">{SUBFOLDER_SCOPE}</span>}
+      {scope}
     </section>
   );
 }

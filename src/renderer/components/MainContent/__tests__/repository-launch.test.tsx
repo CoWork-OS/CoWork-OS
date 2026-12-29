@@ -198,9 +198,14 @@ describe("Repository launch", () => {
     expect(build).toContain("3 runs");
     expect(build).not.toContain('required=""');
 
-    expect(render({ ...preview, info: { ...preview.info!, isSubfolder: true } })).toContain(
-      "Git actions can also affect files outside",
-    );
+    // A program allows only two versions, so three already chosen can still be changed.
+    expect(render(three, { offerThirdRun: false })).toContain("Number of versions: 3 versions");
+
+    const subfolder = { ...preview, info: { ...preview.info!, isSubfolder: true } };
+    for (const mode of ["local", "worktree", "compare"] as const)
+      expect(render({ ...subfolder, checkout: { mode } })).toContain(
+        "Git actions can also affect files outside",
+      );
   });
 
   it("shows what stops a launch in place of the commit, with a way to read the folder again", () => {

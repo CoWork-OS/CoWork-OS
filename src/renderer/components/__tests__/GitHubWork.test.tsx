@@ -180,11 +180,17 @@ describe("drafting a session from GitHub", () => {
 
   it("writes the request, on its own branch, once", async () => {
     const store = new ComposerDraftStore();
-    await draftGitHubSession(store, "w1", item(4));
-    await draftGitHubSession(store, "w1", item(4));
+    await draftGitHubSession(store, project([]), item(4));
+    await draftGitHubSession(store, project([]), item(4));
     const draft = await store.load(owner);
     expect(draft?.text.match(/Work on issue #4/g)).toHaveLength(1);
     expect(draft?.checkout).toEqual({ mode: "worktree" });
+  });
+
+  it("says which of the project's repositories it is about", async () => {
+    const store = new ComposerDraftStore();
+    await draftGitHubSession(store, project([], { folder: "shop-api" }), item(4));
+    expect((await store.load(owner))?.text).toContain(", whose repository is in `shop-api`.");
   });
 
   it("writes nothing when the saved draft can't be read", async () => {
@@ -192,7 +198,7 @@ describe("drafting a session from GitHub", () => {
     const store = new ComposerDraftStore({
       transport: { get: () => Promise.reject(new Error("busy")), upsert } as never,
     });
-    await expect(draftGitHubSession(store, "w1", item(4))).rejects.toThrow("busy");
+    await expect(draftGitHubSession(store, project([]), item(4))).rejects.toThrow("busy");
     expect(store.get(buildComposerDraftKey(owner))).toBeNull();
     expect(upsert).not.toHaveBeenCalled();
   });
@@ -200,7 +206,7 @@ describe("drafting a session from GitHub", () => {
   it("keeps what the person was writing, and the checkout they chose", async () => {
     const store = new ComposerDraftStore();
     store.update(owner, { text: "My own words", checkout: { mode: "local" } });
-    await draftGitHubSession(store, "w1", item(4));
+    await draftGitHubSession(store, project([]), item(4));
     const draft = await store.load(owner);
     expect(draft?.text).toMatch(/^My own words\n\nWork on issue #4 /);
     expect(draft?.checkout).toEqual({ mode: "local" });

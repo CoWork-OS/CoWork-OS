@@ -40,6 +40,10 @@ note under the message box says which repositories take part and where each one 
   are, so you can copy what you need to the project.
 - Because other folders aren't there, such a session starts only when you choose it. The setting
   for new branches by default doesn't apply to these folders.
+- **Work > GitHub** lists the open pull requests and issues of each repository. **Start**,
+  **Review** or **Continue** writes the request with the repository's folder in it and chooses
+  **New branch** for you, as for any project; nothing runs until you send it. When a repository is
+  also a project of its own, the session starts there instead.
 - Commits are made in each repository. If one can't be committed, the others still are, and the
   session says which one is waiting.
 

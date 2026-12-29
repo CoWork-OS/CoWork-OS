@@ -32,6 +32,11 @@ interface ProgramDefinition {
    * page in the browser when they didn't, so `quiet` keeps it from doing that by itself.
    */
   savedSignIn?: { method: string; description: string; quiet: Readonly<Record<string, string>> };
+  /**
+   * It refuses folders the person hasn't trusted in it. `args` trusts the folder it starts in, and
+   * is used only for the empty folder of a check: for a project the person decides that themselves.
+   */
+  folderTrust?: { refusal: RegExp; args: readonly string[]; howTo: string };
 }
 
 export const PROGRAMS: Record<ConnectedAgentProgram, ProgramDefinition> = {
@@ -68,6 +73,12 @@ export const PROGRAMS: Record<ConnectedAgentProgram, ProgramDefinition> = {
       method: "cursor_login",
       description: "Opens Cursor's sign-in page in your browser.",
       quiet: { NO_OPEN_BROWSER: "1" },
+    },
+    folderTrust: {
+      refusal: /Workspace Trust Required/i,
+      args: ["--trust", "acp"],
+      howTo:
+        "it doesn't trust this folder yet. In a terminal, run cursor-agent in the folder, choose to trust it, then send your message again.",
     },
   },
   grok: {

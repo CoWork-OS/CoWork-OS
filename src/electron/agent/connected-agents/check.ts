@@ -55,6 +55,7 @@ export async function checkAgent(
       source: input.env,
       locate: input.locate,
       signingIn: input.signInWith !== undefined,
+      emptyFolder: true,
     });
     signIn = setup ? [] : connection.signIn;
     const { signInWith } = input;

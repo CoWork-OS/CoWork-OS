@@ -68,12 +68,16 @@ const handlers = {
     authMethods: plan.authMethods ?? [],
   }),
   authenticate: () => {
+    if (plan.dieAtSignIn) process.exit(3);
     if (plan.refuseSignIn) throw { code: -32602, message: "Login failed" };
     signedIn = true;
     return {};
   },
   "session/new": () => {
     if (!signedIn) throw { code: -32000, message: "Authentication required: code ABCD" };
+    if (plan.untrusted && !process.argv.includes("--trust")) {
+      throw { code: -32600, message: "Workspace Trust Required: this folder is not trusted." };
+    }
     return { sessionId: session, ...known() };
   },
   "session/resume": ({ sessionId }) => {

@@ -19,6 +19,7 @@ import {
   METHOD_NOT_FOUND,
   RpcConnection,
   RpcError,
+  RpcClosedError,
   RpcTimeoutError,
   text,
   type RpcParams,
@@ -71,13 +72,31 @@ function shownCommand(command: readonly string[], args: unknown): string {
   return [...command, ...(plain ? more : [])].join(" ");
 }
 
-/** How agents said it before the protocol had a type for it: the whole command, with its path. */
-function olderTerminalCommand(program: string, given: Record<string, unknown>): string {
+/**
+ * How agents said it before the protocol had a type for it: the whole command, with its path.
+ * Empty when it can't be shown exactly, because half of a command does something else.
+ */
+export function olderTerminalCommand(
+  program: string,
+  given: Record<string, unknown>,
+  windows = process.platform === "win32",
+): string {
   const file = text(given.command);
-  if (!file || path.basename(file) === program) return shownCommand([program], given.args);
-  const plain = /^[\w./@-]+$/.test(file);
-  // In a terminal, single quotes keep everything but themselves as it is.
-  return shownCommand([plain ? file : `'${agentWords(file).replaceAll("'", "")}'`], given.args);
+  const name = (windows ? path.win32 : path.posix).basename(file);
+  const own = !file || (windows ? name.replace(/\.(exe|cmd|bat)$/i, "") : name) === program;
+  const args = (Array.isArray(given.args) ? given.args : []).map(String);
+  const words = [own ? program : file, ...args];
+  if (words.join(" ").length > 1_000) return "";
+  const plain = windows ? /^[\w./\\:=@-]+$/ : /^[\w./:=@-]+$/;
+  // Double quotes on Windows don't stop variables, and hidden characters could mislead.
+  const unsafe = windows ? /[\p{C}"%!$`]/u : /\p{C}/u;
+  if (words.some((word) => unsafe.test(word))) return "";
+  return words
+    .map((word) => {
+      if (plain.test(word)) return word;
+      return windows ? `"${word}"` : `'${word.replaceAll("'", "'\\''")}'`;
+    })
+    .join(" ");
 }
 
 const live = new Set<AgentConnection>();
@@ -141,6 +160,8 @@ export class AgentConnection {
       onStarted?: (connection: AgentConnection) => void;
       /** The person is about to sign in, so the agent may open their browser. */
       signingIn?: boolean;
+      /** `cwd` is an empty folder CoWork just made, so the agent may trust it. */
+      emptyFolder?: boolean;
     } = {},
   ): Promise<AgentConnection> {
     const source = input.source ?? process.env;
@@ -150,8 +171,8 @@ export class AgentConnection {
       excludedRoots: [cwd, ...(input.locate?.excludedRoots ?? [])],
     });
     if (!launcher) throw connectedAgentErrors.notInstalled(agent.name);
-    const { args, savedSignIn } = programOf(agent);
-    const child = spawnClaude(launcher, args, {
+    const { args, savedSignIn, folderTrust } = programOf(agent);
+    const child = spawnClaude(launcher, (input.emptyFolder && folderTrust?.args) || args, {
       cwd,
       env: {
         ...buildAgentEnvironment(source, launcher, agent),
@@ -243,8 +264,20 @@ export class AgentConnection {
     await this.rpc.request("authenticate", { methodId }, SIGN_IN_TIMEOUT_MS);
   }
 
-  /** Asks for a conversation, once more after the sign-in that some need in every process. */
   private async openSession(method: string, params: Record<string, unknown>): Promise<unknown> {
+    try {
+      return await this.askForSession(method, params);
+    } catch (error) {
+      const { folderTrust } = programOf(this.agent);
+      if (error instanceof RpcError && folderTrust?.refusal.test(error.message)) {
+        throw connectedAgentErrors.agent(this.agent.name, folderTrust.howTo);
+      }
+      throw error;
+    }
+  }
+
+  /** Asks for a conversation, once more after the sign-in that some need in every process. */
+  private async askForSession(method: string, params: Record<string, unknown>): Promise<unknown> {
     try {
       return await this.rpc.request(method, params, SESSION_TIMEOUT_MS);
     } catch (error) {
@@ -255,7 +288,8 @@ export class AgentConnection {
       try {
         const methodId = savedSignIn.method;
         await this.rpc.request("authenticate", { methodId }, SAVED_SIGN_IN_TIMEOUT_MS);
-      } catch {
+      } catch (failure) {
+        if (failure instanceof RpcClosedError) throw failure; // It was stopped, or it crashed.
         throw error; // Not signed in before: the person has to do it.
       }
       return this.rpc.request(method, params, SESSION_TIMEOUT_MS);

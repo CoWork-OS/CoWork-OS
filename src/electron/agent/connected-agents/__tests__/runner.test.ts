@@ -6,7 +6,7 @@ import type { Workspace } from "../../../../shared/types";
 import { NobodyAnswered } from "../../claude-code/permission";
 import { classifyAcpPromptResult } from "../../runtime/acp-prompt-outcome";
 import { checkAgent } from "../check";
-import { closeAgentConnections, closeTaskConnection } from "../connection";
+import { closeAgentConnections, closeTaskConnection, olderTerminalCommand } from "../connection";
 import { ConnectedAgentRunner, type ConnectedAgentRunnerInput } from "../runner";
 import type { SavedAgent } from "../settings";
 
@@ -231,7 +231,8 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
       ]);
       plan({ turns: [[say("Done")]] });
       expect((await run("Go")).assistantText).toBe("Done");
-      for (const start of starts()) expect(start.start).toEqual(args);
+      const inCheck = program === "cursor" ? ["--trust", ...args] : args;
+      expect(starts().map(({ start }) => start)).toEqual([inCheck, inCheck, args]);
       expect(starts().at(-1)!.env).toMatchObject({ MY_KEY: "secret-value" });
       expect(calls("initialize")[0].params.clientCapabilities).toEqual({
         fs: { readTextFile: false, writeTextFile: false },
@@ -267,6 +268,25 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     expect(starts().every(({ env: given }) => given.NO_OPEN_BROWSER === "1")).toBe(true);
     expect((await check("cursor_login")).status.state).toBe("ready");
     expect(starts().at(-1)!.env).not.toHaveProperty("NO_OPEN_BROWSER");
+  });
+
+  it("trusts only the empty folder of a check, and says how to trust a project", async () => {
+    const bin = path.join(base, "bin");
+    fs.renameSync(path.join(bin, "opencode"), path.join(bin, "cursor-agent"));
+    stored = { ...agent, program: "cursor" };
+    plan({ untrusted: true });
+    const { status } = await checkAgent(stored, { env, locate: { homedir: base } });
+    expect(status.state).toBe("ready");
+    await expect(run("Go")).rejects.toThrow("run cursor-agent in the folder");
+    expect(starts().map(({ start }) => start)).toEqual([["--trust", "acp"], ["acp"]]);
+  });
+
+  it("doesn't call an agent signed out that ended during the saved sign-in", async () => {
+    const bin = path.join(base, "bin");
+    fs.renameSync(path.join(bin, "opencode"), path.join(bin, "cursor-agent"));
+    stored = { ...agent, program: "cursor" };
+    plan({ needsSignIn: true, dieAtSignIn: true });
+    await expect(run("Go")).rejects.toMatchObject({ reason: "crashed" });
   });
 
   it("starts an agent from the registry as it was listed when it was added", async () => {
@@ -899,8 +919,19 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
         "opencode login",
         "/opt/tools/helper --login",
         "'/Applications/My Tools/helper' login",
-        "opencode",
+        "opencode 'a b'",
       ]);
+      const windows = (command: string, args: string[]) =>
+        olderTerminalCommand("goose", { command, args }, true);
+      expect(windows("C:\\Tools\\goose.exe", ["login"])).toBe("goose login");
+      expect(windows("C:\\My Tools\\node.exe", ["C:\\a b\\cli.js", "login"])).toBe(
+        '"C:\\My Tools\\node.exe" "C:\\a b\\cli.js" login',
+      );
+      expect(windows("C:\\Tools\\x.exe", ["%PATH%"])).toBe("");
+      expect(olderTerminalCommand("goose", { command: "goose", args: ["it's"] }, false)).toBe(
+        "goose 'it'\\''s'",
+      );
+      expect(olderTerminalCommand("goose", { command: "goose", args: ["a\nb"] }, false)).toBe("");
     });
 
     it("says when the program is not there", async () => {

@@ -1,7 +1,9 @@
 import os from "os";
+import path from "path";
 import {
   GITHUB_WORK_QUERY,
   MAX_GITHUB_PROJECTS,
+  MAX_GITHUB_REPOSITORIES,
   gitHubItemKey,
   gitHubItemsIn,
   readGitHubAnswer,
@@ -9,10 +11,12 @@ import {
   type GitHubProjectWork,
   type GitHubWork,
 } from "../../shared/github-work";
+import { MAX_PROJECT_REPOSITORIES } from "../../shared/project-repositories";
 import { toPullRequestRef, type PullRequestRef } from "../../shared/pull-request-follow-up";
 import type { Workspace } from "../../shared/types";
 import type { GitHubSessionRow } from "../database/github-sessions-sql";
 import { describeRemote, readRepository } from "../onboarding/project-history";
+import { listRepositoryFolders } from "./project-repositories";
 import { ghProblem, type RunGh } from "./pull-request-status";
 
 /** An answer younger than this is used again. */
@@ -69,7 +73,7 @@ const repositoryKey = (project: Pick<GitHubProject, "owner" | "repo">) =>
 /** Which session is on which item: by the address in its request, or by its own branch. */
 function sessionsByItem(
   sessions: readonly GitHubSessionRow[],
-  repositoryOf: ReadonlyMap<string, string>,
+  repositoriesOf: ReadonlyMap<string, readonly string[]>,
 ) {
   const byItem = new Map<string, GitHubSessionRow>();
   const byBranch = new Map<string, GitHubSessionRow>();
@@ -83,9 +87,12 @@ function sessionsByItem(
       ...(reported.length === 1 ? reported : []),
     ])
       if (!byItem.has(key)) byItem.set(key, session);
-    const repository = repositoryOf.get(session.workspaceId);
-    const branch = session.branch && repository && `${repository}:${session.branch}`;
-    if (branch && !byBranch.has(branch)) byBranch.set(branch, session);
+    if (!session.branch) continue;
+    // In a folder of several repositories the session has the same branch in each.
+    for (const repository of repositoriesOf.get(session.workspaceId) ?? []) {
+      const branch = `${repository}:${session.branch}`;
+      if (!byBranch.has(branch)) byBranch.set(branch, session);
+    }
   }
   return { byItem, byBranch };
 }
@@ -111,33 +118,63 @@ export class GitHubWorkReader {
     return (this.deps.now ?? Date.now)();
   }
 
-  private async repositories(): Promise<{
-    projects: GitHubProject[];
-    repositoryOf: Map<string, string>;
-  }> {
+  /** The repository a folder is in or, when it is in none, those of the several it holds. */
+  private async repositoriesIn({ id, name, path: root }: Workspace): Promise<GitHubProject[]> {
     const configOf =
       this.deps.configOf ??
       (async (folder: string) => (await readRepository(folder, os.homedir())).config);
+    const read = async (at: string, folder?: string): Promise<GitHubProject[] | undefined> => {
+      const config = await configOf(at).catch(() => undefined);
+      if (config === undefined) return undefined;
+      const repository = gitHubRepositoryOf(config);
+      return repository
+        ? [{ ...repository, workspaceId: id, name, ...(folder ? { folder } : {}) }]
+        : [];
+    };
+    const own = await read(root);
+    if (own) return own;
+    let folders: string[] = [];
+    try {
+      folders = listRepositoryFolders(root);
+    } catch {
+      // The project's folder is gone, or can't be read.
+    }
+    if (folders.length > MAX_PROJECT_REPOSITORIES) return [];
+    const found = await Promise.all(folders.map((folder) => read(path.join(root, folder), folder)));
+    return found.flatMap((project) => project ?? []);
+  }
+
+  private async repositories(): Promise<{
+    projects: GitHubProject[];
+    repositoriesOf: Map<string, string[]>;
+  }> {
     const workspaces = [...(await this.deps.workspaces())].sort(
       (a, b) => (b.lastUsedAt ?? b.createdAt) - (a.lastUsedAt ?? a.createdAt),
     );
-    const found = await Promise.all(
-      workspaces.map(async (workspace) => {
-        const config = await configOf(workspace.path).catch(() => undefined);
-        const repository = config ? gitHubRepositoryOf(config) : null;
-        return repository && { ...repository, workspaceId: workspace.id, name: workspace.name };
-      }),
-    );
+    const found = await Promise.all(workspaces.map((workspace) => this.repositoriesIn(workspace)));
     const projects = new Map<string, GitHubProject>();
-    const repositoryOf = new Map<string, string>();
-    for (const project of found) {
-      if (!project) continue;
-      const key = repositoryKey(project);
-      repositoryOf.set(project.workspaceId, key);
-      // Two folders of one repository: the one used last starts the session.
-      if (!projects.has(key)) projects.set(key, project);
-    }
-    return { projects: [...projects.values()].slice(0, MAX_GITHUB_PROJECTS), repositoryOf };
+    const repositoriesOf = new Map<string, string[]>();
+    let folders = 0;
+    found.forEach((inFolder, index) => {
+      if (inFolder.length === 0) return;
+      repositoriesOf.set(workspaces[index].id, inFolder.map(repositoryKey));
+      const full = folders >= MAX_GITHUB_PROJECTS;
+      let added = false;
+      for (const project of inFolder) {
+        const key = repositoryKey(project);
+        const listed = projects.get(key);
+        if (listed) {
+          // Two folders of one repository: the one used last starts the session. A folder that is
+          // the repository goes before one that holds others too.
+          if (listed.folder && !project.folder) projects.set(key, project);
+        } else if (!full && projects.size < MAX_GITHUB_REPOSITORIES) {
+          projects.set(key, project);
+          added = true;
+        }
+      }
+      if (added) folders++;
+    });
+    return { projects: [...projects.values()], repositoriesOf };
   }
 
   /** The projects that have a repository on GitHub. Reads their Git settings, asks nobody. */
@@ -150,7 +187,7 @@ export class GitHubWorkReader {
    * work on its branch. Who really opened it is in the session's own events.
    */
   async sessionsOn(pr: PullRequestRef, branch?: string): Promise<string[]> {
-    const { repositoryOf } = await this.repositories();
+    const { repositoriesOf } = await this.repositories();
     const key = gitHubItemKey(pr);
     return (await this.deps.sessions())
       .filter(
@@ -159,13 +196,13 @@ export class GitHubWorkReader {
           gitHubItemsIn(session.prompt).includes(key) ||
           (!!branch &&
             session.branch === branch &&
-            repositoryOf.get(session.workspaceId) === repositoryKey(pr)),
+            repositoriesOf.get(session.workspaceId)?.includes(repositoryKey(pr))),
       )
       .map((session) => session.id);
   }
 
   async read(force = false): Promise<GitHubWork> {
-    const { projects, repositoryOf } = await this.repositories();
+    const { projects, repositoriesOf } = await this.repositories();
     const results: GitHubProjectWork[] = Array.from({ length: projects.length });
     let next = 0;
     await Promise.all(
@@ -182,7 +219,7 @@ export class GitHubWorkReader {
           .map((project) => this.problems.get(repositoryKey(project)))
           .reduce((all, one) => (all === one ? all : undefined))
       : undefined;
-    const { byItem, byBranch } = sessionsByItem(await this.deps.sessions(), repositoryOf);
+    const { byItem, byBranch } = sessionsByItem(await this.deps.sessions(), repositoriesOf);
     return {
       projects: results.map((project) => ({
         ...project,
@@ -205,14 +242,14 @@ export class GitHubWorkReader {
     const age = this.now() - (this.asked.get(key) ?? -Infinity);
     // The same answer can belong to another folder by now.
     if (cached && age >= 0 && age < (force ? REFRESH_MIN_MS : GITHUB_WORK_FRESH_MS))
-      return { ...cached, ...project };
+      return { ...cached, folder: undefined, ...project };
     let request = this.inFlight.get(key);
     if (!request) {
       request = this.ask(project, cached).finally(() => this.inFlight.delete(key));
       this.inFlight.set(key, request);
     }
     const work = await request;
-    return { ...work, ...project };
+    return { ...work, folder: undefined, ...project };
   }
 
   private async ask(

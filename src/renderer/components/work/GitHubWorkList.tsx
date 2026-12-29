@@ -234,7 +234,7 @@ export function GitHubWorkList({
   onOpenTask: (taskId: string) => void;
   /** Absent where pull requests can only be read on GitHub. */
   onOpenPullRequest?: OpenPullRequest;
-  onStart: (workspaceId: string, item: GitHubItem) => void;
+  onStart: (project: GitHubProject, item: GitHubItem) => void;
 }) {
   const { projects, work, loading, failed } = useGitHubWork();
   useEffect(() => {
@@ -249,7 +249,7 @@ export function GitHubWorkList({
   );
   const sections = gitHubSections(shown, watches, filters);
   const isFiltered = filters.query.trim() !== "" || filters.project !== "";
-  const workspaceOf = new Map(shown.map((project) => [projectKey(project), project.workspaceId]));
+  const projectOf = new Map(shown.map((project) => [projectKey(project), project]));
   const problem = failed ? "The list couldn't be read." : work?.problem;
   const errors = problem ? [] : shown.filter((project) => project.error);
   // GitHub gives at most fifty of each kind; the rest is one click away.
@@ -346,8 +346,8 @@ export function GitHubWorkList({
                   onOpenTask={onOpenTask}
                   onOpenPullRequest={onOpenPullRequest}
                   onStart={() => {
-                    const workspaceId = workspaceOf.get(projectKey(item));
-                    if (workspaceId) onStart(workspaceId, item);
+                    const itsProject = projectOf.get(projectKey(item));
+                    if (itsProject) onStart(itsProject, item);
                   }}
                 />
               ))}

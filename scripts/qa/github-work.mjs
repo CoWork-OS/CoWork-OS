@@ -1,7 +1,7 @@
 // node scripts/qa/drive-desktop.mjs scripts/qa/github-work.mjs --sessions=2 --theme=calm --shots=/tmp/cowork-github-work
 //
-// Lists what is open on GitHub in two projects, starts a session on an issue, and finds that
-// session again from the list. `gh` is answered inside the disposable app and never started:
+// Lists what is open on GitHub in two projects and in a folder of two repositories, starts a
+// session on an issue, and finds that session again from the list. `gh` is answered inside the disposable app and never started:
 // nothing reaches GitHub.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -55,6 +55,8 @@ const GITHUB = {
     64,
   ),
   "stock-example": repository([], [item(3, "Show which items are nearly out", 8, "kim")]),
+  "shop-web": repository([item(51, "Show the delivery date in the basket", 6, "kim")], []),
+  "shop-api": repository([], [item(52, "Return the delivery date with an order", 7, "sam")]),
 };
 
 async function until(read, explain) {
@@ -96,7 +98,7 @@ const install = (app) =>
   }, GITHUB);
 
 export default async function githubWork({ app, model, page, profile, seeded, shot }) {
-  // Two projects on GitHub and one that isn't.
+  // Two projects on GitHub, a folder that holds two repositories, and one that isn't on GitHub.
   const checkout = (folder, name) => {
     fs.mkdirSync(folder, { recursive: true });
     const git = (...args) => execFileSync("git", ["-C", folder, ...args], { stdio: "pipe" });
@@ -112,13 +114,14 @@ export default async function githubWork({ app, model, page, profile, seeded, sh
   };
   assert(seeded.workspace.path.startsWith(profile));
   checkout(path.join(profile, "stock"), "stock-example");
+  for (const name of ["shop-web", "shop-api"]) checkout(path.join(profile, "shop", name), name);
   fs.mkdirSync(path.join(profile, "notes"), { recursive: true });
   await page.evaluate(
     async (folders) => {
       for (const [name, folder] of folders)
         await window.electronAPI.createWorkspace({ name, path: folder });
     },
-    ["stock", "notes"].map((name) => [name, path.join(profile, name)]),
+    ["stock", "shop", "notes"].map((name) => [name, path.join(profile, name)]),
   );
   await install(app);
   const calls = () => app.evaluate(() => globalThis.__githubWorkQa.calls);
@@ -135,17 +138,18 @@ export default async function githubWork({ app, model, page, profile, seeded, sh
   assert.deepEqual(await calls(), [], "Opening Work must not ask GitHub");
   await tab().click();
   await section("Issues").waitFor();
+  await shot("1-list");
   assert.deepEqual(await titles("For you"), [
     "Keep the first order per ID",
     "Totals are wrong when an order has two discounts",
     "Export orders as CSV",
   ]);
   assert.deepEqual(await titles("Pull requests"), [
+    "Show the delivery date in the basket",
     "Round totals to two decimals",
     "Bump the build tools",
   ]);
-  assert.equal((await calls()).length, 2, "One question per project");
-  await shot("1-list");
+  assert.equal((await calls()).length, 4, "One question per repository");
 
   await page.getByRole("searchbox", { name: /Search pull requests/ }).fill("nearly");
   assert.deepEqual(await titles("Issues"), ["Show which items are nearly out"]);
@@ -159,6 +163,18 @@ export default async function githubWork({ app, model, page, profile, seeded, sh
   await page.getByText("stock", { exact: false }).first().waitFor();
   assert.equal(model.requests.length, before, "Nothing may start before the person sends");
 
+  // In a folder of several repositories the request says which one, and each gets the branch.
+  await openWork();
+  await page.getByRole("button", { name: "Start issue #52" }).click();
+  await until(async () => /Work on issue #52/.test(await written()), "the request");
+  assert.match(await written(), /, whose repository is in `shop-api`\./);
+  await until(
+    async () => (await launchValue(page, "Where to work")) === "worktree",
+    "a branch of its own in each repository",
+  );
+  await page.getByText(/shop-api and shop-web/).first().waitFor();
+  await shot("2-several");
+
   await openWork();
   await page.getByRole("button", { name: "Start issue #7" }).click();
   await until(async () => /Work on issue #7/.test(await written()), "the request");
@@ -166,7 +182,7 @@ export default async function githubWork({ app, model, page, profile, seeded, sh
     async () => (await launchValue(page, "Where to work")) === "worktree",
     "a branch of its own",
   );
-  await shot("2-draft");
+  await shot("3-draft");
 
   // Coming back for another one keeps the unsent request.
   await openWork();
@@ -195,7 +211,7 @@ export default async function githubWork({ app, model, page, profile, seeded, sh
   assert.equal(await page.getByRole("button", { name: "Start issue #8" }).count(), 0);
   assert.equal((await titles("Issues")).at(-1), STRANGER);
   await back.scrollIntoViewIfNeeded();
-  await shot("3-started");
+  await shot("4-started");
   await back.click();
   await page.getByText("I read the issue and fixed it.").first().waitFor();
 
@@ -208,7 +224,7 @@ export default async function githubWork({ app, model, page, profile, seeded, sh
   await page.getByRole("button", { name: "Refresh from GitHub" }).click();
   await page.locator(".gh-work code", { hasText: "gh auth login" }).waitFor();
   assert((await titles("Pull requests")).length > 0, "The last list must stay");
-  await shot("4-signed-out");
+  await shot("5-signed-out");
   const asked = await calls();
   assert(
     asked.every((args) => args[0] === "api" && !args.join(" ").includes("mutation")),

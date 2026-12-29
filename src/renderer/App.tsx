@@ -440,7 +440,7 @@ import { resolveComposerDraftOwnerContext } from "./utils/composer-draft-owner";
 import { taskSurfaceStore } from "./state/task-surface-store";
 import { composerDraftStore } from "./state/composer-draft-store";
 import { draftGitHubSession } from "./utils/github-work-draft";
-import type { GitHubItem } from "../shared/github-work";
+import type { GitHubItem, GitHubProject } from "../shared/github-work";
 import { titleFromRequest } from "../shared/session-title";
 import { prefetchWhenIdle } from "./utils/idle-prefetch";
 import { preloadableLazy } from "./utils/preloadable-lazy";
@@ -8480,10 +8480,10 @@ export function App() {
     [closeSidebarDrawer, selectWorkspaceForDraft, clearRemoteTaskView],
   );
 
-  const handleStartGitHubItem = async (workspaceId: string, item: GitHubItem) => {
+  const handleStartGitHubItem = async (project: GitHubProject, item: GitHubItem) => {
     const workspace = await window.electronAPI
       .listWorkspaces()
-      .then((list) => list.find((candidate) => candidate.id === workspaceId))
+      .then((list) => list.find((candidate) => candidate.id === project.workspaceId))
       .catch(() => undefined);
     if (!workspace) {
       addToast({ type: "error", title: "Error", message: "Could not open this project" });
@@ -8493,7 +8493,7 @@ export function App() {
       closeSidebarDrawer();
       clearRemoteTaskView();
       setCurrentView("main");
-      draftGitHubSession(composerDraftStore, workspace.id, item).catch(() =>
+      draftGitHubSession(composerDraftStore, project, item).catch(() =>
         addToast({
           type: "error",
           title: "Couldn't write the request",
@@ -10964,9 +10964,7 @@ export function App() {
                   questions={workQuestions}
                   onNextAttentionSession={goToNextAttentionSession}
                   onOpenTask={(taskId) => void openTaskById(taskId)}
-                  onStartGitHubItem={(workspaceId, item) =>
-                    void handleStartGitHubItem(workspaceId, item)
-                  }
+                  onStartGitHubItem={(project, item) => void handleStartGitHubItem(project, item)}
                   onTasksChanged={refreshTaskLists}
                   hasMoreTasks={hasMoreTasks}
                   onLoadMoreTasks={loadMoreTasks}

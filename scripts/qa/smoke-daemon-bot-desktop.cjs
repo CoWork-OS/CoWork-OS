@@ -351,8 +351,7 @@ async function chooseComputers(page, shot) {
   });
   await page.reload();
   const main = page.getByRole("navigation", { name: "Main", exact: true });
-  await main.getByRole("button", { name: "More", exact: true }).click();
-  await main.getByRole("menuitem", { name: "Build", exact: true }).click();
+  await main.getByRole("button", { name: "Build", exact: true }).click();
   await page.getByLabel("Task computer").selectOption("bot-desktop");
   await page.getByRole("button", { name: /^Permission access mode/ }).click();
   await page.getByRole("menuitemradio", { name: /Full access/ }).click();

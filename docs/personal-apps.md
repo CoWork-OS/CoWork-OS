@@ -99,7 +99,7 @@ Definitions, versions, pins and records live in the active profile database and 
 
 ## Supported apps
 
-An app can define up to eight collections with text, number, fixed-currency, date, boolean, choice and relation fields. It can provide tables, boards, calendars, filters, sorts, counts and numeric totals, a record editor, local text drafts, Gmail draft actions, and one-time reminders. Message templates support literal text and substitutions from ordinary fields. Building custom websites and interactive prototypes remains available in the existing Build view. [Build view](live-canvas.md#build-view-calm)
+An app can define up to eight collections with text, number, fixed-currency, date, boolean, choice and relation fields. It can provide tables, boards, calendars, filters, sorts, counts and numeric totals, a record editor, local text drafts, Gmail draft actions, and one-time reminders. Message templates support literal text and substitutions from ordinary fields. Building custom websites and interactive prototypes remains available in the existing Build view. [Build view](live-canvas.md#build-view)
 
 ## Desktop acceptance
 

@@ -2848,14 +2848,6 @@ html.visual-calm .calm-sidebar .cli-task-item.selected {
   box-shadow: var(--calm-sidebar-active-shadow);
 }
 
-html.visual-calm .calm-sidebar .calm-segmented {
-  background: var(--calm-surface-muted);
-}
-
-html.visual-calm .calm-sidebar .calm-segmented > button.active {
-  background: var(--calm-sidebar-active);
-}
-
 /* Keep the primary action and search on the same grid as the list. */
 html.visual-calm .calm-sidebar .sidebar-panel-new[data-action="session"] {
   min-height: 36px;

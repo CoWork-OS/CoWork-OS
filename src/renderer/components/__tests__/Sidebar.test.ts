@@ -44,7 +44,7 @@ describe("Sidebar top-level destinations", () => {
     expect(markup).not.toContain('aria-label="Search sessions"');
   });
 
-  describe("Calm workspace switch", () => {
+  describe("Calm panel", () => {
     afterEach(() => {
       vi.unstubAllGlobals();
     });
@@ -66,16 +66,10 @@ describe("Sidebar top-level destinations", () => {
       );
     };
 
-    it("shows Home, Build, and Bots and marks the destination in view", () => {
+    it("leaves Home, Build and Bots to the rail", () => {
       const markup = renderCalm("build");
-      expect(markup).toContain("sidebar-panel-segments");
-      expect(markup).toMatch(/aria-selected="true" class="active">Build<\/button>/);
-      expect(markup).toMatch(/aria-selected="false" class="">Home<\/button>/);
-      expect(markup).toContain(">Bots</button>");
-    });
-
-    it("selects no segment for destinations outside the switch", () => {
-      expect(renderCalm("inbox")).not.toContain('aria-selected="true"');
+      expect(markup).not.toContain('role="tab"');
+      expect(markup).not.toMatch(/>(Home|Build|Bots)<\/button>/);
     });
 
     it("names the primary button after what the panel shows", () => {

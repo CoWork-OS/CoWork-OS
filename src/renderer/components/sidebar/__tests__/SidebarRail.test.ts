@@ -23,7 +23,7 @@ describe("SidebarRail", () => {
     vi.unstubAllGlobals();
   });
 
-  it("renders fixed destinations, then More, then pinned items, with Settings last", () => {
+  it("renders fixed destinations, then pinned ones, then More, with Settings last", () => {
     const markup = renderRail();
     const order = [
       "Home",
@@ -32,14 +32,15 @@ describe("SidebarRail", () => {
       "Bots",
       "Automations",
       "Library",
-      "More",
+      "Build",
       "Devices",
+      "More",
       "Settings",
     ].map((label) => markup.indexOf(`aria-label="${label}"`));
 
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(markup).toContain('class="sidebar-rail-divider"');
+    expect(markup).not.toContain("sidebar-rail-divider");
     expect(markup).not.toContain('aria-label="Mission Control"');
     expect(markup).toContain('aria-label="Library"');
   });
@@ -62,7 +63,6 @@ describe("SidebarRail", () => {
       unseenCompletedTaskIds: [],
       onSelectTask: () => {},
       onNewSession: () => {},
-      onShowHome: () => {},
       onNewProjectSession: () => {},
     };
     const markup = renderRail({ strip });
@@ -87,7 +87,6 @@ describe("SidebarRail", () => {
   it("highlights More while an unpinned More destination is open", () => {
     const markup = renderRail({ activeId: "missionControl", initialPinnedIds: [] });
     expect(markup).toMatch(/class="sidebar-rail-btn active"[^>]*aria-expanded="false"/);
-    expect(markup).not.toContain("sidebar-rail-divider");
   });
 
   it("shows an installable update as its own item above Settings", () => {
@@ -121,7 +120,7 @@ describe("SidebarRail", () => {
     const markup = renderRail({ initialPinnedIds: ["missionControl"] });
     expect(markup).not.toContain("sidebar-rail-label");
     expect(markup).toMatch(
-      /aria-label="Mission Control"[^>]*data-tooltip="Mission Control \(Ctrl\+7\)"/,
+      /aria-label="Mission Control"[^>]*data-tooltip="Mission Control \(Ctrl\+8\)"/,
     );
     expect(markup).toMatch(/aria-label="More"[^>]*data-tooltip="More"/);
   });
@@ -129,7 +128,7 @@ describe("SidebarRail", () => {
   it("numbers the rail for Ctrl+1–9, pinned items included", () => {
     const markup = renderRail();
     expect(markup).toMatch(/aria-keyshortcuts="Control\+1" data-tooltip="Home \(Ctrl\+1\)"/);
-    expect(markup).toMatch(/aria-keyshortcuts="Control\+7" data-tooltip="Devices \(Ctrl\+7\)"/);
+    expect(markup).toMatch(/aria-keyshortcuts="Control\+8" data-tooltip="Devices \(Ctrl\+8\)"/);
     // More and Settings aren't destinations to number.
     expect(markup).not.toMatch(/aria-label="More"[^>]*aria-keyshortcuts/);
     expect(markup).not.toMatch(/aria-label="Settings"[^>]*aria-keyshortcuts/);

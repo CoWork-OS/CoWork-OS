@@ -125,19 +125,13 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
   };
   const openBuild = async () => {
     if (!(await page.getByLabel("Describe what to build").isVisible())) {
-      const build = page.getByText("Build", { exact: true }).filter({ visible: true }).first();
-      if (!(await build.count()))
-        await page.locator('.sidebar-rail-btn[aria-label="More"]').click();
-      await build.click();
+      await page.locator('.sidebar-rail [data-destination="build"]').click();
     }
     await page.getByLabel("Describe what to build").waitFor();
   };
   const openProject = async () => {
-    if (
-      !(await prior().isVisible()) &&
-      (await page.getByText("Home", { exact: true }).filter({ visible: true }).count())
-    ) {
-      await page.getByText("Home", { exact: true }).filter({ visible: true }).first().click();
+    if (!(await prior().isVisible())) {
+      await page.locator('.sidebar-rail [data-destination="home"]').click();
     }
     await prior().click();
     await page.locator(".title-bar-panel-toggle").waitFor();

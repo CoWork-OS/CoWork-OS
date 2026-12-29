@@ -9705,6 +9705,10 @@ export class WorktreeInfoStore {
       fields.push("merge_result = ?");
       values.push(JSON.stringify(updates.mergeResult));
     }
+    if (updates.repositories !== undefined) {
+      fields.push("repositories = ?");
+      values.push(JSON.stringify(updates.repositories));
+    }
 
     if (fields.length === 0) return;
 
@@ -9723,16 +9727,11 @@ export class WorktreeInfoStore {
     this.db.transaction(() => {
       const repositories = this.findByTaskId(taskId)?.repositories;
       if (!repositories?.some((item) => item.path === repository)) return;
-      this.db
-        .prepare("UPDATE worktree_info SET repositories = ? WHERE task_id = ?")
-        .run(
-          JSON.stringify(
-            repositories.map((item) =>
-              item.path === repository ? { ...item, ...updates, path: item.path } : item,
-            ),
-          ),
-          taskId,
-        );
+      this.update(taskId, {
+        repositories: repositories.map((item) =>
+          item.path === repository ? { ...item, ...updates, path: item.path } : item,
+        ),
+      });
     })();
   }
 

@@ -145,7 +145,7 @@ export function useAgentSessions(input: {
 /** The agent of an older session, after it was removed from the list. */
 const goneAgent = (runtime: ConnectedAgentRuntimeConfig): ConnectedAgentView => ({
   id: runtime.agentId,
-  program: "opencode",
+  program: "registry",
   name: runtime.name || "Removed agent",
   enabled: false,
   variables: [],

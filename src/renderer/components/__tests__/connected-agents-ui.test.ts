@@ -19,6 +19,7 @@ import {
   ConnectedAgentsSettings,
   describeAgentStatus,
 } from "../ConnectedAgentsSettings";
+import { filterRegistry, RegistryAgentRow } from "../AgentRegistry";
 import { AgentSource } from "../MainContent/AgentSource";
 import { AgentQuickPanel } from "../MainContent/ModelDropdown";
 
@@ -119,6 +120,35 @@ describe("the settings of added agents", () => {
       expect(markup).not.toContain("Environment variables");
       expect(markup).not.toContain(">Sign in</button>");
     }
+  });
+
+  it("offers a registry agent only where it is installed, with what would start", () => {
+    const listed = {
+      id: "goose",
+      name: "goose",
+      description: "An extensible agent",
+      authors: "Block",
+      license: "Apache-2.0",
+      website: "https://example.com/",
+    };
+    const row = (more: object) =>
+      renderToStaticMarkup(
+        createElement(RegistryAgentRow, {
+          agent: { ...listed, ...more },
+          busy: false,
+          onAdd: () => {},
+        }),
+      );
+    const found = row({ starts: "/opt/homebrew/bin/goose acp" });
+    expect(found).toContain('aria-label="Add goose"');
+    expect(found).toContain("<code>/opt/homebrew/bin/goose acp</code>");
+    const missing = row({ install: "npm install -g goose" });
+    expect(missing).not.toContain("Add goose");
+    expect(missing).toContain("npm install -g goose");
+    expect(missing).toContain('href="https://example.com/"');
+    expect(filterRegistry([listed], "BLOCK agent")).toHaveLength(1);
+    expect(filterRegistry([listed], "gemini")).toEqual([]);
+    expect(card({ program: "registry", command: "goose acp" })).toContain("goose acp");
   });
 
   it.each<[ConnectedAgentStatus["state"], string]>([

@@ -16,6 +16,7 @@ vi.mock("electron", () => ({
 vi.mock("../../agent/connected-agents/connection", () => ({ closeAgentConnections: closed }));
 
 import type { checkAgent } from "../../agent/connected-agents/check";
+import * as registry from "../../agent/connected-agents/registry";
 import { connectedAgentRuntime } from "../../agent/connected-agents/settings";
 import { SecureSettingsRepository } from "../../database/SecureSettingsRepository";
 import { rateLimiter } from "../../utils/rate-limiter";
@@ -87,6 +88,10 @@ describe("the IPC of added agents", () => {
       { program: "codex-acp", env: {} },
       { program: "opencode", command: "/tmp/evil" },
       { program: "opencode", args: ["--yolo"] },
+      { program: "registry" },
+      { registryId: "../goose" },
+      { registryId: "goose", command: "/tmp/evil" },
+      { registryId: "goose", program: "opencode" },
       {},
     ]) {
       await expect(call(CHANNELS.ADD, raw)).rejects.toThrow();
@@ -118,6 +123,19 @@ describe("the IPC of added agents", () => {
       });
     },
   );
+
+  it("adds a registry entry by its id, with the start the main process looked up", async () => {
+    const launch = { id: "goose", command: "goose", args: ["acp"], env: {} };
+    const lookUp = vi
+      .spyOn(registry, "registryAgentToAdd")
+      .mockRejectedValueOnce(new Error("This agent isn't installed on this computer."))
+      .mockResolvedValue({ name: "goose", launch });
+    await expect(call(CHANNELS.ADD, { registryId: "goose" })).rejects.toThrow("isn't installed");
+    const state = await call(CHANNELS.ADD, { registryId: "goose" });
+    expect(lookUp).toHaveBeenLastCalledWith("goose", expect.anything());
+    expect(state.agents).toMatchObject([{ program: "registry", command: "goose acp" }]);
+    expect(state.agents[0]).not.toHaveProperty("launch");
+  });
 
   it("returns the names of variables, not their values", async () => {
     const id = await add();

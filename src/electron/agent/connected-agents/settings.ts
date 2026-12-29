@@ -11,6 +11,7 @@ import {
   MAX_CONNECTED_AGENTS,
   optionsForModel,
   type ConnectedAgentChoices,
+  type ConnectedAgentKind,
   type ConnectedAgentModelOptions,
   type ConnectedAgentOption,
   type ConnectedAgentProgram,
@@ -18,10 +19,12 @@ import {
   type ConnectedAgentUpdate,
   type ConnectedAgentView,
 } from "../../../shared/connected-agents";
+import { assertNotAnthropicSubscriptionToken } from "../../../shared/anthropic-subscription-token";
 import type { ConnectedAgentRuntimeConfig } from "../../../shared/types";
 import { SecureSettingsRepository } from "../../database/SecureSettingsRepository";
 import { createLogger } from "../../utils/logger";
 import { connectedAgentErrors } from "./errors";
+import { launchSchema, type RegistryLaunch } from "./registry";
 import { isRecord, text } from "./rpc";
 
 const log = createLogger("ConnectedAgents");
@@ -29,7 +32,9 @@ const CATEGORY = "connected-agents";
 
 export interface SavedAgent {
   id: string;
-  program: ConnectedAgentProgram;
+  program: ConnectedAgentKind;
+  /** For an agent from the registry: how it starts, as it was listed when it was added. */
+  launch?: RegistryLaunch;
   name: string;
   enabled: boolean;
   /** Values never leave the main process, except into the agent's own environment. */
@@ -63,13 +68,19 @@ const stringRecord = (value: unknown): Record<string, string> =>
 
 function readAgent(value: unknown): SavedAgent | null {
   if (!isRecord(value)) return null;
-  const program = CONNECTED_AGENT_PROGRAMS.find((known) => known === value.program);
+  const known = CONNECTED_AGENT_PROGRAMS.find((program) => program === value.program);
+  const launch =
+    value.program === "registry" ? launchSchema.safeParse(value.launch).data : undefined;
+  const program = known ?? (launch && "registry");
   const id = text(value.id);
   if (!program || !id) return null;
   return {
     id,
     program,
-    name: cleanName(text(value.name)) || CONNECTED_AGENT_PROGRAM_LABELS[program],
+    ...(launch ? { launch } : {}),
+    name:
+      cleanName(text(value.name)) ||
+      (known ? CONNECTED_AGENT_PROGRAM_LABELS[known] : (launch?.id ?? "")),
     enabled: value.enabled === true,
     variables: allowsAgentVariables(program) ? stringRecord(value.variables) : {},
     status: isRecord(value.status) ? (value.status as unknown as ConnectedAgentStatus) : UNCHECKED,
@@ -102,18 +113,22 @@ export class ConnectedAgentsStore {
     this.store({ chosen: id });
   }
 
-  static add(program: ConnectedAgentProgram): SavedAgent {
+  static add(added: ConnectedAgentProgram | { name: string; launch: RegistryLaunch }): SavedAgent {
     const agents = this.list();
     if (agents.length >= MAX_CONNECTED_AGENTS) {
       throw new Error(`CoWork keeps up to ${MAX_CONNECTED_AGENTS} agents. Remove one first.`);
     }
-    const label = CONNECTED_AGENT_PROGRAM_LABELS[program];
+    const known = typeof added === "string";
+    const label = known
+      ? CONNECTED_AGENT_PROGRAM_LABELS[added]
+      : cleanName(added.name) || added.launch.id;
     const names = new Set(agents.map((agent) => agent.name));
     let name = label;
     for (let number = 2; names.has(name); number += 1) name = `${label} ${number}`;
     const agent: SavedAgent = {
       id: randomUUID(),
-      program,
+      program: known ? added : "registry",
+      ...(known ? {} : { launch: added.launch }),
       name,
       enabled: true,
       variables: {},
@@ -140,6 +155,7 @@ export class ConnectedAgentsStore {
         if (value.length > MAX_AGENT_VARIABLE_VALUE || value.includes("\0")) {
           throw new Error("This value is too long or can't be used in a variable.");
         }
+        assertNotAnthropicSubscriptionToken(value);
         variables[name] = value;
         if (Object.keys(variables).length > MAX_AGENT_VARIABLES) {
           throw new Error(`An agent takes up to ${MAX_AGENT_VARIABLES} variables.`);
@@ -262,6 +278,10 @@ export function connectedAgentRuntime(
 }
 
 export function toView(agent: SavedAgent): ConnectedAgentView {
-  const { variables, ...rest } = agent;
-  return { ...rest, variables: Object.keys(variables).sort() };
+  const { variables, launch, ...rest } = agent;
+  return {
+    ...rest,
+    ...(launch ? { command: [launch.command, ...launch.args].join(" ") } : {}),
+    variables: Object.keys(variables).sort(),
+  };
 }

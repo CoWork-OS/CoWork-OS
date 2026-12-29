@@ -28,7 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        # 24.04, not latest: native modules built on a newer Ubuntu don't load on older systems.
+        os: [macos-latest, windows-latest, ubuntu-24.04]
 
     steps:
       - name: Checkout code

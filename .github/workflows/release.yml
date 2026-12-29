@@ -112,7 +112,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        # 24.04, not latest: native modules built on a newer Ubuntu don't load on older systems.
+        os: [macos-latest, windows-latest, ubuntu-24.04]
 
     steps:
       - name: Checkout code
@@ -328,9 +329,9 @@ jobs:
           fi
           npm run package:desktop:smoke "${smoke_args[@]}"
 
-      - name: Smoke the .rpm on Fedora
+      - name: Smoke the Linux packages on the oldest and newest Ubuntu LTS and Fedora
         if: runner.os == 'Linux'
-        run: bash scripts/ci/smoke-linux-rpm.sh
+        run: bash scripts/ci/smoke-linux-containers.sh
 
       - name: Sign release artifacts
         shell: bash

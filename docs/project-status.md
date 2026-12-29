@@ -704,7 +704,6 @@ Expected behavior:
 - Agent Integrity and Trap Defense runtime across ingestion, memory, approvals, and delegation
 - VM sandbox using macOS Virtualization.framework
 - Network egress controls with proxy
-- Linux desktop support
 - Web Browser Mode (`--serve`) — full app accessible from any browser via HTTP/WebSocket
 
 The architecture is extensible. All future features can be added without refactoring core systems.

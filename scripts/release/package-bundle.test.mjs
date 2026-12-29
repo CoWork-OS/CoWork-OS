@@ -217,7 +217,7 @@ test("verifyEvidence accepts an in-progress origin run with all required jobs su
             "Hardening Release Gate",
             "Release (macos-latest)",
             "Release (windows-latest)",
-            "Release (ubuntu-latest)",
+            "Release (ubuntu-24.04)",
             "Release Linux server package",
           ].map((name) => ({
             name,
@@ -458,7 +458,7 @@ for (const scenario of [
           "Hardening Release Gate",
           "Release (macos-latest)",
           "Release (windows-latest)",
-          "Release (ubuntu-latest)",
+          "Release (ubuntu-24.04)",
           "Release Linux server package",
           "Prepare registry packages",
         ].map((name) => ({

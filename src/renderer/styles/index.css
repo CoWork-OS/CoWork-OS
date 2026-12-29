@@ -21823,7 +21823,8 @@ html.platform-native-frame {
 }
 
 html.platform-native-frame .title-bar {
-  position: static;
+  /* In the flow, and still what the session header inside it is placed against. */
+  position: relative;
   z-index: auto;
   height: 38px;
   min-height: 38px;

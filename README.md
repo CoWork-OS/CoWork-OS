@@ -96,6 +96,13 @@ curl -fsSL https://coworkosapp.com/install.sh | bash
 irm https://coworkosapp.com/install.ps1 | iex
 ```
 
+**Linux** (64-bit): download the `.deb` (Ubuntu, Debian) or the `.rpm` (Fedora) from [GitHub Releases](https://github.com/CoWork-OS/CoWork-OS/releases/latest), from the first release after 0.5.66, and install it from its folder. Computer use and a few other features need macOS or Windows: [what works on Linux](docs/linux-installation.md#what-works-on-linux).
+
+```bash
+sudo apt install ./cowork-os_*_amd64.deb     # Ubuntu, Debian
+sudo dnf install ./cowork-os-*.x86_64.rpm    # Fedora
+```
+
 **Any platform with Node.js 24**, including Intel Macs. Installs the desktop app and the `cowork` CLI:
 
 ```bash

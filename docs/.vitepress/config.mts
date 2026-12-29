@@ -50,6 +50,7 @@ export default defineConfig({
           { text: "Getting Started", link: "/getting-started" },
           { text: "macOS Installation", link: "/macos-installation" },
           { text: "Windows Installation", link: "/windows-installation" },
+          { text: "Linux Installation", link: "/linux-installation" },
           { text: "Feature Tour", link: "/feature-tour" },
           { text: "CoWork CLI", link: "/cli" },
           { text: "Beginner's Guide", link: "/cowork-school" },

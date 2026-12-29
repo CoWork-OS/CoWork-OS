@@ -1,6 +1,7 @@
 import { useState, useEffect, type ReactNode } from "react";
 import { DictationSetupChecklist } from "./DictationSetupChecklist";
 import { SettingsRow, SettingsSwitch } from "./memory/SettingsRow";
+import { hasHostMethod } from "../host/browser-capabilities";
 import "./memory-hub-settings.css";
 import {
   NOTIFICATION_SOUND_NAMES,
@@ -45,7 +46,9 @@ export function TraySettings({ section }: TraySettingsProps) {
   const [platform] = useState(detectPlatform);
   const isMacOS = platform === "darwin";
   const isLinux = platform === "linux";
-  const supported = isMacOS || isLinux || platform === "win32";
+  // In a browser these belong to the computer CoWork runs on, which may have no desktop.
+  const supported =
+    (isMacOS || isLinux || platform === "win32") && hasHostMethod("getTraySettings");
   const [settings, setSettings] = useState<TraySettingsType | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);

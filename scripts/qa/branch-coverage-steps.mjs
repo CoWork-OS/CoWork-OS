@@ -103,9 +103,7 @@ export default async function cover(context) {
   console.log("Initial coverage", finished, "ms", body.replaceAll("\n", " "));
   await dialog.getByLabel("Close branch review").click();
   if (count < 9) return;
-  const build = page.getByText("Build", { exact: true }).filter({ visible: true }).first();
-  if (!(await build.count())) await page.locator('.sidebar-rail-btn[aria-label="More"]').click();
-  await build.click();
+  await page.locator('.sidebar-rail [data-destination="build"]').click();
   const list = page.getByRole("region", { name: "Merge review", exact: true });
   await list.waitFor({ timeout: 60_000 });
   const next = list.getByRole("button", { name: "Next", exact: true });

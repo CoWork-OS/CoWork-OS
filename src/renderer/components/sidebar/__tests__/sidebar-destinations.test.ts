@@ -80,23 +80,17 @@ describe("getSidebarRailLayout", () => {
       "agents",
       "automations",
       "library",
-    ]);
-    expect(ids(desktop.more)).toEqual([
-      "devices",
-      "missionControl",
       "build",
-      "projectPlan",
-      "personalApps",
-      "addTools",
     ]);
+    expect(ids(desktop.more)).toEqual(["devices", "missionControl", "projectPlan", "personalApps"]);
     const browser = getSidebarRailLayout({ isCalm: false, isBrowserHost: true }, []);
     expect(ids(browser.rail)).not.toContain("work");
-    expect(ids(browser.more)).not.toContain("build");
+    expect(ids(browser.rail)).not.toContain("build");
 
     const calm = getSidebarRailLayout({ isCalm: true, isBrowserHost: false }, []);
     expect(ids(calm.rail).slice(0, 3)).toEqual(["home", "work", "team"]);
     expect(ids(calm.rail)).toContain("library");
-    expect(ids(calm.more)).toContain("build");
+    expect(ids(calm.rail)).toContain("build");
     expect(ids(calm.more)).toContain("personalApps");
     expect(ids(getSidebarRailLayout({ isCalm: true, isBrowserHost: true }, []).more)).not.toContain(
       "personalApps",
@@ -106,13 +100,29 @@ describe("getSidebarRailLayout", () => {
     expect(ids(calm.rail)).toContain("agents");
   });
 
-  it("orders pinned items by pin order and drops ones that are not visible", () => {
-    const layout = getSidebarRailLayout({ isCalm: false, isBrowserHost: false }, [
-      "missionControl",
+  it("lists each destination once: on the rail, or in More until it is pinned", () => {
+    for (const context of [
+      desktopContext,
+      calmContext,
+      { isCalm: true, isBrowserHost: true },
+      { isCalm: false, isBrowserHost: true },
+    ]) {
+      const { rail, more } = getSidebarRailLayout(context, []);
+      const all = ids([...rail, ...more]);
+      expect(new Set(all).size).toBe(all.length);
+    }
+  });
+
+  it("puts pinned items after the fixed ones, in pin order", () => {
+    // Build was a pin before it moved to the rail; it shows once, in its fixed place.
+    const pins = ["missionControl", "build", "devices"] as const;
+    const layout = getSidebarRailLayout(desktopContext, pins);
+    expect(ids(layout.rail).slice(-4)).toEqual(["library", "build", "missionControl", "devices"]);
+    // In Calm, Devices is part of Team.
+    expect(ids(getSidebarRailLayout(calmContext, pins).rail).slice(-2)).toEqual([
       "build",
-      "devices",
+      "missionControl",
     ]);
-    expect(ids(layout.pinned)).toEqual(["missionControl", "build", "devices"]);
   });
 
   it("hides Git Changes on the desktop app", () => {
@@ -126,17 +136,34 @@ describe("getSidebarRailLayout", () => {
       [],
       ["automations", "inbox"],
     );
-    expect(ids(layout.rail)).toEqual(["automations", "inbox", "home", "work", "agents", "library"]);
+    expect(ids(layout.rail)).toEqual([
+      "automations",
+      "inbox",
+      "home",
+      "work",
+      "agents",
+      "library",
+      "build",
+    ]);
+  });
+
+  it("lets a saved order place pinned items among the fixed ones", () => {
+    const layout = getSidebarRailLayout(
+      desktopContext,
+      ["devices", "missionControl"],
+      ["home", "missionControl", "work"],
+    );
+    expect(ids(layout.rail).slice(0, 3)).toEqual(["home", "missionControl", "work"]);
+    expect(ids(layout.rail).at(-1)).toBe("devices");
   });
 });
 
 describe("rail shortcuts and reordering", () => {
-  it("numbers at most nine destinations, rail first then pinned", () => {
+  it("numbers at most nine destinations, top to bottom", () => {
     const layout = getSidebarRailLayout({ isCalm: true, isBrowserHost: false }, [
       "devices",
       "missionControl",
-      "build",
-      "addTools",
+      "projectPlan",
     ]);
     const targets = getSidebarRailShortcutTargets(layout);
     expect(targets).toHaveLength(9);
@@ -149,8 +176,8 @@ describe("rail shortcuts and reordering", () => {
       "agents",
       "automations",
       "library",
-      "missionControl",
       "build",
+      "missionControl",
     ]);
   });
 
@@ -173,20 +200,17 @@ describe("rail shortcuts and reordering", () => {
 
   it("treats an order matching the default as not custom", () => {
     const context = { isCalm: false, isBrowserHost: false };
-    expect(isCustomSidebarRailOrder(context, [])).toBe(false);
-    expect(isCustomSidebarRailOrder(context, ["home", "work", "inbox", "agents"])).toBe(false);
-    expect(isCustomSidebarRailOrder(context, ["inbox", "home"])).toBe(true);
-    // Calm's Library sits last by default, so naming it last isn't custom either.
+    expect(isCustomSidebarRailOrder(context, [], [])).toBe(false);
+    expect(isCustomSidebarRailOrder(context, [], ["home", "work", "inbox", "agents"])).toBe(false);
+    expect(isCustomSidebarRailOrder(context, [], ["inbox", "home"])).toBe(true);
+    expect(isCustomSidebarRailOrder(context, ["devices"], ["devices", "home"])).toBe(true);
+    // An order saved while Library was the last item isn't custom now that Build follows it.
     expect(
-      isCustomSidebarRailOrder({ isCalm: true, isBrowserHost: false }, [
-        "home",
-        "work",
-        "team",
-        "inbox",
-        "agents",
-        "automations",
-        "library",
-      ]),
+      isCustomSidebarRailOrder(
+        { isCalm: true, isBrowserHost: false },
+        [],
+        ["home", "work", "team", "inbox", "agents", "automations", "library"],
+      ),
     ).toBe(false);
     // An order saved before Work existed puts Work after the items it names.
     const saved = getSidebarRailLayout(
@@ -194,7 +218,7 @@ describe("rail shortcuts and reordering", () => {
       [],
       ["home", "inbox", "agents", "automations", "library"],
     );
-    expect(ids(saved.rail).slice(-2)).toEqual(["work", "team"]);
+    expect(ids(saved.rail).slice(-3)).toEqual(["work", "team", "build"]);
   });
 
   it("shifts an item one place and stops at the ends", () => {
@@ -222,7 +246,8 @@ describe("rail pin persistence", () => {
   it("round-trips pins and ignores unknown, fixed, and duplicate ids", () => {
     const storage = memoryStorage({
       [SIDEBAR_RAIL_STORAGE_KEY]: JSON.stringify({
-        pinned: ["devices", "home", "nope", "devices", 7, "missionControl"],
+        // "addTools" and "build" were pins in earlier versions.
+        pinned: ["devices", "home", "nope", "addTools", "build", "devices", 7, "missionControl"],
       }),
     });
     expect(readPinnedSidebarDestinations(storage)).toEqual(["devices", "missionControl"]);
@@ -237,10 +262,9 @@ describe("rail pin persistence", () => {
 
   it("stores the rail order beside the pins without either resetting the other", () => {
     const storage = memoryStorage();
-    writeSidebarRailOrder(["agents", "home", "missionControl"], storage);
+    writeSidebarRailOrder(["agents", "missionControl", "home"], storage);
     writePinnedSidebarDestinations(["missionControl"], storage);
-    // Only fixed rail items belong in the order.
-    expect(readSidebarRailOrder(storage)).toEqual(["agents", "home"]);
+    expect(readSidebarRailOrder(storage)).toEqual(["agents", "missionControl", "home"]);
     expect(readPinnedSidebarDestinations(storage)).toEqual(["missionControl"]);
 
     writeSidebarRailOrder([], storage);
@@ -254,6 +278,13 @@ describe("rail pin persistence", () => {
     });
     expect(readPinnedSidebarDestinations(storage)).toEqual(["missionControl"]);
     expect(readSidebarRailOrder(storage)).toEqual([]);
+  });
+
+  it("ignores unknown and duplicate ids in a saved order", () => {
+    const storage = memoryStorage({
+      [SIDEBAR_RAIL_STORAGE_KEY]: JSON.stringify({ order: ["inbox", "addTools", 3, "inbox"] }),
+    });
+    expect(readSidebarRailOrder(storage)).toEqual(["inbox"]);
   });
 
   it("toggles a pin on and off", () => {

@@ -156,10 +156,13 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
       await previous().click();
       await page.locator(".title-bar-panel-toggle").waitFor();
       if (build) {
-        const link = page.getByText("Build", { exact: true }).filter({ visible: true }).first();
-        if (!(await link.count()))
+        // Up to 0.5.66, Build is in the More menu.
+        const link = page.locator('.sidebar-rail [data-destination="build"]');
+        if (await link.count()) await link.click();
+        else {
           await page.locator('.sidebar-rail-btn[aria-label="More"]').click();
-        await link.click();
+          await page.getByRole("menuitem", { name: "Build", exact: true }).click();
+        }
       } else {
         await button("New session").click();
       }

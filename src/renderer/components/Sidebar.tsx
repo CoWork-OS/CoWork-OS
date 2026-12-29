@@ -1007,13 +1007,6 @@ export function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): bo
   );
 }
 
-/** Calm's top-level switch; each segment is a rail destination. */
-const CALM_PANEL_SEGMENTS: ReadonlyArray<{ id: SidebarDestinationId; label: string }> = [
-  { id: "home", label: "Home" },
-  { id: "build", label: "Build" },
-  { id: "agents", label: "Bots" },
-];
-
 function SidebarComponent({
   workspace,
   tasks,
@@ -3648,26 +3641,6 @@ function SidebarComponent({
         </div>
         <div className="sidebar-panel-header-actions">{headerAccessory}</div>
       </div>
-      {isCalm && onNavigate && (
-        <div
-          className="calm-segmented sidebar-panel-segments"
-          role="tablist"
-          aria-label="Workspace"
-        >
-          {CALM_PANEL_SEGMENTS.map((segment) => (
-            <button
-              key={segment.id}
-              type="button"
-              role="tab"
-              aria-selected={activeDestinationId === segment.id}
-              className={activeDestinationId === segment.id ? "active" : ""}
-              onClick={() => onNavigate(segment.id)}
-            >
-              {segment.label}
-            </button>
-          ))}
-        </div>
-      )}
       {Boolean(pinnedPersonalApps?.length) && (
         <nav className="sidebar-app-pins" aria-label="Pinned personal apps">
           {pinnedPersonalApps?.map((app) => (

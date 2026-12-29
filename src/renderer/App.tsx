@@ -8469,7 +8469,9 @@ export function App() {
   }, []);
 
   const handleClearTaskView = async () => {
-    if (!(await selectTaskAfterDraftFlush(null))) return;
+    // Saving the draft takes a moment. Whoever has opened another page by then stays there.
+    const view = currentViewRef.current;
+    if (!(await selectTaskAfterDraftFlush(null, () => currentViewRef.current === view))) return;
     setCurrentView("main");
     setEvents([]);
     clearRemoteTaskView();
@@ -9059,7 +9061,8 @@ export function App() {
 
       switch (id) {
         case "home":
-          setCurrentView("main");
+          // Home itself, also from an open session: the session keeps its place in the list.
+          void handleClearTaskViewRef.current();
           return;
         case "work":
           setCurrentView("work");
@@ -9102,10 +9105,6 @@ export function App() {
           setPersonalAppPrompt(undefined);
           setPersonalAppSelection(null);
           setCurrentView("personalApps");
-          return;
-        case "addTools":
-          setSettingsTab("addtools");
-          setCurrentView("settings");
           return;
       }
     },
@@ -9169,7 +9168,6 @@ export function App() {
             unseenCompletedTaskIds,
             onSelectTask: handleSelectTaskFromShell,
             onNewSession: () => void handleNewSessionRef.current(),
-            onShowHome: () => void handleClearTaskViewRef.current(),
             onNewProjectSession: handleNewProjectSession,
             onKnownWorkspaces: setHomeWorkspaces,
             onProjectWorkspaceIdsChange: handleSidebarProjectWorkspaceIdsChange,

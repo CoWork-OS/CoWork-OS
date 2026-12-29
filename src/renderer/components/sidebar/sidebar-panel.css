@@ -394,22 +394,6 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
   white-space: nowrap;
 }
 
-/* Calm's Home / Build / Agents switch spans the panel under the header, on the
-   same 8px inset as the rows, 32px tall like them. */
-html.visual-calm .sidebar-panel .sidebar-panel-segments {
-  display: flex;
-  flex-shrink: 0;
-  margin: 0 var(--sb-inset) 12px;
-}
-
-html.visual-calm .sidebar-panel .sidebar-panel-segments > button {
-  flex: 1;
-  min-width: 0;
-  height: 26px;
-  padding: 0 8px;
-  font-size: 13px;
-}
-
 /* ---------- Search ---------- */
 
 .sidebar.sidebar-panel.cli-sidebar .sidebar-header-sessions {

@@ -558,6 +558,9 @@
         "(libuuid or libuuid1)",
         "mesa-libgbm",
         "alsa-lib"
+      ],
+      "fpm": [
+        "--directories=/opt/CoWork OS"
       ]
     },
     "publish": {

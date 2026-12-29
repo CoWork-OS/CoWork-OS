@@ -530,6 +530,7 @@ import {
   buildPauseDecisionFallbackFromRecentEvents,
   buildTaskTitle,
   deriveTaskHeaderPresentation,
+  findInitialPromptEventId,
   getAssistantOrCompletionText,
   getBotTranscriptSpeaker,
   formatTranscriptTime,
@@ -8404,17 +8405,10 @@ function MainContentComponent({
   }, [sessionCommands]);
   useEffect(() => () => publishSessionCommands([]), []);
 
-  const initialPromptEventId = useMemo(() => {
-    if (!trimmedPrompt) return null;
-    for (const event of events) {
-      if (getEffectiveTaskEventType(event) !== "user_message") continue;
-      const cleanedEventMessage = getUserEventDisplayMessage(event);
-      if (cleanedEventMessage === trimmedPrompt || cleanedEventMessage.startsWith(trimmedPrompt)) {
-        return event.id || null;
-      }
-    }
-    return null;
-  }, [events, trimmedPrompt]);
+  const initialPromptEventId = useMemo(
+    () => findInitialPromptEventId(events, trimmedPrompt),
+    [events, trimmedPrompt],
+  );
 
   const initialPromptAttachmentMetadata = useMemo(() => {
     if (!initialPromptEventId) return [];

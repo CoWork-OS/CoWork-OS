@@ -37,6 +37,7 @@ import {
   hasAgentReasoningPanelContent,
   type AgentReasoningPanelState,
 } from "../MainContent/task-feed-logic";
+import { findInitialPromptEventId } from "../MainContent/task-event-presentation";
 import { shouldShowCancelledTaskBanner } from "../../utils/bot-conversations";
 import { isTaskActivelyWorking } from "../../utils/task-working-state";
 import {
@@ -340,6 +341,39 @@ describe("shouldSuppressInitialPromptUserEvent", () => {
         taskCreatedAt: 10_000,
       }),
     ).toBe(false);
+  });
+
+  it.each([
+    ["starts with the opening prompt", `${initialPrompt} Then repeat it.`],
+    ["repeats the opening prompt", initialPrompt],
+  ])("keeps a follow-up sent within the first minute that %s", (_case, message) => {
+    const opening = makeEvent("opening", 10_100, "user_message", { message: initialPrompt });
+    const followUp = makeEvent("follow-up", 13_000, "user_message", {
+      message,
+      deliveryMode: "follow_up",
+      messageId: "message-1",
+    });
+    const initialPromptEventId = findInitialPromptEventId([opening, followUp], initialPrompt);
+    const isHidden = (event: TaskEvent) =>
+      shouldSuppressInitialPromptUserEvent({
+        event,
+        initialPromptEventId,
+        trimmedPrompt: initialPrompt,
+        taskCreatedAt: 10_000,
+      });
+
+    expect(initialPromptEventId).toBe("opening");
+    expect([opening, followUp].map(isHidden)).toEqual([true, false]);
+    // Only the latest part of a long session is loaded, without its opening message.
+    expect(findInitialPromptEventId([followUp], initialPrompt)).toBeNull();
+  });
+
+  it("finds an opening message that goes on after the prompt shown for it", () => {
+    const opening = makeEvent("opening", 10_100, "user_message", {
+      message: `${initialPrompt}\n\nAdded context`,
+    });
+    expect(findInitialPromptEventId([opening], initialPrompt)).toBe("opening");
+    expect(findInitialPromptEventId([opening], "")).toBeNull();
   });
 });
 

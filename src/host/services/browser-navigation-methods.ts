@@ -428,7 +428,13 @@ function safeSkillSearchResult(
     return safeEntry ? [safeEntry] : [];
   });
   return boundedJsonListResult(
-    { query, total: safeDiscoveryCount(result?.total) ?? rawEntries.length, page, pageSize },
+    {
+      query,
+      total: safeDiscoveryCount(result?.total) ?? rawEntries.length,
+      page,
+      pageSize,
+      ...(result?.failed === true && { failed: true }),
+    },
     "results",
     safeEntries,
   );
@@ -466,7 +472,13 @@ function safePackSearchResult(
     return safeEntry ? [safeEntry] : [];
   });
   return boundedJsonListResult(
-    { query, total: safeDiscoveryCount(result?.total) ?? rawEntries.length, page, pageSize },
+    {
+      query,
+      total: safeDiscoveryCount(result?.total) ?? rawEntries.length,
+      page,
+      pageSize,
+      ...(result?.failed === true && { failed: true }),
+    },
     "results",
     safeEntries,
   );

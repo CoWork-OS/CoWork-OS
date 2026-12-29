@@ -9489,6 +9489,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
       skillCount?: number;
       agentCount?: number;
     }>;
+    failed?: true;
   }>;
   getPackRegistryCategories: () => Promise<string[]>;
   checkPackUpdates: () => Promise<

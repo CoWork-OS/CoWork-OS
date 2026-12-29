@@ -48,7 +48,7 @@ describe("Add Tools route availability", () => {
     expect(getAddToolsRouteAvailability("mcp", false, () => false)).toEqual({
       kind: "available",
       message: "",
-      action: "Open setup",
+      action: "",
     });
   });
 
@@ -104,7 +104,7 @@ describe("Add Tools route availability", () => {
   it("requires the complete scoped MCP lifecycle before enabling its browser route", () => {
     expect(
       getAddToolsRouteAvailability("mcp", true, withMethods(...BROWSER_MCP_METHODS)),
-    ).toMatchObject({ kind: "available", action: "Open setup" });
+    ).toMatchObject({ kind: "available", action: "" });
     expect(
       getAddToolsRouteAvailability("mcp", true, withMethods("getMCPSettings", "saveMCPSettings")),
     ).toMatchObject({ kind: "unavailable", action: "Unavailable here" });
@@ -127,7 +127,7 @@ describe("Add Tools route availability", () => {
     const paths = [
       ...markup.matchAll(/<button[^>]*class="add-tools-path"[^>]*>[\s\S]*?<\/button>/g),
     ];
-    const packPath = paths.find(([markup]) => markup.includes("Feature Packs &amp; Plugins"))?.[0];
+    const packPath = paths.find(([markup]) => markup.includes("Feature Packs"))?.[0];
     const mcpPath = paths.find(([markup]) => markup.includes("MCP servers"))?.[0];
     expect(packPath).toBeDefined();
     expect(packPath).not.toContain("disabled");

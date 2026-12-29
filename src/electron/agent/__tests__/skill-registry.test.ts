@@ -542,6 +542,39 @@ describe("SkillRegistry", () => {
 
       expect(result.total).toBe(0);
       expect(result.results).toHaveLength(0);
+      expect(result.failed).toBe(true);
+    });
+
+    it("says that ClawHub or the static catalog could not be reached", async () => {
+      mockFetch.mockRejectedValue(new Error("Network error"));
+      const catalog = new SkillRegistry({
+        registryUrl: "https://raw.githubusercontent.com/example/skills/main/registry",
+        managedSkillsDir: "/mock/skills",
+      });
+
+      expect(await registry.searchClawHub("test")).toMatchObject({ results: [], failed: true });
+      expect(await catalog.search("test")).toMatchObject({ results: [], failed: true });
+      expect(await catalog.getSkillDetails("test")).toBeNull();
+    });
+
+    it("tells an empty catalog search apart from a failed one", async () => {
+      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ skills: [] }) });
+      const catalog = new SkillRegistry({
+        registryUrl: "https://raw.githubusercontent.com/example/skills/main/registry",
+        managedSkillsDir: "/mock/skills",
+      });
+
+      const result = await catalog.search("test");
+      expect(result.results).toEqual([]);
+      expect(result.failed).toBeUndefined();
+
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ status: "success", value: [] }),
+      });
+      const clawHub = await registry.searchClawHub("test");
+      expect(clawHub.results).toEqual([]);
+      expect(clawHub.failed).toBeUndefined();
     });
 
     it("should return empty results on non-ok response", async () => {

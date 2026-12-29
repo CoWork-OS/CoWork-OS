@@ -686,7 +686,7 @@ try {
   await skillSearch.press("Enter");
   await page.waitForFunction(() => window.qa.pendingSkillSearches.has("old"));
   await skillSearch.fill("new");
-  assert.equal(await page.getByText(/No results were returned/).count(), 0);
+  assert.equal(await page.getByText(/Nothing found for/).count(), 0);
   await skillSearch.press("Enter");
   await page.waitForFunction(() => window.qa.pendingSkillSearches.has("new"));
   const resolveSkillSearch = (query, name) =>

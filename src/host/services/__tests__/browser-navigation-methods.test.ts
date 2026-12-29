@@ -943,6 +943,20 @@ describe("browser navigation desktop methods", () => {
     ]);
     expect(JSON.stringify(packs)).not.toContain("untrusted-download");
     expect(JSON.stringify(packs)).not.toContain("untrusted-git");
+    expect(packs).not.toHaveProperty("failed");
+
+    searchPackRegistry.mockResolvedValueOnce({
+      query: "pack",
+      total: 0,
+      page: 1,
+      pageSize: 24,
+      results: [],
+      failed: true,
+    } as never);
+    expect(await invoke(defs, "searchPackRegistry", ["pack"])).toMatchObject({
+      results: [],
+      failed: true,
+    });
 
     await expect(
       invoke(defs, "searchSkillRegistry", ["outline", { pageSize: 51 }]),

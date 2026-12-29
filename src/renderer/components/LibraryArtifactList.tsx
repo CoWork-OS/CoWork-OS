@@ -53,7 +53,7 @@ function useArtifactDraft(
 ) {
   const [preparing, setPreparing] = useState(false);
   const [error, setError] = useState("");
-  async function prepare() {
+  async function attach() {
     if (!onUseArtifact || preparing) return;
     setPreparing(true);
     setError("");
@@ -68,7 +68,7 @@ function useArtifactDraft(
       setPreparing(false);
     }
   }
-  return { preparing, error, setError, prepare };
+  return { preparing, error, setError, attach };
 }
 
 export function LibraryArtifactRow({
@@ -105,7 +105,7 @@ export function LibraryArtifactRow({
         detail: destination ? `In ${destination}` : "Without a project",
         icon: <MessageSquarePlus size={14} aria-hidden="true" />,
         disabled: !onUseArtifact || draft.preparing,
-        onSelect: () => void draft.prepare(),
+        onSelect: () => void draft.attach(),
       },
     ],
   };
@@ -185,7 +185,7 @@ export function LibraryArtifactControls({
   showReuse?: boolean;
 }) {
   const { taskId, workspaceId, workspaceName } = file.metadata;
-  const { preparing, error, prepare } = useArtifactDraft(file, onUseArtifact);
+  const { preparing, error, attach } = useArtifactDraft(file, onUseArtifact);
   const destination = destinationName ?? (workspaceName || workspaceId);
   const where = destination ? ` in ${destination}` : "";
   return (
@@ -209,7 +209,7 @@ export function LibraryArtifactControls({
                 ? `Attach it to a new session${where}`
                 : "New sessions can't be started from here"
             }
-            onClick={() => void prepare()}
+            onClick={() => void attach()}
           >
             {preparing ? "Attaching…" : "Use in a new session"}
           </button>

@@ -436,6 +436,10 @@
         "to": "computer-use"
       },
       {
+        "from": "resources/phone-screen",
+        "to": "phone-screen"
+      },
+      {
         "from": "resources/bot-desktop",
         "to": "bot-desktop"
       },

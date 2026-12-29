@@ -120,6 +120,11 @@ import {
   type MainWindowTarget,
   type SessionWindowsApi,
 } from "../shared/session-windows";
+import {
+  PHONE_SCREEN_CHANNELS,
+  type PhoneScreenApi,
+  type PhoneViewEvent,
+} from "../shared/phone-screen";
 import type { MergedCheckout } from "../shared/pull-request-follow-up";
 import {
   PULL_REQUEST_WATCH_CHANNELS,
@@ -3040,6 +3045,32 @@ contextBridge.exposeInMainWorld("electronAPI", {
       return () => ipcRenderer.removeListener(SESSION_WINDOW_CHANNELS.MAIN_TARGET, heard);
     },
   } satisfies SessionWindowsApi,
+  phoneScreen: {
+    available: () => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.AVAILABLE),
+    list: () => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.LIST),
+    open: (request) => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.OPEN, request),
+    close: (viewId) => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.CLOSE, { viewId }),
+    show: (viewId, visible, side) =>
+      ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.SHOW, {
+        viewId,
+        visible,
+        ...(side ? { side } : {}),
+      }),
+    drawn: (viewId, frameId, failed) =>
+      ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.DRAWN, {
+        viewId,
+        frameId,
+        ...(failed ? { failed } : {}),
+      }),
+    input: (viewId, input) => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.INPUT, { viewId, input }),
+    picture: (viewId) => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.PICTURE, { viewId }),
+    turnOff: (viewId) => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.TURN_OFF, { viewId }),
+    onEvent: (listener) => {
+      const heard = (_event: unknown, event: PhoneViewEvent) => listener(event);
+      ipcRenderer.on(PHONE_SCREEN_CHANNELS.EVENT, heard);
+      return () => ipcRenderer.removeListener(PHONE_SCREEN_CHANNELS.EVENT, heard);
+    },
+  } satisfies PhoneScreenApi,
   previewMessageRerun: (target: MessageRerunTarget) =>
     ipcRenderer.invoke(MESSAGE_RERUN_CHANNELS.PREVIEW, target) as Promise<MessageRerunPreview>,
   rerunMessage: (request: MessageRerunRequest) =>
@@ -7103,6 +7134,8 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     initialMessage?: string;
   }) => Promise<Any>;
   sessionWindows: SessionWindowsApi;
+  /** Missing in the browser version of the app. */
+  phoneScreen: PhoneScreenApi;
   previewMessageRerun: (target: MessageRerunTarget) => Promise<MessageRerunPreview>;
   rerunMessage: (request: MessageRerunRequest) => Promise<Task>;
   listMessageVersions: (taskId: string) => Promise<MessageVersions[]>;

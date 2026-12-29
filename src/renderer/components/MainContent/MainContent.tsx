@@ -52,6 +52,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Smartphone,
   Square,
   X,
   MessageSquare,
@@ -284,6 +285,7 @@ import { TaskBranchReviewButton, ReviewResultButton } from "../BranchReview/Bran
 import { SessionWindowMenuItem } from "../SessionWindowMenuItem";
 import { ownSessionId } from "../../state/session-windows-store";
 import { DiffDockButton } from "../BranchReview/dock-controls";
+import { openPhoneScreen, usePhoneScreenAvailable } from "../PhoneScreen/open-phone-screen";
 import { requestAgentHandoff } from "../AgentHandoff/open-handoff";
 import { workspaceFilePath } from "../../../shared/keep-file-current";
 import { ContextMeter } from "./ContextMeter";
@@ -8257,6 +8259,9 @@ function MainContentComponent({
   const openSessionInEditor = () => {
     if (task) void openInCodeEditor({ taskId: task.id });
   };
+  const phoneScreenAvailable = usePhoneScreenAvailable();
+  const canOpenPhoneScreen =
+    phoneScreenAvailable && Boolean(task && workspace?.path && !remoteSession);
   const editorCommandTitle = canOpenInEditor ? `Open in ${codeEditor?.name}` : "";
   const openInEditorKeys = useShortcutKeys("open-in-editor", isMacPlatform).keys;
 
@@ -8348,6 +8353,14 @@ function MainContentComponent({
         run: run("copyLink"),
       },
     );
+    if (canOpenPhoneScreen) {
+      commands.push({
+        id: "session-phone-screen",
+        title: "Open phone screen",
+        keywords: ["iphone", "ipad", "android", "simulator", "emulator", "mobile"],
+        run: () => openPhoneScreen(sessionCommandTaskId),
+      });
+    }
     if (editorCommandTitle) {
       commands.push({
         id: OPEN_IN_EDITOR_COMMAND,
@@ -8388,6 +8401,7 @@ function MainContentComponent({
     return commands;
   }, [
     canMutateSessionFromMenu,
+    canOpenPhoneScreen,
     editorCommandTitle,
     isBotConversation,
     onOpenSideChat,
@@ -10683,6 +10697,20 @@ function MainContentComponent({
                       <div className="main-header-task-menu-note" role="note">
                         {taskHeaderOpenBrowserUnavailableReason}
                       </div>
+                    )}
+                    {canOpenPhoneScreen && (
+                      <button
+                        type="button"
+                        className="main-header-task-menu-item"
+                        role="menuitem"
+                        onClick={() => {
+                          closeTaskHeaderMenu();
+                          openPhoneScreen(task.id);
+                        }}
+                      >
+                        <Smartphone size={17} aria-hidden="true" />
+                        <span>Open phone screen</span>
+                      </button>
                     )}
                     {!isBotConversation && (
                       <>

@@ -63,6 +63,7 @@ const ACCESS_KIND_OVERRIDES: Partial<Record<LLMProviderType, ModelAccessKind>> =
   mlx: "local",
   omlx: "local",
   "rapid-mlx": "local",
+  "trace-engine": "local",
   moa: "orchestration",
 };
 

@@ -3768,6 +3768,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   xaiOAuthStart: () => ipcRenderer.invoke(IPC_CHANNELS.LLM_XAI_OAUTH_START),
   xaiOAuthLogout: () => ipcRenderer.invoke(IPC_CHANNELS.LLM_XAI_OAUTH_LOGOUT),
   openrouterOAuthStart: () => ipcRenderer.invoke(IPC_CHANNELS.LLM_OPENROUTER_OAUTH_START),
+  traceEngineConnectStart: () => ipcRenderer.invoke(IPC_CHANNELS.LLM_TRACE_ENGINE_CONNECT_START),
+  traceEngineConnectFinish: () => ipcRenderer.invoke(IPC_CHANNELS.LLM_TRACE_ENGINE_CONNECT_FINISH),
+  traceEngineConnectCancel: () => ipcRenderer.invoke(IPC_CHANNELS.LLM_TRACE_ENGINE_CONNECT_CANCEL),
   getDeepSeekModels: (apiKey?: string, baseUrl?: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.LLM_GET_DEEPSEEK_MODELS, apiKey, baseUrl),
   getKimiModels: (apiKey?: string, baseUrl?: string) =>
@@ -7695,6 +7698,19 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   xaiOAuthLogout: () => Promise<{ success: boolean; error?: string }>;
   /** Signs in to OpenRouter in the browser; the key is stored in main and never returned. */
   openrouterOAuthStart: () => Promise<{ success: boolean; model?: string; error?: string }>;
+  /** Asks Trace Engine for a key and returns the code to compare; null when cancelled. */
+  traceEngineConnectStart: () => Promise<{
+    success: boolean;
+    userCode?: string | null;
+    error?: string;
+  }>;
+  /** Waits for the approval in Trace Engine, then saves the address and key in main. */
+  traceEngineConnectFinish: () => Promise<{
+    success: boolean;
+    connected?: boolean;
+    error?: string;
+  }>;
+  traceEngineConnectCancel: () => Promise<void>;
   getDeepSeekModels: (
     apiKey?: string,
     baseUrl?: string,

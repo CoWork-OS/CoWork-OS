@@ -647,6 +647,7 @@ import {
 import { computerScreens } from "../computer-use/computer-screens";
 import { HostComputers } from "../computer-use/host-computers";
 import { registerAndroidPhoneHandlers } from "./android-phone-handlers";
+import { setupTraceEngineHandlers } from "./trace-engine-handlers";
 import { ComputerUseHelperRuntime } from "../computer-use/helper-runtime";
 import { CuaSpaceClient, testCuaSpaceConnection } from "../computer-use/cua-space/client";
 import {
@@ -1530,6 +1531,7 @@ export async function setupIpcHandlers(
     options?.getMainWindow?.() ?? getMainWindow();
   ComputerUseSessionManager.getInstance().setMainWindowGetter(computerUseMainWindow);
   registerAndroidPhoneHandlers(computerUseMainWindow);
+  setupTraceEngineHandlers();
   // Each bot's own desktop (Works on: Its own desktop), in containers on this computer.
   const desktopViewers = new Map<string, BrowserWindow>();
   const botDesktops = BotDesktopManager.configure({

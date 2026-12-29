@@ -395,6 +395,25 @@ describe("LLMProviderFactory custom provider config resolution", () => {
     expect(JSON.parse(String(init?.body))).toMatchObject({ model: expected });
   });
 
+  it("sends Trace Engine chat to this computer with the model chosen there", async () => {
+    const reply = Response.json({
+      choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply);
+    const provider = LLMProviderFactory.createProviderFromConfig({
+      type: "trace-engine",
+      model: "",
+      providerApiKey: "test-key",
+    });
+
+    await expect(provider.testConnection()).resolves.toEqual({ success: true });
+
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe("http://127.0.0.1:47631/v1/chat/completions");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer test-key");
+    expect(JSON.parse(String(init?.body))).toMatchObject({ model: "default" });
+  });
+
   it("uses a documented OpenCode Go chat completions endpoint without appending the path twice", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,

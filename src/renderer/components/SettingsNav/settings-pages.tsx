@@ -207,6 +207,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
           "omlx",
           "rapid-mlx",
           "rapid mlx",
+          "trace engine",
           "atomic chat",
           "opencode",
           "lm studio",

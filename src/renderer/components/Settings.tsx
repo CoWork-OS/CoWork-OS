@@ -98,6 +98,7 @@ import { getLlmModelReasoningEfforts } from "../../shared/llm-model-selection";
 import { secretFieldInputType } from "../../shared/secret-references";
 import { LLMProviderIcon } from "./llm-provider-icons";
 import { RetiredGroqModelNotice } from "./RetiredGroqModelNotice";
+import { TraceEngineConnect } from "./TraceEngineConnect";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { providerBaseUrlProblem } from "../utils/provider-base-url";
 import {
@@ -2825,7 +2826,10 @@ export function Settings({
     }
   };
 
-  const loadCustomProviderModels = async (providerType: LLMProviderType) => {
+  const loadCustomProviderModels = async (
+    providerType: LLMProviderType,
+    config?: CustomProviderConfig,
+  ) => {
     const resolvedType = resolveCustomProviderId(providerType);
     const customEntry = CUSTOM_PROVIDER_MAP.get(resolvedType);
     if (!customEntry) return;
@@ -2834,7 +2838,7 @@ export function Settings({
       setLoadingCustomProviderModels(true);
       setTestResult(null);
       setCustomModelDiscoveryError(null);
-      const currentConfig = customProviders[resolvedType] || {};
+      const currentConfig = config || customProviders[resolvedType] || {};
       let models: Array<{ key: string; displayName: string; description: string }>;
       let discoverySuccess = true;
       let discoveryMessage: string | undefined;
@@ -3180,6 +3184,17 @@ export function Settings({
       setOpenrouterSignIn("idle");
       setTestResult({ success: false, error: error?.message || "OpenRouter sign-in failed" });
     }
+  };
+
+  // Main saved the address and key; the form then shows them like pasted ones.
+  const handleTraceEngineConnected = async () => {
+    const saved = (await window.electronAPI.getLLMSettings())?.customProviders?.["trace-engine"];
+    if (!saved) return;
+    setCustomProviders((prev) => ({
+      ...prev,
+      "trace-engine": { ...prev["trace-engine"], ...saved },
+    }));
+    await loadCustomProviderModels("trace-engine", saved);
   };
 
   const handleXAIOAuthLogin = async () => {
@@ -7180,6 +7195,9 @@ export function Settings({
 
         {selectedCustomProvider && (
           <>
+            {resolvedProviderType === "trace-engine" && (
+              <TraceEngineConnect onConnected={handleTraceEngineConnected} />
+            )}
             <div className="settings-section">
               <h3>{selectedCustomProvider.apiKeyLabel}</h3>
               {selectedCustomProvider.apiKeyUrl ? (

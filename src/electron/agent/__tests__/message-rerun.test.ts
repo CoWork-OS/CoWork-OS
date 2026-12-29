@@ -97,6 +97,7 @@ describe("MessageRerunService", () => {
       prompt: "Write the report",
       status: "completed",
       workspaceId: "ws",
+      promptProvenance: "user_typed",
       ...task,
     } as Task);
   };
@@ -252,6 +253,30 @@ describe("MessageRerunService", () => {
     const { note } = vi.mocked(host.fork).mock.calls[0]![0].rerun;
     expect(note).toContain(JSON.stringify(odd));
     expect(note).not.toContain(odd);
+  });
+
+  it("tells a session that starts over about those files too", async () => {
+    host.listChanges = async () => changes;
+    await run(request(FIRST_TURN_KEY));
+    const config = vi.mocked(host.startNew).mock.calls[0]![0].agentConfig;
+    expect(config?.startNote).toContain(JSON.stringify(changes.files[0]!.displayPath));
+
+    // The next version doesn't inherit what was true for this one.
+    addTask({ id: "source", agentConfig: { startNote: "Old files" } as Any });
+    host.listChanges = async () => null;
+    await run(request(FIRST_TURN_KEY));
+    expect(vi.mocked(host.startNew).mock.calls[1]![0].agentConfig?.startNote).toBeUndefined();
+  });
+
+  it("doesn't pass off a prompt someone else wrote, or an old goal, as the new message", async () => {
+    addTask({ id: "source", promptProvenance: undefined });
+    await expect(run(request(FIRST_TURN_KEY))).rejects.toThrow("you wrote yourself");
+    addTask({ id: "source", agentConfig: { goalMode: { status: "complete" } } as Any });
+    await expect(run(request(FIRST_TURN_KEY))).rejects.toThrow("new goal");
+    expect(calls).toEqual([]);
+    // A later message in either is still the person's own.
+    await run(request("e2"));
+    expect(calls).toEqual(["fork"]);
   });
 
   it("refuses a second run of the same message while the first one starts", async () => {

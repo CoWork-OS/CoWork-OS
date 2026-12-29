@@ -80,6 +80,20 @@ export function isPersonsMessage(payload: Record<string, unknown> | undefined): 
   );
 }
 
+/**
+ * Why the prompt that began this session can't be edited, or null when it can. The new prompt
+ * counts as the person's own words, also the parts the editor doesn't show, so the old one must
+ * have been theirs: not one from an automation, a webhook, another agent or a handoff.
+ */
+export function openingRerunBlock(
+  task: Pick<Task, "promptProvenance" | "agentConfig">,
+): string | null {
+  if (!task.promptProvenance) return "Only a message you wrote yourself can be edited.";
+  // The goal, its checks and its progress were set up from that message.
+  if (task.agentConfig?.goalMode) return "Start a new goal instead of editing this one.";
+  return null;
+}
+
 /** Why messages of this session can't be edited and run again, or null when they can. */
 export function messageRerunBlock(
   task: Pick<Task, "source" | "parentTaskId" | "agentConfig">,

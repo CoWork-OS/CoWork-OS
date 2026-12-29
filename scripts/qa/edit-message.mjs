@@ -205,6 +205,24 @@ export default async function editMessage(context) {
   await until(async () => (await versionText()) === "2 / 2", "the opening's versions");
   await shot("6-opening");
 
+  // It is told about the files that the version before it left, and the page doesn't show that.
+  await send("Write the totals");
+  await until(() => fs.existsSync(totals), "the file");
+  await settled(fresh.id);
+  await opening.hover();
+  await opening.getByRole("button", { name: "Edit and run again" }).click();
+  await page.getByText("Put back 1 file changed since this message").waitFor();
+  await change("Plan the autumn workshop in two steps");
+  const asked = model.requests.length;
+  const again = await run();
+  await settled(again.id);
+  await until(async () => (await versionText()) === "3 / 3", "the opening's third version");
+  assert(
+    JSON.stringify(model.requests.slice(asked)).includes("which are still as it left them"),
+    "The new session knows about the kept file",
+  );
+  assert(!(await page.locator("body").innerText()).includes("still as it left them"));
+
   const root = seeded.workspace.path;
   ({ app, page } = await relaunch({
     whileClosed: () => {

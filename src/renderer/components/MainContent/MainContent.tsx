@@ -626,7 +626,7 @@ const SkillParameterModal = preloadableLazy(() =>
 import { useTaskProposals } from "../../hooks/useTaskProposals";
 import { SuggestedTasksContext, type SuggestedTasksContextValue } from "./suggested-tasks-context";
 import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
-import { rerunVersion } from "../../../shared/message-rerun";
+import { openingRerunBlock, rerunVersion } from "../../../shared/message-rerun";
 import {
   EditableMessage,
   MessageEditButton,
@@ -8505,6 +8505,7 @@ function MainContentComponent({
       setAutoScroll(false);
     }, [setPinnedToLatest]),
   });
+  const openingEditable = Boolean(task && openingRerunBlock(task) === null);
   const initialPromptBubble = useMemo(() => {
     if (!trimmedPrompt || isBotConversation || !openingPromptInView) return null;
     const initialIntegrationMentions = task?.agentConfig?.integrationMentions;
@@ -8539,8 +8540,7 @@ function MainContentComponent({
                     }
                   />
                 )}
-                {/* A handoff opens with a brief CoWork wrote, not with the person's message. */}
-                {task?.branchLabel !== "handoff" && (
+                {openingEditable && (
                   <MessageEditButton messageId={FIRST_TURN_KEY} text={cleanedDisplayPrompt} />
                 )}
                 <MessageCopyButton text={cleanedDisplayPrompt} />
@@ -8586,7 +8586,7 @@ function MainContentComponent({
     sessionTurnBookmarks.isBookmarked,
     sessionTurnBookmarks.toggle,
     task?.id,
-    task?.branchLabel,
+    openingEditable,
     cleanedDisplayPrompt,
     initialPromptAttachmentMetadata,
     markdownComponents,

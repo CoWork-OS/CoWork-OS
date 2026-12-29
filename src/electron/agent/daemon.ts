@@ -5807,6 +5807,8 @@ export class AgentDaemon extends EventEmitter {
           status: "failed",
           error: "Could not create an isolated branch. The original is unchanged.",
         });
+        // Nothing ran in it, so an edited message doesn't get it as a version.
+        if (params.rerun) throw new ForkSendError(forkedTask.id, error);
         throw error;
       }
     }

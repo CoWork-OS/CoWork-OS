@@ -34760,6 +34760,7 @@ ${this.formatGoalStatusMessage()}`;
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
       this.restoreLostTemporaryFolder();
+      this.appendTaskContextNote("BEFORE YOU START:", this.task.agentConfig?.startNote ?? "");
       await this.toolRegistry?.refreshUnreachableTools?.();
       await this.executeUnlocked();
     });
@@ -35023,7 +35024,9 @@ ${this.formatGoalStatusMessage()}`;
       }
 
       if (this.isAcpxExternalRuntimeTask()) {
-        await this.runSelectedAcpx("initial", () => this.executeWithAcpxRuntime(initialPrompt));
+        const startNote = this.task.agentConfig?.startNote;
+        const firstMessage = startNote ? `${initialPrompt}\n\n${startNote}` : initialPrompt;
+        await this.runSelectedAcpx("initial", () => this.executeWithAcpxRuntime(firstMessage));
         return;
       }
 

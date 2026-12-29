@@ -299,6 +299,7 @@ Point at a message you sent and press the pencil (**Edit and run again**) to cha
 - If the session is still working, running the edited message stops it first. The editor says so before you press **Run again**.
 - Files the session changed after the message stay as they are, and the agent is told which ones. Tick **Put back** to restore them first; **Show** lists them. It follows the same rules as **Undo**: when a file changed since, the editor says why it can't be put back.
 - A session with its own branch gets a new branch from its last commit before the message. The first branch keeps all its work.
+- The message that began a session can be edited only when you wrote it yourself, not when an automation or another agent did. A goal can't be edited this way: start a new one.
 
 ## Optional: Turn On Automations
 

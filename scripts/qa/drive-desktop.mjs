@@ -186,6 +186,7 @@ function seedProfile({ root, profile, theme, mode, sessions, baseUrl }) {
         prompt: title,
         status: "completed",
         source: "local",
+        promptProvenance: "user_typed",
       });
       const at = Date.now() - age * 60_000;
       const said = [

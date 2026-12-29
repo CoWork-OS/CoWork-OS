@@ -8,6 +8,7 @@ import { textBeforeAttachedFiles } from "../../shared/attachment-summary";
 import {
   isPersonsMessage,
   messageRerunBlock,
+  openingRerunBlock,
   rerunLabel,
   rerunTitle,
   rerunVersion,
@@ -197,6 +198,8 @@ export class MessageRerunService {
     if (block) throw new Error(block);
     const messages = this.host.getUserMessages(task.id);
     if (target.messageId === FIRST_TURN_KEY) {
+      const openingBlock = openingRerunBlock(task);
+      if (openingBlock) throw new Error(openingBlock);
       const message = task.rawPrompt || task.userPrompt || task.prompt;
       // The prompt is also logged as the first message, and only there with its pictures.
       const opening = messages.map(payloadOf).find((payload) => {
@@ -271,7 +274,7 @@ export class MessageRerunService {
               title: rerunTitle(text.replace(/\s+/g, " ").slice(0, 60), version),
               prompt: message,
               workspaceId: task.workspaceId,
-              agentConfig: this.openingConfig(task, branch),
+              agentConfig: this.openingConfig(task, branch, note),
               budgetTokens: task.budgetTokens,
               budgetCost: task.budgetCost,
               promptProvenance: "user_typed",
@@ -378,8 +381,10 @@ export class MessageRerunService {
   private openingConfig(
     task: Task,
     branch: { baseBranch: string; baseCommit?: string } | null,
+    startNote: string | undefined,
   ): AgentConfig | undefined {
-    const { secondOpinion: _review, ...config } = task.agentConfig ?? {};
+    const { secondOpinion: _review, startNote: _earlier, ...copied } = task.agentConfig ?? {};
+    const config: AgentConfig = { ...copied, ...(startNote ? { startNote } : {}) };
     if (branch)
       return {
         ...config,
@@ -388,6 +393,6 @@ export class MessageRerunService {
         worktreeBaseBranch: branch.baseBranch,
         worktreeBaseCommit: branch.baseCommit,
       };
-    return task.agentConfig && config;
+    return task.agentConfig || startNote ? config : undefined;
   }
 }

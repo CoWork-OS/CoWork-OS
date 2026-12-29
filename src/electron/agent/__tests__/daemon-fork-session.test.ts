@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { claudeCodeTurnPermits } from "../claude-code/provenance";
 import { AgentDaemon } from "../daemon";
+import * as checkouts from "../checkout-continuation";
+
+vi.mock("../checkout-continuation", async (original) => {
+  const actual = await original<typeof checkouts>();
+  return { ...actual, planForkCheckout: vi.fn(actual.planForkCheckout) };
+});
 
 describe("AgentDaemon.forkTaskSession", () => {
   it("creates a forked task with session lineage metadata", async () => {
@@ -623,6 +629,19 @@ describe("AgentDaemon.forkTaskSession", () => {
     await expect(
       AgentDaemon.prototype.forkTaskSession.call(daemonLike, params),
     ).rejects.toMatchObject({ taskId: "forked-task", message: "This model is not signed in." });
+
+    // A branch that can't be made names the new session too, so it is removed.
+    daemonLike.taskRepo.update = vi.fn();
+    vi.mocked(checkouts.planForkCheckout).mockResolvedValueOnce({
+      config: {},
+      commit: "abc",
+      open: async () => {
+        throw new Error("No space left on device");
+      },
+    } as Any);
+    await expect(
+      AgentDaemon.prototype.forkTaskSession.call(daemonLike, params),
+    ).rejects.toMatchObject({ taskId: "forked-task", message: "No space left on device" });
     permit.mockRestore();
   });
 });

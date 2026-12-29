@@ -10759,6 +10759,20 @@ describe("TaskExecutor step loop control", () => {
         expect(storedAnswers(executor)).toEqual([last === "Yes." ? last : first]);
       });
 
+      it("is not one from before a finish check had the work changed", async () => {
+        const executor = createAnsweredExecutor([
+          textResponse("sum.ts now returns 3 for every input."),
+          textResponse("Done."),
+        ]);
+        executor.checkFinishHooks = vi
+          .fn()
+          .mockResolvedValueOnce("`npm test` failed: expected 2, received 3.")
+          .mockResolvedValue(undefined);
+        await sendFollowUp(executor, "Fix the sum in sum.ts.");
+        expect(executor.checkFinishHooks).toHaveBeenCalledTimes(2);
+        expect(storedAnswers(executor)).toEqual(["Done."]);
+      });
+
       it("is never the earlier one when the turn itself says nothing", async () => {
         const executor = createAnsweredExecutor([]);
         executor.turnReplies = [];

@@ -49015,6 +49015,7 @@ Return ONLY a JSON object:
               });
               // The answer so far describes work that is about to change.
               hasProvidedTextResponse = false;
+              this.turnReplies = [];
               continueLoop = true;
               wantsToEnd = false;
             }

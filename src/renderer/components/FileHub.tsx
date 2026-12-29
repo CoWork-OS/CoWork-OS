@@ -598,8 +598,8 @@ function DesktopFileHub({
                       : "What your sessions make shows up here"}
                   </strong>
                   <p>
-                    Pictures, videos, PDFs and documents are listed with the session that made them.
-                    Everything else is in the project folder.
+                    Documents, spreadsheets, slides, pictures and videos are listed with the session
+                    that made them. Code and working files are in the project folder.
                   </p>
                   <button
                     type="button"

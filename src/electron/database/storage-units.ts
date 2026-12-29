@@ -419,6 +419,9 @@ export const STORAGE_UNITS = {
     "findLatestByPath",
     { readonly: true },
   ),
+  artifact_move: storeUnit((db: Database.Database) => new ArtifactStore(db), "move", {
+    readonly: false,
+  }),
   annotation_create: storeUnit((db: Database.Database) => new AnnotationStore(db), "create", {
     readonly: false,
   }),

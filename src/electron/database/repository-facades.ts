@@ -274,6 +274,7 @@ const ARTIFACT_METHODS = [
   "findRecent",
   "findById",
   "findLatestByPath",
+  "move",
 ] as const;
 export type ArtifactRepository = AsyncStore<ArtifactStore, (typeof ARTIFACT_METHODS)[number]>;
 export const ArtifactRepository = repositoryFacade<

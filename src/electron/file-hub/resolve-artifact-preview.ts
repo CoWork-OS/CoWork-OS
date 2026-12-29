@@ -12,7 +12,7 @@ export async function resolveArtifactPreviewRead(workspace: Workspace, filePath:
 
 /** Resolve the registered location, with no basename search or related-version substitution. */
 export async function resolveArtifactPreview(
-  artifact: Artifact,
+  artifact: Pick<Artifact, "path">,
   workspace: Workspace,
   requestedPath: string,
 ) {

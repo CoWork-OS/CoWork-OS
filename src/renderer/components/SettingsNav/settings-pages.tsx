@@ -628,7 +628,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
       {
         target: { tab: "insights" },
         label: "Usage Insights",
-        terms: ["analytics", "metrics", "cost", "tokens"],
+        terms: ["analytics", "metrics", "cost", "tokens", "claude code usage", "codex usage"],
       },
       {
         target: { tab: "traces" },

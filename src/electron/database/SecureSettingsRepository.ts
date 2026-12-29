@@ -136,6 +136,8 @@ export type SettingsCategory =
   | "pull-request-watches"
   // The code editor "Open in …" uses, when the person chose one.
   | "code-editor"
+  // Whether usage insights also read what Claude Code and Codex wrote down on this computer.
+  | "agent-usage"
   // Sessions that stopped at a plan's usage limit, and what happens after the reset.
   | "usage-limits"
   | "release-review-recipes"

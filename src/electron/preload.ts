@@ -90,6 +90,12 @@ import {
   type MessageVersions,
 } from "../shared/message-rerun";
 import {
+  AGENT_USAGE_CHANNELS,
+  type AgentUsageReport,
+  type AgentUsageRequest,
+  type AgentUsageState,
+} from "../shared/agent-usage";
+import {
   CODE_EDITOR_CHANNELS,
   type CodeEditorState,
   type CodeEditorTarget,
@@ -3170,6 +3176,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(CODE_EDITOR_CHANNELS.CHOOSE, { id }) as Promise<CodeEditorState>,
   openInCodeEditor: (target: CodeEditorTarget) =>
     ipcRenderer.invoke(CODE_EDITOR_CHANNELS.OPEN, target) as Promise<void>,
+  getAgentUsageState: () =>
+    ipcRenderer.invoke(AGENT_USAGE_CHANNELS.STATE) as Promise<AgentUsageState>,
+  enableAgentUsage: (enabled: boolean) =>
+    ipcRenderer.invoke(AGENT_USAGE_CHANNELS.ENABLE, { enabled }) as Promise<AgentUsageState>,
+  readAgentUsage: (request: AgentUsageRequest) =>
+    ipcRenderer.invoke(AGENT_USAGE_CHANNELS.READ, request) as Promise<AgentUsageReport>,
   getUsageLimits: () => ipcRenderer.invoke(USAGE_LIMIT_CHANNELS.GET) as Promise<UsageLimitState>,
   waitForUsageLimit: (taskId: string, at?: number) =>
     ipcRenderer.invoke(USAGE_LIMIT_CHANNELS.WAIT, { taskId, at }) as Promise<UsageLimitState>,
@@ -7109,10 +7121,14 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   listGitHubProjects: () => Promise<GitHubProject[]>;
   /** Their open pull requests and issues, and the session that is on each one already. */
   readGitHubWork: (options?: { force?: boolean }) => Promise<GitHubWork>;
-  /** Sessions stopped at a plan's usage limit, and whether they continue by themselves. */
   getCodeEditors: () => Promise<CodeEditorState>;
   chooseCodeEditor: (id: string | null) => Promise<CodeEditorState>;
   openInCodeEditor: (target: CodeEditorTarget) => Promise<void>;
+  /** Claude Code's and Codex's use on this computer, from their own session records. */
+  getAgentUsageState: () => Promise<AgentUsageState>;
+  enableAgentUsage: (enabled: boolean) => Promise<AgentUsageState>;
+  readAgentUsage: (request: AgentUsageRequest) => Promise<AgentUsageReport>;
+  /** Sessions stopped at a plan's usage limit, and whether they continue by themselves. */
   getUsageLimits: () => Promise<UsageLimitState>;
   /** Continue (or remind, for agents that only take the person's messages) after the reset or `at`. */
   waitForUsageLimit: (taskId: string, at?: number) => Promise<UsageLimitState>;

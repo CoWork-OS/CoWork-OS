@@ -2,6 +2,7 @@ import type Database from "better-sqlite3";
 import type { UnitCatalog } from "../database/statements/statement-catalog";
 import { storeUnit } from "../database/statements/store-units";
 import { DailyBriefingStore } from "./daily-briefing-sql";
+import { OwnAgentSessionsStore } from "./own-agent-sessions-sql";
 import { UsageInsightsService } from "./UsageInsightsService";
 
 /**
@@ -13,10 +14,12 @@ import { UsageInsightsService } from "./UsageInsightsService";
 
 const briefing = (db: Database.Database) => new DailyBriefingStore(db);
 const usage = (db: Database.Database) => new UsageInsightsService(db);
+const ownSessions = (db: Database.Database) => new OwnAgentSessionsStore(db);
 const report = { readonly: true, report: true };
 
 export const REPORTS_UNITS = {
   briefing_countTasks: storeUnit(briefing, "countTasks", report),
   briefing_countScheduledTasks: storeUnit(briefing, "countScheduledTasks", report),
   usage_getEarliestActivityMs: storeUnit(usage, "getEarliestActivityMs", report),
+  usage_ownAgentSessions: storeUnit(ownSessions, "ids", report),
 } satisfies UnitCatalog;

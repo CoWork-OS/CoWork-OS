@@ -1,14 +1,14 @@
 # Build in a Git worktree
 
-In **Build**, choose a project folder, then select **Local** or **Worktree** below
-the composer. Local edits the selected folder directly. Worktree creates a separate
-checkout and a task branch, keeping the build's edits isolated from your local work.
-The **Starting branch** picker can use the current checkout's HEAD or another existing
-local branch. The checkout starts from committed code; uncommitted and untracked local
+On **Home** or in **Build**, choose a project folder on the line under the message box, then
+open the branch menu beside it. **In this folder** edits the selected folder directly. **On a
+new branch** creates a separate checkout and a task branch, keeping the edits isolated from
+your local work. The **from** menu can start it at the current checkout's HEAD or another
+existing local branch. **Compare approaches** runs the same request on separate branches. The checkout starts from committed code; uncommitted and untracked local
 files are not copied.
 
 Worktree requires a writable, non-temporary Git workspace with at least one commit.
-Unsupported folders and hosts show a reason beside the selector. Build's explicit
+Unsupported folders and hosts show the reason in the menu. Build's explicit
 choice overrides the global automatic-isolation setting, without changing it.
 Required-isolation tasks still require worktrees even if their configuration also
 requests Local. Worktree creation or access failures stop explicitly isolated tasks

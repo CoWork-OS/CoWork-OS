@@ -42,7 +42,7 @@ const SHORTCUTS: readonly ShortcutDefinition[] = [
   },
   {
     id: "repository-checkout",
-    title: "Choose the checkout or compare approaches",
+    title: "Choose where to work, or compare approaches",
     keys: mod("⌘⇧O", "Ctrl+Shift+O"),
     where: "New Git session",
     keywords: ["worktree", "local", "branch", "isolate"],

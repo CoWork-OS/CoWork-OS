@@ -13,7 +13,7 @@ You can change these:
 - Next session that needs you
 - Close tab (the session tabs)
 - Show changes beside the conversation
-- Choose the checkout, and search models, in a new Git session
+- Choose where to work, and search models, in a new Git session
 
 New keys are a letter, number or symbol with **Cmd** or **Control** (macOS), or with either **Ctrl** or **Alt** (Windows, Linux); **Shift** may be added. CoWork refuses keys that already do something in the same place, or that belong to the system or the app menu, and names what uses them. Your keys are kept on this device.
 
@@ -42,7 +42,7 @@ The rest are fixed:
 | Action | macOS | Windows / Linux |
 |---|---|---|
 | Search draft models in a new Git session | Cmd+Shift+M | Ctrl+Shift+M |
-| Choose a checkout or compare approaches in a new Git session | Cmd+Shift+O | Ctrl+Shift+O |
+| Choose where to work, or compare approaches, in a new Git session | Cmd+Shift+O | Ctrl+Shift+O |
 | Toggle changes beside the conversation | Cmd+Shift+D | Ctrl+Shift+D |
 | Move between branches in Branch review | Option+↑ / Option+↓ | Alt+↑ / Alt+↓ |
 | Find text or a file in a patch | Cmd+F | Ctrl+F |

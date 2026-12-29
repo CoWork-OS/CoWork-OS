@@ -601,56 +601,6 @@ html.visual-calm .calm-welcome .input-right-actions {
   gap: 6px;
 }
 
-/* Folder pill: the project the task works in, in a row under the composer. */
-html.visual-calm .calm-below-composer {
-  display: flex;
-  align-items: center;
-  margin-top: 10px;
-}
-
-html.visual-calm .workspace-dropdown-container.calm-below-folder {
-  display: block;
-  position: relative;
-}
-
-html.visual-calm .calm-folder-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  max-width: 220px;
-  padding: 0 10px 0 9px;
-  border: 1px solid var(--calm-border);
-  border-radius: var(--calm-radius-pill);
-  background: transparent;
-  color: var(--calm-text-secondary);
-  font: 500 13px/1 var(--font-ui);
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    color 0.15s ease,
-    border-color 0.15s ease;
-}
-
-html.visual-calm .calm-folder-button:hover,
-html.visual-calm .calm-folder-button[aria-expanded="true"] {
-  color: var(--calm-text);
-  background: var(--calm-surface-muted);
-  border-color: var(--calm-border-strong);
-}
-
-html.visual-calm .calm-folder-button > svg {
-  flex-shrink: 0;
-  color: var(--calm-text-muted);
-}
-
-html.visual-calm .calm-folder-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Composer: one calm pill. The model, access and folder controls live in the
    top bar instead. */
 html.visual-calm .calm-main .welcome-input-container,
@@ -1393,7 +1343,8 @@ html:root .calm-build-inner {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  max-width: 760px;
+  /* 736px of content, the width of Home's message box. */
+  max-width: 800px;
   padding-top: 14vh;
 }
 
@@ -1405,30 +1356,49 @@ html:root .calm-build .calm-view-subtitle {
   margin: 0 auto;
 }
 
+/* The same box as on Home: a roomy field on top, one row of controls below. */
 html:root .calm-build-composer {
   display: flex;
-  align-items: flex-end;
-  gap: 10px;
+  flex-direction: column;
   width: 100%;
   margin-top: 28px;
-  padding: 10px 10px 10px 20px;
-  border-radius: 26px;
-  border: 1px solid var(--calm-border);
+  padding: 10px;
+  border-radius: 24px;
+  border: 1px solid var(--calm-border-strong);
   background: var(--calm-surface);
-  box-shadow: var(--calm-shadow-pop);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 12px 32px -12px rgba(15, 23, 42, 0.1);
   text-align: left;
-  transition: border-color 0.15s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 html:root .calm-build-composer:focus-within {
-  border-color: var(--calm-border-strong);
+  border-color: color-mix(in srgb, var(--calm-text) 22%, transparent);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    0 16px 40px -14px rgba(15, 23, 42, 0.16);
 }
 
-/* One line is exactly the buttons' 32px (24px line + 4px padding each side),
-   so the text centers on the +, model picker and send button. */
+html:root:not(.theme-light) .calm-build-composer {
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.03) inset,
+    0 16px 40px -16px rgba(0, 0, 0, 0.6);
+}
+
+html:root:not(.visual-calm) .calm-build-composer {
+  border-radius: 20px;
+}
+
+html:root.visual-terminal .calm-build-composer {
+  border-radius: var(--radius-md);
+}
+
 html:root .calm-build-composer textarea {
-  flex: 1;
-  min-height: 32px;
+  width: 100%;
+  min-height: 84px;
   max-height: 200px;
   resize: none;
   border: none;
@@ -1436,19 +1406,27 @@ html:root .calm-build-composer textarea {
   background: transparent;
   color: var(--calm-text);
   font: 400 16px/1.5 var(--font-ui);
-  padding: 4px 0;
-}
-
-/* Attachment chips take the composer's first row; the + button, textarea,
-   model picker and send button share the row below. */
-html:root .calm-build-composer {
-  flex-wrap: wrap;
-  padding-left: 10px;
+  padding: 8px 10px 0;
 }
 
 html:root .calm-build-attachments {
-  flex-basis: 100%;
-  padding: 4px 0 0 8px;
+  padding: 4px 0 4px 8px;
+}
+
+html:root .calm-build-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 4px;
+}
+
+html:root .calm-build-send {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-left: auto;
 }
 
 html:root .calm-build-composer .calm-send-button {
@@ -2698,17 +2676,6 @@ html.visual-calm .dp-device-card:hover {
   border-color: var(--calm-border-strong);
 }
 
-/* Build's composer bottom-aligns its children; keep the model picker on the
-   send button's row (same 32px height, vertically centered) rather than
-   centering it against the taller textarea. */
-html:root .calm-build-composer .model-dropdown-container {
-  align-self: flex-end;
-  display: flex;
-  align-items: center;
-  height: 32px;
-  flex-shrink: 0;
-}
-
 /* ---------- Reasoning slider (model picker) ----------
    A vivid sky → violet fill so the chosen depth reads at a glance. */
 html.visual-calm .model-quick-panel {
@@ -3513,102 +3480,16 @@ html.visual-calm .model-quick-effort-markers {
   inset: 0 11px;
 }
 
-/* Build: folder picker sits under the composer, like the status row on Home. */
-html:root .calm-build-status {
-  display: flex;
-  justify-content: flex-start;
-  width: 100%;
-  margin-top: 8px;
-  padding: 0 12px;
-}
-
-html:root .calm-build-status .calm-topbar-button {
-  padding: 4px 8px;
-  font-size: 12.5px;
+/* Build's folder button matches the other choices on its line. */
+html:root .launch-line .calm-topbar-button {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
   color: var(--calm-text-secondary);
+  font: 500 13px/1 var(--font-ui);
 }
 
-/* Build reads like a code tool: monospace prompt, shell-style hints, file
-   stacks on the starters and a terminal-style list of recent builds. */
-html:root .calm-build-status {
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-html:root .calm-build-status {
-  flex-wrap: wrap;
-}
-
-html:root .calm-build-location {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 2px;
-  min-width: 0;
-}
-
-/* Location, computer and branch pickers: native selects drawn like the row's
-   quiet folder and access buttons (icon, value, chevron; tint on hover). */
-html:root .calm-build-select {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 240px;
-  padding: 4px 8px;
-  border-radius: var(--calm-radius-item);
-  color: var(--calm-text-secondary);
-  cursor: pointer;
-  transition: background 0.15s ease;
-}
-
-html:root .calm-build-select:hover:not(:has(select:disabled)) {
-  background: var(--calm-surface-hover);
-}
-
-html:root .calm-build-select:has(select:focus-visible) {
-  outline: 2px solid var(--calm-accent);
-  outline-offset: 1px;
-}
-
-html:root .calm-build-select:has(select:disabled) {
-  opacity: 0.55;
-  cursor: default;
-}
-
-html:root .calm-build-select > svg {
-  flex-shrink: 0;
-  color: var(--calm-text-muted);
-  pointer-events: none;
-}
-
-html:root .calm-build-select select {
-  appearance: none;
-  field-sizing: content;
-  min-width: 0;
-  max-width: 100%;
-  margin: 0;
-  padding: 0;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: inherit;
-  font: 500 12.5px var(--font-ui);
-  text-overflow: ellipsis;
-  cursor: inherit;
-}
-
-/* The app-wide field font (index.css, specificity 0,4,2) would draw the value in
-   Google Sans; match the row's folder and access buttons instead. */
-html:root .calm-build-status .calm-build-select > select:not([multiple]):not([size]) {
-  font-family: var(--font-ui);
-  font-variation-settings: normal;
-}
-
-html:root .calm-build-select select option {
-  background: var(--calm-surface);
+html:root .launch-line .calm-topbar-button:is(:hover, .open) {
   color: var(--calm-text);
 }
 
@@ -3748,20 +3629,6 @@ html:root .calm-build-transfer-note {
   font-size: 12px;
 }
 
-/* One quiet line under the row, only when the chosen place needs explaining. */
-html:root .calm-build-location-help {
-  width: 100%;
-  margin: 8px 0 0;
-  padding: 2px 20px 0;
-  color: var(--calm-text-muted);
-  font: 400 12px/1.5 var(--font-ui);
-  text-align: left;
-}
-
-html:root .calm-build-location-help:empty {
-  display: none;
-}
-
 html:root .calm-build-links {
   display: flex;
   flex-wrap: wrap;
@@ -3863,18 +3730,7 @@ html:root .calm-build-recent-dot.tone-error {
   background: var(--color-error, #ef4444);
 }
 
-/* Build Compare check input and Merge review (shared-change coordination). */
-html:root .calm-build-compare-check {
-  width: 100%;
-  margin-top: 8px;
-  padding: 7px 10px;
-  border: 1px solid var(--calm-border);
-  border-radius: 9px;
-  background: var(--calm-surface);
-  color: var(--calm-text);
-  font: 400 12.5px var(--font-mono);
-}
-
+/* Merge review (shared-change coordination). */
 html:root .calm-build-review-refresh {
   margin-left: auto;
   border: none;

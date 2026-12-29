@@ -9105,34 +9105,6 @@ button.collab-timeline-thought-agent:hover {
   color: var(--color-accent);
 }
 
-.input-status-skills {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0;
-  background: none;
-  border: none;
-  color: var(--color-text-muted);
-  font-size: 11px;
-  font-family: inherit;
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.input-status-skills:hover {
-  color: var(--color-text);
-}
-
-.input-status-skills.active {
-  color: var(--color-accent);
-}
-
-/* Welcome input toolbar - below message box */
-.welcome-input-status {
-  margin-top: 8px;
-  padding-top: 0;
-}
-
 .input-field {
   flex: 1;
   background: transparent;
@@ -14926,15 +14898,8 @@ button.live-plan-subagents:focus-visible {
   font-size: 13px;
 }
 
-/* Build's access picker sits in the status row under the composer, so its menu opens downward. */
 .calm-build-access {
   position: relative;
-  margin-right: auto;
-}
-
-.calm-build-access .permission-access-dropdown {
-  top: calc(100% + 8px);
-  bottom: auto;
 }
 
 /* Prediction text remains a placeholder until explicitly accepted. */
@@ -15529,29 +15494,6 @@ html.visual-calm .calm-main .prompt-composer-input[data-has-prediction="true"]:e
   height: 6px;
   border-radius: 50%;
   background: var(--color-warning);
-}
-
-/* The new session's Temporary switch, beside Skills under the message box. */
-.input-status-temporary {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--color-text-muted);
-  font-family: inherit;
-  font-size: 11px;
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-
-.input-status-temporary:hover {
-  color: var(--color-text);
-}
-
-.input-status-temporary.active {
-  color: var(--color-warning);
 }
 
 .main-content .main-body [data-transcript-search-hit] {

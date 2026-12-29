@@ -388,6 +388,8 @@ export interface ModelDropdownProps {
   /** Repository drafts expose the program and default effort before the first turn. */
   repositoryDraft?: boolean;
   searchRef?: React.Ref<() => void>;
+  /** Keys that open the model search from the message box; named in the button's tooltip. */
+  searchKeys?: { keys: string; ariaKeys: string };
   usage?: ModelCapacity;
   planLimits?: ClaudeCodeLimits;
   /** The draft, live conversation or comparison alternative this picker edits. */
@@ -417,6 +419,7 @@ export function ModelDropdown({
   needsChoice: missingSource,
   repositoryDraft,
   searchRef,
+  searchKeys,
   usage,
   planLimits,
   scopeLabel,
@@ -697,7 +700,7 @@ export function ModelDropdown({
                   ownProgram
                     ? `This session runs in your own ${ownProgram}${agentModel ? ` (${agentModel.name})` : ""}`
                     : `${currentProviderLabel}: ${selectedModelLabel} (${currentAccess.label})`
-                }${capacity?.warning ? " · " + capacity.summary : ""}`
+                }${capacity?.warning ? " · " + capacity.summary : ""}${searchKeys ? ` (${searchKeys.keys})` : ""}`
         }
         aria-label={
           needsChoice
@@ -722,7 +725,7 @@ export function ModelDropdown({
           setIsOpen(true);
         }}
         onKeyDown={handleKeyDown}
-        aria-keyshortcuts="ArrowDown Shift+ArrowDown"
+        aria-keyshortcuts={`${searchKeys ? searchKeys.ariaKeys + " " : ""}ArrowDown Shift+ArrowDown`}
       >
         {scopeLabel === "Approach A" && <span className="model-comparison-label">A</span>}
         {needsChoice ? null : agent ? (

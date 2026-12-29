@@ -12,6 +12,7 @@ import path from "node:path";
 import { inspectBesideChat, watchLive, checkChanged } from "./changes-pane-steps.mjs";
 const dock = process.env.QA_DOCK === "1";
 import { keys, enter, fits, enlarge } from "./branch-review-input.mjs";
+import { chooseLaunch } from "./launch-line-steps.mjs";
 import { startLocalOllama } from "./local-ollama-fixture.mjs";
 
 const req = createRequire(path.join(process.cwd(), "package.json"));
@@ -173,7 +174,7 @@ export default async function run({ seeded, profile, model, relaunch, shot }) {
       await page.keyboard.press("Escape");
       await edits.waitFor({ state: "hidden" });
     }
-    await page.getByLabel("Repository checkout").selectOption("worktree");
+    await chooseLaunch(page, "Where to work", "worktree");
     await page.getByLabel("Check command for this branch").fill(check);
     await composer.fill(prompt);
     await shot("01-start");

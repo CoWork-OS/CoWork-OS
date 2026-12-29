@@ -1,18 +1,14 @@
 import { classifyRunOutcome, type RunSnapshot } from "../../../shared/run-outcome";
 import { draftModelProblem, needsDraftConnection } from "../../../shared/draft-model";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUp,
-  ChevronDown,
   ChevronRight,
   LayoutDashboard,
   AppWindow,
   Gauge,
-  GitBranch,
-  Monitor,
   Plus,
   TriangleAlert,
-  type LucideIcon,
 } from "lucide-react";
 import {
   isTempWorkspaceId,
@@ -21,8 +17,10 @@ import {
   type Workspace,
 } from "../../../shared/types";
 import { getWorkspaceStatusFolderLabel } from "../MainContent/welcome-suggestions";
+import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import { ModelDropdown, type ModelDropdownProps } from "../MainContent/ModelDropdown";
-import { ApproachB, LaunchSummary } from "../MainContent/RepositoryLaunchControls";
+import { LaunchLine } from "../MainContent/LaunchLine";
+import { LaunchOptions } from "../MainContent/RepositoryLaunchControls";
 import {
   comparisonProgramAccess,
   comparisonProgramPicker,
@@ -36,7 +34,6 @@ import {
 import { useRepositoryPreview } from "../MainContent/useRepositoryPreview";
 import { useClaudeCodeState } from "../../claude-code/use-claude-code";
 import { useConnectedAgents } from "../../connected-agents/use-connected-agents";
-import { ExistingEdits, SUBFOLDER_SCOPE } from "../MainContent/ExistingEdits";
 import { type PendingAttachment } from "../MainContent/attachments";
 import { hasHostMethod, isBrowserHost } from "../../host/browser-capabilities";
 import {
@@ -168,40 +165,6 @@ const BUILD_STARTERS = [
 /** Same cap as the home composer: grow with the text, then scroll. */
 const COMPOSER_MAX_HEIGHT = 200;
 
-/** A native select drawn like the row's other quiet buttons: icon, value, chevron. */
-function BuildSelect({
-  icon: Icon,
-  label,
-  title,
-  value,
-  disabled,
-  onChange,
-  children,
-}: {
-  icon?: LucideIcon;
-  label: string;
-  title?: string;
-  value: string | number;
-  disabled?: boolean;
-  onChange: (value: string) => void;
-  children: ReactNode;
-}) {
-  return (
-    <label className="calm-build-select" title={title}>
-      {Icon ? <Icon size={14} aria-hidden="true" /> : null}
-      <select
-        aria-label={label}
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {children}
-      </select>
-      <ChevronDown className="calm-build-select-chevron" size={14} aria-hidden="true" />
-    </label>
-  );
-}
-
 function splitPathLines(value: string): string[] {
   return value
     .split("\n")
@@ -323,6 +286,7 @@ export function BuildPanel({
   onOpenBuild,
 }: BuildPanelProps) {
   const access = useBuildAccessProfile();
+  const isCalm = useIsCalmTheme();
   const value = draft.draft?.text ?? "";
   const setValue = (text: string) => draft.update({ text });
   const checkout = draft.draft?.checkout ?? { mode: "local" };
@@ -460,21 +424,12 @@ export function BuildPanel({
     (!worktreeWorkspace?.branches.includes(startingBranch) || startingBranch.length > 250),
   );
   const comparing = checkoutMode === "compare";
-  // Building in the folder itself is what people expect; only the other places need a sentence.
-  const placeHelp =
-    checkoutMode === "compare" && worktreeAvailable
-      ? "Builds the same request in separate checkouts from one commit. Compare them below and merge one."
-      : checkoutMode === "worktree" && worktreeAvailable
-        ? "Starts from committed code in a separate checkout. Local uncommitted changes stay in your folder."
-        : capacity?.available
-          ? `Builds on a Linux computer that is deleted when the task ends. ${describeTaskComputerCapacity(capacity)}`
-          : !worktreeAvailable && (project || checkoutMode !== "local")
-            ? worktreeReason
-            : "";
-  const locationHelp = [worktreeWorkspace?.isSubfolder && SUBFOLDER_SCOPE, placeHelp]
-    .filter(Boolean)
-    .join(" ");
   const waitingForCommit = comparing && !isBrowserHost() && !preview?.commit;
+  const branchProblem = !worktreeAvailable
+    ? worktreeReason
+    : missingBranch
+      ? "This branch is unavailable. Choose a starting branch."
+      : (preview?.error ?? (waitingForCommit ? "Checking the starting commit…" : undefined));
   const firstModel =
     draft.draft?.model ??
     modelFromPicker(
@@ -516,17 +471,6 @@ export function BuildPanel({
     draft.draft?.model,
     Boolean(firstProgram),
   );
-  const choices = {
-    preview: { workspaceId: workspace?.id ?? "", checkout },
-    firstModel,
-    firstProgram,
-    offers,
-    models: model.models,
-    providers: model.providers,
-    onOpenSettings,
-    onCheckout: setCheckout,
-    busy: submitting,
-  };
   const canSubmit =
     Boolean(workspace) &&
     !modelProblem &&
@@ -666,16 +610,6 @@ export function BuildPanel({
               ))}
             </div>
           )}
-          <button
-            type="button"
-            className="attachment-btn calm-build-attach"
-            onClick={() => void attachFiles()}
-            disabled={submitting || staging || !canAttach}
-            title={canAttach ? "Add files" : "File uploads are unavailable on this host"}
-            aria-label="Add files"
-          >
-            <Plus size={20} aria-hidden="true" />
-          </button>
           <textarea
             ref={inputRef}
             value={value}
@@ -692,27 +626,49 @@ export function BuildPanel({
             rows={1}
             aria-label="Describe what to build"
           />
-          <ModelDropdown
-            {...model}
-            {...programPicker}
-            repositoryDraft={comparing || Boolean(firstProgram)}
-            scopeLabel={comparing ? "Approach A" : model.scopeLabel}
-            variant="label"
-            align="right"
-          />
-          <button
-            type="submit"
-            className="calm-send-button"
-            disabled={!canSubmit}
-            aria-label={connectBeforeBuilding ? "Connect AI to build" : "Start building"}
-            title={connectBeforeBuilding ? "Connect AI to build" : "Start building"}
-          >
-            <ArrowUp size={18} aria-hidden="true" />
-          </button>
+          <div className="calm-build-controls">
+            <button
+              type="button"
+              className="attachment-btn calm-build-attach"
+              onClick={() => void attachFiles()}
+              disabled={submitting || staging || !canAttach}
+              title={canAttach ? "Add files" : "File uploads are unavailable on this host"}
+              aria-label="Add files"
+            >
+              <Plus size={18} aria-hidden="true" />
+            </button>
+            <BuildAccessPicker
+              profileId={access.profileId}
+              customProfiles={access.customProfiles}
+              approvalPromptsEnabled={access.approvalPromptsEnabled}
+              onSelect={access.select}
+              onOpenSettings={onOpenSettings ? () => onOpenSettings("system") : undefined}
+              disabled={submitting}
+            />
+            <div className="calm-build-send">
+              <ModelDropdown
+                {...model}
+                {...programPicker}
+                repositoryDraft={comparing || Boolean(firstProgram)}
+                scopeLabel={comparing ? "Approach A" : model.scopeLabel}
+                variant="label"
+                align="right"
+              />
+              <button
+                type="submit"
+                className={isCalm ? "calm-send-button" : "lets-go-btn lets-go-btn-sm"}
+                disabled={!canSubmit}
+                aria-label={connectBeforeBuilding ? "Connect AI to build" : "Start building"}
+                title={connectBeforeBuilding ? "Connect AI to build" : "Start building"}
+              >
+                <ArrowUp size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
         </form>
 
-        <div className="calm-build-status">
-          <div className="calm-build-location">
+        <LaunchLine
+          folder={
             <CalmFolderMenu
               scope={{
                 label: getWorkspaceStatusFolderLabel(workspace),
@@ -725,140 +681,74 @@ export function BuildPanel({
                 onOpen: () => void loadRecentWorkspaces(),
               }}
             />
-            <BuildSelect
-              icon={GitBranch}
-              label="Build location"
-              title={
-                checkoutMode === "compare"
-                  ? "Build the same request in several checkouts and compare them"
-                  : checkoutMode === "worktree"
-                    ? "Build in a separate Git checkout"
-                    : worktreeAvailable
-                      ? "Build directly in the selected folder. Choose Worktree to keep changes apart."
-                      : `Build directly in the selected folder. ${worktreeReason}`
-              }
-              value={checkoutMode}
-              disabled={submitting}
-              onChange={(next) =>
-                setCheckout(
-                  next === "compare"
-                    ? comparisonCheckout(checkout, firstModel, firstProgram, model.providers)
-                    : { mode: next as DraftCheckout["mode"] },
-                )
-              }
-            >
-              <option value="local">Local</option>
-              <option value="worktree" disabled={!worktreeAvailable}>
-                {project ? "Worktree" : "Worktree (needs a Git project folder)"}
-              </option>
-              <option value="compare" disabled={!worktreeAvailable || computer !== "host"}>
-                Compare
-              </option>
-            </BuildSelect>
-            <BuildSelect
-              icon={Monitor}
-              label="Task computer"
-              title={
-                checkoutMode === "compare"
-                  ? "Compare builds run on this computer"
-                  : computer === "host"
-                    ? `Computer: build on ${isBrowserHost() ? "the server" : "this computer"}`
-                    : "Computer: build on a fresh computer that is deleted when the task ends"
-              }
-              value={computer}
-              disabled={submitting || checkoutMode === "compare"}
-              onChange={(next) =>
-                setCheckout({
-                  computer: next === "host" ? undefined : (next as DraftCheckout["computer"]),
-                })
-              }
-            >
-              <option value="host">{isBrowserHost() ? "The server" : "This computer"}</option>
-              <option value="bot-desktop">Fresh Linux computer</option>
-              <option value="cua">Fresh Cua Space</option>
-            </BuildSelect>
-            {checkoutMode === "compare" && worktreeAvailable && (
-              <BuildSelect
-                label="Number of variants"
-                value={compareCount}
-                disabled={submitting}
-                onChange={(next) => setCheckout({ variants: next === "3" ? 3 : 2 })}
-              >
-                <option value={2}>2 variants</option>
-                <option value={3}>3 variants</option>
-              </BuildSelect>
-            )}
-            {checkoutMode !== "local" && worktreeAvailable && (
-              <BuildSelect
-                label="Starting branch"
-                value={startingBranch}
-                disabled={submitting}
-                onChange={(branch) => setCheckout({ branch })}
-              >
-                <option value="">
-                  Current checkout ({worktreeWorkspace?.currentBranch || "HEAD"})
-                </option>
-                {missingBranch && (
-                  <option value={startingBranch} disabled>
-                    {startingBranch} (unavailable)
-                  </option>
-                )}
-                {worktreeWorkspace?.branches.map((branch) => (
-                  <option key={branch} value={branch}>
-                    {branch}
-                  </option>
-                ))}
-              </BuildSelect>
-            )}
-          </div>
-          <BuildAccessPicker
-            profileId={access.profileId}
-            customProfiles={access.customProfiles}
-            approvalPromptsEnabled={access.approvalPromptsEnabled}
-            onSelect={access.select}
-            onOpenSettings={onOpenSettings ? () => onOpenSettings("system") : undefined}
-            disabled={submitting}
+          }
+          workspaceId={workspace?.id}
+          info={worktreeWorkspace?.workspaceId === workspace?.id ? worktreeWorkspace : undefined}
+          checkout={checkout}
+          unavailable={worktreeReason}
+          compareUnavailable={
+            computer === "host" ? undefined : "Compare works on this computer only"
+          }
+          commit={preview?.commit}
+          busy={submitting}
+          computer={{
+            value: computer,
+            choices: [
+              { value: "host", label: isBrowserHost() ? "The server" : "This computer" },
+              ...[
+                {
+                  value: "bot-desktop",
+                  label: "Fresh Linux computer",
+                  detail: capacity?.available
+                    ? `Deleted when the task ends. ${describeTaskComputerCapacity(capacity)}`
+                    : "Deleted when the task ends",
+                },
+                { value: "cua", label: "Fresh Cua Space", detail: "Deleted when the task ends" },
+              ].map((choice) => ({ ...choice, disabled: comparing })),
+            ],
+            onSelect: (value) =>
+              setCheckout({
+                computer: value === "host" ? undefined : (value as DraftCheckout["computer"]),
+              }),
+          }}
+          onMode={(mode) =>
+            setCheckout(
+              mode === "compare"
+                ? comparisonCheckout(checkout, firstModel, firstProgram, model.providers)
+                : { mode },
+            )
+          }
+          onBranch={(branch) => setCheckout({ branch })}
+          onRefresh={refreshRepository}
+        />
+        {checkoutMode !== "local" && (
+          <LaunchOptions
+            preview={preview ?? { workspaceId: workspace?.id ?? "", checkout }}
+            firstModel={firstModel}
+            firstProgram={firstProgram}
+            offers={offers}
+            models={model.models}
+            providers={model.providers}
+            onOpenSettings={onOpenSettings}
+            onCheckout={setCheckout}
+            busy={submitting}
+            offerCheck={computer === "host" && worktreeAvailable}
+            offerThirdRun={!programComparison}
+            checkRequired={programComparison}
+            problem={branchProblem}
+            access={
+              programComparison
+                ? comparisonProgramAccess(
+                    firstProgram,
+                    checkout.alternativeProgram,
+                    profile,
+                    offers,
+                  )
+                : undefined
+            }
+            onRefresh={refreshRepository}
+            onSubmit={() => void submit(value)}
           />
-        </div>
-        {comparing && worktreeAvailable && (
-          <div className="repository-launch build-comparison">
-            <ApproachB {...choices} />
-            {preview?.commit ? (
-              <span>
-                Both start at{" "}
-                <code title={preview.commit} aria-label={`Starting commit ${preview.commit}`}>
-                  {preview.commit.slice(0, 8)}
-                </code>
-                . Uncommitted edits stay local.
-              </span>
-            ) : (
-              waitingForCommit && (
-                <span role="status">
-                  {preview?.error ? (
-                    <>
-                      {preview.error}{" "}
-                      <button type="button" onClick={refreshRepository}>
-                        Refresh
-                      </button>
-                    </>
-                  ) : (
-                    "Checking the starting commit…"
-                  )}
-                </span>
-              )
-            )}
-            <LaunchSummary {...choices} />
-            {programComparison && (
-              <span>
-                {comparisonProgramAccess(
-                  firstProgram,
-                  checkout.alternativeProgram,
-                  profile,
-                  offers,
-                )}
-              </span>
-            )}
-          </div>
         )}
         {partialBuild && (
           <p className="calm-build-notice" role="alert">
@@ -875,15 +765,10 @@ export function BuildPanel({
             )}
           </p>
         )}
-        {(draftError || missingBranch || modelProblem) && (
+        {(draftError || modelProblem) && (
           <p className="calm-build-notice" role="alert">
             <TriangleAlert size={14} aria-hidden="true" />
-            <span>
-              {modelProblem ??
-                (missingBranch
-                  ? "This branch is unavailable. Choose a starting branch."
-                  : draftError)}
-            </span>
+            <span>{modelProblem ?? draftError}</span>
           </p>
         )}
         {computerIssue ? (
@@ -939,44 +824,6 @@ export function BuildPanel({
             </p>
           </details>
         ) : null}
-        {checkoutMode !== "local" && computer === "host" && worktreeAvailable && (
-          <input
-            className="calm-build-compare-check"
-            type="text"
-            value={compareCheck}
-            maxLength={500}
-            disabled={submitting}
-            onChange={(event) => setCheckout({ check: event.target.value })}
-            placeholder={
-              programComparison
-                ? "Shared check for Branch review, e.g. npm test"
-                : checkoutMode === "compare"
-                  ? "Check each variant before it finishes, e.g. npm test (optional)"
-                  : "Check before finishing, e.g. npm test (optional)"
-            }
-            aria-label={
-              checkoutMode === "compare"
-                ? "Check command for every variant"
-                : "Check command for this branch"
-            }
-          />
-        )}
-        <p className="calm-build-location-help" aria-live="polite">
-          {worktreeAvailable && worktreeWorkspace && (
-            <span>
-              {worktreeWorkspace.currentBranch || "HEAD"} ·{" "}
-              <ExistingEdits
-                workspaceId={worktreeWorkspace.workspaceId}
-                branch={worktreeWorkspace.currentBranch}
-                count={worktreeWorkspace.dirtyFiles}
-                isolated={checkoutMode !== "local"}
-              />
-              {locationHelp && " · "}
-            </span>
-          )}
-          {locationHelp}
-        </p>
-
         <div className="calm-build-starters">
           {BUILD_STARTERS.map((starter) => {
             const Icon = starter.icon;

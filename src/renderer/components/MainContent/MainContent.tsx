@@ -94,11 +94,14 @@ import {
 } from "../../../shared/composer-drafts";
 import { withConnectorOff } from "../../../shared/connectors-off";
 import { NewTaskConnectors } from "./NewTaskConnectors";
-import { RepositoryLaunchControls } from "./RepositoryLaunchControls";
+import { useShortcutKeys } from "../CommandMenu/keyboard-shortcuts";
+import { LaunchLine } from "./LaunchLine";
+import type { LaunchMenuHandle } from "./LaunchMenu";
+import { LaunchOptions } from "./RepositoryLaunchControls";
 import { comparisonProgramAccess, comparisonProgramProblem } from "./comparison-programs";
 import { taskCapacity } from "./ProviderCapacity";
 import {
-  checkoutAccessDescription,
+  comparisonCheckout,
   comparisonProblem,
   launchRepositoryTask,
   modelFromPicker,
@@ -106,7 +109,7 @@ import {
   repositoryShortcut,
 } from "./repository-launch";
 import { useRepositoryPreview } from "./useRepositoryPreview";
-import { sameDraftCheckout } from "../../../shared/draft-checkout";
+import { sameDraftCheckout, type DraftCheckout } from "../../../shared/draft-checkout";
 import {
   readTaskConnectorSelection,
   type SubmittedConnectorDraftMessage,
@@ -1608,7 +1611,7 @@ function MainContentComponent({
   const searchDraftModels = useRef<() => void>(null);
   const searchSessionModels = useRef<() => void>(null);
   const usageLimitWait = useUsageLimitWait(task?.id);
-  const repositoryLocation = useRef<HTMLSelectElement>(null);
+  const placeMenu = useRef<LaunchMenuHandle>(null);
   const [partialComparison, setPartialComparison] = useState<{
     workspaceId: string;
     firstTaskId?: string;
@@ -3061,6 +3064,8 @@ function MainContentComponent({
     !isBrowserHost &&
     !isBotConversation;
   const isMacPlatform = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+  const modelKeys = useShortcutKeys("repository-model", isMacPlatform);
+  const placeKeys = useShortcutKeys("repository-checkout", isMacPlatform);
   // The app served in a browser always steers, so there is no other way to name there.
   const showsRunningSendHint = isTaskWorking && task?.status !== "paused" && !isBrowserHost;
 
@@ -8841,11 +8846,11 @@ function MainContentComponent({
     const hasToday = isCalm && homeToday !== EMPTY_HOME_TODAY;
     const modelOnLeft = isTerminal && uiDensity !== "focused";
     const showRepository = Boolean(repository && onDraftPatch && createTask);
-    const folderPicker = (isCalm || showRepository) && (
-      <div className="workspace-dropdown-container calm-below-folder" ref={workspaceDropdownRef}>
+    const folderPicker = (
+      <div className="workspace-dropdown-container launch-folder" ref={workspaceDropdownRef}>
         <button
           type="button"
-          className={isCalm ? "calm-folder-button" : "input-status-workspace"}
+          className="launch-menu-button"
           onClick={handleWorkspaceDropdownToggle}
           aria-haspopup="dialog"
           aria-expanded={showWorkspaceDropdown}
@@ -8855,8 +8860,8 @@ function MainContentComponent({
               : getWorkspaceStatusFolderLabel(workspace)
           }
         >
-          <FolderIcon size={15} />
-          <span className={isCalm ? "calm-folder-label" : "input-status-workspace-path"}>
+          <FolderIcon size={14} aria-hidden="true" />
+          <span className="launch-menu-label">
             {isBrowserHost
               ? workspace?.name || "Select project"
               : getWorkspaceStatusFolderLabel(workspace)}
@@ -8878,10 +8883,27 @@ function MainContentComponent({
         )}
       </div>
     );
+    const changeCheckout = (checkout: DraftCheckout) => {
+      if (!onDraftPatch) return;
+      recordDraftMutation(
+        onDraftPatch({
+          checkout,
+          ...(checkout.mode === "compare" && firstProgram ? { program: firstProgram } : {}),
+          ...(checkout.mode === "compare" &&
+          !draftModel &&
+          !agentChosen &&
+          !claudeCodeChosen &&
+          !draftProgram
+            ? { model: firstModel }
+            : {}),
+        }),
+      );
+    };
     const welcomeModel = (
       <ModelDropdown
         repositoryDraft={showRepository}
         searchRef={showRepository ? searchDraftModels : undefined}
+        searchKeys={showRepository ? modelKeys : undefined}
         scopeLabel={comparing ? "Approach A" : "This draft"}
         planLimits={claudeCodeState?.limits}
         models={availableModels}
@@ -8916,7 +8938,7 @@ function MainContentComponent({
         {fullAccessConfirmation.dialog}
         <div className="main-body welcome-view">
           <div
-            className={`welcome-content cli-style${uiDensity === "focused" ? " welcome-content-focused" : ""}`}
+            className={`welcome-content cli-style${uiDensity === "focused" ? " welcome-content-focused" : ""}${showRepository ? " repository-start" : ""}`}
           >
             {!isTerminal && (
               <HomeHeading
@@ -9208,7 +9230,7 @@ function MainContentComponent({
                       event.preventDefault();
                       event.stopPropagation();
                       if (shortcut === "models") searchDraftModels.current?.();
-                      else repositoryLocation.current?.focus();
+                      else placeMenu.current?.open(() => promptInputRef.current?.focus());
                     }}
                     onPaste={handlePaste}
                     onContentPresenceChange={setHasCliInputDomContent}
@@ -9401,64 +9423,23 @@ function MainContentComponent({
                       </div>
                     )}
                   </div>
-                  {uiDensity !== "focused" && (
+                  {!isCalm && (
                     <>
-                      {!isCalm && !showRepository && (
-                        <div className="workspace-dropdown-container" ref={workspaceDropdownRef}>
-                          <button
-                            className="folder-selector"
-                            onClick={handleWorkspaceDropdownToggle}
-                            aria-haspopup="dialog"
-                            aria-expanded={showWorkspaceDropdown}
-                          >
-                            <svg
-                              width="14"
-                              height="14"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            >
-                              <path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />
-                            </svg>
-                            <span>
-                              {workspace?.isTemp || isTempWorkspaceId(workspace?.id)
-                                ? "Work in a folder"
-                                : workspace?.name || "Work in a folder"}
-                            </span>
-                            <svg
-                              width="12"
-                              height="12"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              className={showWorkspaceDropdown ? "chevron-up" : ""}
-                            >
-                              <path d="M6 9l6 6 6-6" />
-                            </svg>
-                          </button>
-                          {showWorkspaceDropdown && (
-                            <WorkspaceDropdownMenu
-                              workspaces={workspacesList}
-                              currentWorkspaceId={workspace?.id}
-                              onSelect={handleWorkspaceSelect}
-                              onSelectNewFolder={handleSelectNewFolder}
-                              onUseTempWorkspace={
-                                canSwitchToTempWorkspace
-                                  ? () => void handleUseTempWorkspace()
-                                  : undefined
-                              }
-                              onRemove={handleWorkspaceRemove}
-                              onClose={() => setShowWorkspaceDropdown(false)}
-                            />
-                          )}
-                        </div>
-                      )}
-                      {!isCalm && renderWelcomeOverflowMenu()}
-                      {modelOnLeft && welcomeModel}
+                      <div className="composer-mode-wrap" ref={modeDropdownRef}>
+                        <InteractionModePicker
+                          selection={displayedInteractionMode}
+                          open={showModeDropdown}
+                          onToggle={() => setShowModeDropdown((value) => !value)}
+                          onChange={(selection) => {
+                            setInteractionMode(selection);
+                            setShowModeDropdown(false);
+                          }}
+                        />
+                      </div>
+                      {renderWelcomeOverflowMenu()}
                     </>
                   )}
+                  {modelOnLeft && welcomeModel}
                 </div>
                 <div className="input-right-actions">
                   {uiDensity === "focused" ? (
@@ -9699,23 +9680,58 @@ function MainContentComponent({
                 </div>
               </div>
             </div>
-            {repository && onDraftPatch && createTask && (
-              <RepositoryLaunchControls
+            <LaunchLine
+              folder={folderPicker}
+              workspaceId={repository?.workspaceId}
+              info={repository?.info}
+              checkout={showRepository ? repository?.checkout : undefined}
+              unavailable={repository?.error || repository?.info?.reason}
+              commit={repository?.commit}
+              busy={isPreparingMessage || isUploadingAttachments}
+              placeHandle={placeMenu}
+              placeKeys={placeKeys}
+              onMode={(mode) => {
+                if (!repository) return;
+                changeCheckout(
+                  mode === "compare"
+                    ? comparisonCheckout(
+                        repository.checkout,
+                        firstModel,
+                        firstProgram,
+                        availableProviders,
+                      )
+                    : { ...repository.checkout, mode },
+                );
+              }}
+              onBranch={(branch) => {
+                if (repository) changeCheckout({ ...repository.checkout, branch });
+              }}
+              onRefresh={refreshRepository}
+            >
+              {temporarySession && (
+                <button
+                  type="button"
+                  className="launch-reminder"
+                  onClick={() => setTemporarySession(false)}
+                  title="No memory or Chronicle, and the session is deleted once you leave it. Click to turn off."
+                  aria-label="Turn off Temporary"
+                >
+                  <Hourglass size={13} aria-hidden="true" />
+                  <span>Temporary</span>
+                  <X size={12} aria-hidden="true" />
+                </button>
+              )}
+            </LaunchLine>
+            {showRepository && repository && (
+              <LaunchOptions
                 preview={repository}
                 manualCheck={Boolean(agentChosen || claudeCodeChosen || draftProgram)}
+                checkRequired
                 firstProgram={firstProgram}
                 offers={programOffers}
-                folderPicker={folderPicker}
-                shortcuts={{
-                  mac: isMacPlatform,
-                  models: () => searchDraftModels.current?.(),
-                  checkoutRef: repositoryLocation,
-                  returnToPrompt: () => promptInputRef.current?.focus(),
-                }}
-                project={getWorkspaceStatusFolderLabel(workspace)}
                 busy={isPreparingMessage || isUploadingAttachments}
                 problem={repositoryProblem}
-                access={`${
+                access={
                   comparing && (firstProgram || repository.checkout.alternativeProgram)
                     ? comparisonProgramAccess(
                         firstProgram,
@@ -9723,29 +9739,13 @@ function MainContentComponent({
                         selectedAccessProfile,
                         programOffers,
                       )
-                    : `${selectedAccessProfileLabel} · ${agentChosen || claudeCodeChosen ? describeAccess(selectedAccessProfile) : checkoutAccessDescription(selectedAccessProfile)}`
-                }${profileConstraintNotice ? " " + profileConstraintNotice : ""}`}
+                    : undefined
+                }
                 firstModel={firstModel}
                 models={availableModels}
                 providers={availableProviders}
                 onOpenSettings={onOpenSettings}
-                onCheckout={(checkout) =>
-                  recordDraftMutation(
-                    onDraftPatch({
-                      checkout,
-                      ...(checkout.mode === "compare" && firstProgram
-                        ? { program: firstProgram }
-                        : {}),
-                      ...(checkout.mode === "compare" &&
-                      !draftModel &&
-                      !agentChosen &&
-                      !claudeCodeChosen &&
-                      !draftProgram
-                        ? { model: firstModel }
-                        : {}),
-                    }),
-                  )
-                }
+                onCheckout={changeCheckout}
                 onRefresh={refreshRepository}
                 onSubmit={() => void handleSend()}
               />
@@ -9775,208 +9775,6 @@ function MainContentComponent({
                   )}
                 </NoticeMessage>
               </TaskNotice>
-            )}
-            {isCalm && !showRepository && <div className="calm-below-composer">{folderPicker}</div>}
-            {uiDensity === "focused" && !isCalm && (
-              <div className="input-status-text welcome-input-status">
-                <div className="input-status-left">
-                  {!showRepository && (
-                    <div className="workspace-dropdown-container" ref={workspaceDropdownRef}>
-                      <button
-                        className="input-status-workspace"
-                        onClick={handleWorkspaceDropdownToggle}
-                        aria-haspopup="dialog"
-                        aria-expanded={showWorkspaceDropdown}
-                        title={
-                          isBrowserHost
-                            ? workspace?.name || "Select project"
-                            : getWorkspaceStatusFolderLabel(workspace)
-                        }
-                      >
-                        <FolderIcon size={14} aria-hidden="true" />
-                        <span className="input-status-workspace-path">
-                          {isBrowserHost
-                            ? workspace?.name || "Select project"
-                            : getWorkspaceStatusFolderLabel(workspace)}
-                        </span>
-                      </button>
-                      {showWorkspaceDropdown && (
-                        <WorkspaceDropdownMenu
-                          workspaces={workspacesList}
-                          currentWorkspaceId={workspace?.id}
-                          onSelect={handleWorkspaceSelect}
-                          onSelectNewFolder={handleSelectNewFolder}
-                          onUseTempWorkspace={
-                            canSwitchToTempWorkspace
-                              ? () => void handleUseTempWorkspace()
-                              : undefined
-                          }
-                          onRemove={handleWorkspaceRemove}
-                          onClose={() => setShowWorkspaceDropdown(false)}
-                        />
-                      )}
-                    </div>
-                  )}
-                </div>
-                <div className="input-status-right">
-                  <div className="input-status-mode-wrap" ref={modeDropdownRef}>
-                    <InteractionModePicker
-                      selection={displayedInteractionMode}
-                      open={showModeDropdown}
-                      onToggle={() => {
-                        setShowDomainDropdown(false);
-                        setShowModeDropdown((value) => !value);
-                      }}
-                      onChange={(selection) => {
-                        setInteractionMode(selection);
-                        setShowModeDropdown(false);
-                      }}
-                    />
-                  </div>
-                  <div className="input-status-domain-wrap" ref={domainDropdownRef}>
-                    <button
-                      type="button"
-                      className="input-status-domain"
-                      onClick={() => {
-                        setShowModeDropdown(false);
-                        setShowDomainDropdown((v) => !v);
-                      }}
-                      title={TASK_DOMAIN_HINT[taskDomain]}
-                      aria-haspopup="listbox"
-                      aria-expanded={showDomainDropdown}
-                    >
-                      {(() => {
-                        const Icon = TASK_DOMAIN_ICON[taskDomain];
-                        return <Icon size={14} aria-hidden />;
-                      })()}
-                      {TASK_DOMAIN_LABEL[taskDomain]}
-                    </button>
-                    {showDomainDropdown && (
-                      <div
-                        className="input-status-domain-dropdown"
-                        role="listbox"
-                        aria-label="Task domain"
-                      >
-                        {TASK_DOMAIN_ORDER.map((value) => {
-                          const Icon = TASK_DOMAIN_ICON[value];
-                          return (
-                            <button
-                              key={value}
-                              type="button"
-                              className={`input-status-domain-option ${taskDomain === value ? "active" : ""}`}
-                              onClick={() => {
-                                setTaskDomain(value);
-                                setShowDomainDropdown(false);
-                              }}
-                              role="option"
-                              aria-selected={taskDomain === value}
-                            >
-                              <Icon size={14} aria-hidden />
-                              {TASK_DOMAIN_LABEL[value]}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    className={`input-status-temporary${temporarySession ? " active" : ""}`}
-                    aria-pressed={temporarySession}
-                    onClick={() => setTemporarySession(!temporarySession)}
-                    title="Temporary: no memory or Chronicle, and the session is deleted once you leave it"
-                  >
-                    <Hourglass size={13} aria-hidden="true" />
-                    <span>Temporary</span>
-                  </button>
-                  <div className="skills-menu-container" ref={skillsMenuRef}>
-                    <button
-                      className={`input-status-skills ${showSkillsMenu ? "active" : ""}`}
-                      onClick={() => setShowSkillsMenu(!showSkillsMenu)}
-                      title="Skills"
-                    >
-                      <span>/</span>
-                      <span>Skills</span>
-                    </button>
-                    {showSkillsMenu && (
-                      <div className="skills-dropdown">
-                        <div className="skills-dropdown-header">Custom Skills</div>
-                        <div className="skills-dropdown-search">
-                          <svg
-                            width="14"
-                            height="14"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                          >
-                            <circle cx="11" cy="11" r="8" />
-                            <path d="M21 21l-4.35-4.35" />
-                          </svg>
-                          <input
-                            type="text"
-                            placeholder="Search skills..."
-                            value={skillsSearchQuery}
-                            onChange={(e) => setSkillsSearchQuery(e.target.value)}
-                            autoFocus
-                          />
-                        </div>
-                        {customSkills.length > 0 ? (
-                          filteredSkills.length > 0 ? (
-                            <div className="skills-dropdown-list">
-                              {filteredSkills.map((skill) => (
-                                <div
-                                  key={skill.id}
-                                  className="skills-dropdown-item"
-                                  style={{ cursor: "pointer" }}
-                                  onClick={() => handleSkillSelect(skill)}
-                                >
-                                  <span className="skills-dropdown-icon">{skill.icon}</span>
-                                  <div className="skills-dropdown-info">
-                                    <span className="skills-dropdown-name">{skill.name}</span>
-                                    <span className="skills-dropdown-desc">
-                                      {skill.description}
-                                    </span>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          ) : (
-                            <div className="skills-dropdown-empty">
-                              No skills match "{skillsSearchQuery}"
-                            </div>
-                          )
-                        ) : (
-                          <div className="skills-dropdown-empty">No custom skills yet.</div>
-                        )}
-                        <div className="skills-dropdown-footer">
-                          <button
-                            className="skills-dropdown-create"
-                            onClick={() => {
-                              setShowSkillsMenu(false);
-                              setSkillsSearchQuery("");
-                              onOpenSettings?.("skills");
-                            }}
-                          >
-                            <svg
-                              width="14"
-                              height="14"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                            >
-                              <line x1="12" y1="5" x2="12" y2="19" />
-                              <line x1="5" y1="12" x2="19" y2="12" />
-                            </svg>
-                            Create New Skill
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
             )}
             {hasToday && (
               <CalmHomeToday

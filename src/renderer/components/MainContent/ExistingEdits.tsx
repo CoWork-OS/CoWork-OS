@@ -30,6 +30,8 @@ interface EditProps {
   count?: number;
   branch?: string;
   isolated: boolean;
+  /** The folder is part of a larger repository; its button says what that means. */
+  isSubfolder?: boolean;
   refresh?: () => void;
 }
 
@@ -185,7 +187,7 @@ export function ExistingEdits(props: EditProps) {
         type="button"
         className="existing-edits-open"
         aria-haspopup="dialog"
-        title="Inspect existing edits"
+        title={props.isSubfolder ? SUBFOLDER_SCOPE : "Inspect existing edits"}
         aria-label={`Inspect ${label}`}
         onClick={() => setOpen(true)}
       >

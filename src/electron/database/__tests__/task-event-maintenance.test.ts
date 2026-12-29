@@ -90,7 +90,7 @@ describeWithSqlite("TaskEventRepository.pruneOldEvents", () => {
     });
     expect(await new TaskEventRepository(db).pruneOldEvents(90, { batchSize: 3 })).toBe(7);
     expect(countEvents(old)).toBe(1);
-    expect(new OwnAgentSessionsStore(db).ids()).toEqual(["own"]);
+    expect(new OwnAgentSessionsStore(db).list()).toEqual([{ id: "own", taskId: old, since: 0 }]);
   });
 
   it("deletes old terminal-task events in batches and yields between them", async () => {

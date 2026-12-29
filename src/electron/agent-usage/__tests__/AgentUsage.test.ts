@@ -34,7 +34,7 @@ describe("AgentUsage", () => {
     new AgentUsage({
       loadEnabled: () => enabled,
       saveEnabled: (next) => void (enabled = next),
-      ownSessions: async () => ["own"],
+      ownSessions: async () => [{ id: "own", since: 0 }],
       env,
       home,
       startWorker: () => {
@@ -81,7 +81,7 @@ describe("AgentUsage", () => {
       ...period,
       folders: ["/work"],
       claudeDir: claude,
-      ownSessions: ["own"],
+      ownSessions: [{ id: "own", since: 0 }],
     });
     workers[0].emit("message", { report });
     expect(await reading).toEqual(report);

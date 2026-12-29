@@ -52,6 +52,8 @@ Open the model menu under the message box:
 
 While the session is working, a switch is refused. Sessions in Claude Code, bots, teams, sub-agents and side chats can't move to an agent.
 
+To go on with a chat you had in the agent outside CoWork, see [Continuing a chat](outside-chats.md). CoWork then starts the agent to list its chats and to repeat the messages of the one you choose, without sending it a message.
+
 ## What CoWork starts
 
 | Agent | Command |

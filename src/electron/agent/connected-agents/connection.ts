@@ -39,6 +39,16 @@ const SAVED_SIGN_IN_TIMEOUT_MS = 20_000;
 const IDLE_MS = 10 * 60_000;
 const MAX_IDLE = 4;
 const MAX_STDERR_CHARS = 64 * 1024;
+const MAX_LIST_PAGES = 50;
+
+/** A conversation the agent has, in its own words: nothing here has been checked. */
+export interface ListedSession {
+  id: string;
+  cwd: string;
+  title: string;
+  /** 0 when the agent didn't say. */
+  updatedAt: number;
+}
 
 export interface AgentTurnHandlers {
   onUpdate: (update: Record<string, unknown>) => void;
@@ -322,6 +332,59 @@ export class AgentConnection {
     } catch (error) {
       if (error instanceof RpcError && error.code !== AUTH_REQUIRED) return false;
       throw error;
+    }
+  }
+
+  /** Whether it can say which conversations it has, and go on with one of them. */
+  get listsSessions(): boolean {
+    return isRecord(this.abilities.list) && (this.canLoad || isRecord(this.abilities.resume));
+  }
+
+  /** Conversations of the person's own account and computer, in the agent's own order. */
+  async listSessions(limit: number): Promise<{ sessions: ListedSession[]; more: boolean }> {
+    const sessions: ListedSession[] = [];
+    let cursor = "";
+    for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
+      const answer = await this.openSession("session/list", cursor ? { cursor } : {});
+      const listed = isRecord(answer) ? answer : {};
+      for (const entry of Array.isArray(listed.sessions) ? listed.sessions : []) {
+        if (!isRecord(entry) || !text(entry.sessionId)) continue;
+        if (sessions.length >= limit) return { sessions, more: true };
+        const updatedAt = Date.parse(text(entry.updatedAt));
+        sessions.push({
+          id: text(entry.sessionId),
+          cwd: text(entry.cwd),
+          title: text(entry.title),
+          updatedAt: Number.isFinite(updatedAt) ? updatedAt : 0,
+        });
+      }
+      const next = text(listed.nextCursor);
+      if (!next || next === cursor) return { sessions, more: false };
+      cursor = next;
+    }
+    return { sessions, more: true };
+  }
+
+  /**
+   * Opens an earlier conversation only to hear its messages again. False when the agent can go
+   * on with one but not repeat it. What the agent asks for meanwhile is declined.
+   */
+  async replaySession(
+    sessionId: string,
+    onUpdate: (update: Record<string, unknown>) => void,
+  ): Promise<boolean> {
+    if (!this.canLoad) return false;
+    this.sessionId = sessionId;
+    this.turn = {
+      onUpdate,
+      onPermission: async () => ({ outcome: "cancelled" }),
+      onActivity: () => {},
+    };
+    try {
+      await this.openSession("session/load", { sessionId, cwd: this.cwd, mcpServers: [] });
+      return true;
+    } finally {
+      this.turn = undefined;
     }
   }
 

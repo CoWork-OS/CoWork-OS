@@ -34,14 +34,20 @@ const SUBAGENT_DEPTH = 4;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PACKED = ".zst";
 
+export interface OwnConversation {
+  id: string;
+  /** What was used from then on is CoWork's; 0 for a conversation it started itself. */
+  since: number;
+}
+
 export interface AgentUsageReadOptions {
   /** Folders with the agents' records; an agent without one is left out. */
   claudeDir?: string;
   codexHome?: string;
   startMs: number;
   endMs: number;
-  /** Conversation ids of the sessions CoWork started. */
-  ownSessions: readonly string[];
+  /** The conversations that CoWork's own sessions hold. */
+  ownSessions: readonly OwnConversation[];
   /** Count only sessions that ran inside one of these. */
   folders?: readonly string[];
   timeLimitMs?: number;
@@ -302,8 +308,10 @@ export class AgentUsageReader {
     mayHaveOlder: boolean,
     options: AgentUsageReadOptions,
   ): AgentUsageRow {
-    const own = new Set(options.ownSessions);
-    const isOwn = (file: ReadFile) => file.record.ids.some((id) => own.has(id));
+    const own = new Map(options.ownSessions.map(({ id, since }) => [id, since]));
+    const ownSince = (file: ReadFile) =>
+      Math.min(...file.record.ids.map((id) => own.get(id) ?? Infinity));
+    const isOwn = (file: ReadFile) => ownSince(file) < Infinity;
     const outside = noTotals();
     const inCowork = noTotals();
     const models = new Map<string, AgentUsageModel>();
@@ -320,7 +328,7 @@ export class AgentUsageReader {
     );
     for (const file of ordered) {
       const { record } = file;
-      const totals = isOwn(file) ? inCowork : outside;
+      const since = ownSince(file);
       const inFolder =
         !options.folders ||
         (record.folder !== undefined &&
@@ -332,6 +340,7 @@ export class AgentUsageReader {
         counted.add(entry.id);
         if (!inFolder) continue;
         const tokens = entry.input + entry.output;
+        const totals = entry.at >= since ? inCowork : outside;
         totals.inputTokens += entry.input;
         totals.cachedTokens += entry.cached;
         totals.outputTokens += entry.output;

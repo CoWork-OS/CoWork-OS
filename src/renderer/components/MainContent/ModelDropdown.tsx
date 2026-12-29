@@ -43,6 +43,8 @@ import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import type { SettingsTab } from "./main-content-types";
 import { describeAgentModel, type AgentChoice } from "../../connected-agents/use-connected-agents";
 import { AgentIcon } from "../AgentIcon";
+import { canContinueChats, requestContinueChat } from "../ContinueChat/open-continue-chat";
+import { CLAUDE_CODE_CHATS } from "../../../shared/outside-chats";
 
 type ModelPickerView = "quick" | "advanced";
 /** Room above the trigger that fits the quick controls; with less, the menu may open downward. */
@@ -311,6 +313,7 @@ export function ClaudeCodeQuickPanel({
           <strong>Use {modelLabel} instead</strong>
         </button>
       )}
+      {!claudeCode.session && <EarlierChats source={CLAUDE_CODE_CHATS} name="Claude Code" />}
       <button type="button" className="model-quick-custom" onClick={onOpenAdvanced}>
         <strong>Use another provider</strong>
         <ChevronRight size={16} aria-hidden="true" />
@@ -373,11 +376,29 @@ export function AgentQuickPanel({
           </button>
         </>
       ) : (
-        <button type="button" className="model-quick-custom" onClick={onUseModel}>
-          <strong>Use {modelLabel} instead</strong>
-        </button>
+        <>
+          <button type="button" className="model-quick-custom" onClick={onUseModel}>
+            <strong>Use {modelLabel} instead</strong>
+          </button>
+          <EarlierChats source={agent.id} name={agent.name} />
+        </>
       )}
     </div>
+  );
+}
+
+/** For a new session: go on with a chat that the program already has. */
+function EarlierChats({ source, name }: { source: string; name: string }) {
+  if (!canContinueChats()) return null;
+  return (
+    <button
+      type="button"
+      className="model-quick-custom"
+      onClick={() => requestContinueChat({ source })}
+    >
+      <strong>Continue a {name} chat</strong>
+      <ChevronRight size={16} aria-hidden="true" />
+    </button>
   );
 }
 

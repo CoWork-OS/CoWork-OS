@@ -1,8 +1,11 @@
 export const SIDEBAR_WORKSPACE_SETTINGS_KEY = "cowork.sidebar.workspace-settings.v1";
 
+/** Sent when something outside the sidebar changed which projects it shows. */
+export const SIDEBAR_PROJECTS_EVENT = "cowork:sidebar-projects";
+
 type Store = Pick<Storage, "getItem" | "setItem">;
 
-/** Shows projects in the sidebar the next time it opens, beside the ones it shows already. */
+/** Shows projects in the sidebar, beside the ones it shows already. */
 export function showProjectsInSidebar(
   workspaceIds: readonly string[],
   store: Store = window.localStorage,
@@ -20,6 +23,7 @@ export function showProjectsInSidebar(
         visibleWorkspaceIds: [...new Set([...(shown ?? []), ...workspaceIds])],
       }),
     );
+    globalThis.window?.dispatchEvent?.(new Event(SIDEBAR_PROJECTS_EVENT));
   } catch {
     // The projects exist either way; the sidebar's own menu can show them.
   }

@@ -142,6 +142,7 @@ export default defineConfig({
           { text: "Long-Document Analysis", link: "/document-analysis" },
           { text: "Side Chat", link: "/side-chat" },
           { text: "Second opinion", link: "/second-opinion" },
+          { text: "Continuing a chat from another program", link: "/outside-chats" },
           { text: "Terminal Tabs", link: "/terminal-tabs" },
           { text: "Inbox Agent", link: "/inbox-agent" },
           { text: "Automation Studio", link: "/automation-studio" },

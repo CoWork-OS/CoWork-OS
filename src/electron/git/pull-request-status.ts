@@ -90,15 +90,27 @@ export const runGh: RunGh = (args) =>
     );
   });
 
-function failure(stderr: string): PullRequestStatusResult {
-  const text = stderr.toLowerCase();
+/** Why a `gh` command gave no answer. */
+export function ghProblem(
+  out: Pick<Awaited<ReturnType<RunGh>>, "stderr" | "missing">,
+): "gh_missing" | "gh_signed_out" | "not_found" | "rate_limited" | "failed" {
+  if (out.missing) return "gh_missing";
+  const text = out.stderr.toLowerCase();
   if (/gh auth login|not logged in|authentication required|bad credentials|http 401/.test(text))
+    return "gh_signed_out";
+  if (/could not resolve to|not found|http 404/.test(text)) return "not_found";
+  return /rate limit/.test(text) ? "rate_limited" : "failed";
+}
+
+function failure(stderr: string): PullRequestStatusResult {
+  const reason = ghProblem({ stderr });
+  if (reason === "gh_signed_out")
     return {
       ok: false,
       reason: "gh_signed_out",
       message: "Sign in to GitHub with `gh auth login` to see this pull request's status.",
     };
-  if (/could not resolve|not found|http 404/.test(text))
+  if (reason === "not_found")
     return {
       ok: false,
       reason: "not_found",

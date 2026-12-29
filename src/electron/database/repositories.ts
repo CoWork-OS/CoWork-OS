@@ -57,6 +57,7 @@ import { SecureSettingsRepository } from "./SecureSettingsRepository";
 import { deleteTaskReviewSettings } from "./secure-settings-sql";
 import { listRecentArtifacts } from "./artifact-library-sql";
 import type { LibraryArtifact, LibraryArtifactFilter } from "../file-hub/types";
+import { listGitHubSessions, type GitHubSessionRow } from "./github-sessions-sql";
 import { findTaskTitlesByIds, findTimelineCursorAfter } from "./message-search-sql";
 import { v4 as uuidv4 } from "uuid";
 import { buildImportedMemoryFilterSql } from "./fts-utils";
@@ -2876,6 +2877,11 @@ export class TaskStore {
   /** Handoffs can be resumed by their exact receipt, even after a restart. */
   findHandoffs(taskId: string): Task[] {
     return this.findLinked("branch_from_task_id = ? AND branch_label = 'handoff'", taskId);
+  }
+
+  /** See github-sessions-sql.ts. */
+  findGitHubSessions(limit = 1000): GitHubSessionRow[] {
+    return listGitHubSessions(this.db, limit);
   }
 
   private findLinked(

@@ -806,6 +806,7 @@ const TASK_METHODS = [
   "findStartedTaskIds",
   "findSideSessions",
   "findHandoffs",
+  "findGitHubSessions",
   "delete",
   "findByTargetNodeId",
   "findByTargetNodeIds",

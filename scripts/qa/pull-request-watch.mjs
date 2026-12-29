@@ -185,7 +185,7 @@ export default async function pullRequestWatch(context) {
   await install(app, { ...base, ...FIXED });
   assert.equal(await phase(), "ready");
   await page.getByRole("button", { name: "Work", exact: true }).first().click();
-  await page.getByRole("button", { name: /^Pull requests/ }).click();
+  await page.getByRole("button", { name: /^GitHub/ }).click();
   await page.locator(".pr-watch-row").waitFor();
   await shot("4-work-list");
 

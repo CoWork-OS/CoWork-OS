@@ -116,10 +116,15 @@ export function parsePullRequestUrl(value: unknown): PullRequestRef | null {
   if (typeof value !== "string" || value.length > 300) return null;
   const match = PR_URL_EXACT.exec(value.trim());
   if (!match) return null;
-  return toRef(match[1], match[2], Number(match[3]));
+  return toPullRequestRef(match[1], match[2], Number(match[3]));
 }
 
-function toRef(owner: string, repo: string, number: number): PullRequestRef | null {
+/** A pull request of a repository, or null for a name or number GitHub can't have given out. */
+export function toPullRequestRef(
+  owner: string,
+  repo: string,
+  number: number,
+): PullRequestRef | null {
   if (repo.endsWith(".git") || owner.includes("..") || repo.includes("..")) return null;
   if (!Number.isSafeInteger(number) || number < 1) return null;
   return { url: `https://github.com/${owner}/${repo}/pull/${number}`, owner, repo, number };
@@ -130,7 +135,7 @@ export function pullRequestUrlsIn(text: string): PullRequestRef[] {
   const out: PullRequestRef[] = [];
   const seen = new Set<string>();
   for (const match of text.slice(0, 200_000).matchAll(PR_URL_IN_TEXT)) {
-    const ref = toRef(match[1], match[2], Number(match[3]));
+    const ref = toPullRequestRef(match[1], match[2], Number(match[3]));
     if (!ref || seen.has(ref.url.toLowerCase())) continue;
     seen.add(ref.url.toLowerCase());
     out.push(ref);
@@ -219,7 +224,8 @@ export function pullRequestsOpenedIn(
   return out.slice(0, MAX_SESSION_PULL_REQUESTS);
 }
 
-function str(value: unknown, max: number): string {
+/** Text from GitHub on one line, without control or invisible characters. */
+export function visibleText(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
   return value
     .replace(/\p{Cc}|\p{Cf}/gu, " ")
@@ -266,7 +272,7 @@ function summarizeChecks(rollup: unknown): PullRequestChecks {
     if (outcome === "failed" || outcome === "cancelled") {
       const names = outcome === "failed" ? checks.failingNames : checks.cancelledNames;
       if (names.length >= MAX_CHECK_NAMES) continue;
-      const name = str(entry.name ?? entry.context, MAX_CHECK_NAME_CHARS);
+      const name = visibleText(entry.name ?? entry.context, MAX_CHECK_NAME_CHARS);
       if (name && !names.includes(name)) names.push(name);
     }
   }
@@ -295,7 +301,7 @@ function summarizeFeedback(data: Record<string, unknown>): PullRequestFeedback {
     if (author && loginOf(note.author) === author) return;
     // An approval without a word asks for nothing, and a pending review isn't sent yet.
     const state = upper(note.state);
-    if (state === "PENDING" || (state === "APPROVED" && !str(note.body, 10))) return;
+    if (state === "PENDING" || (state === "APPROVED" && !visibleText(note.body, 10))) return;
     const at = typeof note[time] === "string" ? Date.parse(note[time] as string) : NaN;
     if (!Number.isFinite(at) || at <= 0) return;
     const key = TRUSTED_ASSOCIATIONS.includes(upper(note.authorAssociation))
@@ -345,7 +351,7 @@ export function summarizePullRequest(
   const rollup = Array.isArray(data.statusCheckRollup) ? data.statusCheckRollup : undefined;
   const successfulChecks = rollup?.slice(0, 500).flatMap((item) => {
     if (!item || typeof item !== "object") return [];
-    const name = str(item.name ?? item.context, MAX_CHECK_NAME_CHARS);
+    const name = visibleText(item.name ?? item.context, MAX_CHECK_NAME_CHARS);
     const success =
       item.context !== undefined
         ? upper(item.state) === "SUCCESS"
@@ -383,9 +389,9 @@ export function summarizePullRequest(
 
   return {
     ...expected,
-    title: str(data.title, MAX_TITLE_CHARS) || `Pull request #${expected.number}`,
+    title: visibleText(data.title, MAX_TITLE_CHARS) || `Pull request #${expected.number}`,
     state,
-    headBranch: str(data.headRefName, MAX_BRANCH_CHARS),
+    headBranch: visibleText(data.headRefName, MAX_BRANCH_CHARS),
     ...(oid(data.headRefOid)
       ? {
           headSha: oid(data.headRefOid),
@@ -398,7 +404,7 @@ export function summarizePullRequest(
             rollup.every((item) => item && typeof item === "object"),
         }
       : {}),
-    baseBranch: str(data.baseRefName, MAX_BRANCH_CHARS),
+    baseBranch: visibleText(data.baseRefName, MAX_BRANCH_CHARS),
     checks,
     review,
     comments: conversation + reviewNotes,

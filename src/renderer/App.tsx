@@ -416,6 +416,8 @@ import {
 import { resolveComposerDraftOwnerContext } from "./utils/composer-draft-owner";
 import { taskSurfaceStore } from "./state/task-surface-store";
 import { composerDraftStore } from "./state/composer-draft-store";
+import { draftGitHubSession } from "./utils/github-work-draft";
+import type { GitHubItem } from "../shared/github-work";
 import { prefetchWhenIdle } from "./utils/idle-prefetch";
 import { preloadableLazy } from "./utils/preloadable-lazy";
 import {
@@ -8399,6 +8401,30 @@ export function App() {
     [closeSidebarDrawer, selectWorkspaceForDraft, clearRemoteTaskView],
   );
 
+  const handleStartGitHubItem = async (workspaceId: string, item: GitHubItem) => {
+    const workspace = await window.electronAPI
+      .listWorkspaces()
+      .then((list) => list.find((candidate) => candidate.id === workspaceId))
+      .catch(() => undefined);
+    if (!workspace) {
+      addToast({ type: "error", title: "Error", message: "Could not open this project" });
+      return;
+    }
+    await selectWorkspaceForDraft(workspace, () => {
+      closeSidebarDrawer();
+      clearRemoteTaskView();
+      setCurrentView("main");
+      draftGitHubSession(composerDraftStore, workspace.id, item).catch(() =>
+        addToast({
+          type: "error",
+          title: "Couldn't write the request",
+          message:
+            "Your draft in this project couldn't be read, so it was left as it is. Try again.",
+        }),
+      );
+    });
+  };
+
   const handleNewSession = async () => {
     if (!(await selectTaskAfterDraftFlush(null))) return;
     const requestId = selectedTaskRequestSeqRef.current;
@@ -10713,6 +10739,9 @@ export function App() {
                   questions={workQuestions}
                   onNextAttentionSession={goToNextAttentionSession}
                   onOpenTask={(taskId) => void openTaskById(taskId)}
+                  onStartGitHubItem={(workspaceId, item) =>
+                    void handleStartGitHubItem(workspaceId, item)
+                  }
                   onTasksChanged={refreshTaskLists}
                   hasMoreTasks={hasMoreTasks}
                   onLoadMoreTasks={loadMoreTasks}

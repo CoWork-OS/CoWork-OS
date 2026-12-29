@@ -1,0 +1,144 @@
+/* GitHub in Work: watched pull requests, then what is open in your projects. */
+
+html:root .gh-work {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  container-type: inline-size;
+}
+
+html:root .gh-work-rows {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--calm-border);
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--calm-surface);
+  list-style: none;
+}
+
+html:root .gh-work-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  font: 400 13px/1.45 var(--font-ui);
+}
+
+html:root .gh-work-row + .gh-work-row {
+  border-top: 1px solid var(--calm-border);
+}
+
+html:root .gh-work-icon {
+  flex: none;
+  color: var(--calm-text-muted);
+}
+
+html:root .gh-work-main {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+html:root .gh-work-title {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--calm-text);
+  font: 500 14px/1.4 var(--font-ui);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+html:root .gh-work-title:hover,
+html:root .gh-work-title:focus-visible {
+  text-decoration: underline;
+}
+
+html:root .gh-work-meta {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--calm-text-muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+html:root .gh-work-note {
+  flex: none;
+  color: var(--calm-text-secondary);
+  font-size: 12.5px;
+}
+
+html:root .gh-work-note.bad {
+  color: var(--color-error);
+}
+
+/* One width, so the buttons and the notes beside them line up. */
+html:root .gh-work-action {
+  flex: none;
+  min-width: 104px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-pill);
+  background: transparent;
+  color: var(--calm-text);
+  font: 500 13px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+html:root .gh-work-action:hover {
+  background: var(--calm-surface-muted);
+}
+
+html:root .gh-work-action.quiet {
+  border-color: transparent;
+  color: var(--calm-text-secondary);
+}
+
+html:root .gh-work-refresh {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 9px;
+}
+
+html:root .gh-work-refresh .spinning {
+  animation: spin 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:root .gh-work-refresh .spinning {
+    animation: none;
+  }
+}
+
+html:root .gh-work-cut {
+  margin: -12px 4px 0;
+  color: var(--calm-text-muted);
+  font: 400 13px/1.45 var(--font-ui);
+}
+
+/* The sidebar can leave little room in a wide window too, so the list's own width counts. */
+@container (max-width: 640px) {
+  html:root .gh-work-row:has(.gh-work-note) {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  html:root .gh-work-row:has(.gh-work-note) .gh-work-main {
+    flex-basis: calc(100% - 27px);
+  }
+
+  html:root .gh-work-note {
+    flex: 1 1 0;
+    margin-inline-start: 27px;
+  }
+}

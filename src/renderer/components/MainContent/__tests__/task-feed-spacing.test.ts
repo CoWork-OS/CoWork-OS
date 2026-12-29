@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TaskEvent } from "../../../../shared/types";
 import {
+  endsWithLiveRow,
   getMidTurnReplyEventIds,
   getStepMessageEventIds,
   getFeedTailSpacing,
@@ -20,6 +21,29 @@ function eventRow(value: TaskEvent): FeedRow {
 function blockRow(key: string): FeedRow {
   return { kind: "timeline", key, item: { kind: "action_block" } } as FeedRow;
 }
+
+describe("endsWithLiveRow", () => {
+  const live = (rows: FeedRow[]) => endsWithLiveRow(rows, ({ key }) => key === "current");
+  const stepRun = (isRunning: boolean) =>
+    ({ kind: "step-run", key: "run", run: { isRunning } }) as FeedRow;
+  const commands = (isRunning: boolean) =>
+    ({ kind: "command-outputs", key: "cmd", sessions: [{ isRunning }] }) as FeedRow;
+  const file = eventRow(event("file-1", "file_created", { path: "a.txt" }));
+
+  it("needs no extra line while the last row says what goes on", () => {
+    expect(live([file, blockRow("current")])).toBe(true);
+    expect(live([file, stepRun(true)])).toBe(true);
+    expect(live([file, commands(true)])).toBe(true);
+  });
+
+  it("leaves room for one after a file, a finished step or nothing", () => {
+    expect(live([blockRow("current"), file])).toBe(false);
+    expect(live([blockRow("earlier")])).toBe(false);
+    expect(live([stepRun(false)])).toBe(false);
+    expect(live([commands(false)])).toBe(false);
+    expect(live([])).toBe(false);
+  });
+});
 
 describe("getTaskFeedRowSpacing", () => {
   it("sets sections apart and keeps a run of steps together", () => {

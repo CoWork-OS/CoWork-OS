@@ -166,7 +166,9 @@ import {
   getMidTurnReplyEventIds,
   getStepMessageEventIds,
   getTaskFeedRowVisiblePerfEventId,
+  endsWithLiveRow,
   hasAgentReasoningPanelContent,
+  type AgentReasoningPanelState,
   isPlanStepLifecycleEvent,
   isQuietActivityBlock,
   joinActivityAroundFileRows,
@@ -1300,6 +1302,8 @@ interface TaskConversationFlowProps {
   eventTitleMarkdownComponents: Components;
   events: TaskEvent[];
   activityGroupsById: Map<string, SharedTaskEventUiState["activityGroups"][number]>;
+  /** What the task does now; absent while it doesn't work or waits for the person. */
+  nowLabel?: string;
   disclosureIntents: DisclosureIntentState;
   toggleDisclosureIntent: (scope: DisclosureScope, id: string, isCurrent?: boolean) => void;
   handleCanvasClose: (sessionId: string) => void;
@@ -1406,6 +1410,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const events = props.events;
   const supersededSurfaceEventIds = useMemo(() => supersededAnswerSurfaceEvents(events), [events]);
   const activityGroupsById = props.activityGroupsById;
+  const nowLabel = props.nowLabel;
   const disclosureIntents = props.disclosureIntents;
   const toggleDisclosureIntent = props.toggleDisclosureIntent;
   const handleCanvasClose = props.handleCanvasClose;
@@ -2172,6 +2177,21 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     () => selectVisibleTaskFeedRows(turnProjectedFeedRows, feedTranscriptMode).visibleFeedRows,
     [feedTranscriptMode, turnProjectedFeedRows],
   );
+  const reasoningPanelState = useMemo(
+    () =>
+      deriveAgentReasoningPanelState({
+        events,
+        taskId: task?.id,
+        isTaskWorking,
+      }),
+    [events, isTaskWorking, task?.id],
+  );
+  const showReasoningPanel =
+    props.showLiveProgress &&
+    !isConversationOnlySurface &&
+    hasAgentReasoningPanelContent(reasoningPanelState);
+  // The line under the feed says what happens now while the model writes; a row does otherwise.
+  const rowNowLabel = isReplayMode || showReasoningPanel ? undefined : nowLabel;
   // The steps between two messages read as one line, the newest step, until the person opens it.
   const blockSummaryCacheRef = useRef(
     new Map<string, { signature: string; summary: ReturnType<typeof buildActionBlockSummary> }>(),
@@ -2348,11 +2368,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           steps: block.commandOutputsForBlock.length + calls.length || Math.max(1, toolCallCount),
           label: endsWithCommand
             ? commandStepLabel(newestCommand)
-            : namedActivityLabel(activityGroupsById.get(item.blockId)?.latestActivityLabel) ||
+            : (isActive && rowNowLabel) ||
+              namedActivityLabel(activityGroupsById.get(item.blockId)?.latestActivityLabel) ||
               activityPhrase ||
               summary,
           icon: endsWithCommand ? "command" : undefined,
-          isRunning: endsWithCommand ? newestCommand.isRunning : isActive,
+          isRunning: endsWithCommand ? newestCommand.isRunning : isActive && !showReasoningPanel,
           isOpen:
             isOpen("group", item.blockId) ||
             block.commandOutputsForBlock.some((session) => isOpen("activity", session.id)),
@@ -2370,25 +2391,14 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     getActionBlockRenderState,
     isTaskWorking,
     parallelGroupsByAnchorEventId,
+    rowNowLabel,
     searchRowKey,
+    showReasoningPanel,
     timelineItems,
     toolCallPairing,
     transcriptRows,
     verboseSteps,
   ]);
-  const reasoningPanelState = useMemo(
-    () =>
-      deriveAgentReasoningPanelState({
-        events,
-        taskId: task?.id,
-        isTaskWorking,
-      }),
-    [events, isTaskWorking, task?.id],
-  );
-  const showReasoningPanel =
-    props.showLiveProgress &&
-    !isConversationOnlySurface &&
-    hasAgentReasoningPanelContent(reasoningPanelState);
   const [reasoningOpen, setReasoningOpen] = useState(false);
   const reasoningPanelSignature = showReasoningPanel
     ? [
@@ -2420,6 +2430,27 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   // Once a file, a message or an agent follows a group, the work has moved on from it.
   const currentActionBlockTimelineIndex =
     lastActionBlockTimelineIndex === timelineItems.length - 1 ? lastActionBlockTimelineIndex : -1;
+  // A working conversation always ends with what happens now. Between steps, and after a file or
+  // a message, no row says it, so a line of its own does.
+  const showNowLine =
+    props.showLiveProgress &&
+    !isConversationOnlySurface &&
+    !showReasoningPanel &&
+    Boolean(nowLabel) &&
+    visibleFeedRows.length > 0 &&
+    !endsWithLiveRow(visibleFeedRows, ({ item, timelineIndex }) => {
+      if (timelineIndex !== currentActionBlockTimelineIndex || item.kind !== "action_block") {
+        return false;
+      }
+      const blockEvents = item.events as TaskEvent[];
+      const block = getActionBlockRenderState(blockEvents, item.eventIndices, item.blockId);
+      return block.renderableCount > 0
+        ? isActivityBlockInLatestTurn(blockEvents, events)
+        : block.commandOutputsForBlock.some((session) => session.isRunning);
+    });
+  const tailLineState: AgentReasoningPanelState = showNowLine
+    ? { activeStreamText: nowLabel ?? "", isStreaming: true, isActivity: true }
+    : reasoningPanelState;
   // Narration between agent steps ("I'll read the config next…") isn't a reply the
   // user acts on, so it gets no copy/feedback row; the row's reserved height only
   // pushed the next step away.
@@ -2534,6 +2565,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   getDisclosureIntent(disclosureIntents, "group", item.blockId),
                   timelineIndex === lastActionBlockTimelineIndex ? 1 : 0,
                   timelineIndex === currentActionBlockTimelineIndex ? 1 : 0,
+                  timelineIndex === currentActionBlockTimelineIndex ? (rowNowLabel ?? "") : "",
                   timelineIndex === lastActionBlockTimelineIndex && showReasoningPanel ? 1 : 0,
                   timelineIndex === lastActionBlockTimelineIndex &&
                   isActivityBlockInLatestTurn(item.events as TaskEvent[], events)
@@ -2934,10 +2966,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   );
                 const lastStepLabel = showsLatestActivity
                   ? // The compact row joins several groups; what happens now is in the newest.
+                    (isActive ? rowNowLabel : undefined) ||
                     namedActivityLabel(
                       (isActive ? [...activityGroupsById.values()].at(-1) : projectedActivityGroup)
                         ?.latestActivityLabel,
-                    ) || (typeof lastStepLabelRaw === "string" ? lastStepLabelRaw : undefined)
+                    ) ||
+                    (typeof lastStepLabelRaw === "string" ? lastStepLabelRaw : undefined)
                   : undefined;
                 const isFinishedActionBlockTask =
                   task.status === "completed" ||
@@ -2957,7 +2991,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                           ? namedActivityLabel(projectedActivityGroup.summary) || summary
                           : summary
                       }
-                      iconKind={iconKind}
+                      // The icon goes with the words, which are not about the newest tool here.
+                      iconKind={isActive && rowNowLabel ? "work" : iconKind}
                       stepCount={stepCount}
                       toolCallCount={toolCallCount}
                       durationMs={actionBlockDurationMs}
@@ -4390,9 +4425,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 canReturnToLiveView={defaultTranscriptMode === "live"}
                 onBackToLiveView={returnToDefaultTranscript}
                 reasoningPanel={
-                  showReasoningPanel ? (
+                  showReasoningPanel || showNowLine ? (
                     <AgentReasoningPanel
-                      state={reasoningPanelState}
+                      state={tailLineState}
                       open={reasoningOpen}
                       onToggle={() => setReasoningOpen((open) => !open)}
                       renderAnswer={(text) => (
@@ -4407,10 +4442,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     />
                   ) : null
                 }
-                reasoningPanelSignature={reasoningPanelSignature}
+                reasoningPanelSignature={showNowLine ? `now::${nowLabel}` : reasoningPanelSignature}
                 reasoningPanelRole={
-                  reasoningPanelState.isActivity ||
-                  (reasoningPanelState.isReasoning && !reasoningOpen)
+                  tailLineState.isActivity || (reasoningPanelState.isReasoning && !reasoningOpen)
                     ? "line"
                     : reasoningPanelState.isReasoning
                       ? "step"
@@ -4496,6 +4530,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       currentActionBlockTimelineIndex,
       lastActionBlockTimelineIndex,
       showReasoningPanel,
+      showNowLine,
+      nowLabel,
+      rowNowLabel,
       lastAssistantMessage,
       stepMessageEventIds,
       midTurnReplyEventIds,
@@ -4538,6 +4575,7 @@ function areTaskConversationFlowPropsEqual(
     prev.botMascotForSender === next.botMascotForSender &&
     prev.agentContext === next.agentContext &&
     prev.activityGroupsById === next.activityGroupsById &&
+    prev.nowLabel === next.nowLabel &&
     prev.childEvents === next.childEvents &&
     prev.childTasks === next.childTasks &&
     prev.collaborativeRun === next.collaborativeRun &&

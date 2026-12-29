@@ -1,6 +1,11 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { MarkdownRenderer } from "../MarkdownRenderer";
+import {
+  ACTIVITY_ICON_STROKE,
+  ACTIVITY_ICONS,
+  activityIconKindForLabel,
+} from "../timeline/activity-icons";
 import { hasAgentReasoningPanelContent, type AgentReasoningPanelState } from "./task-feed-logic";
 
 const FOLLOW_DISTANCE_PX = 24;
@@ -42,8 +47,12 @@ export function AgentReasoningPanel(props: {
   const { state, open, onToggle, renderAnswer } = props;
   if (!hasAgentReasoningPanelContent(state)) return null;
   if (state.isActivity) {
+    const { icon: ActivityIcon } = ACTIVITY_ICONS[activityIconKindForLabel(state.activeStreamText)];
     return (
-      <div className="agent-live-line">
+      <div className="agent-live-line agent-live-activity">
+        <span className="action-block-kind-icon">
+          <ActivityIcon strokeWidth={ACTIVITY_ICON_STROKE} aria-hidden="true" />
+        </span>
         <span className="work-sweep">{state.activeStreamText}</span>
       </div>
     );

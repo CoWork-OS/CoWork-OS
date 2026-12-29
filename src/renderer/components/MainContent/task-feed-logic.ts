@@ -1551,6 +1551,20 @@ function getFeedRowGap(above: FeedRowRole | null, row: FeedRowRole): number {
   return FEED_SECTION_SPACING;
 }
 
+/**
+ * Whether the last row already says what happens now: a run of steps or a command that still
+ * goes on, or the current group of steps.
+ */
+export function endsWithLiveRow(
+  rows: readonly TaskFeedRow[],
+  isLiveBlock: (row: Extract<TaskFeedRow, { kind: "timeline" }>) => boolean,
+): boolean {
+  const last = rows.at(-1);
+  if (last?.kind === "step-run") return last.run.isRunning;
+  if (last?.kind === "command-outputs") return last.sessions.some((session) => session.isRunning);
+  return last?.kind === "timeline" && isLiveBlock(last);
+}
+
 /** The space above what is drawn after the last row, as if it were a row of that kind itself. */
 export function getFeedTailSpacing(
   rows: readonly TaskFeedRow[],

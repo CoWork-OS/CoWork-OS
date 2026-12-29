@@ -3236,6 +3236,14 @@ button.user-quote:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+/* Placed like a row of steps, so nothing moves when one takes over from it. */
+.agent-live-activity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+}
+
 .agent-reasoning-toggle {
   display: inline-flex;
   align-items: center;
@@ -12703,7 +12711,8 @@ button.collab-timeline-thought-agent:hover {
 }
 
 /* While a row is running its icon moves the way its work does. */
-.action-block.active:not(.replay) .action-block-kind-icon svg {
+.action-block.active:not(.replay) .action-block-kind-icon svg,
+.agent-live-activity .action-block-kind-icon svg {
   animation: activity-icon-breathe 1.8s ease-in-out infinite;
 }
 
@@ -12769,7 +12778,8 @@ button.collab-timeline-thought-agent:hover {
 
 @media (prefers-reduced-motion: reduce) {
   .action-block.active:not(.replay) .action-block-kind-icon svg,
-  .action-block.active:not(.replay) .action-block-kind-icon svg > * {
+  .action-block.active:not(.replay) .action-block-kind-icon svg > *,
+  .agent-live-activity .action-block-kind-icon svg {
     animation: none;
   }
 }

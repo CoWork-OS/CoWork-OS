@@ -673,6 +673,12 @@ describe("deriveSharedTaskEventUiState action blocks", () => {
         "c1",
       ]);
     });
+
+    it("shows one completion when the run stored it twice after the next message", () => {
+      expect(
+        shownIds([ask("q1", 1), say("a1", 2), ask("q2", 3), finish("c1", 4), finish("c1b", 5)]),
+      ).toEqual(["q1", "q2", "c1b"]);
+    });
   });
 
   it("coalesces duplicate follow-up and terminal completion records", () => {

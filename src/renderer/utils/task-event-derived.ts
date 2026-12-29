@@ -570,18 +570,29 @@ function getCompletionRetentionScore(event: TaskEvent, eventIndex: number): numb
 /**
  * The turn each answer belongs to, as a key per event index. A user message opens a turn. A
  * completion normally closes the latest one, but a message sent just before a run ended opens a
- * turn first, so that completion still closes the turn whose answer it repeats.
+ * turn first, so that completion still closes the turn whose answer it repeats. A run can store
+ * its completion twice; both close the same turn.
  */
 function indexAnswerTurns(events: TaskEvent[]): Map<number, string> {
   const turnKeys = new Map<number, string>();
-  const byTask = new Map<string, { turn: number; answered: number; completed: number }>();
+  const byTask = new Map<
+    string,
+    { turn: number; answered: number; completed: number; justCompleted: boolean }
+  >();
   events.forEach((event, index) => {
     const type = getEffectiveTaskEventType(event);
     if (type !== "user_message" && type !== "assistant_message" && type !== "task_completed") {
       return;
     }
-    const state = byTask.get(event.taskId) ?? { turn: 0, answered: -1, completed: -1 };
+    const state = byTask.get(event.taskId) ?? {
+      turn: 0,
+      answered: -1,
+      completed: -1,
+      justCompleted: false,
+    };
     byTask.set(event.taskId, state);
+    const repeatsCompletion = state.justCompleted && type === "task_completed";
+    state.justCompleted = type === "task_completed";
     if (type === "user_message") {
       state.turn += 1;
       return;
@@ -590,7 +601,8 @@ function indexAnswerTurns(events: TaskEvent[]): Map<number, string> {
     if (type === "assistant_message") {
       if (asObject(event.payload).internal !== true) state.answered = turn;
     } else {
-      if (state.answered > state.completed) turn = state.answered;
+      if (repeatsCompletion) turn = state.completed;
+      else if (state.answered > state.completed) turn = state.answered;
       state.completed = turn;
     }
     turnKeys.set(index, `${event.taskId}\u0000${turn}`);

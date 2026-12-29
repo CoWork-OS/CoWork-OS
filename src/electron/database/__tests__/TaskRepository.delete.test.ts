@@ -77,6 +77,32 @@ describeWithSqlite("TaskRepository.delete", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it("finds sessions on GitHub work, without sub-agents, side chats and archived ones", async () => {
+    const { TaskRepository } = await import("../repository-facades");
+    const { TaskSessionMetadataStore } = await import("../repositories");
+    const workspaceId = insertWorkspace().id;
+    const url = "https://github.com/acme/widgets/issues/7";
+    const create = (title: string, body: Record<string, unknown> = {}) =>
+      taskRepo.create({ workspaceId, status: "pending", title, prompt: "Plan", ...body });
+    const asked = create("Asked", { prompt: `Work on ${url}` });
+    const reported = create("Reported");
+    taskRepo.update(reported.id, { resultSummary: `Opened ${url}` });
+    const branch = create("Branch");
+    taskRepo.update(branch.id, { worktreeBranch: "cowork/fix" });
+    create("Unrelated");
+    create("Sub-agent", { prompt: url, parentTaskId: asked.id });
+    create("Side chat", { prompt: url, source: "side_chat" });
+    const archived = create("Archived", { prompt: url });
+    new TaskSessionMetadataStore(db).archiveMany([archived.sessionId || archived.id]);
+
+    const found = await new TaskRepository(db).findGitHubSessions();
+    expect(found.map((session) => session.title).sort()).toEqual(["Asked", "Branch", "Reported"]);
+    expect(found.find((session) => session.id === asked.id)?.prompt).toContain(url);
+    expect(found.find((session) => session.id === reported.id)?.result).toContain(url);
+    expect(found.find((session) => session.id === branch.id)?.branch).toBe("cowork/fix");
+    expect(await new TaskRepository(db).findGitHubSessions(1)).toHaveLength(1);
+  });
+
   it("finds handoffs by origin and removes only the deleted task's reviews and backups", async () => {
     const { ensureSecureSettingsSchema } = await import("../secure-settings-sql");
     const { TaskRepository } = await import("../repository-facades");

@@ -52,7 +52,15 @@ import { useWorkReviewNavigation } from "./useWorkReviewNavigation";
 import { usePullRequestWatches } from "../../state/pull-request-watch-store";
 import { useUsageLimits } from "../../state/usage-limit-store";
 import { planName } from "../../../shared/usage-limit-text";
-import { PullRequestWatchList } from "./PullRequestWatchList";
+import type { GitHubItem } from "../../../shared/github-work";
+import { useGitHubWork } from "../../state/github-work-store";
+import {
+  GitHubWorkFilters,
+  GitHubWorkList,
+  NO_GITHUB_FILTERS,
+  gitHubSections,
+  type GitHubFilters,
+} from "./GitHubWorkList";
 import "./work-view.css";
 
 /** Rows shown per project before "Show all". */
@@ -93,6 +101,8 @@ interface WorkViewProps {
   questions: WorkQuestionPreferences;
   onNextAttentionSession: () => void;
   onOpenTask: (taskId: string) => void;
+  /** Writes the request for a pull request or issue in a new session of its project. */
+  onStartGitHubItem: (workspaceId: string, item: GitHubItem) => void;
   /** Reloads the app's task lists after sessions were archived here. */
   onTasksChanged: () => void | Promise<void>;
   hasMoreTasks?: boolean;
@@ -106,8 +116,8 @@ export interface WorkPaneState {
   reviewKey?: string;
   expandedGroups: ReadonlySet<string>;
   returnTo?: { rowId: string; taskId: string; variant: boolean; historyOpen: boolean };
-  /** The watched pull requests are showing instead of the sessions. */
-  pullRequests?: boolean;
+  /** Set while the pull requests and issues are showing instead of the sessions. */
+  github?: GitHubFilters;
 }
 
 function formatDateTime(timestamp: number): string {
@@ -197,6 +207,7 @@ function WorkPane({
   questions,
   onNextAttentionSession,
   onOpenTask,
+  onStartGitHubItem,
   onTasksChanged,
   hasMoreTasks,
   onLoadMoreTasks,
@@ -206,7 +217,16 @@ function WorkPane({
   const [filters, setFilters] = useState<WorkFilters>(saved?.filters ?? DEFAULT_WORK_FILTERS);
   const [selectedId, setSelectedId] = useState<string | null>(saved?.selectedId ?? null);
   const { watches } = usePullRequestWatches();
-  const [pullRequests, setPullRequests] = useState(saved?.pullRequests ?? false);
+  const { projects: gitHubProjects, work: gitHubWork } = useGitHubWork();
+  const [github, setGithub] = useState(saved?.github);
+  const waiting = useMemo(
+    () =>
+      watches.length +
+      (gitHubSections(gitHubWork?.projects ?? [], watches, NO_GITHUB_FILTERS).find(
+        (section) => section.id === "for_you",
+      )?.items.length ?? 0),
+    [gitHubWork, watches],
+  );
   const [compact, setCompact] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -324,9 +344,9 @@ function WorkPane({
       reviewKey,
       expandedGroups,
       returnTo: returnTo.current,
-      pullRequests,
+      github,
     });
-  }, [filters, selectedId, reviewKey, expandedGroups, pullRequests, paneId, paneStates]);
+  }, [filters, selectedId, reviewKey, expandedGroups, github, paneId, paneStates]);
 
   const visibleGroups = useMemo(
     () =>
@@ -485,10 +505,10 @@ function WorkPane({
               <button
                 key={tab.id}
                 type="button"
-                className={`work-view-tab${!pullRequests && filters.status === tab.id ? " active" : ""}`}
-                aria-pressed={!pullRequests && filters.status === tab.id}
+                className={`work-view-tab${!github && filters.status === tab.id ? " active" : ""}`}
+                aria-pressed={!github && filters.status === tab.id}
                 onClick={() => {
-                  setPullRequests(false);
+                  setGithub(undefined);
                   setFilter("status", tab.id);
                 }}
               >
@@ -499,19 +519,20 @@ function WorkPane({
                 </span>
               </button>
             ))}
-            {(watches.length > 0 || pullRequests) && (
+            {(watches.length > 0 || gitHubProjects.length > 0 || github) && (
               <button
                 type="button"
-                className={`work-view-tab${pullRequests ? " active" : ""}`}
-                aria-pressed={pullRequests}
-                onClick={() => setPullRequests(true)}
+                className={`work-view-tab${github ? " active" : ""}`}
+                aria-pressed={!!github}
+                onClick={() => setGithub((current) => current ?? NO_GITHUB_FILTERS)}
               >
-                Pull requests
-                <span className="work-view-tab-count">{watches.length}</span>
+                GitHub
+                {waiting > 0 && <span className="work-view-tab-count">{waiting}</span>}
               </button>
             )}
           </div>
-          <div className="work-view-filters" hidden={pullRequests}>
+          {github && <GitHubWorkFilters filters={github} onChange={setGithub} />}
+          <div className="work-view-filters" hidden={!!github}>
             <label className="work-view-search">
               <Search size={15} aria-hidden="true" />
               <input
@@ -580,14 +601,20 @@ function WorkPane({
           </div>
         </div>
 
-        {pullRequests && (
-          <PullRequestWatchList watches={watches} tasks={tasks} onOpenTask={onOpenTask} />
+        {github && (
+          <GitHubWorkList
+            filters={github}
+            watches={watches}
+            tasks={tasks}
+            onOpenTask={onOpenTask}
+            onStart={onStartGitHubItem}
+          />
         )}
 
-        {/* Kept mounted behind the pull requests: the list measures itself and holds the detail. */}
+        {/* Kept mounted behind GitHub: the list measures itself and holds the detail. */}
         <div
           ref={bodyRef}
-          hidden={pullRequests}
+          hidden={!!github}
           className={`work-view-body${compact ? " compact" : ""}`}
           onKeyDown={(event) => {
             if (

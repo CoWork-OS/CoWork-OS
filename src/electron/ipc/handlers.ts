@@ -316,6 +316,7 @@ import { resolvePreviewCheckout } from "../preview/preview-checkout";
 import { requirePreviewScript } from "../preview/checkout-manifest";
 import { setupVisualCheckHandlers } from "./visual-check-handlers";
 import { setupRelatedBranchHandlers } from "./related-branch-handlers";
+import { setupGitHubWorkHandlers } from "./github-work-handlers";
 import { setupPullRequestWatchHandlers } from "./pull-request-watch-handlers";
 import { setupUsageLimitHandlers } from "./usage-limit-handlers";
 import { setupReleaseReviewHandlers } from "./release-review-handlers";
@@ -7014,6 +7015,14 @@ export async function setupIpcHandlers(
     authorizeTask: authorizeTaskForEvent,
   });
   _app.on("will-quit", () => pullRequestWatch.stop());
+  setupGitHubWorkHandlers({
+    workspaces: async () =>
+      (await workspaceRepo.findAll()).filter(
+        (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
+      ),
+    sessions: () => taskRepo.findGitHubSessions(),
+    isOwner: checkoutReview.isOwner,
+  });
   const usageLimits = setupUsageLimitHandlers({
     agentDaemon,
     settings: secureSettingsRepo,

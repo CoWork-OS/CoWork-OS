@@ -1393,6 +1393,13 @@ export const STORAGE_UNITS = {
   task_findHandoffs: storeUnit((db: Database.Database) => new TaskStore(db), "findHandoffs", {
     readonly: true,
   }),
+  task_findGitHubSessions: storeUnit(
+    (db: Database.Database) => new TaskStore(db),
+    "findGitHubSessions",
+    {
+      readonly: true,
+    },
+  ),
   task_delete: storeUnit((db: Database.Database) => new TaskStore(db), "delete", {
     readonly: false,
   }),

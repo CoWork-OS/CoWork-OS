@@ -80,6 +80,7 @@ import { CLAUDE_CODE_IPC_CHANNELS } from "../shared/claude-code-runtime";
 import { CONNECTED_AGENT_IPC_CHANNELS } from "../shared/connected-agents";
 import { ONBOARDING_IPC_CHANNELS } from "../shared/onboarding";
 import { SECOND_OPINION_IPC_CHANNELS } from "../shared/second-opinion";
+import { GITHUB_WORK_CHANNELS, type GitHubProject, type GitHubWork } from "../shared/github-work";
 import {
   PULL_REQUEST_WATCH_CHANNELS,
   type PullRequestMergeResult,
@@ -3096,6 +3097,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
       url,
       headSha,
     }) as Promise<PullRequestMergeResult>,
+  listGitHubProjects: () =>
+    ipcRenderer.invoke(GITHUB_WORK_CHANNELS.PROJECTS) as Promise<GitHubProject[]>,
+  readGitHubWork: (options?: { force?: boolean }) =>
+    ipcRenderer.invoke(GITHUB_WORK_CHANNELS.READ, options ?? {}) as Promise<GitHubWork>,
   onPullRequestWatchesChanged: (callback: (watches: PullRequestWatch[]) => void) => {
     const listener = (_: unknown, watches: PullRequestWatch[]) => callback(watches);
     ipcRenderer.on(PULL_REQUEST_WATCH_CHANNELS.CHANGED, listener);
@@ -7026,6 +7031,10 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     headSha: string,
   ) => Promise<PullRequestMergeResult>;
   onPullRequestWatchesChanged: (callback: (watches: PullRequestWatch[]) => void) => () => void;
+  /** Projects with a repository on GitHub. Asks nobody; {@link readGitHubWork} does. */
+  listGitHubProjects: () => Promise<GitHubProject[]>;
+  /** Their open pull requests and issues, and the session that is on each one already. */
+  readGitHubWork: (options?: { force?: boolean }) => Promise<GitHubWork>;
   /** Sessions stopped at a plan's usage limit, and whether they continue by themselves. */
   getUsageLimits: () => Promise<UsageLimitState>;
   /** Continue (or remind, for agents that only take the person's messages) after the reset or `at`. */

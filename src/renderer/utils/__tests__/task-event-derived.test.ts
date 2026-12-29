@@ -633,6 +633,48 @@ describe("deriveSharedTaskEventUiState action blocks", () => {
     expect(ids).toEqual(["other", "second", "later"]);
   });
 
+  describe("the same answer in more than one turn", () => {
+    const shownIds = (rawEvents: Any[]) =>
+      deriveSharedTaskEventUiState({
+        rawEvents,
+        task: { id: "task-1", status: "completed" } as Any,
+        workspace: null,
+        verboseSteps: false,
+      }).baseTimelineItems.flatMap((item) => (item.kind === "event" ? [item.event.id] : []));
+    const ask = (id: string, at: number) => makeEvent(id, at, "user_message", { message: id });
+    const say = (id: string, at: number) =>
+      makeEvent(id, at, "assistant_message", { message: "Three tickets are open." });
+    const finish = (id: string, at: number) =>
+      makeEvent(id, at, "task_completed", { resultSummary: "Three tickets are open." });
+
+    it("keeps one answer for each turn", () => {
+      expect(
+        shownIds([
+          ask("q1", 1),
+          say("a1", 2),
+          finish("c1", 3),
+          ask("q2", 4),
+          say("a2", 5),
+          finish("c2", 6),
+        ]),
+      ).toEqual(["q1", "c1", "q2", "c2"]);
+    });
+
+    it("keeps the answer of a turn that ended without a completion", () => {
+      expect(
+        shownIds([ask("q1", 1), say("a1", 2), ask("q2", 3), say("a2", 4), finish("c2", 5)]),
+      ).toEqual(["q1", "a1", "q2", "c2"]);
+    });
+
+    it("shows an answer once when the next message came before its completion", () => {
+      expect(shownIds([ask("q1", 1), say("a1", 2), ask("q2", 3), finish("c1", 4)])).toEqual([
+        "q1",
+        "q2",
+        "c1",
+      ]);
+    });
+  });
+
   it("coalesces duplicate follow-up and terminal completion records", () => {
     const shared = deriveSharedTaskEventUiState({
       rawEvents: [

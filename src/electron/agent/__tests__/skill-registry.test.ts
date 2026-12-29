@@ -1444,6 +1444,8 @@ describe("SkillRegistry", () => {
         expect(result.success).toBe(true);
         expect(result.skill?.metadata?.homepage).toBe("https://clawhub.ai/alice/pdf-tools");
         expect(requests().at(-1)?.searchParams.get("slug")).toBe("pdf-tools");
+        expect((await registry.installFromClawHub("clawhub:alice/pdf")).success).toBe(true);
+        expect((await registry.installFromClawHub("clawhub:alice/pdf-tools")).success).toBe(true);
       });
 
       it.each(["clawhub:a/b/pdf", "clawhub:../pdf", "https://clawhub.ai/bad%2Fowner/pdf", "@/pdf"])(

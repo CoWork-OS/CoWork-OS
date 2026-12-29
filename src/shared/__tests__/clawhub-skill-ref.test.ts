@@ -32,6 +32,9 @@ describe("ClawHub skill references", () => {
       owner: "alice",
       slug: "pdf",
     });
+    expect(installedClawHubRef({ author: "Alice", repository })?.owner).toBe("alice");
+    // Older versions kept the pasted address of an author whose skill it wasn't.
+    expect(installedClawHubRef({ author: "bob", repository })).toEqual({ slug: "pdf" });
     expect(installedClawHubRef({ homepage: "pdf" })).toBeNull();
     expect(installedClawHubRef()).toBeNull();
   });

@@ -81,15 +81,23 @@ export function clawHubSkillUrl(ref: ClawHubSkillRef): string {
   return ref.owner ? `${CLAWHUB_WEB_URL}/${ref.owner}/${ref.slug}` : `${CLAWHUB_WEB_URL}/skills`;
 }
 
-/** The ClawHub skill an installed skill came from, as its stored links say. */
+/**
+ * The ClawHub skill an installed skill came from, as its stored links say. Older versions stored a
+ * pasted address even when the skill was someone else's, so an author who is recorded separately
+ * and differs from the link leaves the author unknown.
+ */
 export function installedClawHubRef(metadata?: {
+  author?: unknown;
   homepage?: unknown;
   repository?: unknown;
 }): ClawHubSkillRef | null {
   for (const link of [metadata?.homepage, metadata?.repository]) {
     if (typeof link !== "string" || !/^(?:clawhub:|https?:\/\/)/i.test(link.trim())) continue;
     const ref = parseClawHubSkillRef(link);
-    if (ref) return ref;
+    if (!ref) continue;
+    const sameAuthor =
+      typeof metadata?.author !== "string" || normalizeClawHubOwner(metadata.author) === ref.owner;
+    return sameAuthor ? ref : { slug: ref.slug };
   }
   return null;
 }

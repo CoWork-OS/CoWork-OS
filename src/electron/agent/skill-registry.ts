@@ -1145,8 +1145,9 @@ export class SkillRegistry {
     return (
       this.listManagedSkills().find((skill) => {
         const installed = installedClawHubRef(skill.metadata);
-        if (owner) return installed?.slug === slug && installed.owner === owner;
-        return skill.id === slug || installed?.slug === slug;
+        // A renamed skill keeps the slug it was installed under as its id.
+        const sameSlug = skill.id === slug || installed?.slug === slug;
+        return sameSlug && (!owner || installed?.owner === owner);
       }) ?? null
     );
   }

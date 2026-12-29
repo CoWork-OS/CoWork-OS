@@ -3251,7 +3251,7 @@ function SidebarComponent({
             onClick={() => {
               setWorkspaceMenuOpenId(null);
               requestContinueChat({
-                project: { name: getWorkspaceLabel(candidate), path: candidate.path },
+                project: { id: candidate.id, name: getWorkspaceLabel(candidate) },
               });
             }}
           >

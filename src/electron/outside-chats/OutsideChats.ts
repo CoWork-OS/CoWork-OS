@@ -10,6 +10,7 @@ import { CLAUDE_CODE_RUNTIME_CONFIG } from "../../shared/claude-code-runtime";
 import {
   CLAUDE_CODE_CHATS,
   MAX_OUTSIDE_CHAT_MESSAGE_CHARS,
+  MAX_OUTSIDE_CHAT_TITLE,
   type OpenedOutsideChat,
   type OutsideChat,
   type OutsideChatHistory,
@@ -36,7 +37,7 @@ export interface NewSessionFromChat {
   title: string;
   workspaceId: string;
   agentConfig: AgentConfig;
-  /** Never empty: the first one opens the session. */
+  /** The first one is the person's, and opens the session. */
   messages: OutsideChatMessage[];
   /** Kept in the session's log, where the program's runner looks for its conversation. */
   saved: Record<string, unknown>;
@@ -114,9 +115,21 @@ export class OutsideChats {
     const { deps } = this;
     const agent = source === CLAUDE_CODE_CHATS ? undefined : this.agent(source);
     if (!agent && !deps.isClaudeCodeOn()) throw new Error("Turn on Claude Code first.");
-    const own = new Map((await deps.ownSessions()).map((session) => [session.id, session]));
-    // Those that CoWork began are in its own sidebar.
-    const skip = new Set([...own.values()].filter(({ since }) => !since).map(({ id }) => id));
+    const sessions = await deps.ownSessions();
+    const own = new Map(
+      sessions.filter(({ agentId }) => agentId === agent?.id).map((entry) => [entry.id, entry]),
+    );
+    const added = new Set(deps.agents().map(({ id }) => id));
+    // Those that CoWork began are in its own sidebar. The agent may have been removed since, and
+    // added again under another id.
+    const skip = new Set(
+      sessions
+        .filter(({ agentId, since }) => {
+          const removed = agent && agentId && !added.has(agentId);
+          return !since && (agentId === agent?.id || removed);
+        })
+        .map(({ id }) => id),
+    );
     const claudeDir = deps.claudeDir();
     const [{ chats, more }, open] = await Promise.all([
       agent
@@ -124,11 +137,18 @@ export class OutsideChats {
         : listClaudeChats({ claudeDir, tmpdir: deps.tmpdir, skip }),
       agent ? new Set<string>() : openClaudeChats(claudeDir),
     ]);
+    const projects = new Map<string, Promise<Workspace | undefined>>();
+    const projectOf = (folder: string) => {
+      if (!projects.has(folder)) projects.set(folder, deps.findWorkspace(folder));
+      return projects.get(folder)!;
+    };
     const known = await Promise.all(
       chats.map(async (chat): Promise<OutsideChat> => {
         const taskId = own.get(chat.id)?.taskId;
+        const projectId = (await projectOf(chat.folder))?.id;
         return {
           ...chat,
+          ...(projectId ? { projectId } : {}),
           ...(taskId && (await deps.getTask(taskId)) ? { taskId } : {}),
           ...(open.has(chat.id) ? { open: true as const } : {}),
         };
@@ -151,7 +171,10 @@ export class OutsideChats {
 
   private async openNow({ source, id, fullAccess }: OutsideChatToOpen): Promise<OpenedOutsideChat> {
     const { deps } = this;
-    const already = (await deps.ownSessions()).find((session) => session.id === id);
+    const agentId = source === CLAUDE_CODE_CHATS ? undefined : source;
+    const already = (await deps.ownSessions()).find(
+      (session) => session.id === id && session.agentId === agentId,
+    );
     const task = already && (await deps.getTask(already.taskId));
     if (task) return { task, shows: "all" };
 
@@ -177,15 +200,19 @@ export class OutsideChats {
       ...message,
       text: redactForHistory(message.text, MAX_OUTSIDE_CHAT_MESSAGE_CHARS),
     }));
+    // An answer whose question was left out would open the session as if the person had said it.
+    const from = messages.findIndex(({ role }) => role === "user");
+    const shown = from < 0 ? [] : messages.slice(from);
+    const title = redactForHistory(chat.title, MAX_OUTSIDE_CHAT_TITLE);
     const cwd = workspace.path;
     const created = deps.createSession({
-      title: chat.title,
+      title,
       workspaceId: workspace.id,
       agentConfig,
       messages:
-        messages.length > 0
-          ? messages
-          : [{ role: "user", text: `${chat.title}\n\n${WITHOUT_MESSAGES}`, at: chat.updatedAt }],
+        shown.length > 0
+          ? shown
+          : [{ role: "user", text: `${title}\n\n${WITHOUT_MESSAGES}`, at: chat.updatedAt }],
       saved: {
         message: `This session goes on with a ${agent?.name ?? "Claude Code"} chat from outside CoWork.`,
         ...(agent
@@ -195,7 +222,7 @@ export class OutsideChats {
     });
     return {
       task: created,
-      shows: messages.length === 0 ? "none" : history?.cut ? "newest" : "all",
+      shows: shown.length === 0 ? "none" : history?.cut || from > 0 ? "newest" : "all",
       ...(newProject ? { newProject } : {}),
     };
   }

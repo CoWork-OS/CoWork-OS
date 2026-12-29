@@ -7,6 +7,7 @@ const chat = (id: string, title: string, folder: string): OutsideChat => ({
   id,
   title,
   folder,
+  projectId: folder.endsWith("blog") ? "w-blog" : "w-shop",
   updatedAt: 1,
 });
 const chats = [
@@ -14,14 +15,15 @@ const chats = [
   chat("2", "Write release notes", "/Users/sam/work/shop"),
   chat("3", "Fix the build", "/Users/sam/work/blog"),
 ];
-const ids = (query: string, folder?: string) => filterChats(chats, query, folder).map((c) => c.id);
+const ids = (query: string, project?: string) =>
+  filterChats(chats, query, project).map((c) => c.id);
 
 describe("the rows of Continue a chat", () => {
   it("finds words of the title and the folder in any order, in one project or in all", () => {
     expect(ids("")).toEqual(["1", "2", "3"]);
     expect(ids("  shop FIX ")).toEqual(["1"]);
     expect(ids("fix")).toEqual(["1", "3"]);
-    expect(ids("fix", "/Users/sam/work/blog")).toEqual(["3"]);
+    expect(ids("fix", "w-blog")).toEqual(["3"]);
     expect(ids("nothing")).toEqual([]);
   });
 

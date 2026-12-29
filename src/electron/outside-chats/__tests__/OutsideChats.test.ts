@@ -81,7 +81,10 @@ function make(more: Partial<OutsideChatsDeps> = {}) {
       tasks.push(task);
       return task;
     }),
-    listAgent: vi.fn(async () => ({ chats: agentChats, more: false })),
+    listAgent: vi.fn<NonNullable<OutsideChatsDeps["listAgent"]>>(async () => ({
+      chats: agentChats,
+      more: false,
+    })),
     readAgent: vi.fn(async () => agentHistory),
     tmpdir: path.join(base, "tmp"),
     ...more,
@@ -184,6 +187,32 @@ describe("the list", () => {
     expect(chats).toHaveLength(2);
   });
 
+  it("says which project a chat ran in, also when that is saved through a link", async () => {
+    agents = [agent()];
+    const link = path.join(base, "link");
+    fs.symlinkSync(project, link);
+    workspaces = [{ id: "linked", name: "link", path: link } as Workspace];
+    const { chats } = await make().chats.list(AGENT);
+    expect(chats).toMatchObject([{ id: "s1", projectId: "linked" }]);
+  });
+
+  it("tells the same id in two programs apart", async () => {
+    agents = [agent()];
+    tasks = [{ id: "t1", workspaceId: "w1" } as Task];
+    const other = "7c1f9f0e-7a35-4a08-9c53-2f6f0d8b7c11";
+    agents.push(agent({ id: other }));
+    own = [{ id: "s1", agentId: other, taskId: "t1", since: 5 }];
+    const { deps, chats } = make();
+    expect((await chats.list(AGENT)).chats[0]).not.toHaveProperty("taskId");
+    await chats.open({ source: AGENT, id: "s1" });
+    expect(deps.createSession).toHaveBeenCalledTimes(1);
+
+    // Begun here in an agent that was removed and added again: still CoWork's own.
+    own = [{ id: "s1", agentId: "removed", taskId: "t1", since: 0 }];
+    await chats.list(AGENT);
+    expect(deps.listAgent).toHaveBeenLastCalledWith(expect.anything(), { skip: new Set(["s1"]) });
+  });
+
   it("asks an agent once when two ask at the same time", async () => {
     agents = [agent()];
     const { deps, chats } = make();
@@ -217,7 +246,7 @@ describe("going on with a Claude Code chat", () => {
       saved: { claudeCodeSession: { id: ID, cwd: project, outside: true } },
     });
     // Keys the person once typed are not copied.
-    expect(input.messages[0].text).not.toContain(KEY);
+    expect(JSON.stringify(input)).not.toContain(KEY.slice(0, 40));
     expect(input.agentConfig).not.toHaveProperty("accessProfileId");
     expect(deps.assertAgentAccess).not.toHaveBeenCalled();
   });
@@ -290,6 +319,16 @@ describe("going on with an agent's chat", () => {
     expect(deps.readAgent).not.toHaveBeenCalled();
     expect(deps.addWorkspace).not.toHaveBeenCalled();
     expect(deps.createSession).not.toHaveBeenCalled();
+  });
+
+  it("opens with words of the person, not with an answer whose question was cut", async () => {
+    agentHistory!.messages.unshift({ role: "assistant", text: "Earlier answer", at: 88_000 });
+    const { deps, chats } = make();
+    await chats.list(AGENT);
+    await expect(chats.open({ source: AGENT, id: "s1" })).resolves.toMatchObject({
+      shows: "newest",
+    });
+    expect(deps.createSession.mock.calls[0][0].messages[0].text).toBe("Hello");
   });
 
   it("goes on with a chat that the agent can't repeat, and says so", async () => {

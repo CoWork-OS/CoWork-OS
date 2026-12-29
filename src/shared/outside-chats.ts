@@ -36,6 +36,8 @@ export interface OutsideChat {
   title: string;
   /** Where it ran. A conversation can only go on in the same folder. */
   folder: string;
+  /** The project whose folder that is. */
+  projectId?: string;
   updatedAt: number;
   /** The CoWork session that already goes on with it. */
   taskId?: string;

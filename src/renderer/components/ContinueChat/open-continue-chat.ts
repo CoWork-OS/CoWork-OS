@@ -4,7 +4,7 @@ export interface ContinueChatRequest {
   /** CLAUDE_CODE_CHATS or the id of an added agent, to show first. */
   source?: string;
   /** Show only the chats that ran in this project. */
-  project?: { name: string; path: string };
+  project?: { id: string; name: string };
 }
 
 const eventName = "cowork:continue-chat";

@@ -17,7 +17,7 @@ const input: NewSessionFromChat = {
 
 describe("a session from a chat outside CoWork", () => {
   it("holds the messages at their own times and the conversation's id, and starts nothing", () => {
-    const task = { id: "t1", status: "pending" };
+    const task = { id: "t1", status: "pending", createdAt: 9_000 };
     const createTaskRecord = vi.fn(() => ({ task }));
     const create = vi.fn();
     const logEvent = vi.fn();
@@ -53,7 +53,7 @@ describe("a session from a chat outside CoWork", () => {
     ]);
     expect(taskSeqById.get("t1")).toBe(2);
     // Not "pending", which is shown as work that waits for its turn.
-    const done = { status: "completed", terminalStatus: "ok", completedAt: 2_000 };
+    const done = { status: "completed", terminalStatus: "ok", completedAt: 9_000 };
     expect(update).toHaveBeenCalledWith("t1", done);
     expect(task).toMatchObject(done);
     expect(startTask).not.toHaveBeenCalled();

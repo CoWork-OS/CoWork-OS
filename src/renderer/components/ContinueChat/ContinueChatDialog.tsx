@@ -104,7 +104,7 @@ export default function ContinueChatDialog({
   }, [sourceId, toAsk, attempt]);
 
   const rows = useMemo(
-    () => filterChats(chats?.chats ?? [], query, project?.path),
+    () => filterChats(chats?.chats ?? [], query, project?.id),
     [chats, query, project],
   );
   const selected = Math.min(cursor, rows.length - 1);
@@ -120,8 +120,10 @@ export default function ContinueChatDialog({
 
   const open = (chat: OutsideChat | undefined) => {
     if (!chat || !source || opening) return;
-    const confirm = source.id !== CLAUDE_CODE_CHATS && Boolean(found?.agentsNeedFullAccess);
-    fullAccess.request(confirm && !chat.taskId, () => {
+    // A chat with a session here opens that one, with the access it has.
+    const confirm =
+      source.id !== CLAUDE_CODE_CHATS && !chat.taskId && Boolean(found?.agentsNeedFullAccess);
+    fullAccess.request(confirm, () => {
       setOpening(chat.id);
       setFailure("");
       void window.electronAPI

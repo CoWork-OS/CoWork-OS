@@ -5978,7 +5978,8 @@ export class AgentDaemon extends EventEmitter {
   createSessionFromChat(input: NewSessionFromChat): Task {
     const { task } = this.createTaskRecord({
       title: input.title,
-      prompt: input.messages[0].text,
+      // The session opens with it as the person's words.
+      prompt: input.messages.find(({ role }) => role === "user")!.text,
       workspaceId: input.workspaceId,
       agentConfig: input.agentConfig,
       source: "manual",
@@ -6001,7 +6002,7 @@ export class AgentDaemon extends EventEmitter {
     const done = {
       status: "completed",
       terminalStatus: "ok",
-      completedAt: input.messages.at(-1)!.at,
+      completedAt: task.createdAt, // Reports take the time from creation as the time it took.
     } as const;
     this.taskRepo.update(task.id, done);
     return Object.assign(task, done);

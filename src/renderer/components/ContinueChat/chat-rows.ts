@@ -14,11 +14,11 @@ export const shortFolder = (folder: string): string =>
 export function filterChats(
   chats: readonly OutsideChat[],
   query: string,
-  projectFolder?: string,
+  projectId?: string,
 ): OutsideChat[] {
   const wanted = words(query).split(" ").filter(Boolean);
   return chats.filter((chat) => {
-    if (projectFolder && chat.folder !== projectFolder) return false;
+    if (projectId && chat.projectId !== projectId) return false;
     const text = words(`${chat.title} ${chat.folder}`);
     return wanted.every((word) => text.includes(word));
   });

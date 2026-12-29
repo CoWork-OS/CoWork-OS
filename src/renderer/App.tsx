@@ -78,6 +78,7 @@ import { useInFlight } from "./hooks/useInFlight";
 import type { InFlightModel } from "./utils/in-flight";
 import { useBrowserTabAttention } from "./hooks/useBrowserTabAttention";
 import { useBrowserNotifications } from "./hooks/useBrowserNotifications";
+import { snoozedSessions, useSnoozeReturns, wakeSession } from "./state/session-snooze-store";
 import { attentionWaitingByTask, type AttentionItem } from "../shared/attention";
 import {
   ArrowLeft,
@@ -8169,6 +8170,8 @@ export function App() {
             : prev,
         );
       } else {
+        // Working on it again is the opposite of putting it aside.
+        wakeSession(selectedTaskId);
         setTasks((prev) =>
           updateTaskPreservingIdentity(prev, selectedTaskId, (task) =>
             mergeTaskPreservingIdentity(task, { updatedAt: sentAt }),
@@ -9574,8 +9577,13 @@ export function App() {
     const current = attentionNavigationRef.current;
     if (
       currentViewRef.current === "work" &&
-      !attentionSessionOrder(tasksRef.current, current.attentionWaiting, current.deferred, [])
-        .length &&
+      !attentionSessionOrder(
+        tasksRef.current,
+        current.attentionWaiting,
+        current.deferred,
+        [],
+        snoozedSessions().back,
+      ).length &&
       tryNextWorkReview()
     )
       return;
@@ -9584,6 +9592,7 @@ export function App() {
       current.attentionWaiting,
       current.deferred,
       current.unseenCompletedTaskIds,
+      snoozedSessions().back,
     );
     const next = nextAttentionSessionId(
       sidebarSessionOrderRef.current,
@@ -9963,6 +9972,7 @@ export function App() {
   );
   // Browser sessions only: opt-in system notifications that open what the bell would.
   useBrowserNotifications(handleNotificationClick);
+  useSnoozeReturns(currentView === "main" ? selectedTaskId : null);
   const canShowNotifications =
     !isBrowserHost ||
     (hasHostCapability("notifications.read") && hasHostCapability("notifications.manage"));

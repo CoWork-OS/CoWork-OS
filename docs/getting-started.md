@@ -303,6 +303,18 @@ Point at a message you sent and press the pencil (**Edit and run again**) to cha
 - A session with its own branch gets a new branch from its last commit before the message. The first branch keeps all its work.
 - The message that began a session can be edited only when you wrote it yourself, not when an automation or another agent did. A goal can't be edited this way: start a new one.
 
+### Snoozing a Session
+
+Put a session aside until you need it: open its **…** menu, in the sidebar or at the top of the session, choose **Snooze** and pick a time. **This evening** is 18:00; **Tomorrow** and **Next week** (Monday) are 9:00.
+
+- The session moves to **Snoozed** at the end of the sidebar, with the time it comes back. Open the group to see it; a search still finds it.
+- When its time comes, it stands under **Needs you** as **Back from snooze** until you open it, and CoWork sends a notification. If the app was closed, that happens at the next start.
+- A snoozed session keeps working. If it asks for an approval or an answer, it is under **Needs you** at once.
+- A session that already waits for you can't be snoozed; answer it first.
+- **Bring back now** in the same menu ends the snooze, and so does sending the session a message.
+
+Work and Home still list a snoozed session. Snoozes are kept on this computer.
+
 ## Optional: Turn On Automations
 
 Open **Automations** in the main sidebar when you want to build a structured flow. Start from a template, a conservative prompt-generated draft, or a blank flow; test it with sample JSON; review its scopes and approvals; save the draft; and select **Turn on** only after validation passes. See [Automation Studio](automation-studio.md).

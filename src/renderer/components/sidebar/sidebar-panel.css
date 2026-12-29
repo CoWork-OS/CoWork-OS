@@ -662,6 +662,8 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
   right: auto;
   z-index: var(--layer-popover);
   width: 220px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   margin: 0;
 }
 

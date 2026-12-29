@@ -18,15 +18,15 @@ export const USAGE_LIMIT_CHANNELS = {
   CHANGED: "usage-limits:changed",
 } as const;
 
-/** The daemon's event: a task id and a UsageLimitHit, or null once the model answers again. */
+/** The daemon's event: a task id and a UsageLimitHit, an OtherFailure, or null once the model answers. */
 export const USAGE_LIMIT_EVENT = "usage_limit";
 
 /**
  * A provider's words for "this plan is used up". "Usage limit" on its own also names a setting,
- * so the text must say that it was reached.
+ * so the text must say that it was reached. A machine's memory or CPU limit is no plan.
  */
 export const USAGE_LIMIT_TEXT =
-  /\b(?:hit|reached|exceeded|exhausted)\b[^.\n]{0,60}\busage limits?\b|\busage limits?\b[^.\n]{0,40}\b(?:hit|reached|exceeded|exhausted)\b|\b(?:usage_limit_reached|subscription_sharing_\w*usage_limit_exceeded|gousagelimiterror|freeusagelimiterror)\b|free-models-per-day/i;
+  /\b(?:hit|reached|exceeded|exhausted)\b[^.\n]{0,60}\b(?<!\b(?:memory|ram|heap|swap|cpu|gpu|disk|storage|resource) )usage limits?\b|\b(?<!\b(?:memory|ram|heap|swap|cpu|gpu|disk|storage|resource) )usage limits?\b[^.\n]{0,40}\b(?:hit|reached|exceeded|exhausted)\b|\b(?:usage_limit_reached|subscription_sharing_\w*usage_limit_exceeded|gousagelimiterror|freeusagelimiterror)\b|free-models-per-day/i;
 
 /** Plans that aren't a model provider's own name. */
 export const CHATGPT_PLAN = "chatgpt";
@@ -56,6 +56,12 @@ export interface UsageLimitHit {
   resetsAt?: number;
 }
 
+/** A later run ended for a reason other than the plan. */
+export interface OtherFailure {
+  failed: true;
+  modelKey?: string;
+}
+
 export interface UsageLimitWait extends UsageLimitHit {
   taskId: string;
   hitAt: number;
@@ -64,7 +70,7 @@ export interface UsageLimitWait extends UsageLimitHit {
   /** How often CoWork continued since the model last answered. */
   continued: number;
   /** Why a wait ended without the session going on. */
-  problem?: "still_limited" | "not_sent" | "too_late" | "stopped";
+  problem?: "still_limited" | "not_sent" | "too_late" | "stopped" | "reminded";
 }
 
 export interface UsageLimitState {

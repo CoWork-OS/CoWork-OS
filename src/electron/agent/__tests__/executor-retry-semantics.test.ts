@@ -1095,6 +1095,13 @@ describe("TaskExecutor provider error classification with real SDK errors", () =
 
     // The next run is a new start, whatever model it uses.
     executor.task.runId = "next-run";
+    await expect(
+      executor.callLLMWithRetry(vi.fn().mockRejectedValue(refused), "test"),
+    ).rejects.toThrow("Invalid API key");
+    expect(executor.daemon.reportUsageLimit).toHaveBeenLastCalledWith(
+      executor.task.id,
+      expect.objectContaining({ failed: true }),
+    );
     await executor.callLLMWithRetry(vi.fn().mockResolvedValue(answer), "test");
     expect(executor.daemon.reportUsageLimit).toHaveBeenCalledWith(executor.task.id, null);
   });

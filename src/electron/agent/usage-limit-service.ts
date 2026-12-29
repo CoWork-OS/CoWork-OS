@@ -5,7 +5,12 @@
  */
 
 import { createHash } from "crypto";
-import { describeUsageLimit, formatLimitTime, planName } from "../../shared/usage-limit-text";
+import {
+  describeUsageLimit,
+  formatLimitTime,
+  limitHasReset,
+  planName,
+} from "../../shared/usage-limit-text";
 import {
   continueAfterLimitMessage,
   limitReached,
@@ -14,6 +19,7 @@ import {
   planWait,
   readStoredUsageLimits,
   TOO_LATE_TO_CONTINUE_MS,
+  type OtherFailure,
   type UsageLimitHit,
   type UsageLimitState,
   type UsageLimitWait,
@@ -37,6 +43,8 @@ export interface UsageLimitServiceDeps {
   save(value: UsageLimitState): boolean;
   /** What the session can take now; null when it is gone or isn't the person's to continue. */
   session(taskId: string): WatchedSession | null;
+  /** Its last run ended with the whole result, so there is nothing to continue. */
+  finished(taskId: string): boolean;
   continue(taskId: string, message: string, messageId: string): Promise<void>;
   tell(taskId: string, notice: { title: string; message: string }): void | Promise<void>;
   changed(state: UsageLimitState): void;
@@ -86,14 +94,25 @@ export class UsageLimitService {
     return this.waits.get(taskId);
   }
 
-  /** What the session's model just did: refused at a limit, or answered. */
-  report(taskId: string, hit: UsageLimitHit | null): void {
+  /** A small request beside the answer can be refused although the session did its work. */
+  ended(taskId: string): void {
+    if (this.waits.has(taskId) && this.deps.finished(taskId) && this.drop(taskId)) this.publish();
+  }
+
+  /** What the session's model just did: refused at a limit, answered, or failed otherwise. */
+  report(taskId: string, hit: UsageLimitHit | OtherFailure | null): void {
+    if (hit && "failed" in hit) {
+      // A wait the person set for this same model still stands.
+      const wait = this.waits.get(taskId);
+      if (wait?.next && (!wait.modelKey || wait.modelKey === hit.modelKey)) return;
+      hit = null;
+    }
     if (!hit) {
       if (this.drop(taskId)) this.publish();
       return;
     }
     const session = this.deps.session(taskId);
-    if (!session) return;
+    if (!session || (session.state === "idle" && this.deps.finished(taskId))) return;
     const previous = this.waits.get(taskId);
     const wait = limitReached({
       taskId,
@@ -208,9 +227,10 @@ export class UsageLimitService {
     }
     const { next: _next, problem: _problem, ...rest } = wait;
     if (next.how === "remind" || !session.canAsk) {
-      this.put(rest);
+      const reset = limitHasReset(rest, this.now());
+      this.put(reset ? rest : { ...rest, problem: "reminded" });
       await this.tell(taskId, {
-        title: `The ${plan} limit has reset`,
+        title: reset ? `The ${plan} limit has reset` : `The wait for the ${plan} limit is over`,
         message: "Open the session and press Continue to go on.",
       });
       return;

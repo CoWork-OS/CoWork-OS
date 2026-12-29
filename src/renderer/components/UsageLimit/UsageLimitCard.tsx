@@ -47,6 +47,7 @@ const ENDED: Record<NonNullable<UsageLimitWait["problem"]>, string> = {
   still_limited: "CoWork continued this session, and it was refused again.",
   not_sent: "CoWork tried to continue this session, but it didn't take the message.",
   too_late: "CoWork wasn't running when the wait ended, so it didn't continue this session.",
+  reminded: "This session stopped before it was finished.",
   stopped: "You stopped this session, so CoWork didn't continue it.",
 };
 

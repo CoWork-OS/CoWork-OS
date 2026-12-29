@@ -82,6 +82,12 @@ describe("UsageLimitCard", () => {
     expect(switched).not.toContain("Continue when it resets");
   });
 
+  it("offers to continue after a reminder, also when no reset was stated", () => {
+    const html = card({ problem: "reminded", resetsAt: undefined }, { askable: false });
+    expect(html).toContain("The wait is over");
+    expect(html).toMatch(/primary[^>]*>Continue</);
+  });
+
   it("explains why a wait ended", () => {
     expect(card({ problem: "still_limited", continued: 3 })).toContain("refused again");
     expect(card({ problem: "too_late", resetsAt: NOW - HOUR })).toContain("wasn&#x27;t running");

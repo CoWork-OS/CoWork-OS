@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   USAGE_LIMIT_CHANNELS as C,
   USAGE_LIMIT_EVENT,
+  type OtherFailure,
   type UsageLimitHit,
   type UsageLimitState,
 } from "../../shared/usage-limit-wait";
@@ -11,6 +12,8 @@ import { setUsageLimitService, UsageLimitService } from "../agent/usage-limit-se
 import type { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { askWatchedSession, watchedSession } from "../git/pull-request-watch-session";
 import type { NotificationService } from "../notifications";
+import { eventFields } from "../notifications/completion-alerts";
+import { classifyRunOutcome } from "../../shared/run-outcome";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
 import { UUIDSchema, validateInput } from "../utils/validation";
 
@@ -42,6 +45,10 @@ export function setupUsageLimitHandlers(deps: {
     // A sub-agent answers to its parent session, which is the one that goes on.
     session: (taskId) =>
       agentDaemon.getTask(taskId)?.parentTaskId ? null : watchedSession(agentDaemon, taskId),
+    finished: (taskId) => {
+      const task = agentDaemon.getTask(taskId);
+      return !!task && classifyRunOutcome(task).successful;
+    },
     continue: (taskId, message, messageId) =>
       askWatchedSession(agentDaemon, taskId, message, messageId, {
         senderLabel: "Usage limit",
@@ -88,9 +95,11 @@ export function setupUsageLimitHandlers(deps: {
   handle(C.SET_ALWAYS, (_event, raw) =>
     service.setAlways(validateInput(alwaysSchema, raw, "usage limit setting").always),
   );
-  agentDaemon.on(USAGE_LIMIT_EVENT, (taskId: string, hit: UsageLimitHit | null) =>
+  agentDaemon.on(USAGE_LIMIT_EVENT, (taskId: string, hit: UsageLimitHit | OtherFailure | null) =>
     service.report(taskId, hit),
   );
+  for (const name of ["task_completed", "follow_up_completed"])
+    agentDaemon.on(name, (event: unknown) => service.ended(eventFields(event).taskId));
   setUsageLimitService(service);
   service.start();
   return service;

@@ -146,6 +146,16 @@ export default async function usageLimit(context) {
   await until(async () => (await statusOf(other.id)) === "completed", "that session to finish");
   assert.equal(await waitOf(other.id), undefined);
 
+  // A later failure for another reason is what the person sees, not the old limit.
+  model.refuse = refusal("You have hit your usage limit.");
+  await send(other.id, "Which one is the oldest?");
+  await card().waitFor();
+  model.refuse = { status: 401, body: { error: { message: "Invalid API key" } } };
+  await send(other.id, "Try once more.");
+  await until(async () => !(await waitOf(other.id)), "the old limit to make way");
+  await page.getByText(/API key/).first().waitFor();
+  assert.equal(await card().count(), 0);
+
   // The general choice is in Settings, off until the person turns it on.
   assert.equal((await limits()).always, false);
   await page.evaluate(() =>

@@ -19,6 +19,7 @@ function setup(options: { stored?: UsageLimitState; canAsk?: boolean } = {}) {
       return true;
     },
     session,
+    finished: vi.fn(() => false),
     continue: vi.fn(async () => undefined),
     tell: vi.fn(),
     changed: vi.fn(),
@@ -126,6 +127,44 @@ describe("UsageLimitService", () => {
       title: "The ChatGPT limit has reset",
       message: expect.any(String),
     });
+  });
+
+  it("offers to go on after a reminder at a time the person picked", async () => {
+    const { service, deps } = setup({ canAsk: false });
+    service.report("a", { provider: "chatgpt" });
+    service.wait("a", NOW + HOUR);
+    await vi.advanceTimersByTimeAsync(2 * HOUR);
+    expect(deps.tell).toHaveBeenCalledWith("a", {
+      title: "The wait for the ChatGPT limit is over",
+      message: expect.any(String),
+    });
+    expect(service.find("a")).toMatchObject({ problem: "reminded" });
+  });
+
+  it("makes way for a later failure, but keeps a wait for the same model", () => {
+    const { service } = setup();
+    service.report("a", hit);
+    service.report("a", { failed: true, modelKey: "gpt-5" });
+    expect(service.find("a")).toBeUndefined();
+    service.report("b", hit);
+    service.wait("b");
+    service.report("b", { failed: true, modelKey: "gpt-5" });
+    expect(service.find("b")?.next).toBeDefined();
+    service.report("b", { failed: true, modelKey: "other" });
+    expect(service.find("b")).toBeUndefined();
+  });
+
+  it("forgets a limit that only a side request of a finished session ran into", () => {
+    const { service, deps, sessions } = setup();
+    service.report("a", hit);
+    service.ended("a");
+    expect(service.find("a")).toBeDefined();
+    deps.finished.mockReturnValue(true);
+    service.ended("a");
+    expect(service.find("a")).toBeUndefined();
+    sessions.set("a", { state: "idle", canAsk: true });
+    service.report("a", hit);
+    expect(service.find("a")).toBeUndefined();
   });
 
   it("continues every session when the person chose that, including those already stopped", async () => {

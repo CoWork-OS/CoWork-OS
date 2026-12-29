@@ -64,4 +64,12 @@ describe("formatProviderErrorForDisplay", () => {
       formatProviderErrorForDisplay("429 Try again in 2h3m", { providerReason: "usage_limit" }),
     ).toBe(text);
   });
+
+  it("keeps the reason when a machine's own limit was exceeded", () => {
+    for (const text of [
+      "Memory usage limit exceeded in the sandbox",
+      "Exceeded the CPU usage limit",
+    ])
+      expect(formatProviderErrorForDisplay(text)).toBe(text);
+  });
 });

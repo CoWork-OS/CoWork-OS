@@ -601,7 +601,11 @@ import {
   readProtectedCredentialTarget,
   type ProtectedCredentialCardTarget,
 } from "../../shared/protected-credential-card";
-import { USAGE_LIMIT_EVENT, type UsageLimitHit } from "../../shared/usage-limit-wait";
+import {
+  USAGE_LIMIT_EVENT,
+  type OtherFailure,
+  type UsageLimitHit,
+} from "../../shared/usage-limit-wait";
 import { ProtectedCredentialService } from "../security/protected-credential-service";
 import { getConfiguredMcpToolPolicy } from "../mcp/tool-policy";
 import { getMailboxServiceInstance } from "../mailbox/MailboxService";
@@ -9402,8 +9406,8 @@ export class AgentDaemon extends EventEmitter {
     return true;
   }
 
-  /** A session's model said that a plan is used up (a hit), or it answered again (null). */
-  reportUsageLimit(taskId: string, hit: UsageLimitHit | null): void {
+  /** A plan is used up (a hit), the model answered again (null), or a later run failed. */
+  reportUsageLimit(taskId: string, hit: UsageLimitHit | OtherFailure | null): void {
     this.emit(USAGE_LIMIT_EVENT, taskId, hit);
   }
 

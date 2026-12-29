@@ -11020,7 +11020,8 @@ ${transcript}
   /**
    * Tells the daemon whether the model's last answer in this session was "your plan is used up",
    * so the session can continue after the reset. Called without a failure after a good answer.
-   * Any other failure says nothing about the plan.
+   * Another failure in the refused run says nothing new; in a later run, it is what the person
+   * has to see now.
    */
   private reportUsageLimit(failure?: ProviderErrorClassification, message = ""): void {
     const runId = this.task.runId ?? this.task.id;
@@ -11037,7 +11038,14 @@ ${transcript}
       });
       return;
     }
-    if (failure) return;
+    if (failure) {
+      if (failure.reason === "cancelled" || this.usageLimitHit?.runId === runId) return;
+      this.daemon.reportUsageLimit?.(this.task.id, {
+        failed: true,
+        modelKey: this.modelKey || this.modelId,
+      });
+      return;
+    }
     // While a refused turn winds down, another model may still write its summary.
     if (this.usageLimitHit?.runId === runId && this.usageLimitHit.route !== route) return;
     this.usageLimitHit = undefined;

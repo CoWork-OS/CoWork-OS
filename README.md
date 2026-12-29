@@ -96,7 +96,7 @@ curl -fsSL https://coworkosapp.com/install.sh | bash
 irm https://coworkosapp.com/install.ps1 | iex
 ```
 
-**Linux** (64-bit): download the `.deb` (Ubuntu, Debian) or the `.rpm` (Fedora) from [GitHub Releases](https://github.com/CoWork-OS/CoWork-OS/releases/latest), from the first release after 0.5.66, and install it from its folder. Computer use and a few other features need macOS or Windows: [what works on Linux](docs/linux-installation.md#what-works-on-linux).
+**Linux** (64-bit): download the `.deb` (Ubuntu, Debian) or the `.rpm` (Fedora) from [GitHub Releases](https://github.com/CoWork-OS/CoWork-OS/releases/latest), from 0.5.70 on, and install it from its folder. Computer use and a few other features need macOS or Windows: [what works on Linux](docs/linux-installation.md#what-works-on-linux).
 
 ```bash
 sudo apt install ./cowork-os_*_amd64.deb     # Ubuntu, Debian
@@ -161,7 +161,7 @@ Use `--from openclaw` for OpenClaw, `--from claude-code` or `--from cursor` for 
 | [Security Guide](docs/security-guide.md) | Threat model, guardrails, sandboxing, credential storage, post-quantum status |
 | [Self-Hosting](docs/self-hosting.md) | Linux server, Docker and remote access |
 | [Development](docs/development.md) | Build from source and run the tests |
-| [All docs](docs/index.md) · [Changelog](CHANGELOG.md) · [Release Notes 0.5.66](docs/release-notes-0.5.66.md) | |
+| [All docs](docs/index.md) · [Changelog](CHANGELOG.md) · [Release Notes 0.5.70](docs/release-notes-0.5.70.md) | |
 
 ## Community
 

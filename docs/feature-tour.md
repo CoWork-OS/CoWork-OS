@@ -51,6 +51,8 @@ See [Workflow Intelligence](workflow-intelligence.md), [Dreaming](dreaming.md), 
 
 ## Latest Release
 
+**`0.5.70`** runs sessions in the agents you already have, follows work from a GitHub issue to a merged pull request, simplifies Settings, Library and the message box, and adds a Linux desktop app, GPU machines over SSH and team rooms across computers. Start with [Release Notes 0.5.70](release-notes-0.5.70.md) and read its upgrade notes first.
+
 **`0.5.66`** lets one long step run to the end with `cowork run --no-step-limit`. See [Release Notes 0.5.66](release-notes-0.5.66.md).
 
 **`0.5.65`** adds workspace projects, checks on saved files, linked memory, live sessions on macOS, verified connector updates with an emergency pause, and a standalone Linux command line. Start with [Release Notes 0.5.65](release-notes-0.5.65.md) and read its upgrade notes first.

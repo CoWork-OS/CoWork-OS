@@ -41,7 +41,7 @@ describe("ChronicleCaptureService privacy", () => {
     tempDirs.length = 0;
   });
 
-  function setup(now = Date.now()) {
+  function setup(now = Date.now(), isWayland = false) {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), "chronicle-userdata-"));
     tempDirs.push(userData);
     const getSources = vi.fn(async () => []);
@@ -49,6 +49,7 @@ describe("ChronicleCaptureService privacy", () => {
       now: () => now,
       userDataDir: () => userData,
       isHeadless: () => false,
+      isWayland: () => isWayland,
       getDesktopCapturer: () => ({ getSources }),
       getScreen: () => ({ getAllDisplays: () => [], getPrimaryDisplay: () => ({ id: 1 }) }),
       getScreenCaptureStatus: () => "granted",
@@ -85,6 +86,14 @@ describe("ChronicleCaptureService privacy", () => {
     };
     return { service, getSources, bufferDir, writeFrame, now };
   }
+
+  it("stays off in a Wayland session, where every capture would open a system dialog", async () => {
+    const { service } = setup(Date.now(), true);
+    expect(service.canExposeTool()).toBe(false);
+    const status = await service.getStatus();
+    expect(status.supported).toBe(false);
+    expect(status.reason).toMatch(/Wayland/);
+  });
 
   it("returns nothing and takes no fallback capture while paused", async () => {
     const { service, getSources, writeFrame, now } = setup();

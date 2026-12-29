@@ -112,7 +112,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # 24.04, not latest: native modules built on a newer Ubuntu don't load on older systems.
+        os: [macos-latest, windows-latest, ubuntu-24.04]
 
     steps:
       - name: Checkout code
@@ -132,8 +133,15 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm xvfb
+
+      # The full test suite runs once, on macOS.
       - name: Ensure Electron binary is installed
-        if: runner.os != 'Windows'
+        if: runner.os == 'macOS'
         run: node node_modules/electron/install.js
 
       - name: Resolve release metadata
@@ -156,17 +164,17 @@ jobs:
           echo "release_tag=${release_tag}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Python for Android worker guard tests
-        if: runner.os != 'Windows'
+        if: runner.os == 'macOS'
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
       - name: Install Android worker test image dependency
-        if: runner.os != 'Windows'
+        if: runner.os == 'macOS'
         run: python -m pip install pillow==12.3.0
 
       - name: Run tests
-        if: runner.os != 'Windows'
+        if: runner.os == 'macOS'
         run: |
           npm rebuild node-pty --ignore-scripts=false --no-audit --no-fund
           npm run numbat:build
@@ -183,7 +191,7 @@ jobs:
 
       # After the build: the installed-package check needs the browser application in dist/.
       - name: Validate npm tarball first-install flow
-        if: runner.os != 'Windows'
+        if: runner.os == 'macOS'
         env:
           # The Electron TypeScript build exceeds Node's default heap on the 7 GB macOS runners.
           # Build steps only: under this flag the tests' 16 MB PDF worker heap limit was not
@@ -299,6 +307,15 @@ jobs:
             printf 'macOS artifacts:\n'
             printf '  %s\n' "${mac_artifacts[@]}"
           fi
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            linux_artifacts=(release/*.deb release/*.rpm)
+            if [ "${#linux_artifacts[@]}" -ne 2 ]; then
+              echo "Expected one .deb and one .rpm in release/." >&2
+              exit 1
+            fi
+            printf 'Linux artifacts:\n'
+            printf '  %s\n' "${linux_artifacts[@]}"
+          fi
 
       - name: Smoke desktop release artifacts
         shell: bash
@@ -311,6 +328,10 @@ jobs:
             smoke_args+=(--allow-unsigned --mock-keychain)
           fi
           npm run package:desktop:smoke "${smoke_args[@]}"
+
+      - name: Smoke the Linux packages on other Ubuntu versions, Debian and Fedora
+        if: runner.os == 'Linux'
+        run: bash scripts/ci/smoke-linux-containers.sh
 
       - name: Sign release artifacts
         shell: bash
@@ -335,7 +356,7 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           release_tag="${{ steps.release_metadata.outputs.release_tag }}"
-          artifacts=(release/*.exe release/*.dmg release/*.zip release/*.yml release/*.blockmap release/*.sig)
+          artifacts=(release/*.exe release/*.dmg release/*.zip release/*.deb release/*.rpm release/*.yml release/*.blockmap release/*.sig)
           if [ "${#artifacts[@]}" -eq 0 ]; then
             echo "No release artifacts found to upload." >&2
             exit 1

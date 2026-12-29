@@ -235,6 +235,9 @@ async function launch({ electron, root, home, profile, size, notifications, onPa
       PATH: process.env.PATH,
       TMPDIR: os.tmpdir(),
       SystemRoot: process.env.SystemRoot || "",
+      // Linux only: the screen to draw on.
+      ...(process.env.DISPLAY && { DISPLAY: process.env.DISPLAY }),
+      ...(process.env.XAUTHORITY && { XAUTHORITY: process.env.XAUTHORITY }),
       NODE_ENV: "production",
       COWORK_USER_DATA_DIR: profile,
       COWORK_DISABLE_OS_KEYCHAIN: "1",

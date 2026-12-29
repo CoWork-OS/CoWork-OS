@@ -342,7 +342,8 @@ guardrails, approval, and the selected access profile. Restricted profiles use t
 available; if no OS sandbox is available (Windows, or Linux without Docker), execution fails closed. The one
 exception is per-command approval: unless admin policy sets `requireSandboxForShell` or turns off
 `allowUnsandboxedShell` (on by default), CoWork asks you to approve each such command explicitly before it runs with your full
-user permissions. That prompt cannot be auto-approved or answered by a "never ask" profile. Scoped filesystem rules are
+user permissions. That prompt cannot be auto-approved or answered by a "never ask" profile. **Settings > Security > Permissions** says so on a computer
+without a sandbox. With Docker running, it says that the container refuses folders the session can change, and **Check again** looks for Docker again after you stop it. Scoped filesystem rules are
 canonicalized before execution so symlinks and path traversal cannot escape the approved roots.
 Domain-scoped network rules are enforced for built-in network tools; arbitrary shell networking is
 denied when the active sandbox cannot enforce those domains.

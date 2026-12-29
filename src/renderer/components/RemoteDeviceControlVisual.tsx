@@ -23,7 +23,7 @@ export function RemoteDeviceControlVisual() {
       </div>
 
       <div className="remote-device-visual-body">
-        <h3>Control other devices from this Mac</h3>
+        <h3>Control other devices from this computer</h3>
         <p>Connect another CoWork OS device, then start and monitor work from here.</p>
 
         <div className="remote-device-visual-points">

@@ -419,7 +419,7 @@ html.visual-calm .title-bar-context {
   border-left: 0;
 }
 
-html.platform-win32 .title-bar-context.title-bar-context-collapsed {
+html:is(.platform-win32, .platform-native-frame) .title-bar-context.title-bar-context-collapsed {
   left: 120px;
 }
 

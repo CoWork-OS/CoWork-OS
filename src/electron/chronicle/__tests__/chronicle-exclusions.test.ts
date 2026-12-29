@@ -82,6 +82,7 @@ describe("ChronicleCaptureService with excluded apps", () => {
       now: () => now,
       userDataDir: () => userData,
       isHeadless: () => false,
+      isWayland: () => false,
       getDesktopCapturer: () => ({ getSources }),
       getScreen: () => ({
         getAllDisplays: () => [{ id: 1, size: { width: 100, height: 60 }, scaleFactor: 1 }],

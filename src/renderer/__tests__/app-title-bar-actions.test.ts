@@ -28,6 +28,15 @@ describe("App title bar actions", () => {
     expect(source).toContain("titleBarBrowserTaskId");
   });
 
+  it("places the session header inside the title bar under a native window frame", () => {
+    const styles = readFileSync(stylesPath, "utf8");
+    const rule = styles.match(/html\.platform-native-frame \.title-bar \{([^}]*)\}/)?.[1] ?? "";
+
+    // The header is absolutely placed: without a positioned title bar it lands on the
+    // conversation and covers the approval buttons.
+    expect(rule).toMatch(/position: relative;/);
+  });
+
   it("renders the terminal tabs dock from the selected task workspace", () => {
     const source = readFileSync(appPath, "utf8");
 

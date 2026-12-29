@@ -54,11 +54,11 @@ describe("resolveCamofoxOrigin", () => {
 
   it("refuses names, network hosts, lookalikes, https, credentials and paths", () => {
     // A name is resolved, so even localhost could point elsewhere.
-    expect(() => resolveCamofoxOrigin("http://localhost:9377")).toThrow(/this Mac/);
-    expect(() => resolveCamofoxOrigin("http://192.168.1.20:9377")).toThrow(/this Mac/);
-    expect(() => resolveCamofoxOrigin("http://0.0.0.0:9377")).toThrow(/this Mac/);
-    expect(() => resolveCamofoxOrigin("http://127.0.0.1.nip.io:9377")).toThrow(/this Mac/);
-    expect(() => resolveCamofoxOrigin("http://camofox.localhost:9377")).toThrow(/this Mac/);
+    expect(() => resolveCamofoxOrigin("http://localhost:9377")).toThrow(/this computer/);
+    expect(() => resolveCamofoxOrigin("http://192.168.1.20:9377")).toThrow(/this computer/);
+    expect(() => resolveCamofoxOrigin("http://0.0.0.0:9377")).toThrow(/this computer/);
+    expect(() => resolveCamofoxOrigin("http://127.0.0.1.nip.io:9377")).toThrow(/this computer/);
+    expect(() => resolveCamofoxOrigin("http://camofox.localhost:9377")).toThrow(/this computer/);
     expect(() => resolveCamofoxOrigin("https://127.0.0.1:9377")).toThrow(/http:\/\//);
     expect(() => resolveCamofoxOrigin("http://user:pw@127.0.0.1:9377")).toThrow(/credentials/);
     expect(() => resolveCamofoxOrigin("http://127.0.0.1:9377/api")).toThrow(/origin/);
@@ -135,10 +135,10 @@ describe("CamofoxSettingsManager", () => {
     );
   });
 
-  it("refuses to save a server off this Mac", () => {
+  it("refuses to save a server off this computer", () => {
     expect(() =>
       CamofoxSettingsManager.save({ enabled: true, serverUrl: "http://10.0.0.5:9377" }),
-    ).toThrow(/this Mac/);
+    ).toThrow(/this computer/);
     expect(mocks.save).not.toHaveBeenCalled();
   });
 

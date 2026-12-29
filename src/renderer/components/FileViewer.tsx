@@ -16,6 +16,7 @@ import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import { FileViewerResult } from "../../electron/preload";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import {
   addFilePreviewHeadingFragments,
   buildFileViewerMarkdownComponents,
@@ -1056,7 +1057,7 @@ export function FileViewer({
               className="file-viewer-action-btn"
               onClick={handleShowInFinder}
               disabled={!actionPath}
-              title="Show in Finder"
+              title={showInFileManagerLabel()}
             >
               <FolderIcon size={16} />
             </button>
@@ -1109,7 +1110,7 @@ export function FileViewer({
                     onClick={handleShowInFinder}
                     className="file-viewer-open-btn file-viewer-open-btn-secondary"
                   >
-                    Show in Finder
+                    {showInFileManagerLabel()}
                   </button>
                   <button onClick={handleOpenExternal} className="file-viewer-open-btn">
                     Open with Default App

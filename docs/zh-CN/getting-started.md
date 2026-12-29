@@ -4,7 +4,7 @@
 
 ## 快速上手
 
-桌面应用需要 **macOS 13 Ventura 或更高版本**，或 Windows 10/11。CoWork OS `0.5.51` 是最后一个兼容 macOS 12 Monterey 的版本。
+桌面应用需要 **macOS 13 Ventura 或更高版本**、Windows 10/11，或 64 位 Linux（Ubuntu 22.04、Debian 12 或当前版本的 Fedora）。CoWork OS `0.5.51` 是最后一个兼容 macOS 12 Monterey 的版本。
 
 ### 第 1 步：安装并打开桌面应用
 
@@ -20,9 +20,11 @@ curl -fsSL https://coworkosapp.com/install.sh | bash
 irm https://coworkosapp.com/install.ps1 | iex
 ```
 
+**Linux**（64 位）：从 [GitHub Releases](https://github.com/CoWork-OS/CoWork-OS/releases/latest) 下载 `.deb` 或 `.rpm`（0.5.66 之后的第一个版本开始提供），然后运行 `sudo apt install ./cowork-os_*_amd64.deb` 或 `sudo dnf install ./cowork-os-*.x86_64.rpm`。与其他系统的差异见 [Linux Installation](../linux-installation.md)。
+
 **使用 Node.js 24** 可在任何受支持的系统上安装，包括 Intel Mac：`npm install -g cowork-os`，然后运行 `cowork-os`。
 
-安装脚本会从 GitHub 获取最新版本、校验其校验和，然后打开应用。不需要 Git 检出，也不需要编译器。如果你更愿意在浏览器里下载 DMG 或 EXE，请按照 [macOS Installation](../macos-installation.md) 或 [Windows Installation](../windows-installation.md) 处理那一次性的安全提示。终端界面见 [CLI guide](../cli.md)；从源码构建见 [development guide](../development.md)。
+macOS 和 Windows 的安装脚本会从 GitHub 获取最新版本、校验其校验和，然后打开应用。不需要 Git 检出，也不需要编译器。如果你更愿意在浏览器里下载 DMG 或 EXE，请按照 [macOS Installation](../macos-installation.md) 或 [Windows Installation](../windows-installation.md) 处理那一次性的安全提示。终端界面见 [CLI guide](../cli.md)；从源码构建见 [development guide](../development.md)。
 
 首次启动会打开一个页面 **Welcome to CoWork**。在这里连接 AI：页面会列出本机已登录的账户，**Add more agents** 提供其他方式。如果你使用 Claude Code 或 Codex，**Find my projects** 可以导入你正在使用的项目文件夹。也可以写下第一个任务，然后点击 **Start**。页面上的每一项都是可选的；**Personalize first** 会打开更详细的引导设置。参见 [First-result onboarding](../first-result-onboarding.md)。
 

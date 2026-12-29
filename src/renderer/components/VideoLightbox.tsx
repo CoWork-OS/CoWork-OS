@@ -18,6 +18,7 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import "./image-lightbox.css";
 import "./video-lightbox.css";
 
@@ -446,8 +447,8 @@ export function VideoLightbox({
               type="button"
               className="image-lightbox-btn"
               onClick={onShowInFinder}
-              title="Show in Finder"
-              aria-label="Show in Finder"
+              title={showInFileManagerLabel()}
+              aria-label={showInFileManagerLabel()}
             >
               <FolderOpen size={16} />
             </button>

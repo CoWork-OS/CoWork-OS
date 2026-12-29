@@ -129,6 +129,24 @@ describe("terminal checkout identity", () => {
     await expect(resolveTerminalCheckout(daemon, workspace, task)).rejects.toThrow("unavailable");
   });
 
+  it("lets a file be read while the finished run is committed, but opens no shell", async () => {
+    setupRepo();
+    task.worktreeStatus = "committing";
+    await expect(resolveTerminalCheckout(daemon, workspace, task)).rejects.toThrow("unavailable");
+    const read = await resolveTerminalCheckout(daemon, workspace, task, { whileCommitting: true });
+    expect(read.checkout).toMatchObject({ kind: "worktree", root: checkoutPath });
+    for (const worktreeStatus of ["cleaned", "merged", "failed"] as const) {
+      await expect(
+        resolveTerminalCheckout(
+          daemon,
+          workspace,
+          { ...task, worktreeStatus },
+          { whileCommitting: true },
+        ),
+      ).rejects.toThrow("unavailable");
+    }
+  });
+
   it("rejects switched branches, cross-workspace tasks and cwd escapes, including symlinks", async () => {
     setupRepo();
     await expect(

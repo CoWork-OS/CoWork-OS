@@ -469,21 +469,14 @@ export class SkillRegistry {
     return lower.endsWith(".security.json") || lower === "build-mode.json";
   }
 
-  private removeManagedSkillArtifacts(skillId: string): void {
-    const manifestPath = path.join(this.managedSkillsDir, `${skillId}.json`);
-    if (fs.existsSync(manifestPath)) {
-      fs.unlinkSync(manifestPath);
-    }
+  /** The caller has checked the id: it names files and a folder to delete. */
+  removeManagedSkillArtifacts(skillId: string): void {
+    this.securityService.removeManagedSkill(this.managedSkillsDir, skillId);
+  }
 
-    const companionDir = path.join(this.managedSkillsDir, skillId);
-    if (fs.existsSync(companionDir)) {
-      fs.rmSync(companionDir, { recursive: true, force: true });
-    }
-
-    const reportPath = this.securityService.getSkillReportPath(this.managedSkillsDir, skillId);
-    if (fs.existsSync(reportPath)) {
-      fs.unlinkSync(reportPath);
-    }
+  /** Saves the app's own edit of an installed skill. Throws when it isn't saved. */
+  async applyManagedSkillEdit(skill: CustomSkill): Promise<void> {
+    await this.securityService.applyManagedSkillEdit(this.managedSkillsDir, skill);
   }
 
   private moveManagedSkillArtifacts(skillId: string, targetDir: string): void {

@@ -111,6 +111,18 @@ export default async function run({ app, page, shot, seeded }) {
   await back;
   await page.locator(".browser-workbench").first().waitFor();
 
+  // A message found in the main window is shown there, so its session comes back for it.
+  await chooseInHeader(page, "Open in own window");
+  const searched = await windowOf(first.id);
+  await searched.getByText(first.title).first().waitFor();
+  await row(second.id).click();
+  await page.locator(".title-bar-search").click();
+  await page.locator("[role=dialog] input").first().fill("its own window");
+  const returned = closed(searched);
+  await page.locator("[role=option]", { hasText: "Hello from" }).first().click();
+  await returned;
+  await page.locator(".main-header-title", { hasText: first.title }).first().waitFor();
+
   // From the sidebar, and closed with the window's own button.
   await row(second.id).hover();
   await row(second.id)

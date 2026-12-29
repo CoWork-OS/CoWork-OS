@@ -53,7 +53,7 @@ So for ordinary sessions, stop Docker to approve commands one by one, or use Ful
 
 **Settings > Security > Permissions** says which case applies. After you stop Docker, press **Check again** there. An administrator can refuse commands without a sandbox altogether with `requireSandboxForShell`; see [Admin policies](admin-policies.md).
 
-This is separate from the browser sandbox that keeps web pages away from your computer. That one is always on: the package installs the AppArmor profile it needs on Ubuntu 24.04 and later, and CoWork doesn't start without it.
+This is separate from Chromium's sandbox, which keeps the web pages you open in the built-in browser away from your computer. That one is always on: the package installs the AppArmor profile it needs on Ubuntu 24.04 and later, and CoWork doesn't start without it.
 
 ## What works on Linux
 

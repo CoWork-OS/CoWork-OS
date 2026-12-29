@@ -1,57 +1,32 @@
 name: Linux desktop screens (scratch)
 on:
   push:
-    branches: [cowork-os/linux-desktop-probe]
+    branches: ["cowork-os/linux-desktop-probe"]
 permissions:
   contents: read
-concurrency:
-  group: linux-desktop-probe
-  cancel-in-progress: true
+  actions: read
 jobs:
-  screens:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env:
-      NODE_OPTIONS: --max-old-space-size=4096
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        run:
+          - sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1 && npm run package:linux:smoke
+          - bash scripts/ci/smoke-linux-containers.sh
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
           cache: "npm"
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xfwm4 xfce4-panel xdotool wmctrl imagemagick dbus-x11 fonts-inter
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          node node_modules/electron/install.js
-          npm rebuild node-pty --ignore-scripts=false
-      - name: Build the branch and what it started from
-        run: |
-          npm run build:electron && npm run build:react
-      - name: Screens
-        run: |
-          cat > /tmp/one.sh <<'SH'
-          set -u
-          name=$1; shift
-          xfwm4 --compositor=off >/tmp/xfwm4-$name.log 2>&1 &
-          XFCE_PANEL_MIGRATE_DEFAULT=1 xfce4-panel >/tmp/panel-$name.log 2>&1 &
-          sleep 5
-          LX_SCREEN="$PWD/shots/$name" timeout 240 node scripts/qa/drive-desktop.mjs probe/steps.mjs --size=1200x760 --shots=shots/$name "$@" > "shots/$name/log.txt" 2>&1
-          SH
-          go() { name=$1; mkdir -p "shots/$name"; HOME="$(mktemp -d)" xvfb-run -a -s "-screen 0 1440x940x24" dbus-run-session -- bash /tmp/one.sh "$@" || echo "$name" >> failed; }
-          docker pull -q node:24-bookworm
-          LX_DOCKER=1 go docker --theme=calm
-          sudo systemctl stop docker.socket docker || true
-          LX_TRAY=1 go after --theme=calm &
-          go dark --theme=warm --mode=dark &
-          wait
-          for n in docker after dark; do echo "== $n"; tail -40 "shots/$n/log.txt"; done
-          if [ -f failed ]; then cat failed; exit 1; fi
-      - if: always()
-        uses: actions/upload-artifact@v6
+      - run: sudo apt-get update && sudo apt-get install -y rpm xvfb
+      - uses: actions/download-artifact@v6
         with:
-          name: shots
-          path: shots
+          name: cowork-os-linux-desktop
+          path: release
+          run-id: 52503737660
+          github-token: ${{ github.token }}
+      - run: ls -lR release && ${{ matrix.run }}

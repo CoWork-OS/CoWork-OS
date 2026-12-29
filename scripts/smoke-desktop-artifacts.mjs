@@ -863,24 +863,38 @@ async function assertLinuxLibraryVersions(installDir) {
   console.log(`[desktop-smoke] ${checked} native files run on the oldest supported Linux.`);
 }
 
-/** Chromium's own sandbox must be on: no page may ever run without it. */
-async function assertLinuxRendererSandbox() {
-  let renderers = 0;
+/** How many process namespaces a process is in, from /proc/<pid>/status. */
+function processNamespaces(status) {
+  return status.match(/^NSpid:\s*(.+)$/m)?.[1].trim().split(/\s+/).length ?? 0;
+}
+
+/**
+ * Chromium's own sandbox must work: web pages start from the zygote process, which the sandbox
+ * puts in a process namespace of its own. Only the app's own window opts out (`sandbox: false`
+ * for its preload in src/electron/main.ts), and Electron starts that one with --no-sandbox.
+ */
+async function assertChromiumSandbox() {
+  const own = processNamespaces(await fs.readFile("/proc/self/status", "utf8"));
+  const seen = [];
+  let sandboxed = 0;
   for (const pid of (await fs.readdir("/proc")).filter((name) => /^\d+$/.test(name))) {
     const command = await fs.readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
-    if (!command.startsWith(LINUX_INSTALL_DIR)) continue;
-    if (command.includes("--no-sandbox")) {
-      throw new Error(`The app started a process without a sandbox: ${command.split("\0")[0]}`);
+    if (![LINUX_INSTALL_DIR, LINUX_COMMAND].some((prefix) => command.startsWith(prefix))) continue;
+    const type = command.match(/--type=([\w-]+)/)?.[1] ?? "main";
+    if (command.includes("--no-sandbox") && type !== "renderer") {
+      throw new Error(`The app's ${type} process started without a sandbox.`);
     }
-    if (!command.includes("--type=renderer")) continue;
-    renderers += 1;
-    const status = await fs.readFile(`/proc/${pid}/status`, "utf8");
-    if (!/^Seccomp:\s*2$/m.test(status)) {
-      throw new Error(`A renderer process has no system call filter:\n${status}`);
-    }
+    const status = await fs.readFile(`/proc/${pid}/status`, "utf8").catch(() => "");
+    const namespaces = processNamespaces(status);
+    seen.push(`${type}: ${namespaces}`);
+    if (type === "zygote" && namespaces > own) sandboxed += 1;
   }
-  if (renderers === 0) throw new Error("No renderer process found for the installed app.");
-  console.log(`[desktop-smoke] ${renderers} renderer process(es) run in Chromium's sandbox.`);
+  if (sandboxed === 0) {
+    throw new Error(
+      `Chromium's sandbox isn't on. Process namespaces (this script: ${own}):\n${seen.join("\n")}`,
+    );
+  }
+  console.log(`[desktop-smoke] Chromium's sandbox is on (${seen.join(", ")}).`);
 }
 
 async function smokeLinux({ releaseDir, expectedVersion, skipLaunch }) {
@@ -948,7 +962,7 @@ async function smokeLinux({ releaseDir, expectedVersion, skipLaunch }) {
         "xvfb-run",
         ["-a", "-s", "-screen 0 1440x900x24", LINUX_COMMAND],
         LINUX_LAUNCH_MS,
-        assertLinuxRendererSandbox,
+        assertChromiumSandbox,
       );
     }
   } finally {

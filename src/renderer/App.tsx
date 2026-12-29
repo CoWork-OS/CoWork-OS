@@ -254,9 +254,9 @@ import {
 } from "./utils/artifact-revisions";
 import {
   TaskFilePrefixContext,
-  taskFilePath,
   taskFilePrefix,
   UNAVAILABLE_TASK_FILE,
+  useTaskFilePath,
 } from "./utils/task-file-path";
 import { getEffectiveTaskEventType, getStoredTaskEventType } from "./utils/task-event-compat";
 import {
@@ -1539,9 +1539,10 @@ const SelectedTaskWorkspaceView = memo(
     closeSecondOpinionRef.current = secondOpinions.close;
     const secondOpinionPanel = secondOpinions.panel;
     const filePrefix = taskFilePrefix(workspace?.path, task);
+    const resolveTaskFile = useTaskFilePath(filePrefix, workspace?.path);
     const openArtifact = useCallback(
       (kind: ArtifactTab["kind"], requestedPath: string) => {
-        const scoped = taskFilePath(filePrefix, workspace?.path, requestedPath);
+        const scoped = resolveTaskFile(requestedPath);
         if (!scoped) {
           window.alert(UNAVAILABLE_TASK_FILE);
           return;
@@ -1569,7 +1570,7 @@ const SelectedTaskWorkspaceView = memo(
         );
         showArtifact({ kind, path }, current?.mode ?? "sidebar");
       },
-      [closeSidePanels, filePrefix, showArtifact, workspace?.path],
+      [closeSidePanels, resolveTaskFile, showArtifact, workspace?.path],
     );
     const openSpreadsheetArtifact = useCallback(
       (path: string) => openArtifact("spreadsheet", path),

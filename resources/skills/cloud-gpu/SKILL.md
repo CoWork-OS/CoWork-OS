@@ -12,7 +12,7 @@ metadata:
 
 Some work needs a GPU this computer does not have: a path-traced film, a fluid simulation, a fine-tune. This skill runs it on a machine the user added in **Settings > Git & Machines > GPU Machines**, keeps the bill small, and brings back the files the user asked for.
 
-CoWork reaches the machine over SSH with the user's own key. It never rents, starts or shuts down a machine.
+CoWork reaches the machine over SSH with the user's own key. You cannot rent, start or shut down a machine. The user can rent one in **Studio > Machines**, where they see the price first.
 
 ## When to use
 
@@ -36,13 +36,15 @@ Hand off for hosted video and image generation models, for ordinary servers and 
 
 The task and its sub-agents share one folder per machine: `cowork/<task>` in the home folder, or in the folder the user chose for that machine.
 
+In a Studio film use `studio_job_start` instead of `gpu_job_start`. It sends the film's changed scripts and settings by itself; name `.blend` files, textures and models in `upload`. A file changed on the machine stays there as `name_machine-<time>` beside the new one.
+
 ## Rules that protect the user's money
 
 - Measure before committing: time one small frame, multiply, and say how long the full render will take.
 - CoWork knows a machine's price only when the user entered it. Give a cost only then; never guess a price.
 - Set `max_hours` close to that estimate.
 - Render frames to separate files and skip the ones that exist, so a stopped job continues instead of starting over.
-- Tell the user when the machine is no longer needed. CoWork cannot shut it down.
+- Tell the user when the machine is no longer needed. You cannot shut it down: they do that with their provider, or in **Studio > Machines** when they rented it there.
 
 ## References index
 

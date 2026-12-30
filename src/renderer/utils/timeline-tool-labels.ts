@@ -61,6 +61,18 @@ const TOOL_LABELS: Record<string, readonly [running: string, done: string]> = {
   gpu_job_status: ["Checking a GPU job", "Checked a GPU job"],
   gpu_job_wait: ["Waiting for a GPU job", "Waited for a GPU job"],
   gpu_job_stop: ["Stopping a GPU job", "Stopped a GPU job"],
+  studio_status: ["Looking at the project", "Looked at the project"],
+  studio_inbox: ["Reading messages from the crew", "Read messages from the crew"],
+  studio_send: ["Writing to the crew", "Wrote to the crew"],
+  studio_wait: ["Waiting for a message from the crew", "Waited for a message from the crew"],
+  studio_claim: ["Reserving work in the Studio", "Reserved work in the Studio"],
+  studio_release: ["Giving back a reservation", "Gave back a reservation"],
+  studio_item_update: ["Updating project work", "Updated project work"],
+  studio_shot_update: ["Updating the shot list", "Updated the shot list"],
+  studio_submit: ["Sending work for review", "Sent work for review"],
+  studio_job_start: ["Starting a Studio job", "Started a Studio job"],
+  studio_job_status: ["Checking a Studio job", "Checked a Studio job"],
+  studio_job_stop: ["Stopping a Studio job", "Stopped a Studio job"],
 };
 
 export function truncateLabel(s: string, max = TRUNC): string {

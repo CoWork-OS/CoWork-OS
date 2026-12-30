@@ -274,7 +274,7 @@
     {
       "pattern": "^src/electron/database/workspace-removal-sql\\.ts$",
       "domain": "shared SQL",
-      "access": "Removing a workspace from CoWork: the workspace_removeWithHistory store unit (WorkspaceStore.removeWithHistory) checks what still binds the workspace and deletes its history rows and record in one transaction.",
+      "access": "Removing a workspace from CoWork: the workspace_removalBlockers store unit (WorkspaceStore.removalBlockers) reads what binds the workspace before its sessions are deleted, and workspace_removeWithHistory (WorkspaceStore.removeWithHistory) checks what still binds the workspace and deletes its history rows and record in one transaction.",
       "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
       "owner": "database platform"
     },
@@ -289,6 +289,13 @@
       "pattern": "^src/electron/connector-screens/screen-sql\\.ts$",
       "domain": "shared SQL",
       "access": "Interactive screens connectors showed in a conversation: services-domain units behind the static ConnectorScreenStore, which creates the schema on the host first, plus the delete that runs inside the task-delete transaction.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
+      "pattern": "^src/electron/studio/store/studio-(sql|schema)\\.ts$",
+      "domain": "shared SQL",
+      "access": "Films made with code and their shots, crew, messages, claims, render jobs, server turns, cuts, rentals and sign-ins: services-domain units behind createStudioStore, plus the statements that run inside the task-delete and workspace-removal transactions.",
       "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
       "owner": "database platform"
     },

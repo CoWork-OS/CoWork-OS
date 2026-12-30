@@ -127,9 +127,10 @@ Claude Code loads a file named as `@file` without asking. CoWork leaves such a m
 | `--replay-user-messages` | Tells CoWork when a message was read, so **Send now** neither loses nor repeats one, and a turn after a restart is not taken as done too early |
 | `--permission-mode manual`, or `auto` with **Approve for me** | Nothing is accepted without CoWork, or its own auto mode decides |
 | `--setting-sources user` | Your settings are needed for sign-in helpers. The project's own settings and `CLAUDE.md` are not loaded |
-| `--strict-mcp-config`, `--mcp-config <file>` | Only the approval connection, no other MCP servers. The file is readable by you alone and removed after the turn |
+| `--strict-mcp-config`, `--mcp-config <file>` | The approval connection also carries project tools for an agent in [Studio](studio.md). No other MCP servers are offered. The file is readable by you alone and removed after the turn |
 | `--permission-prompt-tool mcp__cowork__approve` | Sends each request to CoWork |
 | `--tools <list>` | Only the ten tools CoWork has a decision for; for a second opinion only the three that read |
+| `--allowedTools <list>` | Only the named Studio tools available to an agent in its project can run this way without a card |
 | `--append-system-prompt <note>` | Says that you read the conversation in a window that shows files and plays videos, so it doesn't hand you terminal commands to open them |
 | `--disable-slash-commands`, `--no-chrome` | No skills or browser control that would act another way |
 | `--settings <json>` | Asks for every tool, turns off bypass mode, hooks and automatic approval of sandboxed commands, and denies reading credential stores. In auto mode this is a private file, removed after the turn, with a hook that sends each action to CoWork first instead of the asking rule |

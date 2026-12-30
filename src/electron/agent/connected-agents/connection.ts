@@ -1,12 +1,14 @@
 /**
  * One running agent program and its conversation. It stays up for a while after a turn, because
  * some need many seconds to start; after that, or in another process, the conversation is resumed
- * by its id. CoWork offers the agent no file or terminal access of its own.
+ * by its id. CoWork offers the agent no file or terminal access of its own. Only an agent in a
+ * film's crew gets something from it: the connection to the Studio's tools.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as path from "node:path";
 import type { ConnectedAgentSignIn } from "../../../shared/connected-agents";
+import type { StudioMcpAccess } from "../../studio/crew/bridge";
 import { createLogger } from "../../utils/logger";
 import type { LocateOptions } from "../claude-code/locate";
 import { redactForHistory, redactForLog, spawnClaude, stopClaude } from "../claude-code/process";
@@ -123,6 +125,7 @@ export class AgentConnection {
   signIn: ConnectedAgentSignIn[] = [];
   takesImages = false;
   private canLoad = false;
+  private takesHttpServers = false;
   private triedSavedSignIn = false;
   private abilities: Record<string, unknown> = {};
   private stderr = "";
@@ -133,6 +136,8 @@ export class AgentConnection {
     readonly cwd: string,
     readonly key: string,
     readonly child: ChildProcessWithoutNullStreams,
+    /** The Studio's tools for this one agent; its token must not reach a log. */
+    private readonly studio?: StudioMcpAccess,
   ) {
     live.add(this);
     child.once("close", (code) => {
@@ -172,6 +177,8 @@ export class AgentConnection {
       signingIn?: boolean;
       /** `cwd` is an empty folder CoWork just made, so the agent may trust it. */
       emptyFolder?: boolean;
+      /** The session is an agent of a film's crew. */
+      studio?: StudioMcpAccess;
     } = {},
   ): Promise<AgentConnection> {
     const source = input.source ?? process.env;
@@ -189,7 +196,9 @@ export class AgentConnection {
         ...(input.signingIn ? {} : savedSignIn?.quiet),
       },
     });
-    const connection = new AgentConnection(agent, cwd, connectionKey(agent, cwd), child);
+    const { studio } = input;
+    const key = connectionKey(agent, cwd, studio);
+    const connection = new AgentConnection(agent, cwd, key, child, studio);
     input.onStarted?.(connection);
     try {
       await connection.initialize();
@@ -230,6 +239,7 @@ export class AgentConnection {
     this.canLoad = able.loadSession === true;
     this.abilities = isRecord(able.sessionCapabilities) ? able.sessionCapabilities : {};
     this.takesImages = isRecord(able.promptCapabilities) && able.promptCapabilities.image === true;
+    this.takesHttpServers = isRecord(able.mcpCapabilities) && able.mcpCapabilities.http === true;
     const info = isRecord(init.agentInfo) ? init.agentInfo : {};
     this.version = agentWords(text(info.version), 40) || undefined;
     this.signIn = this.readSignIn(init.authMethods);
@@ -306,8 +316,31 @@ export class AgentConnection {
     }
   }
 
+  /** Name of the Studio's server when the conversation was opened with its tools. */
+  get studioKind() {
+    return this.studio?.kind;
+  }
+
+  get studioServer(): string | undefined {
+    return this.studio?.name;
+  }
+
+  /** What CoWork adds to the agent's own tools: nothing, or the Studio. */
+  private mcpServers(): Array<Record<string, unknown>> {
+    if (!this.studio) return [];
+    const { name: server, http, stdio } = this.studio;
+    // Every agent has to be able to start a server; reaching one over HTTP is optional.
+    if (!this.takesHttpServers) {
+      const env = Object.entries(stdio.env).map(([name, value]) => ({ name, value }));
+      return [{ name: server, command: stdio.command, args: stdio.args, env }];
+    }
+    const headers = [{ name: "Authorization", value: `Bearer ${http.token}` }];
+    return [{ type: "http", name: server, url: http.url, headers }];
+  }
+
   async newSession(): Promise<void> {
-    const result = await this.openSession("session/new", { cwd: this.cwd, mcpServers: [] });
+    const params = { cwd: this.cwd, mcpServers: this.mcpServers() };
+    const result = await this.openSession("session/new", params);
     const id = isRecord(result) ? text(result.sessionId) : "";
     if (!id) throw new RpcError(0, "It reported no conversation id.");
     this.sessionId = id;
@@ -324,7 +357,7 @@ export class AgentConnection {
         : null;
     if (!method) return false;
     try {
-      const params = { sessionId, cwd: this.cwd, mcpServers: [] };
+      const params = { sessionId, cwd: this.cwd, mcpServers: this.mcpServers() };
       const result = await this.openSession(method, params);
       this.sessionId = sessionId;
       this.options = readSessionOptions(result);
@@ -441,11 +474,23 @@ export class AgentConnection {
   }
 }
 
-/** Two connections with the same key are interchangeable. */
-export function connectionKey(agent: SavedAgent, cwd: string): string {
+/**
+ * Two connections with the same key are interchangeable. A conversation keeps the servers it was
+ * opened with, so one without the Studio, or with an address that ended, is not used again.
+ */
+export function connectionKey(agent: SavedAgent, cwd: string, studio?: StudioMcpAccess): string {
   const variables = Object.entries(agent.variables).sort(([a], [b]) => (a < b ? -1 : 1));
   return createHash("sha256")
-    .update(JSON.stringify([agent.id, agent.program, agent.launch ?? null, cwd, variables]))
+    .update(
+      JSON.stringify([
+        agent.id,
+        agent.program,
+        agent.launch ?? null,
+        cwd,
+        variables,
+        ...(studio ? [studio] : []),
+      ]),
+    )
     .digest("hex");
 }
 

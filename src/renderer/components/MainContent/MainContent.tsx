@@ -11107,7 +11107,7 @@ function MainContentComponent({
           }}
         >
           <LinkActionMenu
-            key={task?.id}
+            key={`link-menu:${task?.id}`}
             containerRef={mainBodyRef}
             onOpenInPane={onOpenWebLinkInSidebar}
             bookmarks={isBotConversation ? undefined : sessionTurnBookmarks}
@@ -11135,7 +11135,7 @@ function MainContentComponent({
           <div className="session-find-host" data-session-find-host="" />
           {!isBotConversation && !followUpHold && !isReplayMode && (
             <SelectionReplyPopover
-              key={task?.id}
+              key={`reply-popover:${task?.id}`}
               containerRef={mainBodyRef}
               agentName={agentContext.agentName || "CoWork"}
               onReply={handleReplyToSelection}

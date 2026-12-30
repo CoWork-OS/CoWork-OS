@@ -10,8 +10,8 @@ import { formatAgentNoticeMessage } from "../../shared/runtime-notice-message";
 
 /**
  * Runtime notices (a finished background process or spawned child agent, a watchdog steering
- * note, a watched pull request that needs work, a usage limit that is over) continue the current
- * conversation; they are not a handoff from another agent.
+ * note, a watched pull request that needs work, a usage limit that is over, messages from a film's
+ * crew) continue the current conversation; they are not a handoff from another agent.
  */
 export function isRuntimeNotice(kind: unknown): kind is RuntimeNotificationKind {
   return (
@@ -19,7 +19,8 @@ export function isRuntimeNotice(kind: unknown): kind is RuntimeNotificationKind 
     kind === "agent_output" ||
     kind === "watchdog" ||
     kind === "pull_request" ||
-    kind === "usage_limit"
+    kind === "usage_limit" ||
+    kind === "studio"
   );
 }
 

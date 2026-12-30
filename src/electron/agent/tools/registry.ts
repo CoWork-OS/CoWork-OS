@@ -158,6 +158,8 @@ import { MentionTools } from "./mention-tools";
 import { XSearchTools } from "./x-search-tools";
 import { PACT_TOOL_NAMES, PactTools } from "./pact-tools";
 import { GpuMachineTools } from "./gpu-machine-tools";
+import { StudioTools } from "./studio-tools";
+import { STUDIO_READ_TOOLS, STUDIO_TOOL_NAMES, isStudioToolName } from "../../studio/tools";
 import { GPU_CHANGE_TOOLS, GPU_TOOL_NAMES, isGpuToolName } from "../../../shared/gpu-machines";
 import { NotionTools } from "./notion-tools";
 import { BoxTools } from "./box-tools";
@@ -825,6 +827,9 @@ export class ToolRegistry {
   private xSearchTools: XSearchTools;
   private pactTools: PactTools;
   private gpuMachineTools: GpuMachineTools;
+  private studioTools: StudioTools;
+  /** Whether this session fills a seat in a film's crew; read again at the start of a turn. */
+  private studioSeat: import("../../../shared/studio").StudioProjectKind | null = null;
   private notionTools: NotionTools;
   private boxTools: BoxTools;
   private oneDriveTools: OneDriveTools;
@@ -971,6 +976,7 @@ export class ToolRegistry {
     this.xSearchTools = new XSearchTools(workspace, daemon, taskId);
     this.pactTools = new PactTools(workspace, daemon, taskId);
     this.gpuMachineTools = new GpuMachineTools(workspace, daemon, taskId);
+    this.studioTools = new StudioTools(workspace, daemon, taskId);
     this.notionTools = new NotionTools(workspace, daemon, taskId);
     this.boxTools = new BoxTools(workspace, daemon, taskId);
     this.oneDriveTools = new OneDriveTools(workspace, daemon, taskId);
@@ -1110,6 +1116,7 @@ export class ToolRegistry {
       emailImap: Boolean(this.emailImapTools?.isAvailable?.()),
       channelHistory: Boolean(this.channelTools),
       swarm: this.swarmToolsAvailable,
+      studio: this.studioSeat,
       // connect_integration is offered while one of these needs sign-in.
       connectNeeded: this.connectNeededKeys(),
     };
@@ -1424,6 +1431,32 @@ export class ToolRegistry {
     this.invalidateToolCaches();
   }
 
+  /** Whether the Studio tools are offered: the session is an agent of a film's crew. */
+  hasStudioSeat(): boolean {
+    return this.studioSeat !== null;
+  }
+
+  hasFilmSeat(): boolean {
+    return this.studioSeat === "film";
+  }
+
+  /**
+   * Ask the Studio whether this session is an agent of a film's crew. Only the offered list
+   * depends on the answer, so it stays the same within a turn; each call looks the seat up again.
+   */
+  async refreshStudioSeat(): Promise<void> {
+    let seat = this.studioSeat;
+    try {
+      seat = await this.studioTools.projectKind();
+    } catch (error) {
+      // Unknown: keep what the last turn had.
+      registryLogger.warn("Couldn't ask the Studio about this session:", error);
+    }
+    if (seat === this.studioSeat) return;
+    this.studioSeat = seat;
+    this.invalidateToolCaches();
+  }
+
   /** Enable deep work mode — extends spawn_agent max_turns cap to 250 */
   setDeepWorkMode(enabled: boolean): void {
     this._deepWorkMode = enabled;
@@ -1517,6 +1550,7 @@ export class ToolRegistry {
     this.xSearchTools.setWorkspace(workspace);
     this.pactTools.setWorkspace(workspace);
     this.gpuMachineTools.setWorkspace(workspace);
+    this.studioTools.setWorkspace(workspace);
     this.notionTools.setWorkspace(workspace);
     this.boxTools.setWorkspace(workspace);
     this.oneDriveTools.setWorkspace(workspace);
@@ -2283,6 +2317,7 @@ export class ToolRegistry {
     const proposingTask =
       typeof this.daemon.getTask === "function" ? this.daemon.getTask(this.taskId) : undefined;
     if (proposingTask?.agentConfig?.roomJob) allTools.push(...TeamRoomTools.getToolDefinitions());
+    if (this.studioSeat) allTools.push(...StudioTools.getToolDefinitions(this.studioSeat));
     if (!proposingTask?.parentTaskId) {
       allTools.push(...TaskProposalTools.getToolDefinitions());
     }
@@ -4368,6 +4403,18 @@ export class ToolRegistry {
           : serialSchedulerSpec,
       );
     }
+    for (const studioTool of STUDIO_TOOL_NAMES) {
+      register(
+        studioTool,
+        async ({ request }) =>
+          this.studioTools.execute(
+            studioTool,
+            request.input,
+            request.runtime?.signal instanceof AbortSignal ? request.runtime.signal : undefined,
+          ),
+        STUDIO_READ_TOOLS.includes(studioTool) ? readParallelSchedulerSpec : serialSchedulerSpec,
+      );
+    }
     register(
       "pact_get_conversation",
       async ({ request }) => this.pactTools.getConversation(request.input),
@@ -6221,6 +6268,26 @@ GPU machines the user rents or owns, over SSH:
 - A sub-agent that works there, also only to check files, needs worker_role "implementer"; the read-only roles cannot run commands there`;
     }
 
+    if (this.studioSeat && hasAnyVisibleTools("studio_status")) {
+      descriptions +=
+        this.studioSeat !== "film"
+          ? `
+
+Studio project team
+- Check studio_status and studio_inbox at the start of your turn.
+- Coordinate with studio_send and studio_wait. Reserve item codes and file paths with studio_claim and release them with studio_release.
+- Use studio_item_update for assigned work and studio_submit for project file review.
+- Use studio_job_start, studio_job_status and studio_job_stop for authorized Linux jobs.`
+          : `
+
+Film crew (you are one of several agents working on a film in CoWork's Studio):
+- studio_status, studio_inbox: See the film, the shots and the crew, and read messages for you, at the start of a turn
+- studio_send / studio_wait: Write to other agents or the director, and wait for an answer you need
+- studio_claim / studio_release: Reserve a shot, a file or this computer's graphics card before you work on it
+- studio_shot_update, studio_submit: Keep the shot list current, and put a finished video or picture in front of the director
+- studio_job_start / studio_job_status / studio_job_stop: Renders on a GPU machine the director opened to the crew`;
+    }
+
     descriptions += `
 
 Diagrams & Charts (PREFERRED over HTML files):
@@ -7088,6 +7155,12 @@ ${skillDescriptions}`;
     if (name === "stop_process") return await this.shellTools.stopBackgroundProcess(input);
     if (isGpuToolName(name))
       return await this.gpuMachineTools.execute(
+        name,
+        input,
+        _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,
+      );
+    if (isStudioToolName(name))
+      return await this.studioTools.execute(
         name,
         input,
         _runtime?.signal instanceof AbortSignal ? _runtime.signal : undefined,

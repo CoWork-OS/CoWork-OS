@@ -2374,6 +2374,22 @@ export const TOOL_RISK_LEVELS: Record<ToolType, ToolRiskLevel> = {
  */
 export type GatewayContextType = "private" | "group" | "public";
 
+/** STUDIO_TOOL_NAMES of the main process, which shared code can't import; a test compares them. */
+const STUDIO_CREW_TOOLS: readonly string[] = [
+  "studio_status",
+  "studio_inbox",
+  "studio_send",
+  "studio_wait",
+  "studio_claim",
+  "studio_release",
+  "studio_shot_update",
+  "studio_item_update",
+  "studio_submit",
+  "studio_job_start",
+  "studio_job_status",
+  "studio_job_stop",
+];
+
 /**
  * Tool restrictions based on gateway context
  * Implements C1: Memory Tool Isolation in Shared Contexts
@@ -2404,6 +2420,8 @@ export const CONTEXT_TOOL_RESTRICTIONS: Record<
       "read_terminal",
       // The owner's rented machines, reached with their SSH key and billed to them.
       ...GPU_TOOL_NAMES,
+      // The owner's film crew can start jobs on those machines and holds private messages.
+      ...STUDIO_CREW_TOOLS,
     ],
     requireApprovalFor: ["delete_file"],
   },
@@ -2420,6 +2438,8 @@ export const CONTEXT_TOOL_RESTRICTIONS: Record<
       "read_terminal",
       // The owner's rented machines, reached with their SSH key and billed to them.
       ...GPU_TOOL_NAMES,
+      // The owner's film crew can start jobs on those machines and holds private messages.
+      ...STUDIO_CREW_TOOLS,
     ],
     requireApprovalFor: ["delete_file"],
   },
@@ -2738,6 +2758,8 @@ export interface AgentConfig {
   secondOpinion?: import("./second-opinion").SecondOpinionConfig;
   /** Set only by the daemon: facts for the model's first turn that the conversation doesn't show. */
   startNote?: string;
+  /** Main-process origin for the first provider turn, including while it waits in the queue. */
+  studioInitialTurn?: "automatic" | "person";
   /** Issued in the main process. Reopening the same transfer returns the existing task. */
   agentHandoff?: import("./agent-handoff").AgentHandoffReceipt;
   /** Internal scheduled-job identifier used to prevent duplicate cron task creation after restarts. */
@@ -3855,7 +3877,8 @@ export type RuntimeNotificationKind =
   | "agent_output"
   | "watchdog"
   | "pull_request"
-  | "usage_limit";
+  | "usage_limit"
+  | "studio";
 
 export interface TaskFollowUpInput {
   /** Captured user preference, applied at a turn boundary. */
@@ -3895,6 +3918,7 @@ export interface TaskFollowUpInput {
    * "watchdog": a steering nudge from the watchdog control loop.
    * "pull_request": a pull request the person asked CoWork to watch needs work.
    * "usage_limit": the usage limit that stopped the session is over.
+   * "studio": messages of other agents in the film's crew this session belongs to.
    */
   notificationKind?: RuntimeNotificationKind;
   /** Stable ID used to correlate an agent message with its delivery event. */

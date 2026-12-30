@@ -63,6 +63,7 @@ const handlers = {
       loadSession: plan.load === true,
       promptCapabilities: { image: plan.image === true },
       sessionCapabilities: plan.sessionCapabilities ?? {},
+      ...(plan.mcpCapabilities ? { mcpCapabilities: plan.mcpCapabilities } : {}),
     },
     agentInfo: { name: "fake", version: "9.8.7" },
     authMethods: plan.authMethods ?? [],

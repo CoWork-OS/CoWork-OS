@@ -80,7 +80,8 @@ describe("GmailTools raw messages", () => {
     const call = vi
       .mocked(gmailRequest)
       .mock.calls.find(([, options]) => options.path === "/users/me/messages/send");
-    return decode((call?.[1].body as { raw: string }).raw);
+    if (!call) throw new Error("No message was sent");
+    return decode((call[1].body as { raw: string }).raw);
   }
 
   it("writes normal input unchanged", async () => {

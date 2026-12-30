@@ -922,6 +922,12 @@ import {
   REMOTE_ACTION_CONTRACT_REASON,
   REMOTE_ACTION_MODE_LABEL,
 } from "./remote-step-contract";
+import {
+  commandChangesFilesDirectly,
+  namedScriptFiles,
+  restOfScriptRunStep,
+  scriptRunNeedsShell,
+} from "./script-run-step";
 import { stepReadsOnlyImages } from "./step-image-inputs";
 import {
   describeRequiredToolsForNudge,
@@ -1255,6 +1261,8 @@ interface StepExecutionContract {
   requiredExtensions: string[];
   enforcementLevel: StepContractEnforcementLevel;
   contractReason: string;
+  /** The step is to run a script, and only a command can do that. */
+  runsScript?: boolean;
   verificationMode: StepVerificationMode;
   artifactKind: StepArtifactKind;
   verificationPathDecisions?: VerificationArtifactPathDecision[];
@@ -1268,6 +1276,10 @@ interface MutationEvidence {
   fs_exists: boolean;
   mtime_after_step_start: boolean;
   size_bytes: number | null;
+  /** When the file was last written, to tell later whether another step wrote it again. */
+  mtime_ms?: number;
+  /** The shell command that wrote the file. */
+  command?: string;
   observed_event_type?: string | null;
 }
 
@@ -15970,6 +15982,15 @@ ${transcript}
     }
   }
 
+  /** Whether this task is offered `run_command`, so that a step can be held to using it. */
+  private canRequireCommand(): boolean {
+    return (
+      this.isRegistryToolAvailable("run_command") &&
+      !this.isToolRestrictedByPolicy("run_command") &&
+      !this.hasExplicitBotTeamDelegationRequest()
+    );
+  }
+
   private resolveStepExecutionContract(step: PlanStep): StepExecutionContract {
     const descriptionRaw = String(step.description || "");
     const description = descriptionRaw.toLowerCase();
@@ -16052,20 +16073,29 @@ ${transcript}
       this.promptHasReadOnlyConstraint(`${this.task?.title || ""}\n${this.getContractPrompt()}`);
     const artifactPreparationDeferred =
       !outputsDeclared && this.isArtifactPreparationDeferredToLaterWrite(step);
-    // "Read X", "Inspect A, B, and C": the files a read-only step names are its
+    // "Read X", "Inspect A, B, and C", "Run check.py on X": the files such a step names are its
     // inputs. Forcing a write there made the model touch them or bootstrap a stub.
-    const readOnlyInspectionStep =
-      !declaresOutputs &&
-      !verificationStep &&
-      isReadOnlyInspectionStep(descriptionRaw) &&
-      !this.isSinglePlanStepForTaskArtifactOutput(step);
+    const mayBeInputsOnly =
+      !declaresOutputs && !verificationStep && !this.isSinglePlanStepForTaskArtifactOutput(step);
+    const onlyRunsScript = mayBeInputsOnly && this.onlyRunsScript(step);
+    const inputsOnlyStep =
+      onlyRunsScript || (mayBeInputsOnly && isReadOnlyInspectionStep(descriptionRaw));
+    // No file shows that the script ran, so the command itself has to. A plan that declared the
+    // step's outputs or tools has said how it is done.
+    const runsScript =
+      onlyRunsScript &&
+      !outputsDeclared &&
+      requiredTools.size === 0 &&
+      scriptRunNeedsShell(descriptionRaw) &&
+      this.canRequireCommand();
+    if (runsScript) requiredTools.add("run_command");
     // Mutation constraints such as "Do not create or modify the target before
     // the wait" describe when a write must happen, not a separate edit action.
     // Keep those negated clauses out of the direct-edit tool inference so a
     // shell write is not followed by a spurious required edit_file call.
     const positiveMutationDescription = stripNegatedClauses(description);
     const applicationWriteIntent =
-      !readOnlyInspectionStep &&
+      !inputsOnlyStep &&
       !nativePresentation &&
       !nativeUiOperation &&
       hasNativeApplicationOutputIntent(this.getContractPrompt()) &&
@@ -16083,7 +16113,7 @@ ${transcript}
       requiredTools.add("application_operation");
     }
     const requiresArtifactEvidence =
-      hasReadOnlyConstraint || nativeUiOperation || readOnlyInspectionStep
+      hasReadOnlyConstraint || nativeUiOperation || inputsOnlyStep
         ? false
         : artifactPreparationDeferred
           ? false
@@ -16094,10 +16124,10 @@ ${transcript}
     const artifactWriteRequired = artifactContractMode === "artifact_write_required";
     const softwareArtifactExtensionMentioned = hasArtifactExtensionMention(description);
     const scaffoldIntent = descriptionHasScaffoldIntent(description);
-    const hasWriteIntent = !readOnlyInspectionStep && descriptionHasWriteIntent(description);
+    const hasWriteIntent = !inputsOnlyStep && descriptionHasWriteIntent(description);
     const directFileMutationIntent =
       !outputsDeclared &&
-      !readOnlyInspectionStep &&
+      !inputsOnlyStep &&
       !nativePresentation &&
       !nativeUiOperation &&
       !applicationWriteIntent &&
@@ -16330,6 +16360,7 @@ ${transcript}
       requiredExtensions: Array.from(requiredExtensions.values()),
       enforcementLevel: modeDetails.enforcementLevel,
       contractReason: modeDetails.contractReason,
+      runsScript,
       verificationMode,
       artifactKind,
       verificationPathDecisions,
@@ -18445,8 +18476,7 @@ ${transcript}
       const absolute = path.resolve(this.workspace.path, candidatePath);
       if (!this.canReadWorkspacePath(absolute)) return false;
       const stats = fs.statSync(absolute);
-      // File clocks can be coarser than Date.now(), so allow a second of slack.
-      return stats.isFile() && stats.size > 0 && stats.mtimeMs + 1000 >= since;
+      return stats.isFile() && stats.size > 0 && modifiedSince(stats.mtimeMs, since);
     } catch {
       return false;
     }
@@ -29141,6 +29171,48 @@ You are continuing a previous conversation. The context from the previous conver
     return "artifact_write_required";
   }
 
+  /** The step runs an existing script or command and names no file that is still to be made. */
+  private onlyRunsScript(step: PlanStep): boolean {
+    const rest = restOfScriptRunStep(step.description);
+    if (rest === null) return false;
+    // A script that is not there yet has to be written before it can run.
+    if (!namedScriptFiles(step.description).every((file) => this.scriptMayExist(file)))
+      return false;
+    const restStep = { ...step, description: rest };
+    return (
+      this.extractStepPathCandidates(restStep).length === 0 ||
+      this.stepNamesOnlyExistingFiles(restStep)
+    );
+  }
+
+  /** False only when the script is surely missing. A step may name one in a subfolder by its name. */
+  private scriptMayExist(file: string): boolean {
+    const root = this.workspace?.path;
+    if (!root || file.startsWith("~")) return true;
+    const absolute = path.resolve(root, file);
+    if (!this.canReadWorkspacePath(absolute) || fs.existsSync(absolute)) return true;
+    if (path.isAbsolute(file)) return false;
+    const suffix = path.sep + path.normalize(file);
+    let entriesLeft = 2000;
+    const pending = [root];
+    for (let folder = pending.shift(); folder; folder = pending.shift()) {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(folder, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entriesLeft-- <= 0) return true;
+        const child = path.join(folder, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name !== "node_modules" && entry.name !== ".git") pending.push(child);
+        } else if (child.endsWith(suffix)) return true;
+      }
+    }
+    return false;
+  }
+
   /** Every file the step names already exists and is readable in the workspace. */
   private stepNamesOnlyExistingFiles(step: PlanStep): boolean {
     const candidates = this.extractStepPathCandidates(step);
@@ -30387,7 +30459,8 @@ You are continuing a previous conversation. The context from the previous conver
   private buildObservedMutationEvidence(params: {
     canonicalToolName: string;
     reportedPath: string;
-    thresholdMs: number;
+    /** When the work that may have written the file began. */
+    since: number;
     observedEventType?: string | null;
     observedEventTimestamp?: number | null;
     /** The step itself names this file, so it may live outside the workspace (/etc, /usr/local/bin). */
@@ -30409,11 +30482,13 @@ You are continuing a previous conversation. The context from the previous conver
     }
     if (!stats.isFile()) return null;
 
-    const mtimeAfterStepStart = stats.mtimeMs >= params.thresholdMs;
+    const mtimeAfterStepStart =
+      modifiedSince(stats.mtimeMs, params.since) &&
+      !this.isUnchangedSinceEarlierStep(resolvedReportedPath, stats);
     const observedEventAfterStart =
       typeof params.observedEventTimestamp === "number" &&
       Number.isFinite(params.observedEventTimestamp) &&
-      params.observedEventTimestamp >= params.thresholdMs;
+      params.observedEventTimestamp >= params.since;
     if (!mtimeAfterStepStart && !observedEventAfterStart) {
       return null;
     }
@@ -30435,8 +30510,24 @@ You are continuing a previous conversation. The context from the previous conver
       fs_exists: true,
       mtime_after_step_start: mtimeAfterStepStart || observedEventAfterStart,
       size_bytes: stats.size,
+      mtime_ms: stats.mtimeMs,
       observed_event_type: params.observedEventType || null,
     };
+  }
+
+  /**
+   * The file is as an earlier step left it. The clock alone can't tell when one step starts within
+   * the allowance of `modifiedSince` after another step's write.
+   */
+  private isUnchangedSinceEarlierStep(filename: string, stats: fs.Stats): boolean {
+    const key = this.normalizeArtifactPathForComparison(filename);
+    const entry = key ? this.ensureArtifactMutationLedger()[key] : undefined;
+    return (
+      entry !== undefined &&
+      entry.stepId !== this.currentStepId &&
+      entry.evidence.mtime_ms === stats.mtimeMs &&
+      entry.evidence.size_bytes === stats.size
+    );
   }
 
   private collectShellMutationTargetPaths(
@@ -30464,7 +30555,6 @@ You are continuing a previous conversation. The context from the previous conver
 
   private getWorkspaceMutationEventsSince(sinceTs: number, limit?: number): TaskEvent[] {
     try {
-      const threshold = Math.max(0, sinceTs - 1000);
       const events =
         this.daemon?.getWorkspaceMutationEvents?.(this.task.id, limit) ??
         this.daemon?.getTaskEvents?.(this.task.id, {
@@ -30490,7 +30580,7 @@ You are continuing a previous conversation. The context from the previous conver
             typeof event.timestamp === "number" && Number.isFinite(event.timestamp)
               ? event.timestamp
               : 0;
-          return eventTimestamp >= threshold;
+          return eventTimestamp >= sinceTs;
         })
         .sort((a: TaskEvent, b: TaskEvent) => {
           const aTs =
@@ -30526,7 +30616,7 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   /** A step may name a folder ("create the repository at /git/server"): find a file written in it. */
-  private findFreshFileInDeclaredFolder(target: string, thresholdMs: number): string | null {
+  private findFreshFileInDeclaredFolder(target: string, since: number): string | null {
     const folder = target && path.resolve(this.workspace.path, target);
     if (!folder || !this.canReadWorkspacePath(folder)) return null;
     let entriesLeft = 2000;
@@ -30542,7 +30632,13 @@ You are continuing a previous conversation. The context from the previous conver
           if (entry.isDirectory()) pending.push(child);
           else if (entry.isFile()) {
             const stats = fs.statSync(child);
-            if (stats.size > 0 && stats.mtimeMs >= thresholdMs) return child;
+            if (
+              stats.size > 0 &&
+              modifiedSince(stats.mtimeMs, since) &&
+              !this.isUnchangedSinceEarlierStep(child, stats)
+            ) {
+              return child;
+            }
           }
         }
       }
@@ -30565,12 +30661,11 @@ You are continuing a previous conversation. The context from the previous conver
   ): MutationEvidence | null {
     if (stepContract?.mode !== "mutation_required") return null;
     for (const targetPath of stepContract.targetPaths || []) {
-      const thresholdMs = Math.max(0, writtenSince - 1000);
       const target = String(targetPath || "").trim();
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
-        reportedPath: this.findFreshFileInDeclaredFolder(target, thresholdMs) ?? target,
-        thresholdMs,
+        reportedPath: this.findFreshFileInDeclaredFolder(target, writtenSince) ?? target,
+        since: writtenSince,
         declaredTarget: true,
       });
       if (evidence && !(commandFailed && !evidence.size_bytes)) return evidence;
@@ -30601,7 +30696,6 @@ You are continuing a previous conversation. The context from the previous conver
     );
     if (declaredTarget || !toolSuccess) return declaredTarget;
 
-    const thresholdMs = Math.max(0, mutationStartTs - 1000);
     const candidatePaths = this.collectShellMutationTargetPaths(opts.input, opts.stepContract);
     let scratchEvidence: MutationEvidence | null = null;
 
@@ -30609,7 +30703,7 @@ You are continuing a previous conversation. The context from the previous conver
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
         reportedPath: candidatePath,
-        thresholdMs,
+        since: mutationStartTs,
       });
       if (!evidence) continue;
       if (opts.stepContract && this.isAnalysisScratchMutation(evidence, opts.stepContract)) {
@@ -30627,7 +30721,7 @@ You are continuing a previous conversation. The context from the previous conver
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
         reportedPath,
-        thresholdMs,
+        since: mutationStartTs,
         observedEventType: eventType,
         observedEventTimestamp: eventTimestamp,
       });
@@ -30674,7 +30768,7 @@ You are continuing a previous conversation. The context from the previous conver
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
         reportedPath,
-        thresholdMs: Math.max(0, opts.startedAt - 1000),
+        since: opts.startedAt,
       });
       if (!evidence || this.isAnalysisScratchMutation(evidence, opts.stepContract)) continue;
       this.recordArtifactMutationLedgerEntry(evidence.reported_path, {
@@ -30894,7 +30988,7 @@ You are continuing a previous conversation. The context from the previous conver
         const evidence = this.buildObservedMutationEvidence({
           canonicalToolName,
           reportedPath: observed.reportedPath,
-          thresholdMs: Math.max(0, opts.stepStartedAt - 1000),
+          since: opts.stepStartedAt,
           observedEventType: observed.eventType,
           observedEventTimestamp: observed.eventTimestamp,
         });
@@ -30904,15 +30998,14 @@ You are continuing a previous conversation. The context from the previous conver
       // original operation admitted during this step can also prove delivery,
       // but only with tracked artifacts and current bytes matching native SHA.
       const operation = opts.result?.operation;
-      const threshold = Math.max(0, opts.stepStartedAt - 1000);
       const checkedAt = operation?.verificationResult?.checkedAt;
       if (
         typeof operation?.createdAt !== "number" ||
         !Number.isFinite(operation.createdAt) ||
-        operation.createdAt < threshold ||
+        operation.createdAt < opts.stepStartedAt ||
         typeof checkedAt !== "number" ||
         !Number.isFinite(checkedAt) ||
-        checkedAt < threshold
+        checkedAt < opts.stepStartedAt
       )
         return null;
       for (const filename of this.fileOperationTracker?.getCreatedFiles?.() || []) {
@@ -30929,7 +31022,7 @@ You are continuing a previous conversation. The context from the previous conver
         const evidence = this.buildObservedMutationEvidence({
           canonicalToolName,
           reportedPath: filename,
-          thresholdMs: threshold,
+          since: opts.stepStartedAt,
           observedEventType: "native_verified_delivery",
           observedEventTimestamp: checkedAt,
         });
@@ -30947,7 +31040,7 @@ You are continuing a previous conversation. The context from the previous conver
       return this.buildObservedMutationEvidence({
         canonicalToolName,
         reportedPath: file,
-        thresholdMs: Math.max(0, (opts.toolStartedAt ?? opts.stepStartedAt) - 1000),
+        since: opts.toolStartedAt ?? opts.stepStartedAt,
       });
     }
     if (!this.isFileMutationTool(canonicalToolName)) {
@@ -30979,12 +31072,14 @@ You are continuing a previous conversation. The context from the previous conver
     let fsExists = false;
     let mtimeAfterStepStart = false;
     let sizeBytes: number | null = null;
+    let mtimeMs: number | undefined;
     if (reportedPath && this.canReadWorkspacePath(reportedPath)) {
       try {
         const stats = fs.statSync(reportedPath);
         fsExists = true;
         sizeBytes = stats.isFile() ? stats.size : null;
-        mtimeAfterStepStart = stats.mtimeMs >= Math.max(0, opts.stepStartedAt - 1000);
+        mtimeMs = stats.mtimeMs;
+        mtimeAfterStepStart = modifiedSince(stats.mtimeMs, opts.stepStartedAt);
       } catch {
         fsExists = false;
       }
@@ -31029,6 +31124,7 @@ You are continuing a previous conversation. The context from the previous conver
       fs_exists: fsExists,
       mtime_after_step_start: mtimeAfterStepStart,
       size_bytes: sizeBytes,
+      mtime_ms: mtimeMs,
     };
   }
 
@@ -38698,6 +38794,7 @@ Return ONLY a JSON object:
       // that answers in text three times will not write on the next nudge either;
       // without a cap every remaining iteration became another model call.
       let textOnlyMutationNudgeCount = 0;
+      let scriptRunNudgeInjected = false;
       const expectsImageVerification = stepContract.verificationMode === "image_file";
       const imageVerificationSince =
         typeof this.task.createdAt === "number"
@@ -39718,6 +39815,39 @@ Return ONLY a JSON object:
                         ? `Perform the required mutation now: ${describeRequiredToolsForNudge(pendingRequiredTools).join("; ")}. `
                         : "Perform a write_file/edit_file/create_document/canvas mutation now. ") +
                       "After the mutation succeeds, then provide the final confirmation.",
+                  ),
+                },
+              ],
+            });
+            continueLoop = true;
+            state.messages = messages;
+            return { continueLoop, emptyResponseCount };
+          }
+          if (
+            response.stopReason === "end_turn" &&
+            stepContract.runsScript &&
+            !requiredToolsAttempted.has("run_command") &&
+            !responseHasToolUse &&
+            !endsTurnToWait &&
+            !assistantAskedQuestion &&
+            !scriptRunNudgeInjected
+          ) {
+            // One reminder before the step fails: the script may have run in an earlier step, or
+            // the answer may be made up.
+            scriptRunNudgeInjected = true;
+            emptyResponseCount = appendAssistantResponseToConversationUtil(
+              messages,
+              response,
+              emptyResponseCount,
+            );
+            messages.push({
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: this.sanitizeFallbackInstruction(
+                    "This step is to run a script, and no command ran in it. Run the script now with run_command, " +
+                      "also when it ran in an earlier step, then report what it printed.",
                   ),
                 },
               ],
@@ -41474,6 +41604,9 @@ Return ONLY a JSON object:
                             const mutationAttemptObserved =
                               this.isFileMutationTool(content.name) || Boolean(evidence);
                             if (evidence) {
+                              if (canonicalizeToolNameUtil(content.name) === "run_command") {
+                                evidence.command = String(content.input?.command ?? "");
+                              }
                               mutationEvidence.push(evidence);
                               this.emitEvent("log", {
                                 metric: "mutation_evidence_recorded",
@@ -42958,12 +43091,21 @@ Return ONLY a JSON object:
         (decision) => decision.role !== "optional_output_inline",
       );
 
+      // A step told to run a script answers for what else it writes, not for the script's files.
+      const onlyItsScriptWrote =
+        mutationEvidence.length > 0 &&
+        mutationEvidence.every(
+          (evidence) =>
+            evidence.canonical_tool === "run_command" &&
+            !commandChangesFilesDirectly(evidence.command ?? ""),
+        ) &&
+        restOfScriptRunStep(step.description) !== null;
       if (
         !stepFailed &&
         !this.isVerificationStep(step) &&
         stepContract.mode === "analysis_only" &&
         this.shouldEnforceAnalysisOnlyMutationGuard(step) &&
-        (stepSucceededWithFileMutation || stepSucceededWithCanvasMutation)
+        ((stepSucceededWithFileMutation && !onlyItsScriptWrote) || stepSucceededWithCanvasMutation)
       ) {
         stepFailed = true;
         if (!lastFailureReason) {
@@ -43974,7 +44116,7 @@ Return ONLY a JSON object:
         this.buildObservedMutationEvidence({
           canonicalToolName: "run_command",
           reportedPath,
-          thresholdMs: since,
+          since,
           observedEventType: eventType,
           observedEventTimestamp: eventTimestamp,
         });

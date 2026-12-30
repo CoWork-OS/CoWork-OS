@@ -1,9 +1,17 @@
+import {
+  emailCardReceipt,
+  emailCardVerbs,
+  normalizeApprovalEmailCard,
+  type ApprovalEmailCard,
+} from "./approval-email-card";
+
 /**
  * Action cards: an approval for a calendar change shown as the event itself (title, time,
  * attendees, place) with buttons named for what happens ("Send invite"), instead of a line of
- * approval text. The main process builds the card from the request the tool will send, so the
- * card shows exactly what the approval covers. It is presentation only: the buttons still
- * answer with the approval's own option labels, and nothing on the card grants anything.
+ * approval text. An email is drawn the same way (`approval-email-card.ts`). The main process
+ * builds the card from the request the tool will send, so the card shows exactly what the
+ * approval covers. It is presentation only: the buttons still answer with the approval's own
+ * option labels, and nothing on the card grants anything.
  */
 
 export const ACTION_CARD_MAX_TITLE = 200;
@@ -12,7 +20,9 @@ export const ACTION_CARD_MAX_ATTENDEES = 12;
 
 export type ActionCardTime = { dateTime?: string; date?: string };
 
-export type ApprovalActionCard = {
+export type ApprovalActionCard = ApprovalCalendarCard | ApprovalEmailCard;
+
+export type ApprovalCalendarCard = {
   kind: "calendar_event";
   provider: "google_calendar" | "apple_calendar";
   operation: "create" | "update" | "delete";
@@ -88,7 +98,7 @@ function attendeeList(value: unknown): { attendees: string[]; attendeesOmitted: 
   };
 }
 
-const OPERATIONS: Record<string, ApprovalActionCard["operation"]> = {
+const OPERATIONS: Record<string, ApprovalCalendarCard["operation"]> = {
   create_event: "create",
   update_event: "update",
   delete_event: "delete",
@@ -101,11 +111,11 @@ function calendarName(value: unknown): string | undefined {
 }
 
 function eventCard(
-  provider: ApprovalActionCard["provider"],
-  operation: ApprovalActionCard["operation"],
+  provider: ApprovalCalendarCard["provider"],
+  operation: ApprovalCalendarCard["operation"],
   event: Record<string, unknown>,
   calendar: unknown,
-): ApprovalActionCard | undefined {
+): ApprovalCalendarCard | undefined {
   const title =
     text(event.summary, ACTION_CARD_MAX_TITLE) ??
     (operation === "create" ? undefined : "Calendar event");
@@ -136,7 +146,7 @@ function eventCard(
  * this card knows. Google Calendar cards come from the reviewed request (`reviewedEffect`), the
  * exact bytes the guarded send rechecks; Apple Calendar cards from the event the tool passes.
  */
-export function approvalActionCardFromDetails(details: unknown): ApprovalActionCard | undefined {
+export function approvalActionCardFromDetails(details: unknown): ApprovalCalendarCard | undefined {
   const value = record(details);
   if (!value) return undefined;
 
@@ -162,6 +172,7 @@ export function approvalActionCardFromDetails(details: unknown): ApprovalActionC
 /** Revalidates a card that crossed a process boundary (stored questions, event payloads). */
 export function normalizeApprovalActionCard(value: unknown): ApprovalActionCard | undefined {
   const card = record(value);
+  if (card?.kind === "email") return normalizeApprovalEmailCard(card);
   if (!card || card.kind !== "calendar_event") return undefined;
   if (card.provider !== "google_calendar" && card.provider !== "apple_calendar") return undefined;
   if (card.operation !== "create" && card.operation !== "update" && card.operation !== "delete")
@@ -187,11 +198,13 @@ export function normalizeApprovalActionCard(value: unknown): ApprovalActionCard 
 }
 
 export function actionCardProviderLabel(card: ApprovalActionCard): string {
+  if (card.kind === "email") return "Gmail";
   return card.provider === "google_calendar" ? "Google Calendar" : "Apple Calendar";
 }
 
 /** What the primary button says: the effect itself, not "Allow once". */
 export function actionCardVerbs(card: ApprovalActionCard): { allow: string; deny: string } {
+  if (card.kind === "email") return emailCardVerbs(card);
   const invites = card.attendees.length + card.attendeesOmitted > 0;
   switch (card.operation) {
     case "create":
@@ -222,6 +235,7 @@ export function actionCardButtonLabel(card: ApprovalActionCard, optionLabel: str
 
 /** The receipt line once the card is answered. Approval comes before the send, so it says so. */
 export function actionCardReceipt(card: ApprovalActionCard, approved: boolean): string {
+  if (card.kind === "email") return emailCardReceipt(card, approved);
   const invites = card.attendees.length + card.attendeesOmitted > 0;
   if (!approved) {
     if (card.operation === "delete") return "Kept — not deleted";
@@ -260,7 +274,7 @@ function hasOffset(value: ActionCardTime | undefined): boolean {
  * presented as a 9:30 here.
  */
 export function formatActionCardWhen(
-  card: Pick<ApprovalActionCard, "start" | "end" | "timeZone">,
+  card: Pick<ApprovalCalendarCard, "start" | "end" | "timeZone">,
   locale?: string,
   viewerTimeZone?: string,
 ): string {

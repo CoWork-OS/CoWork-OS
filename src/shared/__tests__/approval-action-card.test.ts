@@ -146,9 +146,9 @@ describe("normalizeApprovalActionCard", () => {
   });
 
   it("ignores a bad omitted count", () => {
-    expect(normalizeApprovalActionCard({ ...card, attendeesOmitted: -4 })?.attendeesOmitted).toBe(
-      0,
-    );
+    expect(normalizeApprovalActionCard({ ...card, attendeesOmitted: -4 })).toMatchObject({
+      attendeesOmitted: 0,
+    });
   });
 });
 

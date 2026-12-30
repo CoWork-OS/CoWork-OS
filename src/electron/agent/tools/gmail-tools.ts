@@ -663,7 +663,8 @@ export class GmailTools {
               cc: input.cc,
               bcc: input.bcc,
               subject: input.subject,
-              body: typeof input.body === "string" ? input.body : decodeRawEmail(raw),
+              // Without a body the message is sent with none.
+              body: typeof input.body === "string" ? input.body : "",
               threadId: reply.threadId,
             }),
           });
@@ -790,7 +791,11 @@ export class GmailTools {
               "POST",
               sendPath,
               sendBody,
-              formatMessageSummary(draftMessage, true),
+              {
+                ...formatMessageSummary(draftMessage, true),
+                // The summary has no Bcc, and sending the draft mails those people too.
+                bcc: getHeader(draftMessage, "Bcc") ?? "",
+              },
               { draftId: input.draft_id, draftRevisionSha256: reviewedRevision },
             ),
           });
@@ -834,7 +839,8 @@ export class GmailTools {
               cc: input.cc,
               bcc: input.bcc,
               subject: input.subject,
-              body: typeof input.body === "string" ? input.body : decodeRawEmail(raw),
+              // Without a body the message is sent with none.
+              body: typeof input.body === "string" ? input.body : "",
               threadId: reply.threadId,
             }),
           });

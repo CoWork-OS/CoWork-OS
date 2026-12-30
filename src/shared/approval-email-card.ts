@@ -31,7 +31,8 @@ export type EmailCardText = { label: string; text: string; omittedChars: number 
 
 export type ApprovalEmailCard = {
   kind: "email";
-  provider: "gmail";
+  /** `mailbox` is CoWork's own inbox, which can hold accounts of several mail services. */
+  provider: "gmail" | "mailbox";
   operation: (typeof OPERATIONS)[number];
   /** Missing when the recipients could not be read; an empty list means there are none. */
   to?: EmailCardList;
@@ -129,7 +130,8 @@ function normalizeList(value: unknown): EmailCardList | undefined {
 /** Revalidates a card that crossed a process boundary (stored questions, event payloads). */
 export function normalizeApprovalEmailCard(value: unknown): ApprovalEmailCard | undefined {
   const card = record(value);
-  if (!card || card.kind !== "email" || card.provider !== "gmail") return undefined;
+  if (!card || card.kind !== "email") return undefined;
+  if (card.provider !== "gmail" && card.provider !== "mailbox") return undefined;
   const operation = OPERATIONS.find((name) => name === card.operation);
   const cc = normalizeList(card.cc);
   const bcc = normalizeList(card.bcc);
@@ -150,7 +152,7 @@ export function normalizeApprovalEmailCard(value: unknown): ApprovalEmailCard | 
   const replyTo = normalizeList(card.replyTo);
   return {
     kind: "email",
-    provider: "gmail",
+    provider: card.provider,
     operation,
     ...(to ? { to } : {}),
     cc,

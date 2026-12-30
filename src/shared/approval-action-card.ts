@@ -198,7 +198,7 @@ export function normalizeApprovalActionCard(value: unknown): ApprovalActionCard 
 }
 
 export function actionCardProviderLabel(card: ApprovalActionCard): string {
-  if (card.kind === "email") return "Gmail";
+  if (card.kind === "email") return card.provider === "gmail" ? "Gmail" : "Inbox";
   return card.provider === "google_calendar" ? "Google Calendar" : "Apple Calendar";
 }
 

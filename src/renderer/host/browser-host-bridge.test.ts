@@ -239,6 +239,7 @@ describe("browser host bridge", () => {
     expect(api.onTrayOpenSettings).toBeUndefined();
     expect(api.onTraySelectWorkspace).toBeUndefined();
     expect(api.personalApps).toBeUndefined();
+    expect(api.studio).toBeUndefined();
     // Called without a user action on startup or when a session opens.
     for (const method of [
       "onNavigateToPersonalAppRecord",

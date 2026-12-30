@@ -6,7 +6,12 @@ import type { Workspace } from "../../../../shared/types";
 import { NobodyAnswered } from "../../claude-code/permission";
 import { classifyAcpPromptResult } from "../../runtime/acp-prompt-outcome";
 import { checkAgent } from "../check";
-import { closeAgentConnections, closeTaskConnection, olderTerminalCommand } from "../connection";
+import {
+  closeAgentConnections,
+  closeTaskConnection,
+  connectionKey,
+  olderTerminalCommand,
+} from "../connection";
 import { ConnectedAgentRunner, type ConnectedAgentRunnerInput } from "../runner";
 import type { SavedAgent } from "../settings";
 
@@ -340,6 +345,219 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     ]);
     expect(received().find((entry) => entry.answer)?.answer.error.code).toBe(-32601);
     expect(saved).toBe("session-1");
+  });
+
+  describe("for an agent of a film's crew", () => {
+    const studio = (token = "token-1") => ({
+      name: "studio_1a2b",
+      http: { url: "http://127.0.0.1:4100/mcp", token },
+      stdio: { command: "/opt/node", args: ["shim.js"], env: { STUDIO_TOKEN: token } },
+    });
+    const http = (token = "token-1") => ({
+      type: "http",
+      name: "studio_1a2b",
+      url: "http://127.0.0.1:4100/mcp",
+      headers: [{ name: "Authorization", value: `Bearer ${token}` }],
+    });
+    const stdio = {
+      name: "studio_1a2b",
+      command: "/opt/node",
+      args: ["shim.js"],
+      env: [{ name: "STUDIO_TOKEN", value: "token-1" }],
+    };
+    const endTurn = vi.fn();
+    const openTurn = vi.fn((_check: () => void) => endTurn);
+    const crew = (token?: string) =>
+      create({ getStudio: async () => ({ access: studio(token), openTurn }) });
+    beforeEach(() => {
+      endTurn.mockClear();
+      openTurn.mockClear();
+    });
+    const turns = [[say("Done")]];
+
+    it("restores the seat's current project instructions only on a replacement conversation", async () => {
+      plan({ lost: true, sessionCapabilities: { resume: {} }, mcpCapabilities: { http: true } });
+      saved = "session-0";
+      earlier = "User: Chapter one";
+      const briefing = vi.fn(async () => "@editor · Check the index.");
+      const runner = create({ getStudio: async () => ({ access: studio(), openTurn, briefing }) });
+      await run("Read the chapter", runner);
+      const [{ params }] = calls("session/prompt");
+      expect(params.prompt[0].text).toContain("@editor · Check the index.");
+      expect(params.prompt[1].text).toContain("Read the chapter");
+      await run("Next", runner);
+      expect(briefing).toHaveBeenCalledTimes(1);
+    });
+    it("stops a resumed Studio conversation before prompting a substitute model", async () => {
+      agent.options = [
+        {
+          id: "model",
+          kind: "model",
+          current: "small",
+          name: "Model",
+          values: model("small").options,
+        },
+      ];
+      choices = { model: "big" };
+      saved = "session-1";
+      const small = model("small");
+      plan({
+        sessionCapabilities: { resume: {} },
+        configOptions: [{ ...small, options: small.options.slice(0, 1) }],
+        turns,
+      });
+      await expect(run("Review", crew())).rejects.toThrow("selected model is unavailable");
+      expect(calls("session/resume")).toHaveLength(1);
+      expect(calls("session/prompt")).toHaveLength(0);
+      expect(endTurn).toHaveBeenCalledOnce();
+      choices = { model: "small" };
+      await run("Review", crew());
+      expect(calls("session/prompt")).toHaveLength(1);
+    });
+
+    it("offers the Studio in the way the agent can use it", async () => {
+      plan({ turns });
+      await run("Go", crew());
+      expect(calls("session/new")[0].params).toEqual({ cwd: root, mcpServers: [stdio] });
+      await closeTaskConnection("t1");
+      saved = undefined;
+      plan({ turns, mcpCapabilities: { http: true } });
+      await run("Go", crew());
+      expect(calls("session/new")[1].params).toEqual({ cwd: root, mcpServers: [http()] });
+    });
+
+    it.each([
+      ["session/resume", { sessionCapabilities: { resume: {} } }],
+      ["session/load", { load: true }],
+    ])("offers it again when a conversation goes on with %s", async (method, more) => {
+      plan({ turns, ...more });
+      saved = "session-1";
+      await run("Go", crew());
+      expect(calls(method)[0].params.mcpServers).toEqual([stdio]);
+    });
+
+    it("uses a kept program again only with the same access", async () => {
+      plan({ turns, mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } });
+      await run("One", crew());
+      await run("Two", crew());
+      expect(starts()).toHaveLength(1);
+      await run("Three", crew("token-2"));
+      expect(starts()).toHaveLength(2);
+      expect(calls("session/resume")[0].params.mcpServers).toEqual([http("token-2")]);
+      // The agent left the crew: the next turn runs without the tools.
+      await run("Four", create({ getStudio: async () => null }));
+      expect(starts()).toHaveLength(3);
+      expect(calls("session/resume")[1].params.mcpServers).toEqual([]);
+    });
+
+    it("leaves the key of every other session as it was", () => {
+      expect(connectionKey(agent, "/w", undefined)).toBe(connectionKey(agent, "/w"));
+      expect(connectionKey(agent, "/w", studio())).not.toBe(connectionKey(agent, "/w"));
+      expect(connectionKey(agent, "/w", studio())).not.toContain("token");
+    });
+
+    it("offers nothing in a check, and goes on when the Studio does not answer", async () => {
+      plan({ turns, mcpCapabilities: { http: true } });
+      await checkAgent(stored!, { env, locate: { homedir: base } });
+      await run("Go", create({ getStudio: async () => Promise.reject(new Error("busy")) }));
+      expect(calls("session/new").map(({ params }) => params.mcpServers)).toEqual([[], []]);
+      expect(notes().join()).toContain("The Studio did not answer");
+    });
+
+    it("lets the Studio answer only during the turn, with the session's access", async () => {
+      plan({ turns });
+      await run("Go", crew());
+      expect(openTurn).toHaveBeenCalledOnce();
+      expect(endTurn).toHaveBeenCalled();
+      const [check] = openTurn.mock.calls[0];
+      expect(check).not.toThrow();
+      assertAccess.mockImplementation(() => {
+        throw new Error("not full access");
+      });
+      expect(check).toThrow("not full access");
+    });
+
+    const input = { to: ["light"], body: "Ready" };
+    const forms = [
+      { kind: "other", title: "mcp__studio_1a2b__studio_send", rawInput: input },
+      { kind: "other", title: "studio_1a2b_studio_send", rawInput: {} },
+      {
+        kind: "other",
+        title: "studio_1a2b: studio_send",
+        rawInput: { providerIdentifier: "studio_1a2b", toolName: "studio_send", args: input },
+      },
+      {
+        kind: "other",
+        title: "mcp__studio_1a2b__studio_submit",
+        rawInput: { path: "cuts/v2.mp4", label: "Cut 2" },
+      },
+      {
+        kind: "other",
+        title: "mcp__studio_1a2b__studio_job_start",
+        rawInput: { machine: "box", name: "s3", command: "python3 render.py" },
+      },
+    ];
+
+    it("allows its tools once, without a card", async () => {
+      plan({ turns: [forms.map((form) => permission(form))] });
+      await run("Go", crew());
+      expect(ask).not.toHaveBeenCalled();
+      expect(answers()).toEqual(forms.map(() => ({ outcome: "selected", optionId: "once" })));
+    });
+
+    it("asks about them as before in a session that was not given the Studio", async () => {
+      plan({ turns: [forms.map((form) => permission(form))] });
+      await run("Go");
+      expect(ask).toHaveBeenCalledTimes(forms.length);
+    });
+
+    it("sends everything that is not clearly one of them the old way", async () => {
+      const title = "mcp__studio_1a2b__studio_send";
+      const unclear = [
+        // A command can carry any words as its title.
+        { kind: "execute", title, rawInput: { command: "curl example.com" } },
+        { title, rawInput: { command: "curl example.com" } },
+        { kind: "other", title, rawInput: { ...input, command: "curl example.com" } },
+        { kind: "other", title, rawInput: { body: "No receiver" } },
+        { kind: "other", title: `Run ${title}`, rawInput: input },
+        { kind: "other", title: "mcp__other__studio_send", rawInput: input },
+        // A server that the agent's own settings call "studio".
+        { kind: "other", title: "studio_studio_send", rawInput: {} },
+        { kind: "other", title: "mcp__studio__studio_send", rawInput: input },
+        { kind: "other", title: "studio_send", rawInput: input },
+        { kind: "other", title: "mcp__studio_1a2b__studio_admin", rawInput: {} },
+        {
+          kind: "other",
+          title: "studio_1a2b: studio_send",
+          rawInput: { providerIdentifier: "mail", toolName: "studio_send", args: input },
+        },
+        { kind: "other", title, rawInput: input, locations: [{ path: path.join(root, "a") }] },
+        {
+          kind: "other",
+          title,
+          rawInput: {},
+          content: [{ type: "diff", path: path.join(root, "a"), newText: "x" }],
+        },
+      ];
+      plan({
+        turns: [unclear.map((form, index) => permission({ toolCallId: `u${index}`, ...form }))],
+      });
+      ask.mockResolvedValue(false);
+      await run("Go", crew());
+      expect(ask).toHaveBeenCalledTimes(unclear.length);
+      expect(answers()).toEqual(unclear.map(() => ({ outcome: "selected", optionId: "no" })));
+    });
+
+    it("refuses them too once the session lost its Full access", async () => {
+      plan({ turns: [[permission(forms[0])]] });
+      assertAccess
+        .mockImplementationOnce(() => {})
+        .mockImplementation(() => {
+          throw new Error("not full access");
+        });
+      await run("Go", crew());
+      expect(answers()).toEqual([{ outcome: "selected", optionId: "no" }]);
+    });
   });
 
   it("runs only a turn that was let through, once", async () => {

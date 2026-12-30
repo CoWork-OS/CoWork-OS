@@ -990,6 +990,20 @@ Use concise engineering judgment. Include exact evidence: file paths, command re
     expect(contract.artifactKind).toBe("none");
   });
 
+  it("asks no review step of an agent in a film's crew, whose work others check", () => {
+    const executor = createExecuteHarness({
+      title: "@scenes · First light",
+      prompt: "Review the gap in s3 and render it, then ask @light to check s4.",
+      lastOutput: "s3 is complete.",
+    });
+    const contract = () => (executor as Any).buildCompletionContract();
+    expect(contract().requiresVerificationEvidence).toBe(true);
+    (executor as Any).toolRegistry = { hasStudioSeat: () => true, hasFilmSeat: () => false };
+    expect(contract().requiresVerificationEvidence).toBe(true);
+    (executor as Any).toolRegistry = { hasStudioSeat: () => true, hasFilmSeat: () => true };
+    expect(contract().requiresVerificationEvidence).toBe(false);
+  });
+
   it("treats explicit markdown file output without a dot extension as an artifact request", () => {
     const executor = createExecuteHarness({
       title: "Findings export",

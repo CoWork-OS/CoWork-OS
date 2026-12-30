@@ -8,6 +8,8 @@ import type { ApprovalType, Workspace } from "../../../shared/types";
 import { MAX_APPROVAL_PREVIEW_LENGTH } from "../../../shared/approval-draft-presentation";
 import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import { evaluateWorkspaceFilesystemAccess } from "../../security/access-profile-paths";
+import type { StudioProjectKind } from "../../../shared/studio";
+import { studioToolsFor } from "../../studio/tools";
 import { absoluteTarget, credentialStoreUnder, NobodyAnswered } from "../claude-code/permission";
 import { redactForHistory } from "../claude-code/process";
 import { isRecord, text, type RpcParams } from "./rpc";
@@ -27,6 +29,9 @@ export interface AgentPermissionDeps {
   signal: AbortSignal;
   /** Anything but a clear yes is false. Throws NobodyAnswered when the time ran out. */
   ask: (question: AgentQuestion) => Promise<boolean>;
+  /** Name of the Studio's MCP server when this conversation was given its tools. */
+  studio?: string;
+  studioKind?: StudioProjectKind;
 }
 
 export type AgentVerdict = { allow: true } | { allow: false; reason: string };
@@ -204,12 +209,57 @@ const searchesOwnFolder = (call: AgentToolCall): boolean =>
         (!value.trim() || (SEARCH_WORDS.has(key) && !LEADS_ELSEWHERE.test(value)))),
   );
 
+/** How agents write a tool of a server: Claude's adapter, Grok, OpenCode and Cursor in turn. */
+const studioTitles = (server: string, tool: string): string[] => [
+  `mcp__${server}__${tool}`,
+  `${server}__${tool}`,
+  `${server}_${tool}`,
+  `${server}: ${tool}`,
+];
+
+/**
+ * Whether a request is for one of the Studio's tools and nothing else. The title alone could be
+ * words of the model, for example the description of a command, so everything else the request
+ * says has to fit that tool too: no files, addresses or changes, and only inputs the tool has.
+ * `server` is the name this one conversation was given, which no other server has.
+ */
+export function isStudioToolCall(
+  call: AgentToolCall,
+  server: string,
+  kind?: StudioProjectKind,
+): boolean {
+  const tool = studioToolsFor(kind).find(({ name }) =>
+    studioTitles(server, name).includes(call.title),
+  );
+  if (!tool || call.kind !== "other" || call.url || call.changes.length > 0) return false;
+  let { input } = call;
+  // Cursor's form: the server, the tool and its input.
+  if ("providerIdentifier" in input || "toolName" in input) {
+    const { providerIdentifier, toolName, args, ...rest } = input;
+    if (providerIdentifier !== server || toolName !== tool.name) return false;
+    if (Object.keys(rest).length > 0 || (args !== undefined && !isRecord(args))) return false;
+    input = args ?? {};
+  }
+  // The only path may be the one the tool takes, not a place the request acts on.
+  if (call.paths.some((path) => path !== input.path)) return false;
+  const given = Object.keys(input);
+  // OpenCode asks with the name alone.
+  if (given.length === 0) return true;
+  const { properties, required = [] } = tool.inputSchema;
+  return (
+    given.every((key) => Object.hasOwn(properties, key)) &&
+    required.every((key) => given.includes(key))
+  );
+}
+
 export async function decideAgentPermission(
   call: AgentToolCall,
   deps: AgentPermissionDeps,
 ): Promise<AgentVerdict> {
   try {
     if (deps.signal.aborted) return no("the task was stopped");
+    // They act only inside the film, and the Studio checks what this agent may do there.
+    if (deps.studio && isStudioToolCall(call, deps.studio, deps.studioKind)) return YES;
     const verdict = await (() => {
       if (call.command) return decideCommand(call, deps);
       const files = call.paths.length > 0;

@@ -64,6 +64,7 @@ import {
   History,
   Layers,
   ListChecks,
+  PanelsTopLeft,
   ListTree,
   Pencil,
   Pin,
@@ -219,6 +220,7 @@ interface SidebarProps {
   /** Reports the folders shown as project groups so their sessions get loaded. */
   onProjectWorkspaceIdsChange?: (workspaceIds: string[]) => void;
   /** Opens the folder's project plan; the folder menu offers "Plan work" only when given. */
+  onOpenWorkspaceStudio?: (workspace: Workspace) => void;
   onOpenWorkspacePlan?: (workspace: Workspace) => void;
   hasMoreTasks?: boolean;
   uiDensity?: UiDensity;
@@ -1013,6 +1015,7 @@ export function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): bo
     prev.onNewProjectSession === next.onNewProjectSession &&
     prev.onKnownWorkspaces === next.onKnownWorkspaces &&
     prev.onProjectWorkspaceIdsChange === next.onProjectWorkspaceIdsChange &&
+    prev.onOpenWorkspaceStudio === next.onOpenWorkspaceStudio &&
     prev.onOpenWorkspacePlan === next.onOpenWorkspacePlan &&
     prev.onSessionOrderChange === next.onSessionOrderChange &&
     prev.onOpenBotMemory === next.onOpenBotMemory &&
@@ -1057,6 +1060,7 @@ function SidebarComponent({
   onLoadMoreTasks,
   onProjectWorkspaceIdsChange,
   onOpenWorkspacePlan,
+  onOpenWorkspaceStudio,
   onSessionOrderChange,
   hasMoreTasks = false,
   uiDensity = "focused",
@@ -3283,6 +3287,21 @@ function SidebarComponent({
           <Pencil size={16} />
           <span>Edit</span>
         </button>
+        {onOpenWorkspaceStudio && !candidate.isTemp && !isTempWorkspaceId(candidate.id) && (
+          <button
+            type="button"
+            className="sidebar-workspace-menu-option"
+            role="menuitem"
+            data-menu-option="studio"
+            onClick={() => {
+              setWorkspaceMenuOpenId(null);
+              onOpenWorkspaceStudio(candidate);
+            }}
+          >
+            <PanelsTopLeft size={16} />
+            <span>Open in Studio</span>
+          </button>
+        )}
         {onOpenWorkspacePlan && !candidate.isTemp && !isTempWorkspaceId(candidate.id) && (
           <button
             type="button"

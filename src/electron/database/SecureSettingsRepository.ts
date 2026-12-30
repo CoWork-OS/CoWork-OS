@@ -239,6 +239,8 @@ export type SettingsCategory =
   | "pact:authorization"
   | "pact:signer"
   | "pact:receipts"
+  // API keys of the clouds the Studio rents GPU machines from (studio/rentals/provider-keys.ts).
+  | "studio-provider-keys"
   | `plugin:${string}`;
 
 interface SecureSettingsRow {

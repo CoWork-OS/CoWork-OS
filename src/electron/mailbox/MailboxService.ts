@@ -29,6 +29,7 @@ import { createLogger } from "../utils/logger";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { isDeepStrictEqual } from "util";
 import { ChannelStore } from "../database/repositories";
 
 import { LLMProviderFactory } from "../agent/llm/provider-factory";
@@ -1750,6 +1751,31 @@ function guessMimeType(filename: string): string {
   if (ext === ".pptx")
     return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
   return "application/octet-stream";
+}
+
+/** The exact email that sending a stored draft produces. */
+export interface MailboxDraftEmail {
+  threadId: string;
+  draftId: string;
+  provider: MailboxProvider;
+  to: string[];
+  subject: string;
+  body: string;
+  /** AgentMail answers everyone on this message, so it has the last word on the recipients. */
+  replyAll?: { inboxId: string; providerMessageId: string };
+}
+
+/** The exact calendar event that `schedule_event` creates for a thread. */
+export interface MailboxCalendarEvent {
+  threadId: string;
+  calendarId: string;
+  event: {
+    summary: string;
+    description: string;
+    start: { dateTime: string };
+    end: { dateTime: string };
+    attendees: Array<{ email: string }>;
+  };
 }
 
 export class MailboxService {
@@ -6010,8 +6036,42 @@ export class MailboxService {
     return result;
   }
 
+  /** The email that `applyAction` would send for a draft, so a person can approve that email. */
+  async previewDraftSend(
+    input: Pick<MailboxApplyActionInput, "proposalId" | "threadId" | "draftId">,
+  ): Promise<MailboxDraftEmail> {
+    const thread = await this.getActionThread(input);
+    return (await this.composeDraftEmail(thread, input.draftId)).email;
+  }
+
+  /** The event that `applyAction` would create, so a person can approve that event. */
+  async previewScheduleEvent(
+    input: Pick<MailboxApplyActionInput, "proposalId" | "threadId">,
+  ): Promise<MailboxCalendarEvent> {
+    const thread = await this.getActionThread(input);
+    try {
+      return await this.composeScheduleEvent(thread, input.proposalId);
+    } catch (error) {
+      void notifyDetectedIntegrationAuthIssue(error);
+      throw toMailboxActionError("schedule_event", thread.provider, error);
+    }
+  }
+
+  private async getActionThread(input: Pick<MailboxApplyActionInput, "proposalId" | "threadId">) {
+    const threadId = input.threadId || (await this.threadIdFromProposal(input.proposalId));
+    if (!threadId) throw new Error("Missing threadId or proposalId for mailbox action");
+    const thread = await this.getThreadCore(threadId);
+    if (!thread) throw new Error("Mailbox thread not found");
+    return thread;
+  }
+
+  /**
+   * With `approved`, a draft is sent or an event created only while it is still exactly the
+   * email or event that the person was shown.
+   */
   async applyAction(
     input: MailboxApplyActionInput,
+    approved?: MailboxDraftEmail | MailboxCalendarEvent,
   ): Promise<{ success: boolean; action: string; threadId?: string }> {
     if (input.type === "dismiss_proposal" && input.proposalId) {
       await this.updateProposalStatus(input.proposalId, "dismissed");
@@ -6022,15 +6082,8 @@ export class MailboxService {
       return { success: true, action: input.type };
     }
 
-    const threadId = input.threadId || (await this.threadIdFromProposal(input.proposalId));
-    if (!threadId) {
-      throw new Error("Missing threadId or proposalId for mailbox action");
-    }
-
-    const thread = await this.getThreadCore(threadId);
-    if (!thread) {
-      throw new Error("Mailbox thread not found");
-    }
+    const thread = await this.getActionThread(input);
+    const threadId = thread.id;
     const primaryContact = thread.participants[0];
 
     try {
@@ -6116,16 +6169,18 @@ export class MailboxService {
           });
           break;
         case "send_draft":
-          await this.applySendDraft(thread, input.draftId, {
-            subject: input.draftSubject,
-            body: input.draftBody,
-          });
+          await this.applySendDraft(
+            thread,
+            input.draftId,
+            { subject: input.draftSubject, body: input.draftBody },
+            approved,
+          );
           break;
         case "discard_draft":
           await this.applyDiscardDraft(thread, input.draftId);
           break;
         case "schedule_event":
-          await this.applyScheduleEvent(thread, input.proposalId);
+          await this.applyScheduleEvent(thread, input.proposalId, approved);
           break;
         default:
           throw new Error(`Unsupported mailbox action: ${input.type}`);
@@ -9504,11 +9559,11 @@ export class MailboxService {
     await this.sql.run("applyAction_1", [Date.now(), thread.id]);
   }
 
-  private async applySendDraft(
+  private async composeDraftEmail(
     thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
     draftId?: string,
     override?: { subject?: string; body?: string },
-  ): Promise<void> {
+  ): Promise<{ draft: MailboxDraftSuggestion; email: MailboxDraftEmail }> {
     const drafts = await this.getDraftsForThread(thread.id);
     const draft = draftId ? drafts.find((entry) => entry.id === draftId) : drafts[0];
     if (!draft) throw new Error("Draft not found");
@@ -9516,8 +9571,47 @@ export class MailboxService {
     const recipient = thread.participants[0]?.email;
     if (!recipient) throw new Error("No recipient found for draft");
 
-    const subject = override?.subject?.trim() || draft.subject;
-    const body = override?.body ?? draft.body;
+    const email: MailboxDraftEmail = {
+      threadId: thread.id,
+      draftId: draft.id,
+      provider: thread.provider,
+      to: [recipient],
+      subject: override?.subject?.trim() || draft.subject,
+      body: override?.body ?? draft.body,
+    };
+    if (thread.provider !== "agentmail") return { draft, email };
+
+    const account = this.parseAgentMailAccountId(thread.accountId);
+    const latestInbound = [...thread.messages]
+      .filter((message) => message.direction === "incoming")
+      .sort((a, b) => b.receivedAt - a.receivedAt)[0];
+    if (!account || !latestInbound) {
+      throw new Error("Unable to resolve AgentMail reply target.");
+    }
+    const { from, to, cc, providerMessageId } = latestInbound;
+    return {
+      draft,
+      email: {
+        ...email,
+        to: [...(from ? [from] : []), ...to, ...cc].map((participant) => participant.email),
+        replyAll: { inboxId: account.inboxId, providerMessageId },
+      },
+    };
+  }
+
+  private async applySendDraft(
+    thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
+    draftId?: string,
+    override?: { subject?: string; body?: string },
+    approved?: MailboxDraftEmail | MailboxCalendarEvent,
+  ): Promise<void> {
+    const { draft, email } = await this.composeDraftEmail(thread, draftId, override);
+    if (approved && !isDeepStrictEqual(email, approved)) {
+      throw new Error(
+        "The draft or its recipients changed after approval. Ask for approval again.",
+      );
+    }
+    const { subject, body, replyAll } = email;
 
     if (subject !== draft.subject || body !== draft.body) {
       await this.sql.run("applySendDraft_1", [subject, body, Date.now(), draft.id]);
@@ -9527,7 +9621,7 @@ export class MailboxService {
       const settings = GoogleWorkspaceSettingsManager.loadSettings();
       const raw = Buffer.from(
         [
-          `To: ${toHeaderValue(recipient)}`,
+          `To: ${toHeaderValue(email.to[0])}`,
           `Subject: ${toHeaderValue(subject)}`,
           "MIME-Version: 1.0",
           'Content-Type: text/plain; charset="UTF-8"',
@@ -9547,17 +9641,10 @@ export class MailboxService {
           threadId: thread.providerThreadId,
         },
       });
-    } else if (thread.provider === "agentmail") {
-      const account = this.parseAgentMailAccountId(thread.accountId);
-      const latestInbound = [...thread.messages]
-        .filter((message) => message.direction === "incoming")
-        .sort((a, b) => b.receivedAt - a.receivedAt)[0];
-      if (!account || !latestInbound) {
-        throw new Error("Unable to resolve AgentMail reply target.");
-      }
+    } else if (replyAll) {
       await this.getAgentMailClient().replyAllMessage(
-        account.inboxId,
-        latestInbound.providerMessageId,
+        replyAll.inboxId,
+        replyAll.providerMessageId,
         {
           text: body,
           subject,
@@ -9570,7 +9657,7 @@ export class MailboxService {
       const client = this.createStandardEmailClient(channel.id, cfg);
       await dispatchExternal(() =>
         client.sendEmail({
-          to: recipient,
+          to: email.to[0],
           subject,
           text: body,
         }),
@@ -9683,10 +9770,10 @@ export class MailboxService {
     await this.updateProposalStatusByThreadAndType(thread.id, "reply", "dismissed");
   }
 
-  private async applyScheduleEvent(
+  private async composeScheduleEvent(
     thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
     proposalId?: string,
-  ): Promise<void> {
+  ): Promise<MailboxCalendarEvent> {
     if (!GoogleWorkspaceSettingsManager.loadSettings().enabled) {
       throw new Error("Google Calendar must be connected before creating schedule events.");
     }
@@ -9710,10 +9797,10 @@ export class MailboxService {
       throw new Error("No schedule slot is available");
     }
 
-    await googleCalendarRequest(GoogleWorkspaceSettingsManager.loadSettings(), {
-      method: "POST",
-      path: "/calendars/primary/events",
-      body: {
+    return {
+      threadId: thread.id,
+      calendarId: "primary",
+      event: {
         summary: thread.subject,
         description: `Scheduled from Inbox Agent. Suggested slot: ${selectedOption.label}`,
         start: { dateTime: selectedOption.start },
@@ -9722,6 +9809,25 @@ export class MailboxService {
           .slice(0, 1)
           .map((participant) => ({ email: participant.email })),
       },
+    };
+  }
+
+  private async applyScheduleEvent(
+    thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
+    proposalId?: string,
+    approved?: MailboxDraftEmail | MailboxCalendarEvent,
+  ): Promise<void> {
+    const scheduled = await this.composeScheduleEvent(thread, proposalId);
+    if (approved && !isDeepStrictEqual(scheduled, approved)) {
+      throw new Error(
+        "The event, its time or its guest changed after approval. Ask for approval again.",
+      );
+    }
+
+    await googleCalendarRequest(GoogleWorkspaceSettingsManager.loadSettings(), {
+      method: "POST",
+      path: `/calendars/${encodeURIComponent(scheduled.calendarId)}/events`,
+      body: scheduled.event,
     });
 
     await this.updateProposalStatusByThreadAndType(thread.id, "schedule", "applied");

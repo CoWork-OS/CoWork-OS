@@ -157,7 +157,8 @@ sets all three). In quiet mode the app does not start MCP auto-connect, the
 subconscious loop, core memory distillation, memory retention, the memory service's periodic
 cleanup and deferred archive cleanup, or the workspace kit writers (cross signals, feedback, lore).
 The kit files catch up on the next normal start, when each writer rebuilds from its recent
-history in the database.
+history in the database. The Studio starts with its first request, but when a machine it rented is
+still open it starts anyway: a machine that costs money is watched in every mode.
 
 ## Available Commands
 

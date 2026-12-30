@@ -9,6 +9,7 @@ import type {
 } from "../../../shared/types";
 import { isComputerUseToolName } from "../../../shared/computer-use-contract";
 import { isGpuToolName } from "../../../shared/gpu-machines";
+import { STUDIO_READ_TOOLS, STUDIO_TOOL_NAMES, isStudioToolName } from "../../studio/tools";
 import type { LLMTool } from "../llm/types";
 import { getToolExposureMetadata } from "../tool-policy-engine";
 import {
@@ -30,6 +31,7 @@ const READ_PARALLEL_TOOLS = new Set([
   // Look at a GPU machine or a job on it.
   "gpu_machines",
   "gpu_job_status",
+  ...STUDIO_READ_TOOLS,
   "read_file",
   "read_files",
   "list_directory",
@@ -231,6 +233,8 @@ const ALWAYS_EXPOSE_TOOLS = new Set([
   // Swarm notes (phase 5 §2): offered only to swarm members, never deferred for them.
   "swarm_note",
   "team_room",
+  // Offered only to the agents of a film's crew, never deferred for them.
+  ...STUDIO_TOOL_NAMES,
   // Keep bot-to-bot handoffs discoverable for persistent bot conversations.
   // Runtime policy still gates execution; deferring this tool makes delegation
   // silently unavailable when the prompt omits the exact tool name.
@@ -317,6 +321,8 @@ function inferReadOnly(toolName: string, concurrencyClass: RuntimeToolConcurrenc
 
 function inferInterruptBehavior(toolName: string, readOnly: boolean): RuntimeToolInterruptBehavior {
   if (toolName === "run_command" || isGpuToolName(toolName)) return "cancel";
+  // A wait or an upload must not hold up a stop.
+  if (isStudioToolName(toolName)) return "cancel";
   if (toolName.startsWith("browser_") || isComputerUseToolName(toolName)) return "cancel";
   return readOnly ? "cancel" : "block";
 }

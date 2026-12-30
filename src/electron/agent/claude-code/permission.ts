@@ -50,6 +50,8 @@ export interface PermissionDeps {
   signal: AbortSignal;
   /** Where the program keeps the output of this turn's background commands. */
   commandOutputs?: ReadonlySet<string>;
+  /** Full names of the Studio tools, only in a turn of an agent in a film's crew. */
+  studioTools?: ReadonlySet<string>;
   /** One card for one action. Anything but a clear yes is false. */
   ask: (question: PermissionQuestion) => Promise<boolean>;
   /** Null when the person dismissed the question. */
@@ -347,6 +349,10 @@ export async function decidePermission(
 ): Promise<PermissionDecision> {
   try {
     if (deps.signal.aborted) return deny("The task was stopped.");
+    // They act only inside the film, and the Studio checks what this agent may do there.
+    if (!deps.delegated && deps.studioTools?.has(tool)) {
+      return { behavior: "allow", updatedInput: input };
+    }
     const decision = await (() => {
       switch (tool) {
         case "Read":
@@ -382,7 +388,7 @@ export async function decidePermission(
 export async function checkHardLimits(
   tool: string,
   input: Record<string, unknown>,
-  deps: Pick<PermissionDeps, "workspace" | "signal">,
+  deps: Pick<PermissionDeps, "workspace" | "signal" | "studioTools">,
 ): Promise<{ refusal: string } | { refusal: null; input: Record<string, unknown> }> {
   // Claude Code always sends a question to the person itself.
   if (tool === "AskUserQuestion") return { refusal: null, input };

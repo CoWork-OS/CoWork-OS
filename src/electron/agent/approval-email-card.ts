@@ -161,14 +161,16 @@ function sourceCard(operation: ApprovalEmailCard["operation"], source: string): 
 }
 
 /**
- * The card for a Gmail message that is sent or saved as a draft, or undefined for another
- * approval. Everything on it comes from `reviewedEffect`, the message the guarded request sends;
- * the tool's own input (`params`) is never shown as if it were that message.
+ * The card for an email that is sent or saved as a draft, or undefined for another approval.
+ * Everything on it comes from `reviewedEffect`, the message the guarded request sends; the tool's
+ * own input (`params`) is never shown as if it were that message.
  */
 export function approvalEmailCardFromDetails(details: unknown): ApprovalEmailCard | undefined {
   const value = record(details);
   const reviewed = record(value?.reviewedEffect);
-  if (!value || reviewed?.version !== 1 || reviewed.provider !== "gmail") return undefined;
+  if (!value || reviewed?.version !== 1) return undefined;
+  const provider = reviewed.provider;
+  if (provider !== "gmail" && provider !== "mailbox") return undefined;
   const name = String(reviewed.operation);
   const operation = Object.hasOwn(OPERATIONS, name) ? OPERATIONS[name] : undefined;
   if (!operation) return undefined;
@@ -183,13 +185,15 @@ export function approvalEmailCardFromDetails(details: unknown): ApprovalEmailCar
     return sourceCard(shownOperation, body);
   }
 
-  const notes: string[] = [];
+  const notes = Array.isArray(message.notes)
+    ? message.notes.filter((note): note is string => typeof note === "string")
+    : [];
   if (!isBlank(message.subject) && typeof message.subject !== "string") {
     notes.push("The subject is not text and could not be read.");
   }
   return {
     kind: "email",
-    provider: "gmail",
+    provider,
     operation: shownOperation,
     to: recipients(message.to, "To", notes),
     cc: recipients(message.cc, "Cc", notes),

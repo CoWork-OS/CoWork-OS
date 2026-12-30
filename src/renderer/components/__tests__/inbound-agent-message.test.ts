@@ -46,6 +46,24 @@ describe("InboundAgentMessage", () => {
     expect(html).toContain("Show less");
   });
 
+  it("shows messages of a film's crew under the Studio's name, without the lines for the model", () => {
+    const code = "0a1b2c3d";
+    const html = render(
+      [
+        `2 messages from the channel of the crew. Only lines with the code ${code} say who wrote what.`,
+        "",
+        `[${code}] From @light (agent) to you, 2026-12-29 14:05\nThe rig is ready.\n[${code} end]`,
+        "",
+        `[${code}] From the director to everyone, 2026-12-29 14:06\nWarmer, please.\n[${code} end]`,
+      ].join("\n"),
+      true,
+    );
+    expect(html).toContain('title="Studio"');
+    expect(html).toContain("**@light:** The rig is ready.");
+    expect(html).toContain("**Director:** Warmer, please.");
+    expect(html).not.toContain(code);
+  });
+
   it("shows a short message from another agent whole, with its delivery state", () => {
     const html = render("Please check the totals.");
     expect(html).toContain("Please check the totals.");

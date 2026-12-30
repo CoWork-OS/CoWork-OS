@@ -200,6 +200,16 @@ Renders, simulations and training on a Linux machine you rent or own, over SSH. 
 - **In the task**: each job shows its state, elapsed time and last log line, with a stop button; videos and pictures appear among the task's files.
 - **Previews**: frames or a short clip in the chat while a job runs, when you ask or when the agent finds it worth a look.
 
+### Studio
+
+Open [Studio](studio.md) from the desktop sidebar or a saved folder. Choose General, Research, Writing or Film. Each project has its own channel, work list and file reviews.
+
+- **Crew** combines provider models, local Claude Code, connected agents and Claude Code or Codex on Linux. Agents using an API key can reply automatically within limits. Using a personal sign-in requires a handover from you.
+- **Work** lets you assign an item, send instructions to one agent and track reservations. Saving an assignment alone does not start a turn.
+- **Files** records the submitted version of a document, dataset, image or source file. Review it and share your feedback with the agent you choose. Changing the file requires a new approval.
+- **Machines** runs Linux commands on CPU or GPU hosts. Choose the inputs, check progress and select the files to retrieve. You can also rent GPUs from Lambda, Runpod and Shadeform with price and spending limits in view.
+- **Film** adds shot discovery, frame counts, render tracking and cut review. CoWork compares retrieved frames by checksum and lets you send notes about a specific frame to an agent.
+
 ### Chronicle (Desktop Research Preview)
 
 Chronicle is the desktop-only recent-screen context lane for underspecified on-screen references.

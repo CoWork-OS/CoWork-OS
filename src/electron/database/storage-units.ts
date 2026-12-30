@@ -1500,6 +1500,11 @@ export const STORAGE_UNITS = {
   workspace_delete: storeUnit((db: Database.Database) => new WorkspaceStore(db), "delete", {
     readonly: false,
   }),
+  workspace_removalBlockers: storeUnit(
+    (db: Database.Database) => new WorkspaceStore(db),
+    "removalBlockers",
+    { readonly: true },
+  ),
   workspace_removeWithHistory: storeUnit(
     (db: Database.Database) => new WorkspaceStore(db),
     "removeWithHistory",

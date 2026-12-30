@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Workspace } from "../../../shared/types";
 import { AgentDaemon } from "../daemon";
 import { GoogleWorkspaceSettingsManager } from "../../settings/google-workspace-manager";
+import { toHeaderValue } from "../../utils/email-header";
 import { gmailRequest } from "../../utils/gmail-api";
 import { recordUntrustedContentRead } from "../security/untrusted-content-source";
 import {
@@ -218,12 +219,12 @@ function buildRawEmail(
   const cc = parseCsv(input.cc);
   const bcc = parseCsv(input.bcc);
   const subject = typeof input.subject === "string" ? input.subject : undefined;
-  if (to) headers.push(`To: ${to}`);
-  if (cc) headers.push(`Cc: ${cc}`);
-  if (bcc) headers.push(`Bcc: ${bcc}`);
-  if (subject) headers.push(`Subject: ${subject}`);
+  if (to) headers.push(`To: ${toHeaderValue(to)}`);
+  if (cc) headers.push(`Cc: ${toHeaderValue(cc)}`);
+  if (bcc) headers.push(`Bcc: ${toHeaderValue(bcc)}`);
+  if (subject) headers.push(`Subject: ${toHeaderValue(subject)}`);
   for (const [name, value] of Object.entries(extraHeaders)) {
-    if (value) headers.push(`${name}: ${value}`);
+    if (value) headers.push(`${name}: ${toHeaderValue(value)}`);
   }
   headers.push("MIME-Version: 1.0");
   headers.push('Content-Type: text/plain; charset="UTF-8"');

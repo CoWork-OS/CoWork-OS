@@ -36,6 +36,7 @@ import { recordLlmCallError, recordLlmCallSuccess } from "../agent/llm/usage-tel
 import type { LLMMessage, LLMProviderType } from "../agent/llm/types";
 import { GoogleWorkspaceSettingsManager } from "../settings/google-workspace-manager";
 import { AgentMailSettingsManager } from "../settings/agentmail-manager";
+import { toHeaderValue } from "../utils/email-header";
 import { gmailRequest } from "../utils/gmail-api";
 import { googleCalendarRequest } from "../utils/google-calendar-api";
 import { EmailClient, type EmailAttachment } from "../gateway/channels/email-client";
@@ -9524,11 +9525,10 @@ export class MailboxService {
 
     if (thread.provider === "gmail") {
       const settings = GoogleWorkspaceSettingsManager.loadSettings();
-      const stripCRLF = (v: string) => v.replace(/[\r\n]/g, "");
       const raw = Buffer.from(
         [
-          `To: ${stripCRLF(recipient)}`,
-          `Subject: ${stripCRLF(subject)}`,
+          `To: ${toHeaderValue(recipient)}`,
+          `Subject: ${toHeaderValue(subject)}`,
           "MIME-Version: 1.0",
           'Content-Type: text/plain; charset="UTF-8"',
           "",
@@ -9608,12 +9608,11 @@ export class MailboxService {
 
     if (thread.provider === "gmail") {
       const settings = GoogleWorkspaceSettingsManager.loadSettings();
-      const stripCRLF = (value: string) => value.replace(/[\r\n]/g, "");
       const headers = [
-        `To: ${to.map(stripCRLF).join(", ")}`,
-        cc.length ? `Cc: ${cc.map(stripCRLF).join(", ")}` : null,
-        bcc.length ? `Bcc: ${bcc.map(stripCRLF).join(", ")}` : null,
-        `Subject: ${stripCRLF(subject)}`,
+        `To: ${to.map(toHeaderValue).join(", ")}`,
+        cc.length ? `Cc: ${cc.map(toHeaderValue).join(", ")}` : null,
+        bcc.length ? `Bcc: ${bcc.map(toHeaderValue).join(", ")}` : null,
+        `Subject: ${toHeaderValue(subject)}`,
         "MIME-Version: 1.0",
         'Content-Type: text/plain; charset="UTF-8"',
       ].filter((entry): entry is string => Boolean(entry));
@@ -10579,19 +10578,18 @@ export class MailboxService {
   }
 
   private buildRawMimeMessage(draft: MailboxComposeDraft, attachments: EmailAttachment[]): string {
-    const strip = (value: string) => value.replace(/[\r\n]/g, "");
     const boundary = `cowork-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const headers = [
       draft.to.length
-        ? `To: ${draft.to.map((recipient) => strip(recipient.email)).join(", ")}`
+        ? `To: ${draft.to.map((recipient) => toHeaderValue(recipient.email)).join(", ")}`
         : null,
       draft.cc.length
-        ? `Cc: ${draft.cc.map((recipient) => strip(recipient.email)).join(", ")}`
+        ? `Cc: ${draft.cc.map((recipient) => toHeaderValue(recipient.email)).join(", ")}`
         : null,
       draft.bcc.length
-        ? `Bcc: ${draft.bcc.map((recipient) => strip(recipient.email)).join(", ")}`
+        ? `Bcc: ${draft.bcc.map((recipient) => toHeaderValue(recipient.email)).join(", ")}`
         : null,
-      `Subject: ${strip(draft.subject)}`,
+      `Subject: ${toHeaderValue(draft.subject)}`,
       "MIME-Version: 1.0",
       attachments.length
         ? `Content-Type: multipart/mixed; boundary="${boundary}"`
@@ -10606,9 +10604,9 @@ export class MailboxService {
           draft.bodyText,
           ...attachments.flatMap((attachment) => [
             `--${boundary}`,
-            `Content-Type: ${strip(attachment.contentType || "application/octet-stream")}; name="${strip(attachment.filename)}"`,
+            `Content-Type: ${toHeaderValue(attachment.contentType || "application/octet-stream")}; name="${toHeaderValue(attachment.filename)}"`,
             "Content-Transfer-Encoding: base64",
-            `Content-Disposition: attachment; filename="${strip(attachment.filename)}"`,
+            `Content-Disposition: attachment; filename="${toHeaderValue(attachment.filename)}"`,
             "",
             (attachment.content || Buffer.alloc(0))
               .toString("base64")

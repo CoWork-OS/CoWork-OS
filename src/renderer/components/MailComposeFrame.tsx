@@ -483,6 +483,7 @@ export const MailComposeFrame = memo(function MailComposeFrame({ frame }: MailCo
                 <button
                   type="button"
                   className="mail-compose-cc-toggle close"
+                  aria-label="Hide Cc and Bcc"
                   onClick={() => setExpandedCcBcc(false)}
                 >
                   <X size={13} aria-hidden="true" />

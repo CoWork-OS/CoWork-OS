@@ -373,23 +373,46 @@ describe("starting", () => {
   );
 
   it.runIf(process.platform === "darwin").each([
-    ["bölüm", (folder: string) => `cd ${folder} && python3 scene.py`],
-    ["ilk bölüm", (folder: string) => `cd "./${folder}/" && python3 scene.py`],
-  ] as const)(
-    "checks the spelling of a literal cd into %s before upload",
-    async (folder, command) => {
-      const split = folder.normalize("NFD");
+    ["goes into the folder", "bölüm", (dir: string) => `cd ${dir} && python3 scene.py`],
+    ["uses the option terminator", "bölüm", (dir: string) => `cd -- ${dir} && python3 scene.py`],
+    [
+      "uses pushd after a command",
+      "ilk bölüm",
+      (dir: string) => `true && pushd '${dir}' && python3 scene.py`,
+    ],
+    [
+      "uses an escaped folder",
+      "ilk bölüm",
+      (dir: string) => `cd ${dir.replace(" ", "\\ ")} && python3 scene.py`,
+    ],
+    ["goes into it in quotes", "bölüm 1", (dir: string) => `cd "./${dir}/"; python3 scene.py`],
+    ["escapes a space", "bölüm 1", (dir: string) => `python3 ${dir.replace(" ", "\\ ")}/scene.py`],
+  ] as const)("checks the spelling of a path when a command %s", async (_what, folder, command) => {
+    const split = folder.normalize("NFD");
+    box.write(`here/${folder}/scene.py`, "new");
+    box.write(`home/${WORK}/${split}/scene.py`, "keep");
+    await open();
+    const start = (dir: string) =>
+      service.startJob(input({ upload: [`${folder}/scene.py`], command: command(dir) }), null);
+    await expect(start(folder)).rejects.toThrow("spelling");
+    expect(box.read(`home/${WORK}/${split}/scene.py`)).toBe("keep");
+    expect((await start(split)).state).not.toBe("failed");
+    expect(box.read(`home/${WORK}/${split}/scene.py`)).toBe("new");
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "lets a command go into a new folder and use a folder's name as a word",
+    async () => {
+      const folder = "bölüm";
       box.write(`here/${folder}/scene.py`, "new");
-      box.write(`home/${WORK}/${split}/scene.py`, "keep");
+      box.write(`home/${WORK}/${folder.normalize("NFD")}/scene.py`, "keep");
       await open();
-      const upload = [`${folder}/scene.py`];
-      await expect(
-        service.startJob(input({ upload, command: command(folder) }), null),
-      ).rejects.toThrow("spelling");
-      expect(box.read(`home/${WORK}/${split}/scene.py`)).toBe("keep");
-      const ok = await service.startJob(input({ upload, command: command(split) }), null);
-      expect(ok.state).not.toBe("failed");
-      expect(box.read(`home/${WORK}/${split}/scene.py`)).toBe("new");
+      const command = `mkdir -p out/${folder} && cd out/${folder} && echo cd ${folder}`;
+      const started = await service.startJob(
+        input({ upload: [`${folder}/scene.py`], command }),
+        null,
+      );
+      expect(started.state).not.toBe("failed");
     },
   );
 
@@ -896,6 +919,37 @@ describe("before a machine is ended", () => {
         framesDone: 6,
         sync: { state: "verified", same: 6, total: 6 },
       });
+    });
+
+    it("brings home what workers draw after an older render was found whole", async () => {
+      // The command left them behind and was over before the first of them had loaded the scene.
+      remote(exit(0, 90));
+      png(5_000);
+      await open(stored(six));
+      await later(MINUTE);
+      expect(await job()).toMatchObject({ framesDone: 6, sync: { state: "verified" } });
+      for (const n of [1, 2]) frame(n, 40);
+      await later(10 * MINUTE);
+      expect(await job()).toMatchObject({ framesDone: 2, sync: { state: "partial", same: 2 } });
+      expect(box.read("here/out/s1/0001.exr")).toBe("frame 1");
+    });
+
+    it("stops checking an older complete sequence 30 minutes after a successful exit", async () => {
+      remote(exit(0, 90));
+      png(5_000);
+      const asked = vi.fn(box.run);
+      run = asked;
+      await open(stored(six));
+      await later(MINUTE);
+      const looks = () => asked.mock.calls.filter((call) => String(call[1]).includes("out/s1"));
+      const before = looks().length;
+      expect(before).toBeGreaterThan(0);
+      await later(25 * MINUTE);
+      const withinWindow = looks().length;
+      expect(withinWindow).toBeGreaterThan(before);
+      await later(6 * MINUTE);
+      expect(looks()).toHaveLength(withinWindow);
+      expect((await job()).sync.state).toBe("verified");
     });
 
     it("keeps a job that found all frames there apart from the claims of the next one", async () => {

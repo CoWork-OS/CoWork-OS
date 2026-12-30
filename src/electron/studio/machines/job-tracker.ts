@@ -72,6 +72,8 @@ interface JobRecord {
   frames?: RemoteFrames;
   /** The command is over, but workers it left behind still add frames. */
   goesOn: boolean;
+  /** All frames that count are older than the job. Absent until the first look. */
+  drewNothing?: boolean;
   /** The frames the last complete copy was made from. */
   syncedFrom?: string;
   nextSyncAt: number;
@@ -316,11 +318,17 @@ export class JobTracker {
     return this.watchAll || job.filmId === this.watchedFilm;
   }
 
-  private isFollowed({ job, goesOn, syncFailures, syncedFrom, resumeUntil }: JobRecord): boolean {
+  private isFollowed(record: JobRecord): boolean {
+    const { job, goesOn, drewNothing, syncFailures, syncedFrom, resumeUntil } = record;
     if (!isOver(this.current(job).state) || this.unannounced.has(job.id) || goesOn) return true;
-    if (!job.frames || !job.bringBack || job.sync.state === "verified" || neverRan(job)) {
-      return false;
+    if (!job.frames || !job.bringBack || neverRan(job)) return false;
+    // It found all frames there, or it left workers behind that still load the scene. Then the
+    // frames of an older render, all of them saved here, are not the last word.
+    const sinceEnd = this.deps.base.now() - (job.endedAt ?? job.startedAt);
+    if (job.exitCode === 0 && drewNothing !== false && sinceEnd < STALL_UNKNOWN_SECONDS * 1000) {
+      return true;
     }
+    if (job.sync.state === "verified") return false;
     // The last copy may have read all frames before they came to rest. An announcement to
     // the crew must not stop that last comparison, even if another render uses the same folder.
     if (job.sync.state === "partial" && job.sync.same === frameTotal(job)) {
@@ -442,6 +450,7 @@ export class JobTracker {
       undefined,
     );
     const missing = listing.frames.length < total;
+    record.drewNothing = !newest || now - newest.age * 1000 < job.startedAt;
     record.goesOn =
       over &&
       missing &&

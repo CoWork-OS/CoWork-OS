@@ -96,15 +96,38 @@ function asideName(name: string, now: number): string {
   return path.posix.join(dir, `${stem}_machine-${time}${ext}`);
 }
 
-/** Only the literal first directory change can be checked without interpreting a shell.
- * Leave expansions and command substitutions to the person running the job. */
-function initialDirectory(command: string): string | undefined {
-  const cd =
-    /^\s*cd[ \t]+(?:--[ \t]+)?(?:"([^"$\\`]+)"|'([^']+)'|([^;&|'"$\\`\s]+))(?=[ \t]*(?:[;&|\r\n]|$))/.exec(
-      command,
-    );
-  if (!cd) return undefined;
-  return path.posix.normalize(cd[1] ?? cd[2] ?? cd[3]).replace(/\/$/, "");
+/** Match literal directory changes at command boundaries, not arguments such as `echo cd part`. */
+const ENTERED_FOLDER =
+  /(?:^|[\r\n;&|(])[ \t]*(?:cd|pushd)[ \t]+(?:--[ \t]+)?(?:"([^"$\\`]+)"|'([^']+)'|((?:\\.|[^\s;&|()'"$\\`])+))(?=[ \t]*(?:[;&|)\r\n]|$))/g;
+const unescaped = (text: string) => text.replace(/\\(.)/g, "$1");
+
+/**
+ * A file, or a folder the command goes into, that the command spells differently from its path on
+ * the machine. The shell does not normalize path names. Do not silently redirect a literal command
+ * path to another spelling or edit the person's command.
+ */
+function otherSpelling(
+  command: string,
+  namesThere: ReadonlyMap<string, string>,
+): { name: string; actual: string } | undefined {
+  if (process.platform !== "darwin") return undefined;
+  const typed = unescaped(command);
+  const usual = portable(typed);
+  const folders = Array.from(command.matchAll(ENTERED_FOLDER), ([, double, single, bare]) => {
+    const folder = path.posix.normalize(double ?? single ?? unescaped(bare)).replace(/\/$/, "");
+    return { folder, prefix: portable(folder) + "/" };
+  });
+  for (const [name, actual] of namesThere) {
+    const isSpelledAlike = name === actual && usual === typed;
+    if (isSpelledAlike) continue;
+    if (usual.includes(name) && !typed.includes(actual)) return { name, actual };
+    for (const { folder, prefix } of folders) {
+      if (!name.startsWith(prefix) || actual.startsWith(folder + "/")) continue;
+      const target = actual.split("/").slice(0, folder.split("/").length).join("/");
+      return { name: portable(folder), actual: target };
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -176,29 +199,11 @@ export async function sendJobFiles(
         `${uncertain} could not be read on the machine or changed just now. Try again.`,
       );
     }
-    // The shell does not normalize path names. Do not silently redirect a
-    // literal command path to another spelling or edit the person's command.
-    if (process.platform === "darwin") {
-      const typed = input.command.normalize("NFC");
-      const directory = initialDirectory(input.command);
-      const prefix = directory && directory.normalize("NFC") + "/";
-      for (const [name, actual] of namesThere) {
-        if (directory && prefix && name.startsWith(prefix) && !actual.startsWith(directory + "/")) {
-          const target = actual.split("/").slice(0, directory.split("/").length).join("/");
-          throw new Error(
-            `The spelling of the folder in the cd command differs from its path on the machine. Copy this folder name: ${target}`,
-          );
-        }
-        if (
-          (name !== actual || typed !== input.command) &&
-          typed.includes(name) &&
-          !input.command.includes(actual)
-        ) {
-          throw new Error(
-            `The spelling of ${name} in the command differs from its path on the machine. Copy this path into the command: ${actual}`,
-          );
-        }
-      }
+    const other = otherSpelling(input.command, namesThere);
+    if (other) {
+      throw new Error(
+        `The spelling of ${other.name} in the command differs from its path on the machine. Copy this path into the command: ${other.actual}`,
+      );
     }
     const changed: string[] = [];
     const aside = new Map<string, string>();

@@ -33,6 +33,7 @@ describe("SidebarRail", () => {
       "Automations",
       "Library",
       "Build",
+      "Studio",
       "Devices",
       "More",
       "Settings",
@@ -120,7 +121,7 @@ describe("SidebarRail", () => {
     const markup = renderRail({ initialPinnedIds: ["missionControl"] });
     expect(markup).not.toContain("sidebar-rail-label");
     expect(markup).toMatch(
-      /aria-label="Mission Control"[^>]*data-tooltip="Mission Control \(Ctrl\+8\)"/,
+      /aria-label="Mission Control"[^>]*data-tooltip="Mission Control \(Ctrl\+9\)"/,
     );
     expect(markup).toMatch(/aria-label="More"[^>]*data-tooltip="More"/);
   });
@@ -128,7 +129,7 @@ describe("SidebarRail", () => {
   it("numbers the rail for Ctrl+1–9, pinned items included", () => {
     const markup = renderRail();
     expect(markup).toMatch(/aria-keyshortcuts="Control\+1" data-tooltip="Home \(Ctrl\+1\)"/);
-    expect(markup).toMatch(/aria-keyshortcuts="Control\+8" data-tooltip="Devices \(Ctrl\+8\)"/);
+    expect(markup).toMatch(/aria-keyshortcuts="Control\+9" data-tooltip="Devices \(Ctrl\+9\)"/);
     // More and Settings aren't destinations to number.
     expect(markup).not.toMatch(/aria-label="More"[^>]*aria-keyshortcuts/);
     expect(markup).not.toMatch(/aria-label="Settings"[^>]*aria-keyshortcuts/);

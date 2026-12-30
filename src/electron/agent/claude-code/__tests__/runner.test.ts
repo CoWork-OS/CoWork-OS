@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../../shared/types";
+import { STUDIO_TOOL_NAMES, STUDIO_TOOLS } from "../../../studio/tools";
 import {
   buildAutoModeSettings,
   buildClaudeArgs,
@@ -912,6 +913,121 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     expect(result.assistantText).toBe("All done");
     const pid = Number(fs.readFileSync(`${log}.pid`, "utf8"));
     await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow());
+  });
+
+  describe("for an agent of a film's crew", () => {
+    const TOOL = "mcp__cowork__studio_send";
+    const input = { to: ["light"], body: "Shot 3 is ready" };
+    const connected = () =>
+      fs
+        .readFileSync(`${log}.connected`, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    const studioWith = (call = vi.fn(async () => ({ ok: true, text: "Sent." }))) => ({
+      call,
+      getStudio: vi.fn(async () => ({ tools: STUDIO_TOOLS, call })),
+    });
+
+    it("rebuilds the missing conversation using the current project role separately from user messages", async () => {
+      saved = SESSION;
+      steps({ init: {} }, done());
+      env.FAKE_RESUME_STEPS = JSON.stringify([
+        { stderr: `No conversation found with session ID: ${SESSION}\n` },
+        { exit: 1 },
+      ]);
+      const briefing = vi.fn(async () => "@editor · Review chapter four.");
+      const { getStudio } = studioWith();
+      const runner = create({ getStudio: async () => ({ ...(await getStudio()), briefing }) });
+      await runner.prompt("Check the footnotes");
+      expect(briefing).toHaveBeenCalledTimes(1);
+      const sent = starts().at(-1).stdin.message.content[0].text;
+      expect(sent).toContain("@editor · Review chapter four.");
+      expect(sent).toContain("First message");
+      expect(sent).toMatch(/Check the footnotes$/);
+    });
+    it("offers the Studio tools, answers them and shows them by their own names", async () => {
+      steps(
+        { init: { tools: ["Read", TOOL] } },
+        { connected: { name: "studio_send", input } },
+        { approve: { tool_use_id: "p1", tool_name: TOOL, input } },
+        done(),
+      );
+      const { call, getStudio } = studioWith();
+      expect((await create({ getStudio }).prompt("Go")).assistantText).toBe("All done");
+      expect(starts()[0].args).toContain("--allowedTools");
+      const [{ listed, answer }] = connected();
+      expect(listed).toEqual(["approve", ...STUDIO_TOOL_NAMES]);
+      expect(answer).toEqual({ content: [{ type: "text", text: "Sent." }] });
+      expect(call).toHaveBeenCalledWith("studio_send", input, expect.any(AbortSignal));
+      expect(ask).not.toHaveBeenCalled();
+      const shown = events.filter(({ type }) => type === "tool_call");
+      expect(shown.map(({ payload }) => [payload.tool, payload.input])).toEqual([
+        ["studio_send", input],
+        ["studio_send", input],
+      ]);
+      const results = events.filter(({ type }) => type === "tool_result");
+      expect(results.map(({ payload }) => payload.success)).toEqual([true, true]);
+    });
+
+    it("starts every other session as before and ends it when such a tool appears", async () => {
+      steps({ init: {} }, done());
+      await create().prompt("Go");
+      saved = undefined;
+      await create({ getStudio: async () => null }).prompt("Go");
+      const [plain, noSeat] = starts().map(({ args, configPath }) =>
+        args.map((arg: string) => (arg === configPath ? "config" : arg)),
+      );
+      expect(noSeat).toEqual(plain);
+      expect(plain).not.toContain("--allowedTools");
+      steps({ init: { tools: ["Read", TOOL] } }, done());
+      await expect(create({ getStudio: async () => null }).prompt("Go")).rejects.toThrow(
+        "unexpected tools",
+      );
+    });
+
+    it.each([{ review: true }, { delegated: true }])(
+      "gives a run with %o no Studio tools",
+      async (more) => {
+        steps({ init: { tools: ["Read"] } }, done());
+        const { getStudio } = studioWith();
+        await create({ ...more, getStudio }).prompt("Go");
+        expect(getStudio).not.toHaveBeenCalled();
+        expect(starts()[0].args).not.toContain("--allowedTools");
+      },
+    );
+
+    it("goes on without them, and says so, when the Studio does not answer", async () => {
+      steps({ init: {} }, done());
+      const getStudio = async () => Promise.reject(new Error("busy"));
+      expect((await create({ getStudio }).prompt("Go")).assistantText).toBe("All done");
+      expect(events.map(({ payload }) => String(payload.message)).join()).toContain(
+        "The Studio did not answer",
+      );
+    });
+
+    it("does not take a long wait for silence, and ends it when the person stops", async () => {
+      steps({ init: {} }, { connected: { name: "studio_wait", input: { seconds: 60 } } }, done());
+      const slow = vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 900));
+        return { ok: true, text: "A message" };
+      });
+      const waited = create({ ...studioWith(slow), timeouts: { idleMs: 300 } });
+      expect((await waited.prompt("Go")).assistantText).toBe("All done");
+
+      let stopped = false;
+      const endless = vi.fn(async (_tool: string, _input: unknown, signal: AbortSignal) => {
+        await new Promise((resolve) => signal.addEventListener("abort", resolve));
+        stopped = true;
+        return { ok: false, text: "Stopped" };
+      });
+      const runner = create(studioWith(endless as never));
+      const running = runner.prompt("Go");
+      await vi.waitFor(() => expect(endless).toHaveBeenCalled(), { timeout: 20_000 });
+      await runner.cancel();
+      expect((await running).stopReason).toBe("cancelled");
+      expect(stopped).toBe(true);
+    });
   });
 
   it("reads the limits after a turn only while the runtime is on", async () => {

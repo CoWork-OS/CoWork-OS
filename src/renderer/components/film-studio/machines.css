@@ -1,0 +1,685 @@
+/* Machines, renders, renting. Tokens and shared classes are at the top of film-studio.css.
+   Rows are divided by hairlines; nothing here is a box in a box. */
+
+html:root .film-studio .fs-machines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-6);
+  container: fs-machines / inline-size;
+}
+
+html:root .film-studio .fs-machines p[data-tone],
+html:root
+  .film-studio
+  .fs-machines
+  span[data-tone]:not(.fs-chip, .fs-meter, .fs-progress, .fs-dot) {
+  color: var(--fs-tone);
+}
+
+html:root .film-studio .fs-field-note[data-tone] {
+  color: var(--fs-tone);
+}
+
+/* One line: what it is, facts, actions. Used by sign-ins, clouds and earlier rentals. */
+html:root .film-studio .fs-plain-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fs-1) var(--fs-3);
+  min-height: 52px;
+  padding: 6px 0;
+}
+
+html:root .film-studio .fs-plain-row-main {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  min-width: 0;
+}
+
+html:root .film-studio .fs-plain-row-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--fs-1);
+}
+
+html:root .film-studio .fs-plain-row-note {
+  padding-bottom: var(--fs-2);
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-m);
+  overflow-wrap: anywhere;
+}
+
+html:root .film-studio .fs-list > li > .fs-error {
+  margin-bottom: var(--fs-2);
+}
+
+/* ---------- Alerts ---------- */
+
+html:root .film-studio .fs-alert {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--fs-1) var(--fs-3);
+  padding: 10px 0;
+}
+
+html:root .film-studio .fs-alert > svg {
+  align-self: start;
+  margin-top: 2px;
+  color: var(--fs-tone);
+}
+
+html:root .film-studio .fs-alert strong {
+  font-weight: 600;
+}
+
+html:root .film-studio .fs-alert-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+html:root .film-studio .fs-alert-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--fs-1);
+}
+
+@container fs-machines (max-width: 640px) {
+  html:root .film-studio .fs-alert {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+  }
+
+  html:root .film-studio .fs-alert-actions {
+    grid-column: 2 / -1;
+    justify-content: flex-start;
+  }
+}
+
+/* ---------- Money ---------- */
+
+html:root .film-studio .fs-spending {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--fs-4);
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-spending strong {
+  color: var(--calm-text);
+  font-weight: 600;
+}
+
+/* ---------- One machine ---------- */
+
+html:root .film-studio .fs-machine {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-3);
+  padding: var(--fs-4) 0;
+}
+
+html:root .film-studio .fs-machine-list > li:first-child > .fs-machine {
+  padding-top: var(--fs-1);
+}
+
+html:root .film-studio .fs-machine-head {
+  display: flex;
+  align-items: center;
+  gap: var(--fs-2);
+  min-height: var(--fs-control);
+}
+
+html:root .film-studio .fs-machine-head h3 {
+  flex-shrink: 0;
+  max-width: 50%;
+  font: 600 var(--fs-text-l) / 1.4 var(--font-ui);
+}
+
+html:root .film-studio .fs-machine-price {
+  margin-inline-start: auto;
+  font-weight: 600;
+}
+
+/* Under the name, not under its dot. */
+html:root .film-studio .fs-machine > :not(.fs-machine-head) {
+  margin-inline-start: 16px;
+}
+
+html:root .film-studio .fs-machine-states {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--fs-4);
+  min-height: 22px;
+  margin-top: -10px;
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-machine-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fs-1) var(--fs-3);
+}
+
+html:root .film-studio .fs-machine-foot .fs-switch {
+  margin-inline-start: auto;
+}
+
+html:root .film-studio .fs-rental-plan {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--fs-4);
+  min-width: 0;
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-rental-plan strong {
+  color: var(--calm-text);
+  font-weight: 600;
+}
+
+html:root .film-studio .fs-rental-plan > [data-tone]:not(.fs-chip) strong {
+  color: inherit;
+}
+
+html:root .film-studio .fs-rental-detail {
+  flex-basis: 100%;
+}
+
+html:root .film-studio .fs-host-key {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: var(--fs-2);
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-host-key > svg {
+  margin-top: 1px;
+  color: var(--fs-tone);
+}
+
+html:root .film-studio .fs-host-key > div {
+  display: grid;
+  gap: var(--fs-2);
+  justify-items: start;
+}
+
+/* ---------- Cards ---------- */
+
+html:root .film-studio .fs-machine-readings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 216px;
+  gap: var(--fs-3) var(--fs-5);
+  align-items: start;
+}
+
+html:root .film-studio .fs-gpus {
+  display: grid;
+  gap: 0 var(--fs-5);
+  min-width: 0;
+}
+
+html:root .film-studio .fs-gpu {
+  display: grid;
+  grid-template-columns: minmax(28px, auto) minmax(0, 1fr) minmax(0, 1.4fr) 44px;
+  align-items: center;
+  gap: var(--fs-3);
+  height: 22px;
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-gpu-head {
+  color: var(--calm-text-muted);
+}
+
+html:root .film-studio .fs-gpu-head + .fs-gpu-head {
+  display: none;
+}
+
+html:root .film-studio .fs-gpu-name {
+  display: inline-block;
+  max-width: 96px;
+  color: var(--calm-text-secondary);
+  vertical-align: bottom;
+}
+
+/* The number has a fixed place, so that a bar never moves when it changes. */
+html:root .film-studio .fs-gpu-reading {
+  display: grid;
+  grid-template-columns: minmax(16px, 1fr) 36px;
+  align-items: center;
+  gap: var(--fs-2);
+}
+
+html:root .film-studio .fs-gpu-reading[data-wide] {
+  grid-template-columns: minmax(16px, 1fr) 76px;
+}
+
+html:root .film-studio .fs-gpu-heat {
+  color: var(--calm-text-secondary);
+  text-align: right;
+}
+
+html:root .film-studio .fs-gpu-head > :last-child {
+  text-align: right;
+}
+
+html:root .film-studio .fs-gpu .fs-meter > span {
+  transition-duration: 0.4s;
+}
+
+html:root .film-studio .fs-machine-history {
+  margin: 0;
+}
+
+html:root .film-studio .fs-machine-history figcaption {
+  margin-top: var(--fs-1);
+  color: var(--calm-text-muted);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-load-line {
+  display: block;
+  width: 100%;
+  height: 44px;
+  overflow: visible;
+  border-bottom: 1px solid var(--fs-track);
+}
+
+html:root .film-studio .fs-load-line path {
+  fill: none;
+  stroke: var(--calm-accent);
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Many cards: two columns, each with its own head. */
+@container fs-machines (min-width: 1000px) {
+  html:root .film-studio .fs-gpus[data-columns="2"] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  html:root .film-studio .fs-gpus[data-columns="2"] .fs-gpu-head + .fs-gpu-head {
+    display: grid;
+  }
+
+  html:root .film-studio .fs-gpus[data-columns="2"] .fs-gpu-rows {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-rows: repeat(var(--fs-gpu-rows), auto);
+    grid-template-columns: subgrid;
+    grid-auto-flow: column;
+  }
+}
+
+@container fs-machines (max-width: 700px) {
+  html:root .film-studio .fs-machine-readings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html:root .film-studio .fs-gpu {
+    gap: var(--fs-2);
+  }
+
+  html:root .film-studio .fs-load-line {
+    height: 32px;
+  }
+}
+
+/* ---------- Renders ---------- */
+
+/* 56 px: name over place, frames over bar, time over cost, state. */
+html:root .film-studio .fs-render-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) minmax(150px, 30%) 84px 128px;
+  align-items: center;
+  gap: 2px var(--fs-3);
+  min-height: 56px;
+  padding: 6px 0;
+}
+
+html:root .film-studio .fs-render-row:hover {
+  background: linear-gradient(var(--calm-surface-hover), var(--calm-surface-hover));
+}
+
+html:root .film-studio .fs-render-open {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+html:root .film-studio .fs-render-open:focus-visible {
+  outline-offset: -2px;
+}
+
+html:root .film-studio .fs-render-row > :not(.fs-render-open) {
+  position: relative;
+  pointer-events: none;
+}
+
+html:root .film-studio .fs-render-row > .fs-chip {
+  justify-self: end;
+}
+
+html:root .film-studio .fs-render-chevron {
+  color: var(--calm-text-muted);
+  transition: transform 0.15s var(--ease-out);
+}
+
+html:root .film-studio .fs-render[data-open="true"] .fs-render-chevron {
+  transform: rotate(90deg);
+}
+
+html:root .film-studio :is(.fs-render-name, .fs-render-cost) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+html:root .film-studio .fs-render-name strong {
+  font-weight: 600;
+}
+
+html:root .film-studio .fs-render-cost {
+  font-size: var(--fs-text-m);
+  text-align: right;
+}
+
+html:root .film-studio .fs-render-cost > .fs-quiet {
+  min-height: 1.45em;
+}
+
+html:root .film-studio .fs-render-frames {
+  display: grid;
+  gap: 5px;
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-render-frames > .fs-num {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--fs-2);
+}
+
+html:root .film-studio .fs-render-detail {
+  display: grid;
+  grid-template-columns: minmax(200px, 34%) minmax(0, 1fr);
+  gap: var(--fs-4);
+  padding: var(--fs-1) 0 var(--fs-4) 28px;
+}
+
+html:root .film-studio .fs-render-frame {
+  margin: 0;
+}
+
+html:root .film-studio .fs-render-frame .fs-frame {
+  aspect-ratio: 16 / 9;
+}
+
+html:root .film-studio .fs-render-frame .fs-frame img {
+  object-fit: contain;
+}
+
+html:root .film-studio .fs-render-frame .fs-frame[data-empty] .fs-frame-note {
+  color: var(--calm-text-secondary);
+}
+
+html:root .film-studio .fs-render-frame figcaption {
+  margin-top: var(--fs-1);
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-render-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-3);
+  min-width: 0;
+}
+
+/* A job without frames has no picture beside it. */
+html:root .film-studio .fs-render-main:only-child {
+  grid-column: 1 / -1;
+}
+
+html:root .film-studio .fs-render-command {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--fs-1);
+}
+
+html:root .film-studio .fs-render-command code {
+  padding: 0;
+  background: none;
+  max-height: 7.5em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+html:root .film-studio .fs-render-command .fs-icon-button {
+  margin-top: -5px;
+}
+
+html:root .film-studio .fs-render-main > .fs-loading {
+  padding: 0;
+  text-align: left;
+}
+
+html:root .film-studio .fs-log {
+  position: relative;
+}
+
+html:root .film-studio .fs-log pre {
+  max-height: 220px;
+  margin: 0;
+  padding: var(--fs-2) 44px var(--fs-2) var(--fs-3);
+  overflow: auto;
+  border-radius: var(--fs-radius-s);
+  background: var(--fs-blank);
+  color: var(--calm-text);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+/* The copy button lies on the log's top right corner, clear of its scroll bar. */
+html:root .film-studio .fs-log-foot > button {
+  position: absolute;
+  top: var(--fs-1);
+  right: 14px;
+}
+
+html:root .film-studio .fs-log-foot p {
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-log-foot p:not(:empty) {
+  margin-top: var(--fs-1);
+}
+
+@container fs-machines (max-width: 700px) {
+  html:root .film-studio .fs-render-row {
+    grid-template-columns: 16px minmax(0, 1fr) auto;
+  }
+
+  html:root .film-studio .fs-render-name {
+    grid-area: 1 / 2;
+  }
+
+  html:root .film-studio .fs-render-row > .fs-chip {
+    grid-area: 1 / 3;
+  }
+
+  html:root .film-studio .fs-render-frames {
+    grid-area: 2 / 2;
+  }
+
+  html:root .film-studio .fs-render-cost {
+    grid-area: 2 / 3;
+  }
+
+  html:root .film-studio .fs-render-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  html:root .film-studio .fs-render-frame {
+    max-width: 320px;
+  }
+}
+
+/* ---------- Dialogs ---------- */
+
+html:root .film-studio .fs-footer-note {
+  flex: 1 1 200px;
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-key-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-3);
+  max-width: 560px;
+  padding: var(--fs-1) 0 var(--fs-4);
+}
+
+html:root .film-studio .fs-offers header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--fs-3);
+  padding-bottom: var(--fs-1);
+  border-bottom: 1px solid var(--calm-border-strong);
+}
+
+html:root .film-studio .fs-offers h3 {
+  font: 600 var(--fs-text-l) / 1.4 var(--font-ui);
+}
+
+html:root .film-studio .fs-offer {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--fs-3);
+  min-height: 48px;
+  padding: var(--fs-1) 0;
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-offer[data-sold-out] > :not(.fs-button) {
+  color: var(--calm-text-muted);
+}
+
+html:root .film-studio :is(.fs-offer-place, .fs-offer-price) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+html:root .film-studio .fs-offer-price {
+  text-align: right;
+}
+
+html:root .film-studio .fs-offer-price strong {
+  font-weight: 600;
+}
+
+/* The one large number of the page: what this may cost. */
+html:root .film-studio .fs-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fs-1) var(--fs-4);
+  padding: var(--fs-3) 0;
+  border-block: 1px solid var(--calm-border);
+}
+
+html:root .film-studio .fs-total > strong {
+  min-width: 5ch;
+  font: 600 28px / 1.2 var(--font-ui);
+  letter-spacing: -0.02em;
+}
+
+html:root .film-studio .fs-terms {
+  display: grid;
+  gap: var(--fs-1);
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-price-changed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fs-2);
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-loss h3 {
+  color: var(--fs-error);
+  font: 600 var(--fs-text-l) / 1.4 var(--font-ui);
+}
+
+html:root .film-studio .fs-loss li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--fs-3);
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-cards {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+html:root .film-studio .fs-cards legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-size: var(--fs-text-m);
+  font-weight: 500;
+}
+
+html:root .film-studio .fs-cards .fs-row {
+  gap: var(--fs-1) var(--fs-4);
+}
+
+html:root .film-studio .fs-form-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 18px var(--fs-3);
+}
+
+html:root .film-studio .fs-render-numbers {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) repeat(3, minmax(96px, 128px));
+  gap: 18px var(--fs-3);
+  align-items: start;
+}
+
+@media (max-width: 640px) {
+  html:root .film-studio .fs-render-numbers {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  html:root .film-studio .fs-render-numbers > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html:root .film-studio .fs-render-chevron {
+    transition: none;
+  }
+}

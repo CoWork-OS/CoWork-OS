@@ -290,6 +290,9 @@ export const runRemote: RemoteRunner = async (machine, command, options) => {
   const release = await acquireConnection(machine.id, options.signal);
   let knownHosts: string | null = null;
   try {
+    // The view may have closed while the connection slot was being granted. A listener
+    // installed by spawnSsh after that cancellation would never receive the abort.
+    if (options.signal?.aborted) throw new GpuMachineSshError("Cancelled.");
     knownHosts = writeKnownHosts(machine);
     return await spawnSsh(machine, buildSshArguments(machine, command, knownHosts), options);
   } finally {

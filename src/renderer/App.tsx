@@ -585,6 +585,9 @@ const HomeDashboard = preloadableLazy(() =>
 const WorkView = preloadableLazy(() =>
   import("./components/work/WorkView").then((module) => module.WorkView),
 );
+const StudioView = preloadableLazy(() =>
+  import("./components/film-studio/FilmStudioView").then((module) => module.StudioView),
+);
 const TeamView = preloadableLazy(() =>
   import("./components/team/TeamView").then((module) => module.TeamView),
 );
@@ -619,6 +622,7 @@ const IDLE_PREFETCHED_SCREENS = [
   AutomationStudioPanel.preload,
   WorkView.preload,
   TeamView.preload,
+  StudioView.preload,
   LibraryPanel.preload,
   BuildPanel.preload,
   ChangesPane.preload,
@@ -1045,6 +1049,7 @@ type AppView =
   | "library"
   | "git"
   | "build"
+  | "studio"
   | "project"
   | "personalApps";
 /** Views rendered inside the rail and sidebar panel shell. */
@@ -1061,6 +1066,7 @@ const SIDEBAR_SHELL_VIEWS: ReadonlySet<AppView> = new Set<AppView>([
   "library",
   "git",
   "build",
+  "studio",
   "project",
   "personalApps",
 ]);
@@ -3026,6 +3032,9 @@ export function App() {
   const [missingWorkspaceId, setMissingWorkspaceId] = useState<string | null>(null);
   // The folder whose project plan is open when it was picked from the sidebar's folder menu;
   // null shows the current workspace's.
+  const [openStudioFolder, setOpenStudioFolder] = useState<Pick<Workspace, "id" | "name"> | null>(
+    null,
+  );
   const [projectWorkspace, setProjectWorkspace] = useState<Workspace | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
   // Bot transcripts use a dedicated feed so the paged Sessions list cannot
@@ -9259,6 +9268,9 @@ export function App() {
         case "build":
           setCurrentView("build");
           return;
+        case "studio":
+          setCurrentView("studio");
+          return;
         case "projectPlan":
           setProjectWorkspace(null);
           setCurrentView("project");
@@ -9287,6 +9299,15 @@ export function App() {
       openPersonalApp(appId);
     },
     [closeSidebarDrawer, openPersonalApp],
+  );
+
+  const handleOpenWorkspaceStudio = useCallback(
+    (workspace: Workspace) => {
+      closeSidebarDrawer();
+      setOpenStudioFolder({ id: workspace.id, name: workspace.name });
+      setCurrentView("studio");
+    },
+    [closeSidebarDrawer, setCurrentView],
   );
 
   const handleOpenWorkspacePlan = useCallback(
@@ -10345,7 +10366,7 @@ export function App() {
   }, [closeSettings, currentView, handleNavigateHistory, navigationAvailability.canGoBack]);
 
   useEffect(() => {
-    if (isBrowserHost || !["main", "work", "library"].includes(currentView)) return;
+    if (isBrowserHost || !["main", "work", "library", "studio"].includes(currentView)) return;
     const navigate = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.repeat) return;
       const step = sessionHistoryStep(event, macShortcuts);
@@ -10809,6 +10830,7 @@ export function App() {
                 onTasksChanged={refreshTaskLists}
                 onLoadMoreTasks={loadMoreTasks}
                 onProjectWorkspaceIdsChange={handleSidebarProjectWorkspaceIdsChange}
+                onOpenWorkspaceStudio={isBrowserHost ? undefined : handleOpenWorkspaceStudio}
                 onOpenWorkspacePlan={
                   (getSidebarDestination("projectPlan").isVisible?.(sidebarDestinationContext) ??
                     true) &&
@@ -11141,6 +11163,18 @@ export function App() {
                       setCurrentView("settings");
                     },
                   }}
+                />
+              ) : currentView === "studio" ? (
+                <StudioView
+                  folder={openStudioFolder}
+                  onFolderOpened={() => setOpenStudioFolder(null)}
+                  tabs={sessionTabs.store}
+                  onOpenSession={(taskId) => void openTaskById(taskId)}
+                  onOpenSettings={(target) => {
+                    setSettingsTab({ target });
+                    setCurrentView("settings");
+                  }}
+                  onNotify={addToast}
                 />
               ) : currentView === "missionControl" ? (
                 <main className="main-content mission-control-main">

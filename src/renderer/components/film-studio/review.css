@@ -1,0 +1,404 @@
+/* Review: list of cuts, player, notes. Tokens and shared classes: top of film-studio.css. */
+
+html:root .film-studio .fs-review {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--fs-5);
+}
+
+/* ---------- Cuts ---------- */
+
+html:root .film-studio .fs-cuts {
+  gap: var(--fs-1);
+}
+
+html:root .film-studio .fs-cut-list {
+  max-height: 188px;
+  overflow-y: auto;
+}
+
+html:root .film-studio .fs-cut {
+  position: relative;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--fs-3);
+  height: 56px;
+  padding: 0 var(--fs-2);
+  border-radius: var(--calm-radius-item);
+}
+
+html:root .film-studio .fs-cut:hover {
+  background: var(--calm-surface-hover);
+}
+
+html:root .film-studio .fs-cut[data-selected="true"] {
+  background: var(--fs-selected);
+}
+
+html:root .film-studio .fs-cut-open {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+
+html:root .film-studio .fs-cut-open:focus-visible {
+  outline-offset: -2px;
+}
+
+html:root .film-studio .fs-cut > :not(.fs-cut-open) {
+  position: relative;
+  pointer-events: none;
+}
+
+html:root .film-studio .fs-cut-thumb {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: var(--fs-radius-s);
+  background: var(--fs-blank);
+  color: var(--calm-text-muted);
+}
+
+html:root .film-studio .fs-cut-thumb > .fs-frame {
+  width: 100%;
+  height: 100%;
+}
+
+html:root .film-studio .fs-cut-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+html:root .film-studio .fs-cut-text strong {
+  font-weight: 500;
+}
+
+html:root .film-studio .fs-cut-meta {
+  display: flex;
+  gap: var(--fs-2);
+  min-width: 0;
+  overflow: hidden;
+  color: var(--calm-text-secondary);
+  font-size: var(--fs-text-s);
+  white-space: nowrap;
+}
+
+/* ---------- One cut ---------- */
+
+html:root .film-studio .fs-cut-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-4);
+  min-width: 0;
+}
+
+html:root .film-studio .fs-cut-review:focus {
+  outline: none;
+}
+
+html:root .film-studio .fs-cut-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--fs-2);
+  min-height: var(--fs-control);
+}
+
+html:root .film-studio .fs-cut-head h2 {
+  flex: 1 1 160px;
+  font: 600 var(--fs-text-xl) / 1.4 var(--font-ui);
+}
+
+html:root .film-studio .fs-cut-head h2 span {
+  color: var(--calm-text-secondary);
+  font-weight: 400;
+}
+
+html:root .film-studio .fs-cut-head .fs-button[aria-pressed="true"] {
+  border-color: var(--calm-accent);
+  background: var(--fs-selected);
+}
+
+/* ---------- Player ---------- */
+
+html:root .film-studio .fs-cut-player {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-2);
+  container: fs-cut-player / inline-size;
+}
+
+html:root .film-studio .fs-cut-stages {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--fs-2);
+}
+
+html:root .film-studio .fs-cut-stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-1);
+  min-width: 0;
+  margin: 0;
+}
+
+html:root .film-studio .fs-cut-stage figcaption {
+  font-size: var(--fs-text-m);
+}
+
+/* The shape of the film from the start, so that nothing moves when the video is there. */
+html:root .film-studio .fs-cut-picture {
+  position: relative;
+  width: 100%;
+  max-height: min(58vh, 640px);
+  overflow: hidden;
+  border-radius: var(--calm-radius-item);
+  background: var(--fs-ground);
+}
+
+html:root .film-studio .fs-cut-picture > :is(video, img) {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+html:root .film-studio .fs-cut-trouble {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--fs-3);
+  padding: var(--fs-4);
+  color: var(--fs-on-ground);
+  font-size: var(--fs-text-m);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+html:root .film-studio .fs-cut-trouble .fs-button {
+  border-color: rgb(255 255 255 / 30%);
+  color: var(--fs-on-ground);
+}
+
+html:root .film-studio .fs-cut-trouble .fs-button:hover {
+  background: rgb(255 255 255 / 12%);
+}
+
+html:root .film-studio .fs-cut-transport {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 var(--fs-2);
+  min-height: var(--fs-control);
+}
+
+html:root .film-studio .fs-cut-slider {
+  --fs-thumb: 12px;
+  position: relative;
+  grid-column: 1 / -1;
+  height: 20px;
+}
+
+html:root .film-studio .fs-cut-slider input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border-radius: var(--fs-radius-s);
+  background: transparent;
+  appearance: none;
+  cursor: pointer;
+}
+
+/* The filled part ends in the middle of the thumb. */
+html:root .film-studio .fs-cut-slider input::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(var(--calm-accent), var(--calm-accent)) 0 /
+    calc(var(--fs-thumb) / 2 + (100% - var(--fs-thumb)) * var(--fs-at)) 100% no-repeat
+    var(--fs-track);
+}
+
+html:root .film-studio .fs-cut-slider input::-webkit-slider-thumb {
+  width: var(--fs-thumb);
+  height: var(--fs-thumb);
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--calm-accent);
+  appearance: none;
+}
+
+html:root .film-studio .fs-cut-markers {
+  position: absolute;
+  inset: 0 calc(var(--fs-thumb) / 2);
+  pointer-events: none;
+}
+
+html:root .film-studio .fs-cut-markers button {
+  position: absolute;
+  top: 0;
+  left: calc(100% * var(--fs-at));
+  width: 9px;
+  height: 7px;
+  padding: 0;
+  border-radius: 1px;
+  background: var(--fs-attention);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  pointer-events: auto;
+  transform: translateX(-50%);
+}
+
+html:root .film-studio .fs-cut-markers button[data-done] {
+  background: var(--calm-text-muted);
+}
+
+html:root .film-studio :is(.fs-cut-keys, .fs-cut-tools) {
+  display: flex;
+  align-items: center;
+}
+
+html:root .film-studio .fs-cut-keys {
+  margin-inline-start: -8px;
+}
+
+html:root .film-studio .fs-cut-tools {
+  grid-column: 3;
+  gap: var(--fs-1);
+}
+
+html:root .film-studio .fs-cut-time {
+  overflow: hidden;
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-cut-time strong {
+  font-weight: 600;
+}
+
+@container fs-cut-player (min-width: 560px) {
+  html:root .film-studio .fs-cut-stages[data-compare] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@container fs-cut-player (max-width: 460px) {
+  html:root .film-studio .fs-cut-frame {
+    display: none;
+  }
+}
+
+html:root .film-studio .fs-cut-player:fullscreen {
+  gap: var(--fs-3);
+  padding: var(--fs-3);
+  background: var(--calm-page);
+}
+
+html:root .film-studio .fs-cut-player:fullscreen .fs-cut-stages {
+  flex: 1;
+  min-height: 0;
+}
+
+html:root .film-studio .fs-cut-player:fullscreen .fs-cut-picture {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+
+/* ---------- Notes ---------- */
+
+html:root .film-studio .fs-note-new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--fs-2);
+  align-items: end;
+}
+
+html:root .film-studio .fs-note-new .fs-num {
+  white-space: normal;
+}
+
+html:root .film-studio .fs-note {
+  display: grid;
+  grid-template-columns: 15px auto minmax(0, 1fr) auto var(--fs-control-s);
+  align-items: baseline;
+  gap: var(--fs-3);
+  padding: 3px 0;
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-note > input {
+  align-self: center;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--calm-accent);
+}
+
+html:root .film-studio .fs-note > .fs-editable {
+  grid-column: 3;
+}
+
+html:root .film-studio .fs-note .fs-input {
+  font-size: var(--fs-text-m);
+}
+
+html:root .film-studio .fs-note[data-done] .fs-input {
+  color: var(--calm-text-secondary);
+  text-decoration: line-through;
+}
+
+html:root .film-studio .fs-note .fs-icon-button {
+  align-self: center;
+}
+
+html:root .film-studio .fs-note-time {
+  height: 22px;
+  margin: 0 -6px;
+  padding: 0 6px;
+  border-radius: var(--fs-radius-s);
+  background: transparent;
+  color: var(--calm-accent);
+  font: 500 var(--fs-text-m) / 1 var(--font-ui);
+}
+
+html:root .film-studio .fs-note-time:hover {
+  background: var(--calm-surface-hover);
+}
+
+html:root .film-studio .fs-note-sent {
+  font-size: var(--fs-text-s);
+}
+
+html:root .film-studio .fs-note-send {
+  display: grid;
+  gap: var(--fs-3);
+  padding-top: var(--fs-2);
+}
+
+@container (min-width: 820px) {
+  html:root .film-studio .fs-review {
+    grid-template-columns: 296px minmax(0, 1fr);
+  }
+
+  html:root .film-studio .fs-cut-list {
+    max-height: none;
+    overflow: visible;
+  }
+
+  /* The names line up with the title of the section. */
+  html:root .film-studio .fs-cut {
+    margin-inline: calc(-1 * var(--fs-2));
+  }
+}

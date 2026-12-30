@@ -1,4 +1,5 @@
 import * as path from "path";
+import type { VersionFacts } from "../utils/file-version";
 import { runPreviewCommand, type PreviewCommand } from "./preview-command";
 import { cachedPreviewCopy } from "./preview-copy";
 
@@ -120,7 +121,7 @@ export function canPlayVideoAsIs(probeOutput: string): boolean {
  */
 export async function prepareVideoPreviewCopy(
   filePath: string,
-  stats: { size: number; mtimeMs: number },
+  stats: VersionFacts,
   {
     run = runPreviewCommand,
     platform = process.platform,

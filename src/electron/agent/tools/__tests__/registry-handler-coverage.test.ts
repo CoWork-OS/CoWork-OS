@@ -40,6 +40,8 @@ import { VideoTools } from "../video-tools";
 import { VoiceCallTools } from "../voice-call-tools";
 import { WebPreviewTools } from "../web-preview-tools";
 import { XSearchTools } from "../x-search-tools";
+import { setStudioBridge } from "../../../studio/crew/bridge";
+import { STUDIO_TOOLS } from "../../../studio/tools";
 
 // Every optional tool class is switched on, so a tool that only appears once an integration is
 // set up is checked too. Add a new class with an availability check here.
@@ -65,7 +67,7 @@ const TOOLS_WITH_IS_ENABLED = [
   VoiceCallTools,
 ];
 
-function registryWithEveryOptionalTool(): Any {
+async function registryWithEveryOptionalTool(): Promise<Any> {
   for (const tools of TOOLS_WITH_IS_AVAILABLE) {
     vi.spyOn(tools, "isAvailable").mockReturnValue(true);
   }
@@ -93,6 +95,8 @@ function registryWithEveryOptionalTool(): Any {
   };
   const registry = new ToolRegistry(workspace as Any, daemon as Any, "task-1");
   registry.setSwarmToolsAvailable(true);
+  setStudioBridge({ seatForTask: async () => ({ seatId: "seat-1" }), tools: STUDIO_TOOLS } as Any);
+  await registry.refreshStudioSeat();
   registry.setApprovedProofLabCase({ request: { digest: "digest" } } as Any);
   return registry;
 }
@@ -100,10 +104,11 @@ function registryWithEveryOptionalTool(): Any {
 describe("ToolRegistry handler coverage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    setStudioBridge(null);
   });
 
-  it("has a handler for every tool it defines", () => {
-    const registry = registryWithEveryOptionalTool();
+  it("has a handler for every tool it defines", async () => {
+    const registry = await registryWithEveryOptionalTool();
     registry.getTools();
     // Every built-in definition, before settings and policy hide some of them.
     const defined: string[] = [...registry.nativeToolNames];
@@ -113,6 +118,7 @@ describe("ToolRegistry handler coverage", () => {
       expect.arrayContaining([
         "channel_history",
         "generate_image",
+        "studio_job_start",
         "gmail_action",
         "gpu_run_command",
         "mailbox_action",

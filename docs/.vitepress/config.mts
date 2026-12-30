@@ -89,6 +89,7 @@ export default defineConfig({
           { text: "Photoshop Local Editing", link: "/photoshop-local-editing" },
           { text: "3D Models with Meshy", link: "/meshy-3d" },
           { text: "Cloud GPU Machines", link: "/cloud-gpu" },
+          { text: "Studio", link: "/studio" },
           { text: "Live Canvas", link: "/live-canvas" },
           { text: "Bots & Conversations", link: "/bots-and-conversations" },
           { text: "Agent Teams", link: "/agent-teams-contract" },

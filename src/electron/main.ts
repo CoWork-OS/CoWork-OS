@@ -192,7 +192,8 @@ import { trayManager } from "./tray";
 import { attachCompletionAlerts } from "./notifications/completion-alerts";
 import { usageLimitAlert } from "./agent/usage-limit-service";
 import { KeepAwakeController, countWorkingTasks } from "./power/keep-awake";
-import { createQuitConfirmation, quitConfirmationText } from "./utils/quit-confirmation";
+import { createQuitConfirmation, quitDialog } from "./utils/quit-confirmation";
+import { createStudio, type StudioService } from "./studio";
 import {
   CRON_ACTIVE_TASK_STATUSES,
   CronService,
@@ -612,6 +613,8 @@ let detachTaskLifecycleSync: (() => void) | null = null;
 /** Stops the watchdog control loop and detaches its powerMonitor sleep recovery. */
 let stopWatchdog: (() => void) | null = null;
 let keepAwake: KeepAwakeController | null = null;
+/** Films made with code. Only in the desktop app: it needs a window for every paid step. */
+let studioService: StudioService | null = null;
 /** Set when the system is shutting down or restarting: nobody is asked about quitting. */
 let systemShutdownInProgress = false;
 let tempWorkspacePruneTimer: NodeJS.Timeout | null = null;
@@ -649,17 +652,12 @@ if (HEADLESS) process.env.COWORK_HEADLESS = "1";
 const quitConfirmation = createQuitConfirmation({
   isEnabled: () => trayManager.getSettings().confirmQuitWhileRunning,
   workingTaskCount: () => (agentDaemon ? countWorkingTasks(agentDaemon) : 0),
+  rentedMachines: () => studioService?.openRentalCost() ?? null,
   // A mock-keychain launch is a test harness: a blocking dialog would hang it.
   isUnattended: () =>
     HEADLESS || systemShutdownInProgress || app.commandLine.hasSwitch(MOCK_KEYCHAIN_SWITCH),
-  ask: (workingTaskCount) => {
-    const options = {
-      type: "question" as const,
-      buttons: ["Quit", "Cancel"],
-      defaultId: 0,
-      cancelId: 1,
-      ...quitConfirmationText(workingTaskCount),
-    };
+  ask: (workingTaskCount, rented) => {
+    const options = quitDialog(workingTaskCount, rented);
     const parent =
       mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null;
     const choice = parent
@@ -3065,6 +3063,22 @@ if (isMacSafeStorageMigrationWorker) {
       numbatService.attachTaskEventEmitter((taskId, type, payload) => {
         agentDaemon?.logEvent(taskId, type, payload);
       });
+      // Before the daemon takes up the sessions of the last run: one that belongs to a film's crew
+      // looks for the Studio's tools in its first turn, and a crew without them counts as none.
+      if (!HEADLESS) {
+        try {
+          studioService = createStudio({
+            db: dbManager.getDatabase(),
+            daemon: agentDaemon,
+            dataDir: path.join(getUserDataDir(), "studio"),
+            getMainWindow: () => mainWindow,
+          });
+          // Quitting asks about rented machines, also before the Studio itself has started.
+          void studioService.readRentals();
+        } catch (error) {
+          logger.error("Failed to initialize the Studio:", error);
+        }
+      }
       await agentDaemon.initialize();
       logStartupLane("blocking_startup", { event: "agent_daemon_ready" });
       detachTaskLifecycleSync = attachControlPlaneTaskLifecycleSync({
@@ -3785,12 +3799,22 @@ if (isMacSafeStorageMigrationWorker) {
         agentDaemon,
       });
 
+      // In quiet startup the first request of the window or of an agent starts it, unless a
+      // rented machine is running: its end and its cost need somebody who looks.
+      if (studioService) {
+        const studio = studioService;
+        deferStartupTask("studio", () =>
+          startupQuietMode ? studio.startIfRented() : studio.start(),
+        );
+      }
+
       // Setup IPC handlers
       await setupIpcHandlers(dbManager, agentDaemon, channelGateway, {
         getMainWindow: () => mainWindow,
         getRoutineService: () => routineService,
         getPulseService: () => pulseService,
         getDailyBriefingService: () => dailyBriefingService,
+        getStudio: () => studioService,
       });
       logStartupLane("blocking_startup", { event: "ipc_handlers_ready" });
       if (subconsciousLoopService) {
@@ -5433,6 +5457,15 @@ if (isMacSafeStorageMigrationWorker) {
           run: () => {
             keepAwake?.stop();
             keepAwake = null;
+          },
+        },
+        {
+          // Before the daemon, whose sessions it follows. Nothing is stopped on a machine: jobs
+          // and rentals go on, and are picked up again at the next start.
+          name: "studio",
+          run: async () => {
+            await studioService?.close();
+            studioService = null;
           },
         },
         { name: "agent daemon", run: () => agentDaemon?.shutdown() },

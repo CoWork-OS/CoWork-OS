@@ -16,6 +16,7 @@ import { resolveClaudeCodeTaskAccess } from "./access";
 import { ClaudeCodeError } from "./errors";
 import { NobodyAnswered } from "./permission";
 import { ClaudeCodeRunner } from "./runner";
+import { studioToolsForTask } from "./studio-tools";
 import {
   earlierConversation,
   eventsSinceEntry,
@@ -135,6 +136,7 @@ export function createClaudeCodeTaskRunner(input: {
         message: "Claude Code conversation started.",
         [SESSION_FIELD]: { id, cwd: input.getWorkspace().path },
       }),
+    getStudio: () => studioToolsForTask(taskId),
     originalPrompt: review ? reviewRequest : input.originalPrompt,
     earlierHistory: () => {
       // It gets one reply to judge, not the conversation of the session it is about.

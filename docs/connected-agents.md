@@ -78,7 +78,7 @@ To go on with a chat you had in the agent outside CoWork, see [Continuing a chat
 
 The commands are fixed in the app, or [saved from the registry](#more-agents-from-the-registry) when you add an agent. The window can only name an agent, never a command. CoWork looks for the program on your `PATH`, in the folder of the agent's own installer and in the usual folders of package managers. A program inside any of your CoWork workspaces is ignored, so a repository can't plant its own. CoWork does not verify the program's signature.
 
-The program starts without a shell, in the session's folder, with your environment and the variables you saved for it. `COWORK_*` variables are left out. CoWork offers it no MCP servers and no file or terminal access of its own.
+The program starts without a shell, in the session's folder, with your environment and the variables you saved for it. `COWORK_*` variables are left out. CoWork offers it no MCP servers and no file or terminal access of its own. An agent assigned to a [Studio](studio.md) project gets a local connection to its project tools, including the channel and work list. Film crews can also use shot tools.
 
 After a turn the program stays for ten minutes, because some take long to start, with at most four of them waiting. After that, or after a restart of the app, CoWork continues the conversation by its id. If the agent no longer has it, a new one starts and CoWork says so.
 

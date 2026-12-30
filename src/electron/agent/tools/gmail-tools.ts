@@ -243,6 +243,55 @@ function decodeRawEmail(raw: string): string {
   }
 }
 
+const RAW_EXCLUSIVE_FIELDS = ["to", "cc", "bcc", "subject", "body"] as const;
+
+function hasFieldValue(value: unknown): boolean {
+  if (typeof value === "string") return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  return value !== undefined && value !== null;
+}
+
+/**
+ * The message a gmail_action call hands to Gmail, with what its approval shows for it. `raw` is
+ * already a complete message, so it is refused together with the separate fields: the approval
+ * would show the fields while Gmail received `raw`.
+ */
+function composeActionMessage(input: GmailActionInput): {
+  raw: string;
+  review: Record<string, unknown>;
+} {
+  if (!input.raw) {
+    const raw = buildRawEmail(input);
+    return {
+      raw,
+      review: {
+        to: input.to,
+        cc: input.cc,
+        bcc: input.bcc,
+        subject: input.subject,
+        body: typeof input.body === "string" ? input.body : decodeRawEmail(raw),
+        threadId: input.thread_id,
+      },
+    };
+  }
+
+  const conflicts = RAW_EXCLUSIVE_FIELDS.filter((field) => hasFieldValue(input[field]));
+  if (conflicts.length > 0) {
+    throw new Error(
+      `raw is a complete message and cannot be combined with ${conflicts.join(", ")}. ` +
+        "Pass either raw or the to, cc, bcc, subject and body fields.",
+    );
+  }
+  // Node skips characters it cannot decode, so malformed input could be reviewed as one message
+  // and read by Gmail as another. Send the encoding of exactly the bytes shown for review.
+  const encoded = typeof input.raw === "string" ? input.raw.replace(/\s+/g, "") : "";
+  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded)) {
+    throw new Error("raw must be a base64url encoded RFC 2822 message");
+  }
+  const raw = Buffer.from(encoded, "base64url").toString("base64url");
+  return { raw, review: { body: decodeRawEmail(raw), threadId: input.thread_id } };
+}
+
 function gmailReviewedEffect(
   operation: string,
   method: string,
@@ -1111,21 +1160,14 @@ export class GmailTools {
             throw new Error("Missing body or subject for send_message");
           }
 
-          const raw = input.raw || buildRawEmail(input);
+          const { raw, review } = composeActionMessage(input);
           const payload: Record<string, Any> = { raw };
           if (input.thread_id) {
             payload.threadId = input.thread_id;
           }
           const requestPath = "/users/me/messages/send";
           const details = integrationEffectReview("gmail_action", input, action, {
-            reviewedEffect: gmailReviewedEffect(action, "POST", requestPath, payload, {
-              to: input.to,
-              cc: input.cc,
-              bcc: input.bcc,
-              subject: input.subject,
-              body: typeof input.body === "string" ? input.body : decodeRawEmail(raw),
-              threadId: input.thread_id,
-            }),
+            reviewedEffect: gmailReviewedEffect(action, "POST", requestPath, payload, review),
           });
           await this.requireApproval("Send a Gmail message", details);
           const beforeSend = await this.createEffectGuard(settings, "gmail_action", input, details);
@@ -1141,7 +1183,7 @@ export class GmailTools {
           if (!input.raw && !input.to) {
             throw new Error("Missing to for create_draft");
           }
-          const raw = input.raw || buildRawEmail(input);
+          const { raw, review } = composeActionMessage(input);
           const payload: Record<string, Any> = {
             message: {
               raw,
@@ -1152,14 +1194,7 @@ export class GmailTools {
           }
           const requestPath = "/users/me/drafts";
           const details = integrationEffectReview("gmail_action", input, action, {
-            reviewedEffect: gmailReviewedEffect(action, "POST", requestPath, payload, {
-              to: input.to,
-              cc: input.cc,
-              bcc: input.bcc,
-              subject: input.subject,
-              body: typeof input.body === "string" ? input.body : decodeRawEmail(raw),
-              threadId: input.thread_id,
-            }),
+            reviewedEffect: gmailReviewedEffect(action, "POST", requestPath, payload, review),
           });
           await this.requireApproval("Create a Gmail draft", details);
           const beforeSend = await this.createEffectGuard(settings, "gmail_action", input, details);
@@ -1174,21 +1209,14 @@ export class GmailTools {
         case "reply_to_thread": {
           if (!input.thread_id) throw new Error("Missing thread_id for reply_to_thread");
           if (!input.raw && !input.to) throw new Error("Missing to for reply_to_thread");
-          const raw = input.raw || buildRawEmail(input);
+          const { raw, review } = composeActionMessage(input);
           const requestPath = "/users/me/messages/send";
           const requestBody = {
             raw,
             threadId: input.thread_id,
           };
           const details = integrationEffectReview("gmail_action", input, action, {
-            reviewedEffect: gmailReviewedEffect(action, "POST", requestPath, requestBody, {
-              to: input.to,
-              cc: input.cc,
-              bcc: input.bcc,
-              subject: input.subject,
-              body: typeof input.body === "string" ? input.body : decodeRawEmail(raw),
-              threadId: input.thread_id,
-            }),
+            reviewedEffect: gmailReviewedEffect(action, "POST", requestPath, requestBody, review),
           });
           await this.requireApproval("Reply to a Gmail thread", details);
           const beforeSend = await this.createEffectGuard(settings, "gmail_action", input, details);

@@ -328,6 +328,12 @@ The card shows the exact email or event, and only that one is sent or created: i
 title, the guest or the time changed while the card was open, nothing happens and the agent has to
 ask again.
 
+For a change to the inbox, the title says what happens, such as "Move an email thread to the trash".
+The thread's subject, or the draft's when a draft is discarded, stands in a box below it, with the
+name of the label when one is added. The sender writes the subject, so it is shown on one line, cut
+at 160 characters and without control or invisible characters, and it is never part of the title.
+Only the thread or draft on the card is changed, also when the agent named just a proposal.
+
 **Always allow** covers one of three kinds, each with its own effect class:
 
 - changing the inbox, such as archiving or labelling a thread (`ordinary`)

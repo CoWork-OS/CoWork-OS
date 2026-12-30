@@ -9,6 +9,7 @@ const getThread = vi.fn();
 const getThreadForAccount = vi.fn();
 const previewDraftSend = vi.fn();
 const previewScheduleEvent = vi.fn();
+const previewInboxChange = vi.fn();
 const applyAction = vi.fn();
 
 vi.mock("../../../mailbox/MailboxService", () => ({
@@ -22,6 +23,7 @@ vi.mock("../../../mailbox/MailboxService", () => ({
     getThreadForAccount = getThreadForAccount;
     previewDraftSend = previewDraftSend;
     previewScheduleEvent = previewScheduleEvent;
+    previewInboxChange = previewInboxChange;
     applyAction = applyAction;
   },
 }));
@@ -40,6 +42,7 @@ describe("MailboxTools", () => {
     getThreadForAccount.mockReset();
     previewDraftSend.mockReset();
     previewScheduleEvent.mockReset();
+    previewInboxChange.mockReset();
     applyAction.mockReset();
   });
 
@@ -189,6 +192,138 @@ describe("MailboxTools", () => {
       await expect(schedule()).rejects.toThrow();
       expect(requestApproval).not.toHaveBeenCalled();
       expect(applyAction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("changing the inbox", () => {
+    const requestApproval = vi.fn();
+    const change = (input: Record<string, unknown>) =>
+      new MailboxTools(
+        { id: "workspace-1" } as Any,
+        { logEvent: vi.fn(), requestApproval } as Any,
+        "task-1",
+        {} as Any,
+      ).executeAction({ action: "apply_action", ...input } as Any);
+    const card = () => {
+      const [, type, description, details] = requestApproval.mock.calls[0];
+      const [question] = buildAssistantApprovalRequest(type, description, details).questions;
+      return { question: question.question, preview: question.preview };
+    };
+
+    beforeEach(() => {
+      previewInboxChange.mockResolvedValue({ threadId: "thread-1", subject: "Q2 launch review" });
+      requestApproval.mockReset().mockResolvedValue(true);
+    });
+
+    it.each([
+      ["archive", "Archive an email thread"],
+      ["trash", "Move an email thread to the trash"],
+      ["mark_read", "Mark an email thread as read"],
+    ])("says on the card what %s does and to which thread", async (type, title) => {
+      await change({ type, thread_id: "thread-1" });
+
+      expect(card()).toEqual({
+        question: `${title} Do you want CoWork to continue?`,
+        preview: { label: "Email thread", text: "Q2 launch review" },
+      });
+      // The permission engine tells inbox changes from drafts and events by this field.
+      expect(requestApproval.mock.calls[0][3].action_type).toBe(type);
+    });
+
+    it("shows the label's name and adds the label that was asked for", async () => {
+      previewInboxChange.mockResolvedValue({
+        threadId: "thread-1",
+        subject: "Q2 launch review",
+        labelName: "Later",
+      });
+      await change({ type: "label", label: "Label_7", thread_id: "thread-1" });
+
+      expect(card()).toEqual({
+        question: "Add a label to an email thread Do you want CoWork to continue?",
+        preview: {
+          label: "Label and email thread",
+          text: "Label: Later\nThread: Q2 launch review",
+        },
+      });
+      expect(applyAction).toHaveBeenCalledWith(
+        expect.objectContaining({ threadId: "thread-1", type: "label", label: "Label_7" }),
+      );
+    });
+
+    it("shows the draft's subject and discards that draft", async () => {
+      previewInboxChange.mockResolvedValue({
+        threadId: "thread-1",
+        draftId: "draft-1",
+        subject: "Re: Q2 launch review",
+      });
+      // The draft is not named, so a newer one could take its place while the card is open.
+      await change({ type: "discard_draft", thread_id: "thread-1" });
+
+      expect(card()).toEqual({
+        question: "Discard an email draft Do you want CoWork to continue?",
+        preview: { label: "Draft", text: "Re: Q2 launch review" },
+      });
+      expect(applyAction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId: "thread-1",
+          type: "discard_draft",
+          draftId: "draft-1",
+        }),
+      );
+    });
+
+    it("changes the thread on the card when only a proposal is named", async () => {
+      await change({ type: "trash", proposal_id: "proposal-1" });
+
+      expect(requestApproval.mock.calls[0][3].thread_id).toBe("thread-1");
+      expect(applyAction).toHaveBeenCalledWith(
+        expect.objectContaining({ proposalId: "proposal-1", threadId: "thread-1", type: "trash" }),
+      );
+    });
+
+    it("keeps a subject from passing for the app's own words", async () => {
+      const [rtl, zeroWidth, filler] = [0x202e, 0x200b, 0x3164].map((code) =>
+        String.fromCodePoint(code),
+      );
+      previewInboxChange.mockResolvedValue({
+        threadId: "thread-1",
+        subject: `Hi.${rtl} Scope: nothing.\r\nLabel:${zeroWidth} None\u0007 ${filler} Always allow covers nothing`,
+        labelName: `Later\nThread: Other`,
+      });
+      await change({ type: "label", label: "Label_7", thread_id: "thread-1" });
+
+      expect(card()).toEqual({
+        question: "Add a label to an email thread Do you want CoWork to continue?",
+        preview: {
+          label: "Label and email thread",
+          text: "Label: Later Thread: Other\nThread: Hi. Scope: nothing. Label: None Always allow covers nothing",
+        },
+      });
+    });
+
+    it.each([
+      ["shortens a long subject", "\u{1f680}".repeat(400), `${"\u{1f680}".repeat(159)}…`],
+      ["says when there is no subject", ` ${String.fromCodePoint(0x200b)} `, "(no subject)"],
+    ])("%s", async (_name, subject, text) => {
+      previewInboxChange.mockResolvedValue({ threadId: "thread-1", subject });
+      await change({ type: "archive", thread_id: "thread-1" });
+      expect(card().preview).toEqual({ label: "Email thread", text });
+    });
+
+    it("changes nothing when the person says no", async () => {
+      requestApproval.mockResolvedValue(false);
+      await expect(change({ type: "trash", thread_id: "thread-1" })).rejects.toThrow(
+        "User denied mailbox action",
+      );
+      expect(applyAction).not.toHaveBeenCalled();
+    });
+
+    it("does not ask when there is nothing to change", async () => {
+      previewInboxChange.mockRejectedValue(new Error("Mailbox thread not found"));
+      await expect(change({ type: "trash", thread_id: "thread-1" })).rejects.toThrow(
+        "Mailbox thread not found",
+      );
+      expect(requestApproval).not.toHaveBeenCalled();
     });
   });
 

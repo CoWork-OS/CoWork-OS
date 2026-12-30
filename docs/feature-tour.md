@@ -52,6 +52,8 @@ See [Workflow Intelligence](workflow-intelligence.md), [Dreaming](dreaming.md), 
 
 ## Latest Release
 
+**`0.5.70`** brings agents together in [Studio](studio.md) for shared projects on your computer and Linux servers. Continue a chat from another agent, review and merge pull requests in CoWork, or run GPU jobs over SSH. This release also brings a Linux desktop app, team rooms across computers and simpler Settings, Library and message controls. See [Release Notes 0.5.70](release-notes-0.5.70.md) and read the upgrade notes before updating.
+
 **`0.5.66`** lets one long step run to the end with `cowork run --no-step-limit`. See [Release Notes 0.5.66](release-notes-0.5.66.md).
 
 **`0.5.65`** adds workspace projects, checks on saved files, linked memory, live sessions on macOS, verified connector updates with an emergency pause, and a standalone Linux command line. Start with [Release Notes 0.5.65](release-notes-0.5.65.md) and read its upgrade notes first.

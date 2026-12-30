@@ -1,6 +1,6 @@
 # Linux Installation
 
-CoWork OS has a desktop app for 64-bit (x64) Linux, as a `.deb` for Ubuntu and Debian and an `.rpm` for Fedora. Both are on [GitHub Releases](https://github.com/CoWork-OS/CoWork-OS/releases/latest) from the first release after 0.5.66.
+CoWork OS has a desktop app for 64-bit (x64) Linux, as a `.deb` for Ubuntu and Debian and an `.rpm` for Fedora. Both are on [GitHub Releases](https://github.com/CoWork-OS/CoWork-OS/releases/latest) from 0.5.70 on.
 
 For a server without a screen, use the [packaged headless server](vps-linux.md) instead. For containers and CI jobs there is the standalone [`cowork` command line](cli.md#first-run).
 

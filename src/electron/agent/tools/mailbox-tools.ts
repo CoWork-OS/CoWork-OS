@@ -6,10 +6,12 @@ import {
   MailboxService,
   type MailboxCalendarEvent,
   type MailboxDraftEmail,
+  type MailboxInboxChange,
 } from "../../mailbox/MailboxService";
 import { recordUntrustedContentRead } from "../security/untrusted-content-source";
 import { approvalActionCardFromDetails } from "../../../shared/approval-action-card";
 import type {
+  MailboxApplyActionInput,
   MailboxComposeDraftInput,
   MailboxComposeMode,
   MailboxProvider,
@@ -65,7 +67,48 @@ interface MailboxActionInput {
   body_html?: string;
 }
 
-const MUTATING_ACTION_TYPES = new Set(["archive", "trash", "mark_read", "label", "discard_draft"]);
+/** The inbox changes that need approval, each with the title of its card. */
+const INBOX_CHANGE_TITLES = new Map<string, string>([
+  ["archive", "Archive an email thread"],
+  ["trash", "Move an email thread to the trash"],
+  ["mark_read", "Mark an email thread as read"],
+  ["label", "Add a label to an email thread"],
+  ["discard_draft", "Discard an email draft"],
+]);
+
+/** Titles for adding a label that Gmail answers by moving the thread. */
+const LABEL_MOVE_TITLES = {
+  trash: "Move an email thread to the trash",
+  spam: "Move an email thread to spam",
+} as const;
+
+const MAX_SHOWN_CHARACTERS = 160;
+/** Characters that draw nothing. They can hide text or change the order it is read in. */
+const UNSEEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+
+/** Text that someone else may have written, as one short line. */
+function shownLine(value: string): string {
+  const characters = Array.from(
+    value.replace(/\s/g, " ").replace(UNSEEN_CHARACTERS, "").replace(/ +/g, " ").trim(),
+  );
+  return characters.length > MAX_SHOWN_CHARACTERS
+    ? `${characters.slice(0, MAX_SHOWN_CHARACTERS - 1).join("")}…`
+    : characters.join("");
+}
+
+/**
+ * What the change is about, in a box of its own on the card. The sender wrote the subject, so it
+ * never becomes part of the title, where it could read as the app's words.
+ */
+function inboxChangePreview(change: MailboxInboxChange): { label: string; text: string } {
+  const subject = shownLine(change.subject) || "(no subject)";
+  if (change.draftId) return { label: "Draft", text: subject };
+  if (change.labelName === undefined) return { label: "Email thread", text: subject };
+  return {
+    label: "Label and email thread",
+    text: `Label: ${shownLine(change.labelName)}\nThread: ${subject}`,
+  };
+}
 
 function normalizeComposeMode(mode: MailboxActionInput["mode"]): MailboxComposeMode {
   return mode === "reply" || mode === "reply_all" || mode === "forward" ? mode : "new";
@@ -229,6 +272,37 @@ export class MailboxTools {
     );
   }
 
+  /** Asks about the exact thread or draft, then changes that one or nothing. */
+  private async changeInbox(input: MailboxActionInput, title: string): Promise<Any> {
+    const type = input.type as MailboxApplyActionInput["type"];
+    const change = await this.mailboxService.previewInboxChange({
+      proposalId: input.proposal_id,
+      threadId: input.thread_id,
+      type,
+      label: input.label,
+      draftId: input.draft_id,
+    });
+    const cardTitle = change.movesTo ? LABEL_MOVE_TITLES[change.movesTo] : title;
+    const approved = await this.daemon.requestApproval(this.taskId, "external_service", cardTitle, {
+      thread_id: change.threadId,
+      proposal_id: input.proposal_id,
+      draft_id: change.draftId,
+      action_type: input.type,
+      label: input.label,
+      approvalPreview: inboxChangePreview(change),
+    });
+    if (!approved) throw new Error("User denied mailbox action");
+    return dispatchExternal(() =>
+      this.mailboxService.applyAction({
+        proposalId: input.proposal_id,
+        threadId: change.threadId,
+        type,
+        label: input.label,
+        draftId: change.draftId,
+      }),
+    );
+  }
+
   async executeAction(input: MailboxActionInput): Promise<Any> {
     const action = input.action;
     if (!action) throw new Error('Missing required "action" parameter');
@@ -338,7 +412,7 @@ export class MailboxTools {
         data = { draft };
         break;
       }
-      case "apply_action":
+      case "apply_action": {
         if (!input.type) throw new Error("Missing type for apply_action");
         if (input.type === "send_draft") {
           data = await this.sendDraft(input);
@@ -348,21 +422,10 @@ export class MailboxTools {
           data = await this.scheduleEvent(input);
           break;
         }
-        if (MUTATING_ACTION_TYPES.has(input.type)) {
-          const approved = await this.daemon.requestApproval(
-            this.taskId,
-            "external_service",
-            "Apply mailbox action",
-            {
-              thread_id: input.thread_id,
-              proposal_id: input.proposal_id,
-              action_type: input.type,
-              label: input.label,
-            },
-          );
-          if (!approved) {
-            throw new Error("User denied mailbox action");
-          }
+        const changeTitle = INBOX_CHANGE_TITLES.get(input.type);
+        if (changeTitle) {
+          data = await this.changeInbox(input, changeTitle);
+          break;
         }
         data = await dispatchExternal(() =>
           this.mailboxService.applyAction({
@@ -374,6 +437,7 @@ export class MailboxTools {
           }),
         );
         break;
+      }
       default:
         throw new Error(`Unsupported action: ${action}`);
     }

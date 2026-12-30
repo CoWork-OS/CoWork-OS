@@ -1778,6 +1778,25 @@ export interface MailboxCalendarEvent {
   };
 }
 
+/** What an inbox change such as archiving is about. The texts are as stored, not cleaned. */
+export interface MailboxInboxChange {
+  threadId: string;
+  /** The thread's subject, or the draft's when a draft is discarded. */
+  subject: string;
+  /** Set only when a draft is discarded. */
+  draftId?: string;
+  /** Set only when a label is added: its name when the mailbox knows it, else what was asked for. */
+  labelName?: string;
+  /** Set when the label is one that Gmail answers by moving the thread there. */
+  movesTo?: "trash" | "spam";
+}
+
+/** Gmail's own labels that move a thread out of the inbox when they are added. */
+const GMAIL_MOVING_LABELS = new Map<string, "trash" | "spam">([
+  ["TRASH", "trash"],
+  ["SPAM", "spam"],
+]);
+
 export class MailboxService {
   private static backgroundServices = new Set<MailboxService>();
   private static outboxDrainInFlight = false;
@@ -6057,6 +6076,40 @@ export class MailboxService {
     }
   }
 
+  /** The thread or draft that `applyAction` would change, so a person can approve that change. */
+  async previewInboxChange(
+    input: Pick<MailboxApplyActionInput, "type" | "proposalId" | "threadId" | "draftId" | "label">,
+  ): Promise<MailboxInboxChange> {
+    const thread = await this.getActionThread(input);
+    if (input.type === "discard_draft") {
+      const draft = await this.findDraft(thread.id, input.draftId);
+      return { threadId: thread.id, draftId: draft.id, subject: draft.subject };
+    }
+    if (input.type !== "label") return { threadId: thread.id, subject: thread.subject };
+    if (!input.label) throw new Error("Missing label for label action");
+    const gmail = thread.provider === "gmail";
+    const movesTo = gmail ? GMAIL_MOVING_LABELS.get(input.label) : undefined;
+    return {
+      threadId: thread.id,
+      subject: thread.subject,
+      labelName:
+        (gmail && (await this.gmailLabelName(thread.accountId, input.label))) || input.label,
+      ...(movesTo ? { movesTo } : {}),
+    };
+  }
+
+  /** The name of a Gmail label id. A label named like a folder ("Presentations") is stored as one. */
+  private async gmailLabelName(accountId: string, labelId: string): Promise<string | undefined> {
+    const labels = (await this.listMailboxLabels()).filter(
+      (label) => label.accountId === accountId && label.providerLabelId === labelId,
+    );
+    const folders = (await this.listMailboxFolders()).filter(
+      (folder) => folder.accountId === accountId && folder.providerFolderId === labelId,
+    );
+    // A renamed label can be in both; the last sync has its current name.
+    return [...labels, ...folders].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.name;
+  }
+
   private async getActionThread(input: Pick<MailboxApplyActionInput, "proposalId" | "threadId">) {
     const threadId = input.threadId || (await this.threadIdFromProposal(input.proposalId));
     if (!threadId) throw new Error("Missing threadId or proposalId for mailbox action");
@@ -9559,14 +9612,20 @@ export class MailboxService {
     await this.sql.run("applyAction_1", [Date.now(), thread.id]);
   }
 
+  /** The named draft of a thread, or its latest one. */
+  private async findDraft(threadId: string, draftId?: string): Promise<MailboxDraftSuggestion> {
+    const drafts = await this.getDraftsForThread(threadId);
+    const draft = draftId ? drafts.find((entry) => entry.id === draftId) : drafts[0];
+    if (!draft) throw new Error("Draft not found");
+    return draft;
+  }
+
   private async composeDraftEmail(
     thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
     draftId?: string,
     override?: { subject?: string; body?: string },
   ): Promise<{ draft: MailboxDraftSuggestion; email: MailboxDraftEmail }> {
-    const drafts = await this.getDraftsForThread(thread.id);
-    const draft = draftId ? drafts.find((entry) => entry.id === draftId) : drafts[0];
-    if (!draft) throw new Error("Draft not found");
+    const draft = await this.findDraft(thread.id, draftId);
 
     const recipient = thread.participants[0]?.email;
     if (!recipient) throw new Error("No recipient found for draft");
@@ -9761,9 +9820,7 @@ export class MailboxService {
     thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
     draftId?: string,
   ): Promise<void> {
-    const drafts = await this.getDraftsForThread(thread.id);
-    const draft = draftId ? drafts.find((entry) => entry.id === draftId) : drafts[0];
-    if (!draft) throw new Error("Draft not found");
+    const draft = await this.findDraft(thread.id, draftId);
 
     await this.sql.run("applySendDraft_2", [draft.id]);
 

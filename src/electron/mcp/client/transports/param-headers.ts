@@ -55,14 +55,18 @@ export function paramHeaderBindings(schema: unknown): ParamHeaderBinding[] | nul
     if (!isRecord(node)) return true;
     const header = node["x-mcp-header"];
     if (header !== undefined) {
-      if (path.length === 0 || typeof header !== "string" || !HEADER_TOKEN.test(header)) return false;
-      if (node.type !== "string" && node.type !== "integer" && node.type !== "boolean") return false;
-      if (bindings.some((binding) => binding.header.toLowerCase() === header.toLowerCase())) return false;
+      if (path.length === 0 || typeof header !== "string" || !HEADER_TOKEN.test(header))
+        return false;
+      if (node.type !== "string" && node.type !== "integer" && node.type !== "boolean")
+        return false;
+      if (bindings.some((binding) => binding.header.toLowerCase() === header.toLowerCase()))
+        return false;
       bindings.push({ path, header });
     }
     for (const [key, value] of Object.entries(node)) {
       if (key === "properties" && isRecord(value)) {
-        if (!Object.entries(value).every(([name, child]) => visit(child, [...path, name]))) return false;
+        if (!Object.entries(value).every(([name, child]) => visit(child, [...path, name])))
+          return false;
       } else if (UNREACHABLE_KEYWORDS.has(key) && declaresHeader(value)) {
         return false;
       }
@@ -73,13 +77,19 @@ export function paramHeaderBindings(schema: unknown): ParamHeaderBinding[] | nul
 }
 
 /** One `Mcp-Param-{Name}` header per binding whose argument has a value. */
-export function paramHeaders(bindings: ParamHeaderBinding[], args: unknown): Record<string, string> {
+export function paramHeaders(
+  bindings: ParamHeaderBinding[],
+  args: unknown,
+): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const { path, header } of bindings) {
     let value: unknown = args;
     for (const key of path) value = isRecord(value) ? value[key] : undefined;
     if (typeof value === "string") headers[`Mcp-Param-${header}`] = encodeHeaderValue(value);
-    else if (typeof value === "boolean" || (typeof value === "number" && Number.isSafeInteger(value))) {
+    else if (
+      typeof value === "boolean" ||
+      (typeof value === "number" && Number.isSafeInteger(value))
+    ) {
       headers[`Mcp-Param-${header}`] = String(value);
     }
   }

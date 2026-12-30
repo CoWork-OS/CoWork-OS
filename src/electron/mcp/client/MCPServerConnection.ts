@@ -262,7 +262,9 @@ export class MCPServerConnection extends EventEmitter {
     const kept = items.filter((item) => {
       const found = paramHeaderBindings(item.inputSchema);
       if (found === null) {
-        logger.warn(`Skipping ${kind} ${JSON.stringify(item.name)} from ${this.config.name}: invalid x-mcp-header annotation`);
+        logger.warn(
+          `Skipping ${kind} ${JSON.stringify(item.name)} from ${this.config.name}: invalid x-mcp-header annotation`,
+        );
         bindings.delete(item.name);
         return false;
       }
@@ -276,7 +278,10 @@ export class MCPServerConnection extends EventEmitter {
   /** Replace the tool list; a cached object manifest belongs to the old one. */
   private setTools(tools: MCPTool[]): void {
     this.tools = Array.isArray(tools)
-      ? this.withParamHeaders("tool", tools, new Map()).map((tool) => ({ ...tool, serverToolName: tool.name }))
+      ? this.withParamHeaders("tool", tools, new Map()).map((tool) => ({
+          ...tool,
+          serverToolName: tool.name,
+        }))
       : [];
     this.exposedTools = this.tools.filter((tool) => !isObjectManifestTool(tool));
     this.objectManifest = null;
@@ -304,7 +309,10 @@ export class MCPServerConnection extends EventEmitter {
     }
     const result = await transport.sendRequest(method, params);
     if (method !== "events/list" || !Array.isArray(result?.events)) return result;
-    return { ...result, events: this.withParamHeaders("event", result.events, this.eventParamBindings) };
+    return {
+      ...result,
+      events: this.withParamHeaders("event", result.events, this.eventParamBindings),
+    };
   }
 
   /** Saved triggers call `events/*` without listing first. A failed read is retried on the next call. */

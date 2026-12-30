@@ -164,7 +164,10 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
   }
 
   /** The `x-mcp-header` bindings of the listed tools or event types, keyed by name. */
-  setParamHeaderBindings(kind: "tool" | "event", bindings: Map<string, ParamHeaderBinding[]>): void {
+  setParamHeaderBindings(
+    kind: "tool" | "event",
+    bindings: Map<string, ParamHeaderBinding[]>,
+  ): void {
     this.paramBindings[kind] = bindings;
   }
 
@@ -468,7 +471,12 @@ export class StreamableHttpTransport extends EventEmitter implements MCPTranspor
       const mcpName = params?.name || params?.uri || params?.taskId;
       if (typeof mcpName === "string" && mcpName.trim()) {
         headers["Mcp-Name"] = encodeHeaderValue(mcpName);
-        const kind = message.method === "tools/call" ? "tool" : message.method.startsWith("events/") ? "event" : null;
+        const kind =
+          message.method === "tools/call"
+            ? "tool"
+            : message.method.startsWith("events/")
+              ? "event"
+              : null;
         const bindings = kind ? this.paramBindings[kind].get(mcpName) : undefined;
         if (bindings) Object.assign(headers, paramHeaders(bindings, params?.arguments));
       }

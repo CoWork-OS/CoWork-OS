@@ -19,23 +19,32 @@ describe("x-mcp-header bindings", () => {
     expect(paramHeaderBindings(object({ n: annotated("N", "number") }))).toBeNull();
     expect(paramHeaderBindings(object({ a: annotated("Has Space") }))).toBeNull();
     expect(paramHeaderBindings(object({ a: annotated("Same"), b: annotated("same") }))).toBeNull();
-    expect(paramHeaderBindings(object({ tags: { type: "array", items: annotated("Tag") } }))).toBeNull();
+    expect(
+      paramHeaderBindings(object({ tags: { type: "array", items: annotated("Tag") } })),
+    ).toBeNull();
     expect(paramHeaderBindings(object({}, { anyOf: [object({ a: annotated("A") })] }))).toBeNull();
-    expect(paramHeaderBindings(object({ filter: object({ label: annotated("Label", "integer") }) }))).toEqual([
-      { path: ["filter", "label"], header: "Label" },
-    ]);
+    expect(
+      paramHeaderBindings(object({ filter: object({ label: annotated("Label", "integer") }) })),
+    ).toEqual([{ path: ["filter", "label"], header: "Label" }]);
   });
 
   it("encodes values the way the transport describes", () => {
     expect(encodeHeaderValue("us-west1")).toBe("us-west1");
-    expect(encodeHeaderValue(" padded ")).toBe(`=?base64?${Buffer.from(" padded ").toString("base64")}?=`);
-    expect(encodeHeaderValue("=?base64?x?=")).toBe(`=?base64?${Buffer.from("=?base64?x?=").toString("base64")}?=`);
+    expect(encodeHeaderValue(" padded ")).toBe(
+      `=?base64?${Buffer.from(" padded ").toString("base64")}?=`,
+    );
+    expect(encodeHeaderValue("=?base64?x?=")).toBe(
+      `=?base64?${Buffer.from("=?base64?x?=").toString("base64")}?=`,
+    );
     const bindings = [
       { path: ["n"], header: "N" },
       { path: ["b"], header: "B" },
       { path: ["missing"], header: "Missing" },
     ];
-    expect(paramHeaders(bindings, { n: 42, b: false })).toEqual({ "Mcp-Param-N": "42", "Mcp-Param-B": "false" });
+    expect(paramHeaders(bindings, { n: 42, b: false })).toEqual({
+      "Mcp-Param-N": "42",
+      "Mcp-Param-B": "false",
+    });
   });
 });
 
@@ -65,8 +74,14 @@ describe("Streamable HTTP routing headers", () => {
           initialize: { protocolVersion: version, capabilities: { tools: {} } },
           "tools/list": {
             tools: [
-              { name: "查询", inputSchema: { type: "object", properties: { region: annotated("Region") } } },
-              { name: "bad_tool", inputSchema: { type: "object", properties: { n: annotated("N", "number") } } },
+              {
+                name: "查询",
+                inputSchema: { type: "object", properties: { region: annotated("Region") } },
+              },
+              {
+                name: "bad_tool",
+                inputSchema: { type: "object", properties: { n: annotated("N", "number") } },
+              },
             ],
           },
           "tools/call": { content: [{ type: "text", text: "ok" }] },
@@ -121,12 +136,18 @@ describe("Streamable HTTP routing headers", () => {
 
       await connection.callTool("查询", { region: "us-west1" });
       const call = seen.find((entry) => entry.method === "tools/call");
-      expect(call?.headers["mcp-name"]).toBe(`=?base64?${Buffer.from("查询").toString("base64")}?=`);
+      expect(call?.headers["mcp-name"]).toBe(
+        `=?base64?${Buffer.from("查询").toString("base64")}?=`,
+      );
       expect(call?.headers["mcp-param-region"]).toBe("us-west1");
 
       const listed = await connection.requestEventMethod("events/list");
       expect(listed.events.map((event: { name: string }) => event.name)).toEqual(["issue.opened"]);
-      await connection.requestEventMethod("events/poll", { name: "issue.opened", arguments: { repo: "app" }, cursor: null });
+      await connection.requestEventMethod("events/poll", {
+        name: "issue.opened",
+        arguments: { repo: "app" },
+        cursor: null,
+      });
       const poll = seen.find((entry) => entry.method === "events/poll");
       expect(poll?.headers["mcp-name"]).toBe("issue.opened");
       expect(poll?.headers["mcp-param-repo"]).toBe("app");

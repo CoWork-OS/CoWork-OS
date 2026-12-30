@@ -319,6 +319,7 @@ import {
 import { isLlmRequestCancelledEvent } from "./utils/task-event-visibility";
 import { markSessionAutoResolvingApproval } from "./utils/approval-event-state";
 import { useSessionToolUsage, type SessionToolUsage } from "./hooks/useSessionToolUsage";
+import { useStarRequest } from "./hooks/useStarRequest";
 import { appendRendererTaskEvents, capTaskEvents } from "./utils/task-event-append";
 import {
   accumulateTaskUsage,
@@ -448,6 +449,7 @@ import { composerDraftStore } from "./state/composer-draft-store";
 import { draftGitHubSession } from "./utils/github-work-draft";
 import type { GitHubItem, GitHubProject } from "../shared/github-work";
 import { titleFromRequest } from "../shared/session-title";
+import { showLanguage } from "./i18n/language";
 import { prefetchWhenIdle } from "./utils/idle-prefetch";
 import { preloadableLazy } from "./utils/preloadable-lazy";
 import {
@@ -4597,6 +4599,7 @@ export function App() {
         setTransparencyEffectsEnabled(settings.transparencyEffectsEnabled !== false);
         setTypography(normalizeTypography(settings.typography));
         setUiDensity(settings.uiDensity || "focused");
+        void showLanguage(settings.language);
         if (isCommandOutputStyle(settings.commandOutputStyle)) {
           setCommandOutputStyle(settings.commandOutputStyle);
           publishCommandOutputStyle(settings.commandOutputStyle);
@@ -4958,6 +4961,15 @@ export function App() {
 
     return id;
   };
+
+  useStarRequest({
+    enabled: hasElectronAPI && !isBrowserHost && !ownSessionId,
+    isBusy: () =>
+      toasts.length > 0 ||
+      pendingApprovalsRef.current.size > 0 ||
+      pendingInputRequestsRef.current.size > 0,
+    addToast,
+  });
 
   useEffect(() => {
     const onEditorProblem = (event: Event) => {

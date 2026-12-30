@@ -95,6 +95,7 @@ export default defineConfig({
           { text: "Agent Messaging", link: "/agent-messaging" },
           { text: "Enterprise Connectors", link: "/enterprise-connectors" },
           { text: "Connector Inventory", link: "/connector-inventory" },
+          { text: "Adding an Integration", link: "/adding-integrations" },
           { text: "PACT Business Agents", link: "/pact" },
           { text: "PACT Signer Contract", link: "/pact-signer" },
           { text: "CoWork Agent Card", link: "/agent-card" },

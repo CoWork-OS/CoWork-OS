@@ -678,16 +678,16 @@ export interface WorkspaceKitProjectCreateRequest {
 
 export type WorkspaceKitTemplatePreset = "default" | "venture_operator";
 
-export const ACCENT_COLORS: { id: AccentColor; label: string }[] = [
-  { id: "cyan", label: "Cyan" },
-  { id: "blue", label: "Blue" },
-  { id: "purple", label: "Purple" },
-  { id: "pink", label: "Pink" },
-  { id: "rose", label: "Rose" },
-  { id: "orange", label: "Orange" },
-  { id: "green", label: "Green" },
-  { id: "teal", label: "Teal" },
-  { id: "coral", label: "Coral" },
+export const ACCENT_COLORS: readonly AccentColor[] = [
+  "cyan",
+  "blue",
+  "purple",
+  "pink",
+  "rose",
+  "orange",
+  "green",
+  "teal",
+  "coral",
 ];
 
 export type TaskStatus =
@@ -11814,6 +11814,8 @@ export interface WatchdogDecision {
 export interface ToastNotification {
   id: string;
   type: "success" | "error" | "info" | "warning";
+  /** Drawn instead of the icon that belongs to `type`. */
+  icon?: "star";
   title: string;
   message?: string;
   taskId?: string;

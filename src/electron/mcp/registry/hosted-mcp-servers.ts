@@ -791,4 +791,21 @@ export const HOSTED_MCP_SERVERS: MCPRegistryEntry[] = [
     category: "reasoning",
     verified: true,
   },
+  {
+    id: "zipline",
+    name: "Zipline",
+    description:
+      "Zipline: find failed GitHub Actions runs, read job logs, rerun jobs. Sign in with OAuth.",
+    version: "1.0.0",
+    author: "Zipline",
+    homepage: "https://zipline.fast/docs/mcp",
+    installMethod: "manual",
+    transport: "streamable-http",
+    defaultUrl: "https://zipline.fast/mcp",
+    remoteAuth: "oauth",
+    tools: [],
+    tags: ["zipline", "github-actions", "oauth", "streamable-http"],
+    category: "devtools",
+    verified: false,
+  },
 ];

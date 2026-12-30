@@ -2,6 +2,8 @@ import { useState, useEffect, type ReactNode } from "react";
 import { DictationSetupChecklist } from "./DictationSetupChecklist";
 import { SettingsRow, SettingsSwitch } from "./memory/SettingsRow";
 import { hasHostMethod } from "../host/browser-capabilities";
+import { useText } from "../i18n";
+import { tray } from "../i18n/en/tray";
 import "./memory-hub-settings.css";
 import {
   NOTIFICATION_SOUND_NAMES,
@@ -10,11 +12,7 @@ import {
   TraySettings as TraySettingsType,
 } from "../../shared/types";
 
-const COMPLETION_MODE_LABELS: Array<[CompletionNotificationMode, string]> = [
-  ["never", "Never"],
-  ["unfocused", "When CoWork is in the background"],
-  ["always", "Always"],
-];
+const COMPLETION_MODES: CompletionNotificationMode[] = ["never", "unfocused", "always"];
 
 type SwitchKey = {
   [K in keyof TraySettingsType]-?: NonNullable<TraySettingsType[K]> extends boolean ? K : never;
@@ -43,15 +41,17 @@ function detectPlatform(): string {
 }
 
 export function TraySettings({ section }: TraySettingsProps) {
+  const t = useText(tray);
   const [platform] = useState(detectPlatform);
   const isMacOS = platform === "darwin";
   const isLinux = platform === "linux";
+  const os = isMacOS ? "mac" : isLinux ? "linux" : "windows";
   // In a browser these belong to the computer CoWork runs on, which may have no desktop.
   const supported =
     (isMacOS || isLinux || platform === "win32") && hasHostMethod("getTraySettings");
   const [settings, setSettings] = useState<TraySettingsType | null>(null);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<"read" | "save" | null>(null);
 
   const load = async () => {
     try {
@@ -59,7 +59,7 @@ export function TraySettings({ section }: TraySettingsProps) {
       setError(null);
     } catch {
       setSettings(null);
-      setError("These settings couldn't be read. Close and reopen Settings to try again.");
+      setError("read");
     }
   };
 
@@ -75,7 +75,7 @@ export function TraySettings({ section }: TraySettingsProps) {
       setError(null);
     } catch {
       await load();
-      setError("That didn't save. Try again.");
+      setError("save");
     } finally {
       setSaving(false);
     }
@@ -83,16 +83,13 @@ export function TraySettings({ section }: TraySettingsProps) {
 
   if (!supported) {
     if (section === "shortcuts") return null;
-    return (
-      <p className="settings-description">These settings aren't available on this system yet.</p>
-    );
+    return <p className="settings-description">{t("unavailable")}</p>;
   }
 
   // Rows show at once, with their controls off until the saved values arrive.
   const locked = saving || !settings;
   const trayIconOn = settings?.enabled ?? false;
   const alertsOn = settings?.showNotifications ?? true;
-  const trayLabel = isMacOS ? "menu bar" : "system tray";
 
   const switchRow = (row: {
     setting: SwitchKey;
@@ -121,48 +118,43 @@ export function TraySettings({ section }: TraySettingsProps) {
         <>
           {switchRow({
             setting: "enabled",
-            label: isMacOS ? "Show menu bar icon" : "Show system tray icon",
-            hint: `Adds the CoWork leopard to the ${trayLabel}, with your channels, workspaces and a quick task. Quick Task works without it.${isLinux ? " GNOME shows it only with the AppIndicator extension, which Ubuntu includes." : ""}`,
+            label: t(isMacOS ? "menuBarIcon" : "trayIcon"),
+            hint: t(`iconHint.${os}`),
             fallback: false,
           })}
           {isMacOS &&
             switchRow({
               setting: "showDockIcon",
-              label: "Show Dock icon",
-              hint: trayIconOn
-                ? "Turn off to work from the menu bar only. The icon can still appear briefly when you open the app."
-                : "Stays on while the menu bar icon is off, so you can always reopen CoWork.",
+              label: t("dockIcon"),
+              hint: t(trayIconOn ? "dockIconHint" : "dockIconHintLocked"),
               fallback: true,
               forced: trayIconOn ? undefined : true,
               disabled: !trayIconOn,
             })}
           {switchRow({
             setting: "startMinimized",
-            label: "Start with window closed",
-            hint: `CoWork starts in the background. Open its window from the ${trayLabel}${isMacOS ? " or the Dock" : isLinux ? ", or by opening CoWork again" : ""}.`,
+            label: t("startClosed"),
+            hint: t(`startClosedHint.${os}`),
             fallback: false,
           })}
           {switchRow({
             setting: "closeToTray",
-            label: "Close button hides, does not quit",
-            hint:
-              isMacOS || trayIconOn
-                ? "Closing the window keeps CoWork running in the background."
-                : "Needs the system tray icon, which is how you reopen a hidden window.",
+            label: t("closeHides"),
+            hint: t(isMacOS || trayIconOn ? "closeHidesHint" : "closeHidesHintLocked"),
             fallback: true,
             forced: isMacOS || trayIconOn ? undefined : false,
             disabled: !isMacOS && !trayIconOn,
           })}
           {switchRow({
             setting: "confirmQuitWhileRunning",
-            label: "Ask before quitting while tasks run",
-            hint: "Quitting stops any task that is still running.",
+            label: t("confirmQuit"),
+            hint: t("confirmQuitHint"),
             fallback: true,
           })}
           {switchRow({
             setting: "preventSleepWhileRunning",
-            label: "Keep the computer awake while tasks run",
-            hint: "The display can still sleep, and closing the lid still puts the computer to sleep.",
+            label: t("keepAwake"),
+            hint: t("keepAwakeHint"),
             fallback: true,
           })}
         </>
@@ -172,14 +164,11 @@ export function TraySettings({ section }: TraySettingsProps) {
         <>
           {switchRow({
             setting: "showNotifications",
-            label: "Banner notifications",
-            hint: "Short alerts for task updates, finished work and things that need you.",
+            label: t("banners"),
+            hint: t("bannersHint"),
             fallback: true,
           })}
-          <SettingsRow
-            label="When a task finishes"
-            hint="For tasks you start. Scheduled tasks and bots have their own notification settings."
-          >
+          <SettingsRow label={t("completion")} hint={t("completionHint")}>
             <select
               className="settings-select"
               value={settings?.completionNotifications ?? "unfocused"}
@@ -187,45 +176,38 @@ export function TraySettings({ section }: TraySettingsProps) {
                 void save({ completionNotifications: e.target.value as CompletionNotificationMode })
               }
               disabled={locked || !alertsOn}
-              aria-label="When a task finishes"
+              aria-label={t("completion")}
             >
-              {COMPLETION_MODE_LABELS.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
+              {COMPLETION_MODES.map((mode) => (
+                <option key={mode} value={mode}>
+                  {t(`completion.${mode}`)}
                 </option>
               ))}
             </select>
           </SettingsRow>
           {switchRow({
             setting: "showApprovalNotifications",
-            label: "Approval alerts",
-            hint: "When a task waits for your approval. The request stays in your inbox either way.",
+            label: t("approvalAlerts"),
+            hint: t("approvalAlertsHint"),
             fallback: true,
             forced: alertsOn ? undefined : false,
             disabled: !alertsOn,
           })}
           {switchRow({
             setting: "showQuestionNotifications",
-            label: "Question alerts",
-            hint: "When a task asks you something. The question stays in your inbox either way.",
+            label: t("questionAlerts"),
+            hint: t("questionAlertsHint"),
             fallback: true,
             forced: alertsOn ? undefined : false,
             disabled: !alertsOn,
           })}
           {switchRow({
             setting: "showApprovalSavedNotifications",
-            label: "Approval saved notifications",
-            hint: "When an approval is saved for reuse, for example after “Always allow”.",
+            label: t("approvalSaved"),
+            hint: t("approvalSavedHint"),
             fallback: false,
           })}
-          <SettingsRow
-            label="Alert sound"
-            hint={
-              isMacOS
-                ? "System default follows your macOS notification settings."
-                : "Whether an alert plays the system notification sound."
-            }
-          >
+          <SettingsRow label={t("sound")} hint={t(isMacOS ? "soundHintMac" : "soundHint")}>
             <select
               className="settings-select"
               value={settings?.notificationSound ?? "default"}
@@ -233,10 +215,10 @@ export function TraySettings({ section }: TraySettingsProps) {
                 void save({ notificationSound: e.target.value as NotificationSound })
               }
               disabled={locked || !alertsOn}
-              aria-label="Alert sound"
+              aria-label={t("sound")}
             >
-              <option value="default">System default</option>
-              <option value="none">None</option>
+              <option value="default">{t("soundDefault")}</option>
+              <option value="none">{t("soundNone")}</option>
               {isMacOS &&
                 NOTIFICATION_SOUND_NAMES.map((name) => (
                   <option key={name} value={name}>
@@ -252,21 +234,21 @@ export function TraySettings({ section }: TraySettingsProps) {
         <>
           {switchRow({
             setting: "windowCaptureShortcut",
-            label: "Capture the window in front with ⌘⇧2",
-            hint: "Attaches a picture of the window, its title and page address to your message. Nothing is sent until you send the message. Needs Screen Recording permission.",
+            label: t("windowCapture"),
+            hint: t("windowCaptureHint"),
             fallback: true,
           })}
           {switchRow({
             setting: "dictationShortcut",
-            label: "Dictate into any app with ⌃⇧Space",
-            hint: "Press it, speak, and press it again: CoWork pastes what you said where your cursor is. Esc cancels. Your speech goes to the speech-to-text provider in Settings > Voice Mode, even when voice mode is off. Needs Microphone and Accessibility permission; without Accessibility the text is copied for you to paste.",
+            label: t("dictation"),
+            hint: t("dictationHint"),
             fallback: false,
             below: settings?.dictationShortcut ? <DictationSetupChecklist enabled /> : undefined,
           })}
           {switchRow({
             setting: "voiceTaskShortcut",
-            label: "Start or steer a session by voice with ⌃⇧Return",
-            hint: "Say what you want done. After 3 seconds (Esc cancels) CoWork starts a session in the background, in your most recent workspace; click the pill's “To:” chip to send your words to a running session instead. Spoken requests can't change CoWork's own settings or personality. Speech goes to the provider in Settings > Voice Mode. Needs Microphone permission.",
+            label: t("voiceTask"),
+            hint: t("voiceTaskHint"),
             fallback: false,
             below: settings?.voiceTaskShortcut ? (
               <DictationSetupChecklist enabled kind="voice_task" />
@@ -276,7 +258,7 @@ export function TraySettings({ section }: TraySettingsProps) {
       )}
       {error && (
         <p className="settings-description" role="alert">
-          {error}
+          {t(error === "read" ? "readFailed" : "saveFailed")}
         </p>
       )}
     </div>

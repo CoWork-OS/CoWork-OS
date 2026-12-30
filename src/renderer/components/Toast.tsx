@@ -1,3 +1,12 @@
+import {
+  CircleAlert,
+  CircleCheck,
+  Info,
+  Star,
+  TriangleAlert,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { ToastNotification } from "../../shared/types";
 
 interface ToastContainerProps {
@@ -6,18 +15,12 @@ interface ToastContainerProps {
   onTaskClick?: (taskId: string) => void;
 }
 
-function getToastIcon(type: ToastNotification["type"]): string {
-  switch (type) {
-    case "success":
-      return "✓";
-    case "error":
-      return "!";
-    case "info":
-      return "i";
-    default:
-      return "?";
-  }
-}
+const TOAST_ICONS: Record<ToastNotification["type"], LucideIcon> = {
+  success: CircleCheck,
+  error: CircleAlert,
+  warning: TriangleAlert,
+  info: Info,
+};
 
 function renderToast(
   toast: ToastNotification,
@@ -26,15 +29,20 @@ function renderToast(
 ) {
   const actions =
     toast.actions && toast.actions.length > 0 ? toast.actions : toast.action ? [toast.action] : [];
+  const Icon = toast.icon === "star" ? Star : TOAST_ICONS[toast.type];
 
   return (
     <div
       key={toast.id}
-      className={`toast toast-${toast.type} ${actions.length > 0 ? "toast-with-action" : ""}`}
+      className="toast"
       onClick={() => toast.taskId && onTaskClick?.(toast.taskId)}
       style={{ cursor: toast.taskId ? "pointer" : "default" }}
     >
-      <div className={`toast-icon toast-icon-${toast.type}`}>{getToastIcon(toast.type)}</div>
+      <Icon
+        className={`toast-icon toast-icon-${toast.icon ?? toast.type}`}
+        size={16}
+        aria-hidden="true"
+      />
       <div className="toast-content">
         <div className="toast-title">{toast.title}</div>
         {toast.message && <div className="toast-message">{toast.message}</div>}
@@ -67,18 +75,7 @@ function renderToast(
         title="Dismiss"
         aria-label="Dismiss notification"
       >
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M18 6L6 18M6 6l12 12" />
-        </svg>
+        <X size={14} aria-hidden="true" />
       </button>
     </div>
   );

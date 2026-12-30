@@ -17,6 +17,7 @@ import {
   approvalActionCardFromDetails,
 } from "../../shared/approval-action-card";
 import { normalizeApprovalAppCard, type ApprovalAppCard } from "../../shared/approval-app-card";
+import { approvalEmailCardFromDetails } from "./approval-email-card";
 import { formatApprovalWindow } from "./approval-timeouts";
 import { describeCommandRisks } from "./runtime/command-risks";
 import { withoutOrdinaryDeletes } from "./runtime/ordinary-deletes";
@@ -307,10 +308,10 @@ export function buildAssistantApprovalRequest(
     reviewPermissions.length > 0 ? ` Permissions: ${reviewPermissions.join("; ")}.` : "";
   const preview = buildApprovalPreview(detailsRecord);
   // An exact-write review keeps its own review gate; every other approval for a known calendar
-  // change is drawn as the event.
+  // change or email is drawn as the event or the message.
   const actionCard = requiresExactWriteReview
     ? undefined
-    : approvalActionCardFromDetails(detailsRecord);
+    : (approvalActionCardFromDetails(detailsRecord) ?? approvalEmailCardFromDetails(detailsRecord));
   const appCard = requiresExactWriteReview ? undefined : approvalAppCard(details);
   const operation =
     APPROVAL_OPERATION_NOUNS[approvalType] ??

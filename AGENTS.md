@@ -162,8 +162,10 @@ These are not checked mechanically. Follow them in new and changed code.
   in `src/shared/`, not in main-process modules.
 - Styles are plain CSS: a stylesheet imported by its component, plus the theme in
   `src/renderer/styles/`; no CSS modules. Take colors from the custom properties in
-  `src/renderer/styles/index.css` (for example `--color-bg-primary`). UI text is plain English in
-  JSX; there is no translation layer.
+  `src/renderer/styles/index.css` (for example `--color-bg-primary`).
+- A screen that has moved to the text catalogs in `src/renderer/i18n/en/` reads its text with
+  `useText`: change or add its text there, not in the component. Other screens still have plain
+  English in JSX. See "Interface text and languages" in `docs/development.md`.
 - Sidebar notices (tips, feature discovery, setup nudges) go in `SIDEBAR_NOTICES` in
   `src/renderer/components/sidebar/SidebarNotices.tsx` (see `docs/sidebar-notices.md`). Don't add
   other sidebar banners.

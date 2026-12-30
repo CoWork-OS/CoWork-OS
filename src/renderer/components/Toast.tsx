@@ -1,4 +1,12 @@
-import { CircleAlert, CircleCheck, Info, TriangleAlert, X, type LucideIcon } from "lucide-react";
+import {
+  CircleAlert,
+  CircleCheck,
+  Info,
+  Star,
+  TriangleAlert,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import { ToastNotification } from "../../shared/types";
 
 interface ToastContainerProps {
@@ -21,7 +29,7 @@ function renderToast(
 ) {
   const actions =
     toast.actions && toast.actions.length > 0 ? toast.actions : toast.action ? [toast.action] : [];
-  const Icon = TOAST_ICONS[toast.type];
+  const Icon = toast.icon === "star" ? Star : TOAST_ICONS[toast.type];
 
   return (
     <div
@@ -30,7 +38,11 @@ function renderToast(
       onClick={() => toast.taskId && onTaskClick?.(toast.taskId)}
       style={{ cursor: toast.taskId ? "pointer" : "default" }}
     >
-      <Icon className={`toast-icon toast-icon-${toast.type}`} size={16} aria-hidden="true" />
+      <Icon
+        className={`toast-icon toast-icon-${toast.icon ?? toast.type}`}
+        size={16}
+        aria-hidden="true"
+      />
       <div className="toast-content">
         <div className="toast-title">{toast.title}</div>
         {toast.message && <div className="toast-message">{toast.message}</div>}

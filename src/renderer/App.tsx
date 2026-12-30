@@ -319,6 +319,7 @@ import {
 import { isLlmRequestCancelledEvent } from "./utils/task-event-visibility";
 import { markSessionAutoResolvingApproval } from "./utils/approval-event-state";
 import { useSessionToolUsage, type SessionToolUsage } from "./hooks/useSessionToolUsage";
+import { useStarRequest } from "./hooks/useStarRequest";
 import { appendRendererTaskEvents, capTaskEvents } from "./utils/task-event-append";
 import {
   accumulateTaskUsage,
@@ -4960,6 +4961,15 @@ export function App() {
 
     return id;
   };
+
+  useStarRequest({
+    enabled: hasElectronAPI && !isBrowserHost && !ownSessionId,
+    isBusy: () =>
+      toasts.length > 0 ||
+      pendingApprovalsRef.current.size > 0 ||
+      pendingInputRequestsRef.current.size > 0,
+    addToast,
+  });
 
   useEffect(() => {
     const onEditorProblem = (event: Event) => {

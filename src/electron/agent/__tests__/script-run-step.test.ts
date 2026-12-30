@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { commandChangesFilesDirectly, restOfScriptRunStep } from "../script-run-step";
+import {
+  commandChangesFilesDirectly,
+  restOfScriptRunStep,
+  scriptRunNeedsShell,
+} from "../script-run-step";
 
 describe("restOfScriptRunStep", () => {
   it.each([
@@ -19,6 +23,11 @@ describe("restOfScriptRunStep", () => {
     "Verify the totals with the check script",
     "Validate the workbook using check_totals.py",
     "Use check_totals.py to verify the totals",
+    "Run check_totals.py on vendor-totals.xlsx",
+    "Run check_totals.py on the totals from vendor-totals.xlsx, then report any mismatch",
+    "Step 3: Run check_totals.py on vendor-totals.xlsx",
+    "Run scripts/deploy.sh to deploy the site",
+    "Verify the totals by running check_totals.py",
   ])("reads a step that only runs a script: %s", (description) => {
     const rest = restOfScriptRunStep(description);
     expect(rest).not.toBeNull();
@@ -35,6 +44,18 @@ describe("restOfScriptRunStep", () => {
     "Write check_totals.py and run it",
     "Check the data and create charts using plot.py",
     "Execute implementation of tests in tests/totals.test.ts and update totals.ts",
+    // A file named after any verb that does not just read it is the step's to change.
+    "Run check_totals.py and correct vendor-totals.xlsx",
+    "Run check_totals.py and highlight mismatches in vendor-totals.xlsx",
+    "Run check_totals.py on the spreadsheet, then highlight mismatches on vendor-totals.xlsx",
+    "Run check_totals.py to fill in the totals in vendor-totals.xlsx",
+    "Run check_totals.py, highlighting mismatches in vendor-totals.xlsx",
+    "Run check_totals.py and zorble a.csv and vendor-totals.xlsx",
+    "Run check_totals.py with the results in vendor-totals.xlsx",
+    "Run export.py, with the result in totals.csv",
+    "Run a script that converts data.csv to JSON",
+    "Run check_totals.py and correct the totals",
+    "Run check_totals.py on vendor-totals.xlsx and bold the grand total",
   ])("leaves a step that also asks for a file alone: %s", (description) => {
     expect(restOfScriptRunStep(description)).toBeNull();
   });
@@ -49,8 +70,20 @@ describe("restOfScriptRunStep", () => {
     expect(restOfScriptRunStep(description)).toBeNull();
   });
 
-  it("keeps a file that may be an output for the caller to check", () => {
-    expect(restOfScriptRunStep("Run export.py, with the result in totals.csv")).toContain(
+  it.each([
+    "Run check_totals.py and compare the result with vendor-totals.xlsx",
+    "Run check_totals.py to compare totals and amounts in vendor-totals.xlsx",
+    "Run check_totals.py, passing vendor-totals.xlsx",
+    "Run check_totals.py and send vendor-totals.xlsx",
+    "Use check_totals.py to verify vendor-totals.xlsx",
+    "Verify that vendor-totals.xlsx is right with check_totals.py",
+    "Run check_totals.py without correcting vendor-totals.xlsx",
+  ])("reads a file that is only looked at as an input: %s", (description) => {
+    expect(restOfScriptRunStep(description)).not.toBeNull();
+  });
+
+  it("keeps a file that may not exist yet for the caller to check", () => {
+    expect(restOfScriptRunStep("Run export.py and compare the result with totals.csv")).toContain(
       "totals.csv",
     );
   });
@@ -77,4 +110,20 @@ describe("commandChangesFilesDirectly", () => {
     "npm run build",
     "bash scripts/build.sh -v",
   ])("is false for %s", (command) => expect(commandChangesFilesDirectly(command)).toBe(false));
+});
+
+describe("scriptRunNeedsShell", () => {
+  it.each([
+    "Run check_totals.py on the spreadsheet",
+    "Run the check script on the spreadsheet",
+    "Execute the tests in tests/a.test.ts",
+    "Run `npm run build`",
+  ])("is true for %s", (description) => expect(scriptRunNeedsShell(description)).toBe(true));
+
+  // Other tools do these: a browser, run_applescript, a database connector.
+  it.each([
+    "Run the tests in the browser",
+    "Run the AppleScript script that lists my notes",
+    "Run schema.sql on the database",
+  ])("is false for %s", (description) => expect(scriptRunNeedsShell(description)).toBe(false));
 });

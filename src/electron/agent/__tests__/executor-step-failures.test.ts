@@ -5050,7 +5050,7 @@ relationship_memory:
       const contract = run.resolveStepExecutionContract(step);
       expect(contract.requiresMutation).toBe(false);
       expect(contract.requiresArtifactEvidence).toBe(false);
-      expect(Array.from(contract.requiredTools)).toEqual([]);
+      expect(Array.from(contract.requiredTools)).toEqual(["run_command"]);
     });
 
     it.each([
@@ -5060,9 +5060,78 @@ relationship_memory:
       "Run check_totals.py, then add a grand total to vendor-totals.xlsx",
       "Write scripts/report.py and run it",
       "Fix check_totals.py and run it on vendor-totals.xlsx",
+      "Run check_totals.py and correct vendor-totals.xlsx",
+      "Run check_totals.py and highlight mismatches in vendor-totals.xlsx",
+      "Run check_totals.py to fill in the totals in vendor-totals.xlsx",
     ])("still requires the file change a step asks for: %s", (description) => {
       const { run, step } = prepareStep(description);
       expect(run.resolveStepExecutionContract(step).mode).toBe("mutation_required");
+    });
+
+    it("does not complete a step that only said it corrected the file", async () => {
+      const { step } = await runStep("Run check_totals.py and correct vendor-totals.xlsx");
+      expect(step.status).toBe("failed");
+      expect(String(step.error)).toContain("contract_unmet_write_required");
+    });
+
+    it.each([
+      "Run check_totals.py on the spreadsheet",
+      "Run check_totals.py on vendor-totals.xlsx",
+      "Verify the totals with the check script",
+    ])("does not complete without running the script: %s", async (description) => {
+      const { run, step } = prepareStep(description, [textResponse("All totals match.")]);
+      await run.executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(String(step.error)).toContain("Missing successful calls for: run_command");
+    });
+
+    it("reminds the model once to run the script", async () => {
+      const { run, step } = prepareStep("Run check_totals.py on the spreadsheet", [
+        textResponse("All totals match."),
+        toolUseResponse("run_command", { command: checkCommand }),
+      ]);
+      run.toolRegistry.executeTool = vi.fn(async () => ({
+        success: true,
+        stdout: "All 4 vendor totals match.\n",
+        stderr: "",
+        exitCode: 0,
+      }));
+      await run.executeStep(step);
+      expect(String(step.error || "")).toBe("");
+      expect(step.status).toBe("completed");
+      expect(run.toolRegistry.executeTool).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not ask for a command the task can't run", async () => {
+      const description = "Run check_totals.py on the spreadsheet";
+      const noShell = prepareStep(description);
+      noShell.run.toolRegistry.getTools = () => [{ name: "read_file" }];
+      const restricted = prepareStep(description);
+      restricted.run.task.agentConfig = { toolRestrictions: ["run_command"] };
+      for (const { run, step } of [noShell, restricted]) {
+        const contract = run.resolveStepExecutionContract(step);
+        expect(contract.requiresMutation).toBe(false);
+        expect(Array.from(contract.requiredTools)).toEqual([]);
+      }
+    });
+
+    it("leaves the tools to a plan that declared its outputs or tools", () => {
+      const { run, step } = prepareStep("Run check_totals.py on the spreadsheet");
+      const requiredTools = (fields: Any) =>
+        Array.from(run.resolveStepExecutionContract({ ...step, ...fields }).requiredTools);
+      expect(requiredTools({ outputs: [] })).toEqual([]);
+      expect(requiredTools({ requiredTools: ["read_file"] })).toEqual(["read_file"]);
+    });
+
+    it("counts a script that ran before the step paused for an event", async () => {
+      const { run, step } = prepareStep("Run check_totals.py on the spreadsheet");
+      run.getStepWorkBeforeWait = () => ({
+        startedAt: Date.now() - 5_000,
+        tools: ["run_command"],
+      });
+      await run.executeStep(step);
+      expect(String(step.error || "")).toBe("");
+      expect(step.status).toBe("completed");
     });
 
     it("completes once the script ran, without asking for a write", async () => {

@@ -926,6 +926,7 @@ import {
   commandChangesFilesDirectly,
   namedScriptFiles,
   restOfScriptRunStep,
+  scriptRunNeedsShell,
 } from "./script-run-step";
 import { stepReadsOnlyImages } from "./step-image-inputs";
 import {
@@ -1260,6 +1261,8 @@ interface StepExecutionContract {
   requiredExtensions: string[];
   enforcementLevel: StepContractEnforcementLevel;
   contractReason: string;
+  /** The step is to run a script, and only a command can do that. */
+  runsScript?: boolean;
   verificationMode: StepVerificationMode;
   artifactKind: StepArtifactKind;
   verificationPathDecisions?: VerificationArtifactPathDecision[];
@@ -15979,6 +15982,15 @@ ${transcript}
     }
   }
 
+  /** Whether this task is offered `run_command`, so that a step can be held to using it. */
+  private canRequireCommand(): boolean {
+    return (
+      this.isRegistryToolAvailable("run_command") &&
+      !this.isToolRestrictedByPolicy("run_command") &&
+      !this.hasExplicitBotTeamDelegationRequest()
+    );
+  }
+
   private resolveStepExecutionContract(step: PlanStep): StepExecutionContract {
     const descriptionRaw = String(step.description || "");
     const description = descriptionRaw.toLowerCase();
@@ -16063,11 +16075,20 @@ ${transcript}
       !outputsDeclared && this.isArtifactPreparationDeferredToLaterWrite(step);
     // "Read X", "Inspect A, B, and C", "Run check.py on X": the files such a step names are its
     // inputs. Forcing a write there made the model touch them or bootstrap a stub.
+    const mayBeInputsOnly =
+      !declaresOutputs && !verificationStep && !this.isSinglePlanStepForTaskArtifactOutput(step);
+    const onlyRunsScript = mayBeInputsOnly && this.onlyRunsScript(step);
     const inputsOnlyStep =
-      !declaresOutputs &&
-      !verificationStep &&
-      (isReadOnlyInspectionStep(descriptionRaw) || this.onlyRunsScript(step)) &&
-      !this.isSinglePlanStepForTaskArtifactOutput(step);
+      onlyRunsScript || (mayBeInputsOnly && isReadOnlyInspectionStep(descriptionRaw));
+    // No file shows that the script ran, so the command itself has to. A plan that declared the
+    // step's outputs or tools has said how it is done.
+    const runsScript =
+      onlyRunsScript &&
+      !outputsDeclared &&
+      requiredTools.size === 0 &&
+      scriptRunNeedsShell(descriptionRaw) &&
+      this.canRequireCommand();
+    if (runsScript) requiredTools.add("run_command");
     // Mutation constraints such as "Do not create or modify the target before
     // the wait" describe when a write must happen, not a separate edit action.
     // Keep those negated clauses out of the direct-edit tool inference so a
@@ -16339,6 +16360,7 @@ ${transcript}
       requiredExtensions: Array.from(requiredExtensions.values()),
       enforcementLevel: modeDetails.enforcementLevel,
       contractReason: modeDetails.contractReason,
+      runsScript,
       verificationMode,
       artifactKind,
       verificationPathDecisions,
@@ -38772,6 +38794,7 @@ Return ONLY a JSON object:
       // that answers in text three times will not write on the next nudge either;
       // without a cap every remaining iteration became another model call.
       let textOnlyMutationNudgeCount = 0;
+      let scriptRunNudgeInjected = false;
       const expectsImageVerification = stepContract.verificationMode === "image_file";
       const imageVerificationSince =
         typeof this.task.createdAt === "number"
@@ -39792,6 +39815,39 @@ Return ONLY a JSON object:
                         ? `Perform the required mutation now: ${describeRequiredToolsForNudge(pendingRequiredTools).join("; ")}. `
                         : "Perform a write_file/edit_file/create_document/canvas mutation now. ") +
                       "After the mutation succeeds, then provide the final confirmation.",
+                  ),
+                },
+              ],
+            });
+            continueLoop = true;
+            state.messages = messages;
+            return { continueLoop, emptyResponseCount };
+          }
+          if (
+            response.stopReason === "end_turn" &&
+            stepContract.runsScript &&
+            !requiredToolsAttempted.has("run_command") &&
+            !responseHasToolUse &&
+            !endsTurnToWait &&
+            !assistantAskedQuestion &&
+            !scriptRunNudgeInjected
+          ) {
+            // One reminder before the step fails: the script may have run in an earlier step, or
+            // the answer may be made up.
+            scriptRunNudgeInjected = true;
+            emptyResponseCount = appendAssistantResponseToConversationUtil(
+              messages,
+              response,
+              emptyResponseCount,
+            );
+            messages.push({
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: this.sanitizeFallbackInstruction(
+                    "This step is to run a script, and no command ran in it. Run the script now with run_command, " +
+                      "also when it ran in an earlier step, then report what it printed.",
                   ),
                 },
               ],

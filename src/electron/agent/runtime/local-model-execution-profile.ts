@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { estimateMessageTokens, estimateTokens } from "../context-manager";
+import { isOnlineTraceEngineModel } from "../llm/trace-engine-models";
 import type { LLMMessage, LLMTool } from "../llm/types";
 
 export const LOCAL_MODEL_EXECUTION_PROFILE_ID = "local-balanced-v1" as const;
@@ -55,13 +56,19 @@ const LOCAL_PROVIDER_TYPES = new Set([
   "mlx",
   "omlx",
   "rapid-mlx",
+  "trace-engine",
   "hf-agents",
 ]);
 
-export function isLocalInferenceProvider(providerType: string, baseUrl?: string): boolean {
+export function isLocalInferenceProvider(
+  providerType: string,
+  baseUrl?: string,
+  modelId?: string,
+): boolean {
   const normalizedType = String(providerType || "")
     .trim()
     .toLowerCase();
+  if (normalizedType === "trace-engine" && isOnlineTraceEngineModel(modelId)) return false;
   try {
     const url = new URL(String(baseUrl || ""));
     const isLoopback =
@@ -93,7 +100,7 @@ export function resolveLocalModelExecutionProfile(input: {
   const requested = resolveRequestedProfile(input.requestedProfile);
   if (
     requested !== LOCAL_MODEL_EXECUTION_PROFILE_ID ||
-    !isLocalInferenceProvider(input.providerType, input.baseUrl)
+    !isLocalInferenceProvider(input.providerType, input.baseUrl, input.modelId)
   ) {
     return { profile: null, trace: null };
   }

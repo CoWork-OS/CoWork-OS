@@ -384,6 +384,7 @@ import {
   type ProviderStopDiagnostic,
 } from "./llm/provider-outcome";
 import { getOllamaEffectiveContextWindow } from "./llm/ollama-provider";
+import { getTraceEngineContextWindow } from "./llm/trace-engine-models";
 import {
   getProviderImageCaps,
   loadImageFromFile,
@@ -45528,6 +45529,9 @@ Return ONLY a JSON object:
     this.contextManager = new ContextManager(selection.contextModelKey || this.modelKey, {
       ...(selection.providerType === "ollama"
         ? { contextWindowLimit: () => getOllamaEffectiveContextWindow(selection.modelId) }
+        : {}),
+      ...(selection.providerType === "trace-engine"
+        ? { contextWindow: getTraceEngineContextWindow(selection.modelId) }
         : {}),
       ...(modelOptions?.contextWindow ? { contextWindow: modelOptions.contextWindow } : {}),
     });

@@ -39,6 +39,7 @@ import {
   toTextToolProtocolMessages,
   withTextToolProtocolInstructions,
 } from "./text-tool-protocol";
+import { isTraceEnginePlanModel } from "./trace-engine-models";
 
 const OPENCODE_GO_KIMI_MAX_COMPLETION_TOKENS = 32_768;
 const logger = createLogger("openai-compatible-provider");
@@ -303,6 +304,11 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
   private async resolveModelForRequest(model: string, signal?: AbortSignal): Promise<string> {
     const normalized = this.normalizeModelForEndpoint(model || this.defaultModel);
+    if (this.type === "trace-engine" && isTraceEnginePlanModel(normalized)) {
+      throw new Error(
+        "CoWork doesn't use Claude or ChatGPT plans through Trace Engine. Choose another model.",
+      );
+    }
     if (!this.isAtomicChatProvider() || (normalized && normalized !== "auto")) {
       return normalized;
     }
@@ -918,6 +924,7 @@ export class OpenAICompatibleProvider implements LLMProvider {
 
       const models = data.data
         .filter((model: Any) => typeof model?.id === "string" && model.id.trim().length > 0)
+        .filter((model: Any) => this.type !== "trace-engine" || !isTraceEnginePlanModel(model.id))
         .map((model: Any) => ({
           id: model.id.trim(),
           name: model.id.trim(),

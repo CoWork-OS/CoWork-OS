@@ -610,6 +610,11 @@ Models on your own computers count as $0. Online models you add in Trace Engine,
 `cloud/...`, are not counted as free. `default` can be either, so its cost shows as unknown;
 select a model by name if you use cost limits.
 
+CoWork leaves out the models Trace Engine runs on your Claude or ChatGPT plan and refuses them by
+name. It can't tell when `default` points to one, so don't choose a plan model as the default in
+Trace Engine. For local models and `default`, CoWork plans for a 16,384-token context, the least
+Trace Engine 0.4.2 gives an app.
+
 ## Atomic Chat (Local)
 
 CoWork can connect to an already-running [Atomic Chat](https://atomic.chat/)

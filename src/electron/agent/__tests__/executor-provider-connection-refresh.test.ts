@@ -126,6 +126,33 @@ describe("TaskExecutor provider connection refresh", () => {
     ]);
   });
 
+  it("plans for the context Trace Engine gives its local models", () => {
+    vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+      providerType: "trace-engine",
+      modelKey: "default",
+      customProviders: { "trace-engine": { apiKey: "fixture" } },
+    } as LLMSettings);
+    const windowFor = (modelKey: string, modelOptions?: { contextWindow: number }) => {
+      const executor = executorWith(undefined, "");
+      executor.task.agentConfig = {
+        providerType: "trace-engine",
+        modelKey,
+        modelPinned: true,
+        ...(modelOptions ? { modelOptions } : {}),
+      };
+      executor.applyResolvedProviderSelection(
+        LLMProviderFactory.resolveTaskModelSelection(executor.task.agentConfig),
+      );
+      return executor.contextManager.getModelTokenLimit();
+    };
+    expect(windowFor("default")).toBe(16_384);
+    expect(windowFor("gemma4:e4b")).toBe(16_384);
+    expect(windowFor("gemma4:e4b", { contextWindow: 65_536 })).toBe(65_536);
+    expect(windowFor("cloud/openai/gpt-4.1")).toBe(
+      new ContextManager("gpt-4.1").getModelTokenLimit(),
+    );
+  });
+
   it("rebuilds the client when the saved key or base URL of the same provider changes", async () => {
     const oldProvider = {
       type: "openai-compatible",

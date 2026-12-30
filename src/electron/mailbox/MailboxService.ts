@@ -29,6 +29,7 @@ import { createLogger } from "../utils/logger";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { isDeepStrictEqual } from "util";
 import { ChannelStore } from "../database/repositories";
 
 import { LLMProviderFactory } from "../agent/llm/provider-factory";
@@ -1750,6 +1751,18 @@ function guessMimeType(filename: string): string {
   if (ext === ".pptx")
     return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
   return "application/octet-stream";
+}
+
+/** The exact email that sending a stored draft produces. */
+export interface MailboxDraftEmail {
+  threadId: string;
+  draftId: string;
+  provider: MailboxProvider;
+  to: string[];
+  subject: string;
+  body: string;
+  /** AgentMail answers everyone on this message, so it has the last word on the recipients. */
+  replyAll?: { inboxId: string; providerMessageId: string };
 }
 
 export class MailboxService {
@@ -6010,8 +6023,21 @@ export class MailboxService {
     return result;
   }
 
+  /** The email that `applyAction` would send for a draft, so a person can approve that email. */
+  async previewDraftSend(
+    input: Pick<MailboxApplyActionInput, "proposalId" | "threadId" | "draftId">,
+  ): Promise<MailboxDraftEmail> {
+    const threadId = input.threadId || (await this.threadIdFromProposal(input.proposalId));
+    if (!threadId) throw new Error("Missing threadId or proposalId for mailbox action");
+    const thread = await this.getThreadCore(threadId);
+    if (!thread) throw new Error("Mailbox thread not found");
+    return (await this.composeDraftEmail(thread, input.draftId)).email;
+  }
+
+  /** With `approvedEmail`, a draft is sent only while it still produces exactly that email. */
   async applyAction(
     input: MailboxApplyActionInput,
+    approvedEmail?: MailboxDraftEmail,
   ): Promise<{ success: boolean; action: string; threadId?: string }> {
     if (input.type === "dismiss_proposal" && input.proposalId) {
       await this.updateProposalStatus(input.proposalId, "dismissed");
@@ -6116,10 +6142,12 @@ export class MailboxService {
           });
           break;
         case "send_draft":
-          await this.applySendDraft(thread, input.draftId, {
-            subject: input.draftSubject,
-            body: input.draftBody,
-          });
+          await this.applySendDraft(
+            thread,
+            input.draftId,
+            { subject: input.draftSubject, body: input.draftBody },
+            approvedEmail,
+          );
           break;
         case "discard_draft":
           await this.applyDiscardDraft(thread, input.draftId);
@@ -9504,11 +9532,11 @@ export class MailboxService {
     await this.sql.run("applyAction_1", [Date.now(), thread.id]);
   }
 
-  private async applySendDraft(
+  private async composeDraftEmail(
     thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
     draftId?: string,
     override?: { subject?: string; body?: string },
-  ): Promise<void> {
+  ): Promise<{ draft: MailboxDraftSuggestion; email: MailboxDraftEmail }> {
     const drafts = await this.getDraftsForThread(thread.id);
     const draft = draftId ? drafts.find((entry) => entry.id === draftId) : drafts[0];
     if (!draft) throw new Error("Draft not found");
@@ -9516,8 +9544,47 @@ export class MailboxService {
     const recipient = thread.participants[0]?.email;
     if (!recipient) throw new Error("No recipient found for draft");
 
-    const subject = override?.subject?.trim() || draft.subject;
-    const body = override?.body ?? draft.body;
+    const email: MailboxDraftEmail = {
+      threadId: thread.id,
+      draftId: draft.id,
+      provider: thread.provider,
+      to: [recipient],
+      subject: override?.subject?.trim() || draft.subject,
+      body: override?.body ?? draft.body,
+    };
+    if (thread.provider !== "agentmail") return { draft, email };
+
+    const account = this.parseAgentMailAccountId(thread.accountId);
+    const latestInbound = [...thread.messages]
+      .filter((message) => message.direction === "incoming")
+      .sort((a, b) => b.receivedAt - a.receivedAt)[0];
+    if (!account || !latestInbound) {
+      throw new Error("Unable to resolve AgentMail reply target.");
+    }
+    const { from, to, cc, providerMessageId } = latestInbound;
+    return {
+      draft,
+      email: {
+        ...email,
+        to: [...(from ? [from] : []), ...to, ...cc].map((participant) => participant.email),
+        replyAll: { inboxId: account.inboxId, providerMessageId },
+      },
+    };
+  }
+
+  private async applySendDraft(
+    thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
+    draftId?: string,
+    override?: { subject?: string; body?: string },
+    approvedEmail?: MailboxDraftEmail,
+  ): Promise<void> {
+    const { draft, email } = await this.composeDraftEmail(thread, draftId, override);
+    if (approvedEmail && !isDeepStrictEqual(email, approvedEmail)) {
+      throw new Error(
+        "The draft or its recipients changed after approval. Ask for approval again.",
+      );
+    }
+    const { subject, body, replyAll } = email;
 
     if (subject !== draft.subject || body !== draft.body) {
       await this.sql.run("applySendDraft_1", [subject, body, Date.now(), draft.id]);
@@ -9527,7 +9594,7 @@ export class MailboxService {
       const settings = GoogleWorkspaceSettingsManager.loadSettings();
       const raw = Buffer.from(
         [
-          `To: ${toHeaderValue(recipient)}`,
+          `To: ${toHeaderValue(email.to[0])}`,
           `Subject: ${toHeaderValue(subject)}`,
           "MIME-Version: 1.0",
           'Content-Type: text/plain; charset="UTF-8"',
@@ -9547,17 +9614,10 @@ export class MailboxService {
           threadId: thread.providerThreadId,
         },
       });
-    } else if (thread.provider === "agentmail") {
-      const account = this.parseAgentMailAccountId(thread.accountId);
-      const latestInbound = [...thread.messages]
-        .filter((message) => message.direction === "incoming")
-        .sort((a, b) => b.receivedAt - a.receivedAt)[0];
-      if (!account || !latestInbound) {
-        throw new Error("Unable to resolve AgentMail reply target.");
-      }
+    } else if (replyAll) {
       await this.getAgentMailClient().replyAllMessage(
-        account.inboxId,
-        latestInbound.providerMessageId,
+        replyAll.inboxId,
+        replyAll.providerMessageId,
         {
           text: body,
           subject,
@@ -9570,7 +9630,7 @@ export class MailboxService {
       const client = this.createStandardEmailClient(channel.id, cfg);
       await dispatchExternal(() =>
         client.sendEmail({
-          to: recipient,
+          to: email.to[0],
           subject,
           text: body,
         }),

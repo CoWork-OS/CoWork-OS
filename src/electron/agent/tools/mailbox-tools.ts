@@ -2,7 +2,7 @@ import { dispatchExternal } from "../runtime/external-action";
 import type Database from "better-sqlite3";
 import { Workspace } from "../../../shared/types";
 import { AgentDaemon } from "../daemon";
-import { MailboxService } from "../../mailbox/MailboxService";
+import { MailboxService, type MailboxDraftEmail } from "../../mailbox/MailboxService";
 import { recordUntrustedContentRead } from "../security/untrusted-content-source";
 import type {
   MailboxComposeDraftInput,
@@ -65,7 +65,6 @@ const MUTATING_ACTION_TYPES = new Set([
   "trash",
   "mark_read",
   "label",
-  "send_draft",
   "discard_draft",
   "schedule_event",
 ]);
@@ -116,6 +115,23 @@ const MAILBOX_CONTENT_ACTIONS = new Set<string>([
   "review_bulk_action",
 ]);
 
+/** What the approval shows. The email card and the approval dialog read it. */
+function reviewedDraftEffect(email: MailboxDraftEmail): Record<string, unknown> {
+  return {
+    version: 1,
+    provider: "mailbox",
+    operation: "send_draft",
+    message: {
+      to: email.to,
+      subject: email.subject,
+      body: email.body,
+      notes: email.replyAll
+        ? ["AgentMail replies to everyone on the last message and picks the final recipients."]
+        : [],
+    },
+  };
+}
+
 export class MailboxTools {
   private mailboxService: MailboxService;
 
@@ -134,6 +150,39 @@ export class MailboxTools {
 
   isAvailable(): boolean {
     return this.mailboxService.isAvailable();
+  }
+
+  /** Asks about the exact email, then sends that email or nothing. */
+  private async sendDraft(input: MailboxActionInput): Promise<Any> {
+    const email = await this.mailboxService.previewDraftSend({
+      proposalId: input.proposal_id,
+      threadId: input.thread_id,
+      draftId: input.draft_id,
+    });
+    const approved = await this.daemon.requestApproval(
+      this.taskId,
+      "external_service",
+      "Send an inbox draft",
+      {
+        thread_id: email.threadId,
+        proposal_id: input.proposal_id,
+        draft_id: email.draftId,
+        action_type: input.type,
+        reviewedEffect: reviewedDraftEffect(email),
+      },
+    );
+    if (!approved) throw new Error("User denied mailbox action");
+    return dispatchExternal(() =>
+      this.mailboxService.applyAction(
+        {
+          proposalId: input.proposal_id,
+          threadId: email.threadId,
+          type: "send_draft",
+          draftId: email.draftId,
+        },
+        email,
+      ),
+    );
   }
 
   async executeAction(input: MailboxActionInput): Promise<Any> {
@@ -247,6 +296,10 @@ export class MailboxTools {
       }
       case "apply_action":
         if (!input.type) throw new Error("Missing type for apply_action");
+        if (input.type === "send_draft") {
+          data = await this.sendDraft(input);
+          break;
+        }
         if (MUTATING_ACTION_TYPES.has(input.type)) {
           const approved = await this.daemon.requestApproval(
             this.taskId,

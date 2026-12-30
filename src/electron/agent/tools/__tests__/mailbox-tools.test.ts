@@ -7,6 +7,8 @@ const listThreads = vi.fn();
 const listThreadsForAccount = vi.fn();
 const getThread = vi.fn();
 const getThreadForAccount = vi.fn();
+const previewDraftSend = vi.fn();
+const applyAction = vi.fn();
 
 vi.mock("../../../mailbox/MailboxService", () => ({
   MailboxService: class {
@@ -17,9 +19,12 @@ vi.mock("../../../mailbox/MailboxService", () => ({
     listThreadsForAccount = listThreadsForAccount;
     getThread = getThread;
     getThreadForAccount = getThreadForAccount;
+    previewDraftSend = previewDraftSend;
+    applyAction = applyAction;
   },
 }));
 
+import { buildAssistantApprovalRequest } from "../../assistant-approval";
 import { MailboxTools } from "../mailbox-tools";
 
 describe("MailboxTools", () => {
@@ -31,6 +36,79 @@ describe("MailboxTools", () => {
     listThreadsForAccount.mockReset();
     getThread.mockReset();
     getThreadForAccount.mockReset();
+    previewDraftSend.mockReset();
+    applyAction.mockReset();
+  });
+
+  describe("sending a draft", () => {
+    const email = {
+      threadId: "thread-1",
+      draftId: "draft-1",
+      provider: "gmail",
+      to: ["reader@example.com"],
+      subject: "Weekly report",
+      body: "The numbers are in.",
+    };
+    const requestApproval = vi.fn();
+    const send = (input: Record<string, unknown> = {}) =>
+      new MailboxTools(
+        { id: "workspace-1" } as Any,
+        { logEvent: vi.fn(), requestApproval } as Any,
+        "task-1",
+        {} as Any,
+      ).executeAction({ action: "apply_action", type: "send_draft", ...input });
+
+    beforeEach(() => {
+      previewDraftSend.mockResolvedValue(email);
+      requestApproval.mockReset().mockResolvedValue(true);
+    });
+
+    it("shows the email on the approval card and sends exactly that email", async () => {
+      await send({ thread_id: "thread-1" });
+
+      const [, type, description, details] = requestApproval.mock.calls[0];
+      const [question] = buildAssistantApprovalRequest(type, description, details).questions;
+      expect(question.actionCard).toMatchObject({
+        kind: "email",
+        provider: "mailbox",
+        operation: "send_draft",
+        to: { items: ["reader@example.com"], omitted: 0 },
+        subject: "Weekly report",
+        texts: [{ label: "Message", text: "The numbers are in." }],
+        notes: [],
+      });
+      // The draft was not named, so the one on the card is.
+      expect(applyAction).toHaveBeenCalledWith(
+        { proposalId: undefined, threadId: "thread-1", type: "send_draft", draftId: "draft-1" },
+        email,
+      );
+    });
+
+    it("says that AgentMail picks the final recipients", async () => {
+      previewDraftSend.mockResolvedValue({
+        ...email,
+        provider: "agentmail",
+        replyAll: { inboxId: "inbox-1", providerMessageId: "m-1" },
+      });
+      await send({ thread_id: "thread-1" });
+      const [, type, description, details] = requestApproval.mock.calls[0];
+      const [question] = buildAssistantApprovalRequest(type, description, details).questions;
+      expect(question.actionCard).toMatchObject({
+        notes: [expect.stringContaining("picks the final recipients")],
+      });
+    });
+
+    it("sends nothing when the person says no", async () => {
+      requestApproval.mockResolvedValue(false);
+      await expect(send({ thread_id: "thread-1" })).rejects.toThrow("User denied mailbox action");
+      expect(applyAction).not.toHaveBeenCalled();
+    });
+
+    it("does not ask when there is no email to show", async () => {
+      previewDraftSend.mockRejectedValue(new Error("Draft not found"));
+      await expect(send({ thread_id: "thread-1" })).rejects.toThrow("Draft not found");
+      expect(requestApproval).not.toHaveBeenCalled();
+    });
   });
 
   it("creates a product mailbox compose frame for assistant-generated drafts", async () => {

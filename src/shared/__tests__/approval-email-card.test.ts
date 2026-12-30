@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { sanitizeTimelinePayloadForStorage } from "../../electron/agent/timeline-payload-sanitizer";
-import { actionCardButtonLabel, normalizeApprovalActionCard } from "../approval-action-card";
+import {
+  actionCardButtonLabel,
+  actionCardProviderLabel,
+  normalizeApprovalActionCard,
+} from "../approval-action-card";
 import {
   EMAIL_CARD_MAX_ITEM_CHARS,
   EMAIL_CARD_MAX_ITEMS,
@@ -29,6 +33,14 @@ describe("normalizeApprovalActionCard for an email", () => {
     expect(card.to?.omitted).toBe(30);
     expect(card.texts[0].omittedChars).toBe(5_000);
     expect(normalizeApprovalActionCard(JSON.parse(JSON.stringify(card)))).toEqual(card);
+  });
+
+  it("keeps an email from the inbox apart from a Gmail one", () => {
+    const inbox = { ...card, provider: "mailbox" as const };
+    expect(normalizeApprovalActionCard(inbox)).toEqual(inbox);
+    expect(actionCardProviderLabel(inbox)).toBe("Inbox");
+    expect(actionCardProviderLabel(card)).toBe("Gmail");
+    expect(normalizeApprovalActionCard({ ...card, provider: "other" })).toBeUndefined();
   });
 
   it("counts entries that are no longer text as left out", () => {

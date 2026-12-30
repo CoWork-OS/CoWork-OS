@@ -8890,124 +8890,96 @@ a,
   position: fixed;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   z-index: var(--layer-toast);
   pointer-events: none;
 }
 
-/* Regular notifications: top-right, below window controls — constrained to right sidebar width */
+/* Regular notifications: top-right, 8px inside the page below the title bar */
 .toast-container-top-right {
-  top: 48px;
+  top: 56px;
   right: 16px;
-  align-items: flex-end;
-  max-width: calc(var(--right-panel-width) - 16px);
-}
-
-.toast-container-top-right .toast {
-  min-width: 180px;
-  max-width: 100%;
+  width: min(320px, calc(100vw - 32px));
 }
 
 /* Approval / shell-authorization notifications: centered */
 .toast-container-center {
   top: 50%;
   left: 50%;
+  width: min(360px, calc(100vw - 32px));
   transform: translate(-50%, -50%);
-  align-items: center;
 }
 
 .toast {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 10px 12px 14px;
   background: var(--color-bg-elevated);
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
   backdrop-filter: blur(16px) saturate(180%);
   -webkit-backdrop-filter: blur(16px) saturate(180%);
-  min-width: 280px;
-  max-width: 400px;
-  animation: slideInRight 0.3s var(--ease-out);
+  animation: toast-in 0.2s var(--ease-out);
   pointer-events: auto;
 }
 
-@keyframes slideInRight {
+@keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateX(100%);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateX(0);
+    transform: translateY(-6px);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  @keyframes slideInRight {
+  @keyframes toast-in {
     from {
       opacity: 0;
     }
   }
 }
 
-.toast-success {
-  border-left: 3px solid var(--color-success);
-}
-
-.toast-error {
-  border-left: 3px solid var(--color-error);
-}
-
-.toast-info {
-  border-left: 3px solid var(--color-accent);
-}
-
+/* The icon alone carries the status colour. It sits on the title's first line. */
 .toast-icon {
-  width: 24px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  font-size: 12px;
-  font-weight: 700;
   flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .toast-icon-success {
-  background: var(--color-success);
-  color: white;
+  color: var(--color-success);
 }
 
 .toast-icon-error {
-  background: var(--color-error);
-  color: white;
+  color: var(--color-error);
+}
+
+.toast-icon-warning {
+  color: var(--color-warning);
 }
 
 .toast-icon-info {
-  background: var(--color-accent);
-  color: var(--color-bg-primary);
+  color: var(--color-text-secondary);
 }
 
 .toast-content {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .toast-title {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 18px;
   color: var(--color-text-primary);
-  margin-bottom: 2px;
 }
 
 .toast-message {
+  margin-top: 2px;
   font-size: 12px;
   color: var(--color-text-secondary);
-  line-height: 1.4;
+  line-height: 17px;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -9017,6 +8989,9 @@ a,
 .toast-dismiss {
   width: 24px;
   height: 24px;
+  /* Centres the button on the title line without making the toast taller. */
+  margin: -3px 0;
+  padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -9024,7 +8999,7 @@ a,
   border: none;
   color: var(--color-text-muted);
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: 6px;
   flex-shrink: 0;
   transition:
     background 0.15s ease,
@@ -9036,61 +9011,46 @@ a,
   color: var(--color-text-primary);
 }
 
-.toast-with-action {
-  flex-wrap: wrap;
-}
-
-/* Completion-with-outputs: clearer hierarchy, primary CTA stands out */
-.toast-success.toast-with-action .toast-message {
-  font-weight: 500;
-  color: var(--color-text-primary);
-  -webkit-line-clamp: 2;
-}
-
 .toast-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   margin-top: 10px;
 }
 
+/* Same pills as the approval card (.input-request-submit and -dismiss). */
 .toast-action-btn {
-  padding: 6px 12px;
-  background: var(--color-accent);
-  color: white;
-  border: none;
-  border-radius: 6px;
-  font-size: 12px;
+  height: 28px;
+  padding: 0 12px;
+  background: var(--color-text-primary);
+  color: var(--color-bg-primary);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   transition:
-    background 0.15s var(--ease-out),
-    transform 0.1s var(--ease-out);
-}
-
-.toast-action-btn:active {
-  transform: scale(0.98);
+    background 0.12s ease,
+    opacity 0.12s ease;
 }
 
 .toast-action-btn:hover {
-  background: var(--color-accent-hover);
+  opacity: 0.88;
 }
 
 .toast-action-btn-secondary {
-  background: var(--color-bg-hover);
+  border-color: var(--color-border);
+  background: transparent;
   color: var(--color-text-primary);
 }
 
 .toast-action-btn-secondary:hover {
-  background: var(--color-bg-tertiary);
+  background: var(--color-bg-hover);
+  opacity: 1;
 }
 
 .toast-action-btn-danger {
   background: var(--color-error);
-}
-
-.toast-action-btn-danger:hover {
-  background: #dc2626;
 }
 
 /* ===== Quick Task FAB ===== */
@@ -21735,11 +21695,6 @@ a,
 
 .density-focused .toast-container {
   font-family: var(--font-ui);
-}
-
-.density-focused .toast {
-  font-family: var(--font-ui);
-  border-radius: 10px;
 }
 
 .step-indicator {

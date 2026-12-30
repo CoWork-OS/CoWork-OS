@@ -1,4 +1,5 @@
 import type { TaskEvent } from "../../../shared/types";
+import { APPROVAL_CARD_QUESTION_IDS } from "../../utils/approval-receipts";
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { isTaskTurnTerminalEvent } from "../../utils/task-turn-timing";
 import {
@@ -113,18 +114,26 @@ function getCallKey(event: TaskEvent): string | undefined {
 function findCallsAwaitingApproval(events: TaskEvent[]): Set<TaskEvent> {
   const openApprovals = new Set<unknown>();
   const unfinishedCalls = new Map<string, TaskEvent>();
+  let batch: unknown;
   for (const event of events) {
     const type = getEffectiveTaskEventType(event);
     const payload = asObject(event.payload);
     const key = getCallKey(event);
     if (type === "tool_call" && key) {
+      // The model is asked again only after every call of a batch has ended. A blocked call leaves
+      // no outcome with its id, so it would look unfinished for good.
+      const callBatch = payload.groupId ?? event.groupId;
+      if (callBatch !== batch) unfinishedCalls.clear();
+      batch = callBatch;
       unfinishedCalls.set(key, event);
     } else if (isToolOutcomeEvent(event) && key) {
       unfinishedCalls.delete(key);
     } else if (type === "input_request_created") {
       const request = asObject(payload.request);
       const questions = Array.isArray(request.questions) ? request.questions : [];
-      if (questions.some((question) => asObject(question).id === "approval_decision")) {
+      if (
+        questions.some((question) => APPROVAL_CARD_QUESTION_IDS.has(String(asObject(question).id)))
+      ) {
         openApprovals.add(request.id);
       }
     } else if (type === "input_request_resolved" || type === "input_request_dismissed") {

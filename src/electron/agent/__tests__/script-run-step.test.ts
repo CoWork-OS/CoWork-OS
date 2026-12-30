@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { restOfScriptRunStep } from "../script-run-step";
+import { commandChangesFilesDirectly, restOfScriptRunStep } from "../script-run-step";
 
 describe("restOfScriptRunStep", () => {
   it.each([
@@ -59,4 +59,22 @@ describe("restOfScriptRunStep", () => {
     expect(restOfScriptRunStep("Run `python3 check.py 2>/dev/null`")).not.toBeNull();
     expect(restOfScriptRunStep("Run `python3 check.py 2>&1`")).not.toBeNull();
   });
+});
+
+describe("commandChangesFilesDirectly", () => {
+  it.each([
+    "sed -i '' 's/a/b/' check.py && python3 check.py",
+    "echo ok > check.py",
+    'python3 -c \'open("a", "w")\'',
+    "python3 - <<EOF",
+    "cp a.py check.py",
+  ])("is true for %s", (command) => expect(commandChangesFilesDirectly(command)).toBe(true));
+
+  it.each([
+    "python3 check.py totals.xlsx",
+    "cd scripts && ./build.sh 2>&1",
+    "python3 check.py > /dev/null",
+    "npm run build",
+    "bash scripts/build.sh -v",
+  ])("is false for %s", (command) => expect(commandChangesFilesDirectly(command)).toBe(false));
 });

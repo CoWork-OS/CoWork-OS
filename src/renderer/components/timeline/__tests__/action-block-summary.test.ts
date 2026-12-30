@@ -209,6 +209,20 @@ describe("buildActionBlockSummary", () => {
       expect(summary.summary).toBe("Waiting for approval");
     });
 
+    it("does not change the row of an earlier call that was blocked", () => {
+      const inBatch = (entry: TaskEvent, groupId: string) => ({
+        ...entry,
+        payload: { ...(entry.payload as object), groupId },
+      });
+      const blocked = inBatch(call("blocked", "run_command", 900), "batch-1");
+      const said = event("said", "assistant_message", 950, { message: "Next." });
+      const summary = buildActionBlockSummary(
+        [blocked],
+        [blocked, said, inBatch(command, "batch-2"), ...asked],
+      );
+      expect(summary.activityPhrase).toBe("Ran a command");
+    });
+
     it("is described as run once it was allowed", () => {
       const summary = buildActionBlockSummary(
         [...spreadsheet, command],

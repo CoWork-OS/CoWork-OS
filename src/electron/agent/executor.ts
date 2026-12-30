@@ -918,7 +918,11 @@ import {
   REMOTE_ACTION_CONTRACT_REASON,
   REMOTE_ACTION_MODE_LABEL,
 } from "./remote-step-contract";
-import { restOfScriptRunStep } from "./script-run-step";
+import {
+  commandChangesFilesDirectly,
+  namedScriptFiles,
+  restOfScriptRunStep,
+} from "./script-run-step";
 import { stepReadsOnlyImages } from "./step-image-inputs";
 import {
   describeRequiredToolsForNudge,
@@ -1267,6 +1271,8 @@ interface MutationEvidence {
   size_bytes: number | null;
   /** When the file was last written, to tell later whether another step wrote it again. */
   mtime_ms?: number;
+  /** The shell command that wrote the file. */
+  command?: string;
   observed_event_type?: string | null;
 }
 
@@ -29106,11 +29112,42 @@ You are continuing a previous conversation. The context from the previous conver
   private onlyRunsScript(step: PlanStep): boolean {
     const rest = restOfScriptRunStep(step.description);
     if (rest === null) return false;
+    // A script that is not there yet has to be written before it can run.
+    if (!namedScriptFiles(step.description).every((file) => this.scriptMayExist(file)))
+      return false;
     const restStep = { ...step, description: rest };
     return (
       this.extractStepPathCandidates(restStep).length === 0 ||
       this.stepNamesOnlyExistingFiles(restStep)
     );
+  }
+
+  /** False only when the script is surely missing. A step may name one in a subfolder by its name. */
+  private scriptMayExist(file: string): boolean {
+    const root = this.workspace?.path;
+    if (!root || file.startsWith("~")) return true;
+    const absolute = path.resolve(root, file);
+    if (!this.canReadWorkspacePath(absolute) || fs.existsSync(absolute)) return true;
+    if (path.isAbsolute(file)) return false;
+    const suffix = path.sep + path.normalize(file);
+    let entriesLeft = 2000;
+    const pending = [root];
+    for (let folder = pending.shift(); folder; folder = pending.shift()) {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(folder, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entriesLeft-- <= 0) return true;
+        const child = path.join(folder, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name !== "node_modules" && entry.name !== ".git") pending.push(child);
+        } else if (child.endsWith(suffix)) return true;
+      }
+    }
+    return false;
   }
 
   /** Every file the step names already exists and is readable in the workspace. */
@@ -41457,6 +41494,9 @@ Return ONLY a JSON object:
                             const mutationAttemptObserved =
                               this.isFileMutationTool(content.name) || Boolean(evidence);
                             if (evidence) {
+                              if (canonicalizeToolNameUtil(content.name) === "run_command") {
+                                evidence.command = String(content.input?.command ?? "");
+                              }
                               mutationEvidence.push(evidence);
                               this.emitEvent("log", {
                                 metric: "mutation_evidence_recorded",
@@ -42943,7 +42983,11 @@ Return ONLY a JSON object:
       // A step told to run a script answers for what else it writes, not for the script's files.
       const onlyItsScriptWrote =
         mutationEvidence.length > 0 &&
-        mutationEvidence.every((evidence) => evidence.canonical_tool === "run_command") &&
+        mutationEvidence.every(
+          (evidence) =>
+            evidence.canonical_tool === "run_command" &&
+            !commandChangesFilesDirectly(evidence.command ?? ""),
+        ) &&
         restOfScriptRunStep(step.description) !== null;
       if (
         !stepFailed &&

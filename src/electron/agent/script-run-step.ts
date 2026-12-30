@@ -36,6 +36,20 @@ const INPUT_FILE_REGEX =
 const NOT_A_CHANGE_REGEX =
   /\b(?:created|saved|written|generated|produced|updated|edited|stored)\s+(?:in|at|by|during)\s+(?:the\s+)?(?:(?:previous|prior|earlier|last|first)\s+)?steps?\b|\bmake\s+(?:sure|certain)\b|\b(?:the|this|these|those|your|our|its|any|each|every)\s+(?:build|change|draft|edit|fix|format|patch|update)\b/gi;
 
+/** The script files a step names, as written: "scripts/build.sh". */
+export function namedScriptFiles(description: string): string[] {
+  return String(description || "").match(new RegExp(SCRIPT_FILE, "gi")) ?? [];
+}
+
+// Commands that change files themselves, and code given on the command line instead of in a script.
+const DIRECT_FILE_CHANGE_REGEX =
+  /(?:^|[\s;&|(])(?:(?:sed|perl|ruby)\s[^|;&\n]*?-[a-z]*i|(?:tee|cp|mv|rm|touch|truncate|patch|dd|install|ln)\s|\S*(?:python[\d.]*|node|ruby|perl|php|(?:ba|z)?sh)\s+-(?:l?c|e|\s))|<<|(?<![-=\d&])>>?\s*(?!\/dev\/|[&\s])/i;
+
+/** Whether a command changes files itself, so that the change is not the work of a script it runs. */
+export function commandChangesFilesDirectly(command: string): boolean {
+  return DIRECT_FILE_CHANGE_REGEX.test(command);
+}
+
 /**
  * What a script step says besides running the script on its inputs, or null when the step does not
  * run one or also asks for a file to be created or changed. A file that is still named in the

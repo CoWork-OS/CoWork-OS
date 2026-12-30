@@ -5095,6 +5095,25 @@ relationship_memory:
       expect(String(step.error)).toContain("performed a workspace mutation");
     });
 
+    it("still fails a check step that edits the script through the shell", async () => {
+      const { run, step } = prepareStep("Verify the totals with the check script", [
+        toolUseResponse("run_command", { command: "sed -i '' 's/a/b/' check_totals.py" }),
+      ]);
+      run.toolRegistry.executeTool = vi.fn(async () => {
+        fs.writeFileSync(path.join(workspaceDir, "check_totals.py"), "always passes");
+        return { success: true, stdout: "", stderr: "", exitCode: 0 };
+      });
+      await run.executeStep(step);
+      expect(String(step.error)).toContain("performed a workspace mutation");
+    });
+
+    it("requires a script that does not exist yet, but finds one in a subfolder", () => {
+      const missing = prepareStep("Run split_vendors.py on vendor-totals.xlsx");
+      expect(missing.run.resolveStepExecutionContract(missing.step).mode).toBe("mutation_required");
+      const nested = prepareStep("Run build.sh on vendor-totals.xlsx");
+      expect(nested.run.resolveStepExecutionContract(nested.step).requiresMutation).toBe(false);
+    });
+
     it("does not blame a check for a file the step before it just wrote", async () => {
       ageFile("vendor-totals.xlsx", 400);
       const { step } = await runStep("Check that the totals in vendor-totals.xlsx are right");

@@ -128,6 +128,8 @@ export class MCPServerConnection extends EventEmitter {
   /** Bumped whenever the tool list changes, so an older manifest read is not kept. */
   private toolsGeneration = 0;
   private eventParamBindings = new Map<string, ParamHeaderBinding[]>();
+  /** This connection's one full event catalog read, which fills `eventParamBindings`. */
+  private eventCatalogRead: Promise<void> | null = null;
   private resources: MCPResource[] = [];
   private prompts: MCPPrompt[] = [];
   private reconnectAttempts = 0;
@@ -255,11 +257,13 @@ export class MCPServerConnection extends EventEmitter {
     items: T[],
     bindings: Map<string, ParamHeaderBinding[]>,
   ): T[] {
-    if (!(this.transport instanceof StreamableHttpTransport)) return items;
+    // Older protocol versions give `x-mcp-header` no meaning.
+    if (!this.modernProtocol || !(this.transport instanceof StreamableHttpTransport)) return items;
     const kept = items.filter((item) => {
       const found = paramHeaderBindings(item.inputSchema);
       if (found === null) {
         logger.warn(`Skipping ${kind} ${JSON.stringify(item.name)} from ${this.config.name}: invalid x-mcp-header annotation`);
+        bindings.delete(item.name);
         return false;
       }
       bindings.set(item.name, found);
@@ -294,10 +298,29 @@ export class MCPServerConnection extends EventEmitter {
       throw new Error(`MCP Events require a connected 2026-07-28 server: ${this.config.name}`);
     }
     if (!method.startsWith("events/")) throw new Error("Unsupported MCP Events method");
-    const result = await this.transport.sendRequest(method, params);
+    const transport = this.transport;
+    if (method !== "events/list" && transport instanceof StreamableHttpTransport) {
+      await (this.eventCatalogRead ??= this.readEventCatalog(transport));
+    }
+    const result = await transport.sendRequest(method, params);
     if (method !== "events/list" || !Array.isArray(result?.events)) return result;
-    if (!params?.cursor) this.eventParamBindings = new Map();
     return { ...result, events: this.withParamHeaders("event", result.events, this.eventParamBindings) };
+  }
+
+  /** Saved triggers call `events/*` without listing first. A failed read is retried on the next call. */
+  private async readEventCatalog(transport: MCPTransport): Promise<void> {
+    const seen = new Set<string | undefined>();
+    let cursor: string | undefined;
+    try {
+      do {
+        seen.add(cursor);
+        const page = await this.requestEventMethod("events/list", cursor ? { cursor } : undefined);
+        cursor = typeof page?.nextCursor === "string" ? page.nextCursor : undefined;
+      } while (cursor && !seen.has(cursor) && seen.size < 1000);
+    } catch (error) {
+      logger.warn(`Could not read the event catalog from ${this.config.name}:`, error);
+      if (this.transport === transport) this.eventCatalogRead = null;
+    }
   }
 
   /**
@@ -1055,6 +1078,8 @@ export class MCPServerConnection extends EventEmitter {
       this.transport = null;
     }
     this.setTools([]);
+    this.eventParamBindings = new Map();
+    this.eventCatalogRead = null;
     this.resources = [];
     this.prompts = [];
     this.subscribedResourceUris.clear();

@@ -40,7 +40,7 @@ describe("x-mcp-header bindings", () => {
 });
 
 describe("Streamable HTTP routing headers", () => {
-  it("sends Mcp-Param headers for tools and events, encodes Mcp-Name, and drops invalid annotations", async () => {
+  const open = async (version = "2026-07-28") => {
     const seen: Array<{ method: string; headers: http.IncomingHttpHeaders }> = [];
     const server = http.createServer((req, res) => {
       if (req.method !== "POST") {
@@ -59,9 +59,10 @@ describe("Streamable HTTP routing headers", () => {
         const results: Record<string, unknown> = {
           "server/discover": {
             resultType: "complete",
-            supportedVersions: ["2026-07-28"],
+            supportedVersions: [version],
             capabilities: { tools: {}, extensions: { "io.modelcontextprotocol/events": {} } },
           },
+          initialize: { protocolVersion: version, capabilities: { tools: {} } },
           "tools/list": {
             tools: [
               { name: "查询", inputSchema: { type: "object", properties: { region: annotated("Region") } } },
@@ -70,9 +71,10 @@ describe("Streamable HTTP routing headers", () => {
           },
           "tools/call": { content: [{ type: "text", text: "ok" }] },
           "events/list": {
+            ...(message.params?.cursor ? {} : { nextCursor: "page-2" }),
             events: [
               {
-                name: "issue.opened",
+                name: message.params?.cursor ? "issue.closed" : "issue.opened",
                 delivery: ["poll"],
                 inputSchema: { type: "object", properties: { repo: annotated("Repo") } },
                 payloadSchema: { type: "object" },
@@ -104,6 +106,15 @@ describe("Streamable HTTP routing headers", () => {
       connectionTimeout: 5_000,
       requestTimeout: 5_000,
     });
+    const close = async () => {
+      await connection.disconnect();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    };
+    return { connection, seen, close };
+  };
+
+  it("sends Mcp-Param headers for tools and events, encodes Mcp-Name, and drops invalid annotations", async () => {
+    const { connection, seen, close } = await open();
     try {
       await connection.connect();
       expect(connection.getTools().map((tool) => tool.name)).toEqual(["查询"]);
@@ -120,8 +131,38 @@ describe("Streamable HTTP routing headers", () => {
       expect(poll?.headers["mcp-name"]).toBe("issue.opened");
       expect(poll?.headers["mcp-param-repo"]).toBe("app");
     } finally {
+      await close();
+    }
+  });
+
+  it("reads the event catalog once per connection before polling a saved trigger", async () => {
+    const { connection, seen, close } = await open();
+    const poll = async () => {
+      const params = { name: "issue.closed", arguments: { repo: "app" }, cursor: null };
+      await connection.requestEventMethod("events/poll", params);
+      expect(seen.at(-1)?.headers["mcp-param-repo"]).toBe("app");
+      return seen.filter((entry) => entry.method === "events/list").length;
+    };
+    try {
+      await connection.connect();
+      expect(await poll()).toBe(2);
+      await connection.requestEventMethod("events/list");
+      expect(await poll()).toBe(3);
       await connection.disconnect();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await connection.connect();
+      expect(await poll()).toBe(5);
+    } finally {
+      await close();
+    }
+  });
+
+  it("keeps annotated tools of servers on older protocol versions", async () => {
+    const { connection, close } = await open("2025-06-18");
+    try {
+      await connection.connect();
+      expect(connection.getTools().map((tool) => tool.name)).toEqual(["查询", "bad_tool"]);
+    } finally {
+      await close();
     }
   });
 });

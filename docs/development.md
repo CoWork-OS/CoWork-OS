@@ -937,7 +937,7 @@ npm install
 npm run build
 ```
 
-See [Enterprise Connectors](enterprise-connectors.md) for the full connector contract.
+See [Enterprise Connectors](enterprise-connectors.md) for the full connector contract, and [Adding an Integration](adding-integrations.md) for the steps to add a connector, provider, hosted MCP server or skill to the app.
 
 ## System Requirements
 

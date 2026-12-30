@@ -1234,10 +1234,12 @@ export type PermissionEffectClass =
   | "ordinary"
   | "network_read"
   | "data_export"
-  | "protected_credential";
+  | "protected_credential"
+  | "email_send"
+  | "calendar_event";
 
 export type PermissionScopeConstraints = {
-  /** Missing only on legacy rules; never authorizes exports or credentials. */
+  /** Missing only on legacy rules; never authorizes exports, credentials, emails or events. */
   effectClass?: PermissionEffectClass;
   http?: { method: string; hasBody: boolean; hasCustomHeaders: boolean; credentialId?: string };
 };

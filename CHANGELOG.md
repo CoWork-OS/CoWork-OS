@@ -71,6 +71,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- When the agent turns an email into a calendar event, the request for your approval shows the event: title, time and guest. Only that event is created. **Always allow** for an inbox action such as archiving no longer covers sending drafts or creating events. If you saved one before, the next draft or event asks again. See [Inbox actions](docs/permission-system.md#inbox-actions).
 - The short messages at the top right have a close button you can see, a warning has its own icon, and the second button can be read in the Calm theme. They are also quieter: a plain card with a small status icon, just below the title bar.
 - A follow-up answered in a few words, such as "Paris.", shows that answer. Before, the session, its alert and the reply to another bot or a channel could carry an answer from an earlier turn instead.
 - The agent settings show the right command to set up Hermes Agent in a terminal, `hermes acp --setup`. Before, they showed one that doesn't exist.

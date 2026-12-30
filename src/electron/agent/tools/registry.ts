@@ -11773,7 +11773,9 @@ ${skillDescriptions}`;
             },
             raw: {
               type: "string",
-              description: "Base64url encoded RFC 2822 message (for send_message)",
+              description:
+                "Complete base64url encoded RFC 2822 message (for send_message/create_draft/reply_to_thread). " +
+                "Use it instead of to, cc, bcc, subject and body; a call with both is refused.",
             },
             label_ids_add: {
               type: "array",

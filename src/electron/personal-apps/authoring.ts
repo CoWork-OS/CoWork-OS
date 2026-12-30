@@ -101,7 +101,7 @@ async function generateValidated<T>(options: {
         ? settings.ollama?.baseUrl
         : undefined;
   // Local thinking models may spend the first 4K output tokens reasoning before they emit JSON.
-  const localModel = isLocalInferenceProvider(selection.providerType, baseUrl);
+  const localModel = isLocalInferenceProvider(selection.providerType, baseUrl, selection.modelId);
   const maxTokens = localModel ? 8192 : 4096;
   // Both attempts share one deadline, including model loading on the local server.
   const signal = AbortSignal.timeout(localModel ? 300_000 : 120_000);

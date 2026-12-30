@@ -647,6 +647,17 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       "Connect to an already-running Rapid-MLX server on Apple Silicon (brew install rapid-mlx, then rapid-mlx serve <model>). Refresh models and select a chat model. If port 8000 was busy, Rapid-MLX uses the next free port up to 8009; match the Base URL. CoWork does not manage the Rapid-MLX server or model downloads.",
   },
   {
+    id: "trace-engine",
+    name: "Trace Engine",
+    compatibility: "openai",
+    baseUrl: "http://127.0.0.1:47631/v1",
+    defaultModel: "default",
+    apiKeyLabel: "Trace Engine API Key",
+    apiKeyPlaceholder: "sk-local-...",
+    description:
+      "Runs models on the Mac, Windows and Linux computers you own. The model default is the one chosen in Trace Engine. See docs/providers.md for how to get a key.",
+  },
+  {
     id: "mlx",
     name: "MLX (Apple Silicon)",
     compatibility: "openai",

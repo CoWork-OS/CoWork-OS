@@ -98,7 +98,7 @@ let organizations use existing routing infrastructure while keeping the CoWork w
 
 ### Local models
 
-Ollama, MLX-LM, oMLX, Rapid-MLX, Hugging Face local routes, and the optional Atomic Chat adapter can keep inference on the machine. Cloud routes send
+Ollama, MLX-LM, oMLX, Rapid-MLX, Trace Engine, Hugging Face local routes, and the optional Atomic Chat adapter can keep inference on the machine. Cloud routes send
 prompts and authentication data to the configured provider as required to complete requests. See
 the dedicated [MLX-LM Local Inference guide](mlx-lm.md) for Apple Silicon setup, runtime details,
 and troubleshooting. See [Atomic Chat inference](atomic-chat.md) for the inference-only local API
@@ -160,6 +160,7 @@ keys and messaging channel tokens, still need the key itself.
 | HuggingFace Local AI   | Install `hf-agents` and run `llama.cpp` locally                | No hosted-model usage charge; compute runs locally                                                                 |
 | oMLX                  | Start oMLX, refresh models, and select a chat model           | No hosted-model usage charge; inference runs on your oMLX server                                                    |
 | Rapid-MLX              | Run `rapid-mlx serve <model>`, refresh models, and select a chat model | No hosted-model usage charge; inference runs on your Rapid-MLX server                                    |
+| Trace Engine           | Approve CoWork in Trace Engine and paste the key               | No hosted-model usage charge for models on your computers; online models you add in Trace Engine bill separately     |
 | MLX (Apple Silicon)    | Install `mlx-lm` and use a quantized MLX model                 | No hosted-model usage charge; Apple Silicon compute runs locally                                                   |
 | Atomic Chat (local)    | Start Atomic Chat, then refresh the running `/v1/models` endpoint in Settings | No hosted-model usage charge from CoWork; Atomic Chat's selected backend and any configured upstream service still apply |
 | Groq                   | API key in Settings                                            | Free usage available subject to Groq's current limits; pay-per-token beyond free limits                            |
@@ -327,7 +328,7 @@ Cost estimates, cost budgets and context-window sizes come from a price list gen
 - **Live provider data.** When CoWork lists OpenRouter models, OpenRouter's reported prices and context lengths take precedence.
 - **Optional daily refresh (off by default).** Enable **Refresh model prices and context limits daily** in **Settings > AI & Models > Model Access** to download the models.dev catalogue once a day between releases. It is one anonymous `GET https://models.dev/api.json` with no prompts, usage data or identifiers; set `COWORK_DISABLE_MODEL_METADATA_REFRESH=1` to block it entirely.
 - **Unknown models are not free.** A model without a price shows cost as **Unknown** (or `$x+` when some usage was priced). Usage Insights counts these calls separately, and cost budgets cannot account for them. A task with its own cost budget refuses such a model. A bot responsibility runs on it, limited only by its token budget; if the provider reports no token use, CoWork counts an estimate.
-- **Local models** (Ollama, MLX, oMLX, Rapid-MLX, Atomic Chat) and OpenRouter `:free` routes are counted as $0.
+- **Local models** (Ollama, MLX, oMLX, Rapid-MLX, Trace Engine, Atomic Chat) and OpenRouter `:free` routes are counted as $0.
 - **Per-task cost:** the task panel's **Cost** section shows spend so far, the cap that applies (the task's own budget or **Settings > Security > Safety Limits**), and token counts; on a finished task it is the receipt. Before any usage it shows the typical cost of a task on the selected model, from your own last 30 tasks (computed locally).
 - **Newer Claude tokenizer:** Opus 4.7 and later (including Opus 5.x and Fable) produce up to ~1.35x as many tokens for the same text. Costs use the provider's reported token counts, so they are unaffected; CoWork's own context estimate is scaled so compaction runs early enough.
 
@@ -583,6 +584,36 @@ Pricing counts Rapid-MLX as a local $0 provider, and its tasks use the local-mod
 execution profile. Tool calling and image input depend on the model you serve. Start/stop
 and model downloads stay in Rapid-MLX. A remote or tunnelled URL sends inference data to
 that server; never expose a server without `RAPID_MLX_API_KEY`.
+
+## Trace Engine (`trace-engine`)
+
+[Trace Engine](https://github.com/YourTraceApps/trace-engine) is a free, open-source
+(Apache-2.0) app that runs models on the Mac, Windows and Linux computers you own.
+
+1. Get a key. Trace Engine gives each app its own once you approve it. With Trace Engine open
+   and Python 3 installed, run this, then approve the same code in Trace Engine:
+
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/YourTraceApps/trace-engine/v0.4.2/kit/python/trace_connect.py
+   python3 -c 'from trace_connect import connect; print(*connect("CoWork OS", on_code=print), sep="\n")'
+   ```
+
+   It prints the code, then the address and the key.
+
+2. Open **Settings > AI & Models > Model Access**, search for **Trace Engine**, and select
+   it under **Local models**.
+3. Paste the key, and the address if it differs from `http://127.0.0.1:47631/v1`.
+4. Refresh models and select one, or keep `default` to use the model chosen in Trace Engine.
+   Test the connection and save.
+
+Models on your own computers count as $0. Online models you add in Trace Engine, listed as
+`cloud/...`, are not counted as free. `default` can be either, so its cost shows as unknown;
+select a model by name if you use cost limits.
+
+CoWork leaves out the models Trace Engine runs on your Claude or ChatGPT plan and refuses them by
+name. It can't tell when `default` points to one, so don't choose a plan model as the default in
+Trace Engine. For local models and `default`, CoWork plans for a 16,384-token context, the least
+Trace Engine 0.4.2 gives an app.
 
 ## Atomic Chat (Local)
 

@@ -32,6 +32,7 @@ const LOCAL_MODEL_PROVIDERS = new Set([
   "mlx",
   "omlx",
   "rapid-mlx",
+  "trace-engine",
   "hf-agents",
   "atomic-chat",
 ]);

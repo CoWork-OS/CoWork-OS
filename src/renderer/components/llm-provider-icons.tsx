@@ -58,6 +58,7 @@ const PROVIDER_LOGOS: Record<LLMProviderType | "claude-code", string | null> = {
   mlx: "mlx.png",
   omlx: "omlx.svg",
   "rapid-mlx": null,
+  "trace-engine": "trace-engine.svg",
 };
 
 const svgSources = import.meta.glob<string>("../assets/provider-icons/*.svg", {

@@ -11,15 +11,12 @@ const model = vi.hoisted(() => ({
   createProvider: vi.fn(),
   success: vi.fn(),
   error: vi.fn(),
+  selection: { providerType: "ollama", modelKey: "test-local", modelId: "model-under-test" },
 }));
 vi.mock("../../agent/llm/provider-factory", () => ({
   LLMProviderFactory: {
     loadSettings: () => ({ ollama: { baseUrl: "http://localhost:11434" } }),
-    resolveTaskModelSelection: () => ({
-      providerType: "ollama",
-      modelKey: "test-local",
-      modelId: "model-under-test",
-    }),
+    resolveTaskModelSelection: () => model.selection,
     createProvider: model.createProvider,
   },
 }));
@@ -59,6 +56,24 @@ describe("Personal Apps authoring", () => {
       expect.objectContaining({ workspaceId: "workspace-A", sourceKind: "personal_app_authoring" }),
       undefined,
     );
+  });
+
+  it.each([
+    ["gemma4:e4b", 8192, 300_000],
+    ["cloud/openai/gpt-4.1", 4096, 120_000],
+  ])("gives Trace Engine's %s %d output tokens and %d ms", async (modelId, tokens, ms) => {
+    const before = model.selection;
+    model.selection = { providerType: "trace-engine", modelKey: modelId, modelId };
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    try {
+      reply(returnsTrackerDefinition);
+      await authorPersonalApp({ prompt: "Make a returns tracker" });
+      expect(model.createMessage.mock.calls[0][0].maxTokens).toBe(tokens);
+      expect(timeout).toHaveBeenCalledWith(ms);
+    } finally {
+      model.selection = before;
+      timeout.mockRestore();
+    }
   });
 
   it("keeps every record reachable when the model proposes only a filtered view", async () => {

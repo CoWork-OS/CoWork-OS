@@ -43,6 +43,7 @@ describe("text tool protocol gating", () => {
       "mlx",
       "omlx",
       "rapid-mlx",
+      "trace-engine",
       "hf-agents",
       "atomic-chat",
     ]) {

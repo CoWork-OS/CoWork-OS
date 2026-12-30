@@ -583,7 +583,7 @@ function resolveLocalInferenceResourceKey(
     entry?.baseUrl ||
     (providerType === "ollama" ? "http://localhost:11434" : undefined) ||
     (providerType === "openai-compatible" ? "http://localhost:1234/v1" : undefined);
-  if (!isLocalInferenceProvider(providerType, baseUrl)) return undefined;
+  if (!isLocalInferenceProvider(providerType, baseUrl, config.model)) return undefined;
   return `${providerType}:${String(baseUrl || "")
     .trim()
     .replace(/\/+$/, "")}`;

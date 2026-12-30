@@ -10110,6 +10110,7 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "mlx",
   "omlx",
   "rapid-mlx",
+  "trace-engine",
 ] as const;
 
 export const LLM_PROVIDER_TYPES = [
@@ -10126,6 +10127,7 @@ export const LLM_PROVIDER_DISPLAY: Record<string, { name: string; icon: string; 
   ollama: { name: "Ollama", icon: "\u{1F999}", color: "#0ea5e9" },
   omlx: { name: "oMLX", icon: "\u{1F9E0}", color: "#14b8a6" },
   "rapid-mlx": { name: "Rapid-MLX", icon: "\u{26A1}", color: "#f97316" },
+  "trace-engine": { name: "Trace Engine", icon: "\u{1F5A5}\uFE0F", color: "#64748b" },
   mlx: { name: "MLX (Apple Silicon)", icon: "\u{1F9E0}", color: "#8b5cf6" },
   gemini: { name: "Gemini", icon: "\u{2728}", color: "#6366f1" },
   openrouter: { name: "OpenRouter", icon: "\u{1F310}", color: "#8b5cf6" },

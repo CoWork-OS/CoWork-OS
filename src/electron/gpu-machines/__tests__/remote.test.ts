@@ -12,6 +12,7 @@ import {
   workFolderFor,
 } from "../remote";
 import type { RemoteResult, RemoteRunner } from "../ssh";
+import { LocalMachine } from "../../studio/machines/__tests__/local-machine";
 
 const machine = { id: "m1", name: "Lambda A10", host: "203.0.113.5" };
 const ok = (stdout = "", over: Partial<RemoteResult> = {}): RemoteResult => ({
@@ -147,6 +148,39 @@ describe("jobs", () => {
     expect(status.state).toBe("running");
     expect(status.exitCode).toBeUndefined();
   });
+
+  it.skipIf(process.platform === "win32").each([1, 2])(
+    "reads the result when a job exits during poll %i",
+    async (look) => {
+      const box = new LocalMachine();
+      try {
+        const job = "home/.cowork/jobs/t-render-abcdef";
+        for (const [file, text] of Object.entries({ pid: process.pid, started: 1, limit: 60 })) {
+          box.write(`${job}/${file}`, `${text}\n`);
+        }
+        box.write(`${job}/output.log`, "done\n");
+        box.write("home/looks", "0");
+        // Use the same fake boot on macOS and Linux. The result appears during a PID read.
+        box.tool(
+          "cat",
+          `case "$1" in
+  /proc/sys/kernel/random/boot_id|*/boot) echo same-boot; exit 0;;
+  */pid)
+  looks=$(($(/bin/cat "$HOME/looks") + 1)); echo "$looks" >"$HOME/looks"
+  if [ "$looks" -ge ${look} ]; then
+    echo 5 >"\${1%/*}/ended"; echo 0 >"\${1%/*}/exit"; echo 99999999; exit
+  fi;;
+esac
+exec /bin/cat "$@"`,
+        );
+        const read = () => readJobStatus(box.run, machine, "t-render-abcdef");
+        if (look === 2) expect((await read()).state).toBe("running");
+        expect(await read()).toMatchObject({ state: "finished", exitCode: 0, elapsedSeconds: 4 });
+      } finally {
+        box.remove();
+      }
+    },
+  );
 
   it("treats an answer without a state as an error, not as a lost job", async () => {
     await expect(readJobStatus(runner(ok("")), machine, "t-render-abcdef")).rejects.toThrow(

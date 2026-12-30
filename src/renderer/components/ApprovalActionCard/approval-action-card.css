@@ -190,3 +190,95 @@
 .chat-message .approval-action-card {
   margin: 2px 0 6px;
 }
+
+/* An email drawn as the message. Addresses wrap and are never cut with an ellipsis. */
+.approval-action-card-title[data-empty="true"] {
+  font-weight: 500;
+  color: var(--color-text-secondary);
+}
+
+.approval-email-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 0;
+}
+
+.approval-email-field {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  align-items: baseline;
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.approval-email-field dt {
+  color: var(--color-text-secondary);
+}
+
+.approval-email-field dd {
+  margin: 0;
+  min-width: 0;
+}
+
+.approval-email-field ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  max-height: 176px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.approval-email-field li {
+  max-width: 100%;
+  padding: 1px 8px;
+  border-radius: 9px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.approval-email-field li.approval-email-more {
+  background: transparent;
+}
+
+.approval-email-none,
+.approval-email-omitted {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+}
+
+.approval-email-omitted {
+  margin-top: 2px;
+}
+
+.approval-email-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 6px 0 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--color-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.approval-email-note svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--color-warning);
+}
+
+/* A message is read as text, not as code. */
+.approval-action-card-body .input-request-preview .input-request-preview-text {
+  font-family: var(--font-ui);
+  font-size: 13px;
+}
+
+.approval-action-card-body .input-request-preview {
+  margin: 8px 0 0;
+}

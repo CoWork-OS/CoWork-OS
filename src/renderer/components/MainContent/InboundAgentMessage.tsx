@@ -7,7 +7,7 @@
  */
 
 import { type ReactNode } from "react";
-import { GitPullRequest, Hourglass, SquareTerminal } from "lucide-react";
+import { Clapperboard, GitPullRequest, Hourglass, SquareTerminal } from "lucide-react";
 import type { AgentMessageReceipt } from "../../../shared/agent-message-receipt";
 import type { BotMascotId } from "../../../shared/bot-mascots";
 import { isLongMessage, parseRuntimeNoticeMessage } from "../../../shared/runtime-notice-message";
@@ -50,6 +50,7 @@ export function InboundAgentMessage({
   const isProcess = notice?.source === "process";
   const isPullRequest = notice?.source === "pull_request";
   const isUsageLimit = notice?.source === "usage_limit";
+  const isStudio = notice?.source === "studio";
   const senderTaskId = notice?.taskId || receipt.senderTaskId;
   const name = isProcess
     ? "Background command"
@@ -57,7 +58,9 @@ export function InboundAgentMessage({
       ? "Pull request watch"
       : isUsageLimit
         ? "Usage limit"
-        : stripAgentRoleSuffix(senderLabel);
+        : isStudio
+          ? "Studio"
+          : stripAgentRoleSuffix(senderLabel);
   const openAgent =
     onOpenAgent && senderTaskId && glyphs.has(senderTaskId)
       ? () => onOpenAgent(senderTaskId)
@@ -68,7 +71,13 @@ export function InboundAgentMessage({
   const open = expandable && expanded;
   // The report opens with its own summary, so opened it takes the summary's place.
   const keepSummary = !open || (notice !== null && !notice.details.includes(notice.summary));
-  const noun = isProcess ? "output" : notice ? "full report" : "full message";
+  const noun = isProcess
+    ? "output"
+    : isStudio
+      ? "messages"
+      : notice
+        ? "full report"
+        : "full message";
   // Whether the main agent has read a report yet says nothing about the report.
   const delivery = notice
     ? receipt.status === "failed" || receipt.status === "quarantined"
@@ -89,6 +98,8 @@ export function InboundAgentMessage({
           <GitPullRequest size={16} />
         ) : isUsageLimit ? (
           <Hourglass size={16} />
+        ) : isStudio ? (
+          <Clapperboard size={16} />
         ) : (
           <AgentGlyph
             glyph={

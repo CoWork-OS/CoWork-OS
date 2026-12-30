@@ -1,12 +1,14 @@
 /**
  * The loopback MCP server Claude Code asks for permission. It lives for one turn, listens on
  * 127.0.0.1 only, and answers only requests that carry that turn's random token. In auto mode
- * it also answers the hook that Claude Code calls before each action.
+ * it also answers the hook that Claude Code calls before each action, and in a turn of a film's
+ * crew it offers the Studio tools.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { PermissionDecision } from "./permission";
+import type { StudioTurnTools } from "./studio-tools";
 
 export const APPROVAL_SERVER_NAME = "cowork";
 export const APPROVAL_TOOL_NAME = "approve";
@@ -69,6 +71,8 @@ export async function startApprovalServer(
     keepaliveMs?: number;
     /** Without it the hook address does not exist. */
     onHook?: (event: HookEvent) => Promise<HookAnswer>;
+    /** Without it the only tool is the one that asks for permission. */
+    studio?: StudioTurnTools;
   } = {},
 ): Promise<ApprovalServer> {
   const token = randomBytes(32).toString("hex");
@@ -94,6 +98,21 @@ export async function startApprovalServer(
     } catch {
       return { behavior: "deny", message: "CoWork could not get a decision for this." };
     }
+  };
+
+  /** The answer to a call of a Studio tool, or null when it is not one. */
+  const answerStudio = async (
+    params: unknown,
+    signal: AbortSignal,
+  ): Promise<Record<string, unknown> | null> => {
+    const name = isRecord(params) ? params.name : undefined;
+    const tool = options.studio?.tools.find((offered) => offered.name === name);
+    if (!options.studio || !tool) return null;
+    const input = isRecord(params) && isRecord(params.arguments) ? params.arguments : {};
+    const { ok, text } = await options.studio
+      .call(tool.name, input, signal)
+      .catch(() => ({ ok: false, text: "The Studio could not do this. Try again later." }));
+    return { content: [{ type: "text", text }], ...(ok ? {} : { isError: true }) };
   };
 
   const answerHook = async (
@@ -173,12 +192,20 @@ export async function startApprovalServer(
           () => response.write(": waiting\n\n"),
           options.keepaliveMs ?? KEEPALIVE_MS,
         );
+        // A wait in the Studio ends when the turn does or when Claude Code gives up on it.
+        const gone = new AbortController();
+        const onGone = () => gone.abort();
+        response.once("close", onGone);
         try {
-          const decision = await answerCall(message.params);
-          const result = { content: [{ type: "text", text: JSON.stringify(decision) }] };
+          let result = await answerStudio(message.params, gone.signal);
+          if (!result) {
+            const decision = await answerCall(message.params);
+            result = { content: [{ type: "text", text: JSON.stringify(decision) }] };
+          }
           response.end(`event: message\ndata: ${reply(result)}\n\n`);
         } finally {
           clearInterval(keepalive);
+          response.off("close", onGone);
         }
         return;
       }
@@ -211,6 +238,11 @@ export async function startApprovalServer(
                   required: ["tool_name", "input"],
                 },
               },
+              ...(options.studio?.tools ?? []).map(({ name, description, inputSchema }) => ({
+                name,
+                description,
+                inputSchema,
+              })),
             ],
           }),
         );

@@ -4,6 +4,7 @@
  */
 import { optionsForModel, type ConnectedAgentChoices } from "../../../shared/connected-agents";
 import type { Workspace } from "../../../shared/types";
+import type { StudioMcpAccess } from "../../studio/crew/bridge";
 import { createLogger } from "../../utils/logger";
 import {
   recreateMissingTempWorkspaceDirectorySync,
@@ -42,6 +43,14 @@ const IDLE_TIMEOUT_MS = 30 * 60_000;
 const CANCEL_WAIT_MS = 5_000;
 const PHASE = "connected_agent";
 
+/** The Studio's tools for one agent, and the turn in which they answer. */
+export interface StudioForAgent {
+  access: StudioMcpAccess;
+  briefing?: () => Promise<string>;
+  /** `check` runs before every call; the returned function ends the turn. */
+  openTurn: (check: () => void) => () => void;
+}
+
 export interface ConnectedAgentRunnerInput {
   taskId: string;
   /** Read again for every request, so a change of access counts at once. */
@@ -57,6 +66,8 @@ export interface ConnectedAgentRunnerInput {
   saveSessionId: (agentId: string, sessionId: string) => void;
   /** What was said in this session before the message being sent. "" for nothing. */
   earlierConversation: () => string;
+  /** The Studio's tools when the session is an agent of a film's crew; asked for every turn. */
+  getStudio?: () => Promise<StudioForAgent | null>;
   env?: NodeJS.ProcessEnv;
   locate?: LocateOptions;
   timeouts?: { idleMs?: number; keepMs?: number; cancelMs?: number };
@@ -66,6 +77,8 @@ interface ActiveTurn {
   abort: AbortController;
   connection?: AgentConnection;
   turn?: AgentTurn;
+  /** From here on the Studio takes no more calls of this turn. */
+  endStudio?: () => void;
 }
 
 export class ConnectedAgentRunner {
@@ -103,6 +116,7 @@ export class ConnectedAgentRunner {
       return;
     }
     active.abort.abort();
+    active.endStudio?.();
     // Before the turn began there is nothing to end politely.
     if (!active.turn) await active.connection?.stop();
   }
@@ -139,6 +153,7 @@ export class ConnectedAgentRunner {
       if (error instanceof RpcClosedError) throw connectedAgentErrors.crashed(agent.name);
       throw describeFailure(agent.name, error);
     } finally {
+      active.endStudio?.();
       active.turn?.stop();
       if (this.active === active) this.active = null;
     }
@@ -153,6 +168,17 @@ export class ConnectedAgentRunner {
 
   private say(message: string): void {
     this.input.emitEvent("progress_update", { phase: PHASE, message, state: "active" });
+  }
+
+  /** The Studio's tools for this turn. Without an answer the turn still runs, and says so. */
+  private async studioForTurn(agent: SavedAgent): Promise<StudioForAgent | undefined> {
+    try {
+      return (await this.input.getStudio?.()) ?? undefined;
+    } catch (error) {
+      log.warn("Could not ask the Studio about this session:", error);
+      this.say(`The Studio did not answer, so ${agent.name} works without its tools this time.`);
+      return undefined;
+    }
   }
 
   private async runTurn(
@@ -172,12 +198,17 @@ export class ConnectedAgentRunner {
       prompt = `${TEMP_FOLDER_LOST_NOTE}\n\n${prompt}`;
     }
 
-    let connection = takeConnection(taskId, connectionKey(agent, cwd));
+    const studio = await this.studioForTurn(agent);
+    if (signal.aborted) throw new RpcClosedError();
+    // The program calls them by itself, so the access is checked here and not only on its cards.
+    active.endStudio = studio?.openTurn(() => this.input.assertAccess());
+    let connection = takeConnection(taskId, connectionKey(agent, cwd, studio?.access));
     if (!connection) {
       this.say(`Starting ${agent.name}`);
       connection = await AgentConnection.start(agent, cwd, {
         source: this.input.env,
         locate: this.input.locate,
+        studio: studio?.access,
         onStarted: (started) => {
           active.connection = started;
           if (signal.aborted) void started.stop();
@@ -190,6 +221,13 @@ export class ConnectedAgentRunner {
     const earlier = await this.openConversation(agent, connection, saved);
     const isNew = !continued && connection.sessionId !== saved;
     const choices = this.input.getChoices();
+    // A resumed program can offer different models from those saved in Settings. A Studio
+    // assignment names a specific model, so never send its prompt using a substitute.
+    const studioModel = studio
+      ? [...agent.options, ...connection.options].find(
+          ({ kind, id }) => kind === "model" && choices[id] !== undefined,
+        )
+      : undefined;
     const own =
       connection.ownChoices ?? Object.fromEntries(agent.options.map((o) => [o.id, o.current]));
     const defaults = optionsForModel(agent, choices);
@@ -205,6 +243,18 @@ export class ConnectedAgentRunner {
             ),
           },
     );
+    if (
+      studioModel &&
+      !connection.options.some(
+        ({ kind, id, current }) =>
+          kind === "model" && id === studioModel.id && current === choices[id],
+      )
+    ) {
+      throw connectedAgentErrors.agent(
+        agent.name,
+        "the selected model is unavailable. Choose a model in the session and send the request again.",
+      );
+    }
     if (missing.length > 0) {
       this.say(`${agent.name} no longer offers ${missing.join(", ")}, so it uses its own choice.`);
     }
@@ -214,7 +264,10 @@ export class ConnectedAgentRunner {
     if (signal.aborted) throw new RpcClosedError();
     this.requireAgent(); // Turned off or removed while it started.
 
+    const brief = !this.first && isNew && studio?.briefing ? await studio.briefing() : "";
+    if (signal.aborted) throw new RpcClosedError();
     const content = [
+      ...(brief ? [{ type: "text", text: `Current Studio project context:\n${brief}` }] : []),
       {
         type: "text",
         text: earlier
@@ -299,8 +352,14 @@ export class ConnectedAgentRunner {
       openRequests += 1;
       try {
         const call = turn.describe(params.toolCall);
-        const verdict = await this.decide(agent, call, cards.signal, (question) =>
-          oneAtATime(async () => !cards.signal.aborted && this.input.ask(question, cards.signal)),
+        const verdict = await this.decide(
+          agent,
+          call,
+          cards.signal,
+          (question) =>
+            oneAtATime(async () => !cards.signal.aborted && this.input.ask(question, cards.signal)),
+          connection.studioServer,
+          connection.studioKind,
         );
         if (cards.signal.aborted) return { outcome: "cancelled" };
         const outcome = permissionOutcome(params, verdict);
@@ -373,6 +432,8 @@ export class ConnectedAgentRunner {
     call: Parameters<typeof decideAgentPermission>[0],
     signal: AbortSignal,
     ask: (question: AgentQuestion) => Promise<boolean>,
+    studio: string | undefined,
+    studioKind?: import("../../../shared/studio").StudioProjectKind,
   ): Promise<AgentVerdict> {
     try {
       this.input.assertAccess();
@@ -382,6 +443,8 @@ export class ConnectedAgentRunner {
         workspace,
         signal,
         ask,
+        studio,
+        studioKind,
       });
       // The person may have narrowed the access while the card was open.
       this.input.assertAccess();

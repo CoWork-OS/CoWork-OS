@@ -15,6 +15,7 @@
 import { createHash } from "crypto";
 import * as path from "path";
 import { isGpuJobId, isGpuToolName } from "../../shared/gpu-machines";
+import { isStudioToolName } from "../studio/tools";
 import { classifyProviderError } from "./llm/provider-error-classifier";
 import { httpPermissionContext } from "./security/http-permission-context";
 import {
@@ -965,6 +966,11 @@ export class ToolCallDeduplicator {
       "gpu_preview",
       "gpu_job_status",
       "gpu_job_wait",
+      // So do a film's shots, messages and jobs, while other agents work on it.
+      "studio_status",
+      "studio_inbox",
+      "studio_wait",
+      "studio_job_status",
     ];
     if (statefulTools.includes(canonicalToolName)) {
       return { isDuplicate: false };
@@ -1360,6 +1366,8 @@ export class ToolFailureTracker {
     ) {
       return false;
     }
+    // The Studio's refusals, such as a shot that another agent holds, are its answers.
+    if (isStudioToolName(toolName)) return false;
     const browserHttpStatusFailure =
       toolName.startsWith("browser_") &&
       /http\s*[45]\d{2}|client error\s*\(\d{3}\)|server error\s*\(\d{3}\)/i.test(errorMessage);

@@ -697,6 +697,10 @@ import { NO_PICTURE_CONSENT_MESSAGE, startTimerWithoutWaits } from "./picture-co
 import { PictureConsentRefusedError } from "./sub-agent-picture-question";
 import { GPU_CHANGE_TOOLS, isGpuToolName } from "../../shared/gpu-machines";
 import { requestsGpuMachine } from "../gpu-machines/request";
+import { studioPersonText } from "../../shared/runtime-notice-message";
+import { assertStudioDelivery, studioRoutes } from "../studio/provider-route";
+import { STUDIO_TOOL_NAMES, isStudioToolName } from "../studio/tools";
+import { STUDIO_CHANGE_TOOLS, studioToolTimeoutMs } from "./tools/studio-tools";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
 import { userTypedFollowUpText } from "./follow-up-provenance";
 import { userTypedWords } from "./user-typed-words";
@@ -1373,6 +1377,8 @@ const PARALLEL_TOOL_CALL_EXPLICIT_DENYLIST = new Set<string>([
   "team_room",
   // Each builds on what the one before it did on the machine.
   ...GPU_CHANGE_TOOLS,
+  // A reservation comes before the work, and a wait after the message it waits on.
+  ...STUDIO_CHANGE_TOOLS,
   "spawn_agent",
   "orchestrate_agents",
   "send_agent_message",
@@ -1470,6 +1476,8 @@ interface WorkspaceGitInfo {
 export class TaskExecutor {
   private _runtime?: SessionRuntime;
   private provider!: LLMProvider;
+  /** A Studio wake grants no permission to use a plan. Replaced on each new turn. */
+  private studioTurn?: AgentConfig["studioInitialTurn"];
   /** The route and saved connection settings `provider` was built from. */
   private providerConnection?: {
     type: LLMProviderType;
@@ -1908,6 +1916,19 @@ export class TaskExecutor {
   private hasUserAddressedRequiredDecision(text: string): boolean {
     const key = this.getRequiredDecisionPromptKey(text);
     return key.length > 0 && this.getAddressedRequiredDecisionPromptSet().has(key);
+  }
+
+  /**
+   * A follow-up reached a paused session: the person's words settle what it asked and join the
+   * request. `personText` is their part of a handover in a film's crew (`studioPersonText`).
+   */
+  private takeUserAnswer(message: string, personText: string | null): void {
+    if (personText === "") return;
+    // A reply from the person acknowledges a workspace preflight pause. A crew handover
+    // without such a reply must leave that question open.
+    if (this.lastPauseReason?.startsWith("workspace_")) this.workspacePreflightAcknowledged = true;
+    this.markRequiredDecisionAddressedByUserInput();
+    this.task.prompt = `${this.task.prompt}\n\nUSER UPDATE:\n${personText ?? message}`;
   }
 
   private markRequiredDecisionAddressedByUserInput(): void {
@@ -9366,6 +9387,7 @@ ${transcript}
     private workspace: Workspace,
     private daemon: AgentDaemon,
   ) {
+    this.studioTurn = task.agentConfig?.studioInitialTurn;
     this.eventEmitter = new ExecutorEventEmitter((type, payload) => {
       this.daemon.logEvent(this.task.id, type, {
         ...payload,
@@ -11279,6 +11301,8 @@ ${transcript}
     const expectedRunId = this.task?.runId ?? this.task?.id;
     // Pace model calls while timeline projections in the database worker catch up.
     await this.daemon?.waitForTimelineCapacity?.();
+    // Settings can change during a tool call or while waiting for the timeline.
+    if (this.studioTurn) this.assertStudioTurn();
     this.refreshProviderIfSettingsChanged();
     const parentSignal = this.abortController.signal;
     const requestAbort = new AbortController();
@@ -13007,6 +13031,10 @@ ${transcript}
         normalizedSettingsTimeout ??
         gpuToolTimeoutMs(toolName, toolInput, TaskExecutor.APPROVAL_GATED_TOOL_TIMEOUT_MS)
       );
+    }
+
+    if (isStudioToolName(toolName)) {
+      return normalizedSettingsTimeout ?? studioToolTimeoutMs(toolName, toolInput);
     }
 
     // Private input and approvals wait for a human; cancellation is forwarded to the credential service.
@@ -16251,7 +16279,7 @@ ${transcript}
         // The plan says a command writes the file ("run the export script"), or a GPU machine.
         (declaresOutputs &&
           Array.from(requiredTools).some(
-            (name) => name === "run_command" || isGpuToolName(name),
+            (name) => name === "run_command" || isGpuToolName(name) || name === "studio_job_start",
           )) ||
         requiredTools.has("create_document") ||
         requiredTools.has("generate_document") ||
@@ -17871,6 +17899,8 @@ ${transcript}
     });
     // Persistent goals use the runtime checks at finalization as their verification contract.
     if (activeGoal) contract.requiresVerificationEvidence = false;
+    // An agent of a film's crew hands its work over in the channel; others and the person check it.
+    if (this.toolRegistry?.hasFilmSeat?.()) contract.requiresVerificationEvidence = false;
     return this.scopeCompletionContractToWorkerRole(contract);
   }
 
@@ -20812,6 +20842,10 @@ ${transcript}
     // Swarm members keep swarm_note under an inherited allowlist; explicit restrictions
     // (verifiers) still win (phase 5 §2).
     if (this.swarmForTools && !allowlist.has("*")) allowlist.add("swarm_note");
+    // Likewise an agent of a film's crew keeps its way to the others.
+    if (this.toolRegistry?.hasStudioSeat?.() === true && !allowlist.has("*")) {
+      for (const name of STUDIO_TOOL_NAMES) allowlist.add(name);
+    }
 
     return allowlist;
   }
@@ -22889,6 +22923,10 @@ ${transcript}
       const sendTool = tools.find((tool) => tool.name === "send_agent_message");
       if (sendTool && !filtered.includes(sendTool)) filtered.push(sendTool);
     }
+    // Offered only to an agent of a film's crew, which needs them whatever the message is about.
+    for (const tool of tools) {
+      if (isStudioToolName(tool.name) && !filtered.includes(tool)) filtered.push(tool);
+    }
     if (
       this.hasMessagingChannelIntent(
         [this.task.title, this.task.prompt, this.getExecutionTaskPrompt()]
@@ -23679,6 +23717,8 @@ ${transcript}
       // GPU machine tools likewise: the task's own words admitted them, and a plan step such as
       // "Compile the renderer" does not say where it runs.
       if (isGpuToolName(name)) return true;
+      // The Studio tools are offered only to an agent of a film's crew, for any step.
+      if (isStudioToolName(name)) return true;
       return allowlist.has(name);
     });
 
@@ -25158,7 +25198,8 @@ You are continuing a previous conversation. The context from the previous conver
       toolName === "run_applescript" ||
       // Commands on the person's GPU machine.
       toolName === "gpu_run_command" ||
-      toolName === "gpu_job_start"
+      toolName === "gpu_job_start" ||
+      toolName === "studio_job_start"
     );
   }
 
@@ -34799,11 +34840,23 @@ ${this.formatGoalStatusMessage()}`;
     this.appendTaskContextNote("LOST FILES:", TEMP_FOLDER_LOST_NOTE);
   }
 
+  private assertStudioTurn(): void {
+    assertStudioDelivery(
+      this.task.agentConfig,
+      studioRoutes(LLMProviderFactory),
+      this.studioTurn === "automatic",
+    );
+  }
+
   async execute(): Promise<void> {
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
+      // The first task can wait in the daemon's queue long after Studio accepted it.
+      this.studioTurn = this.task.agentConfig?.studioInitialTurn;
+      if (this.studioTurn) this.assertStudioTurn();
       this.restoreLostTemporaryFolder();
       this.appendTaskContextNote("BEFORE YOU START:", this.task.agentConfig?.startNote ?? "");
+      await this.toolRegistry?.refreshStudioSeat?.();
       await this.toolRegistry?.refreshUnreachableTools?.();
       await this.executeUnlocked();
     });
@@ -37850,6 +37903,7 @@ Return ONLY a JSON object:
 
   private async executeStepUnified(step: PlanStep): Promise<void> {
     const verificationRewindAlreadyAttempted = (step as Any).__verificationRewindAttempted === true;
+    await this.toolRegistry?.refreshStudioSeat?.();
     await this.toolRegistry?.refreshUnreachableTools?.();
     // Planning uses the strong profile, but ordinary execution should prefer the
     // cheap/execution profile. Verification stays on strong when profile routing
@@ -42396,6 +42450,7 @@ Return ONLY a JSON object:
                 (toolName) =>
                   toolName === "run_command" ||
                   isGpuToolName(toolName) ||
+                  toolName === "studio_job_start" ||
                   SUB_AGENT_TOOLS.has(toolName),
               )) &&
             !mutationSatisfiedForCheckpoint
@@ -46228,6 +46283,17 @@ Return ONLY a JSON object:
       this.task.awaitingUserInputReasonCode.trim().length > 0
         ? this.task.awaitingUserInputReasonCode
         : this.lastAwaitingUserInputReasonCode;
+    // A queued or recovered Studio message can outlive the account that admitted it.
+    // The person's next explicit turn may use a plan, including after an automatic first turn.
+    const studioWake =
+      opts?.messageContext?.messageSource === "agent" &&
+      opts.messageContext.notificationKind === "studio";
+    this.studioTurn = studioWake
+      ? "automatic"
+      : this.task.agentConfig?.studioInitialTurn && this.task.agentConfig.modelPinned
+        ? "person"
+        : undefined;
+    if (this.studioTurn) this.assertStudioTurn();
     this.refreshProviderIfSettingsChanged();
     this.ensureProviderFailoverSelectionsContext(this.hasImageAttachments(images));
     const previousStatus = persistedTask?.status || this.task.status;
@@ -46350,8 +46416,15 @@ Return ONLY a JSON object:
       await this.bootstrapDebugRuntimeIfNeeded();
     }
 
+    await this.toolRegistry?.refreshStudioSeat?.();
+    // An agent of a film's crew can get other agents' messages with the person's click. Only the
+    // person's own words in them may answer what the session asked or change the task.
+    const personText = this.toolRegistry?.hasStudioSeat?.()
+      ? studioPersonText(opts?.messageContext?.typedText ?? message)
+      : null;
+
     if (this.lastPauseReason?.startsWith("shell_permission_")) {
-      const decision = this.classifyShellPermissionDecision(message);
+      const decision = this.classifyShellPermissionDecision(personText ?? message);
       if (decision === "continue_without_shell") {
         this.allowExecutionWithoutShell = true;
         executionMessage =
@@ -46431,7 +46504,7 @@ Return ONLY a JSON object:
         await notifyExecutionAccepted();
         await acceptFollowUp();
       }
-      const pendingOutcome = await this.handlePendingSkillParameterReply(message);
+      const pendingOutcome = await this.handlePendingSkillParameterReply(personText ?? message);
       if (pendingOutcome === "paused") {
         return;
       }
@@ -46473,13 +46546,7 @@ Return ONLY a JSON object:
     }
 
     if (shouldResumeAfterFollowup) {
-      // If we paused on a workspace preflight gate, treat any user response as acknowledgement.
-      // This prevents an infinite pause/resume loop when the user wants to proceed anyway.
-      if (this.lastPauseReason?.startsWith("workspace_")) {
-        this.workspacePreflightAcknowledged = true;
-      }
-      this.markRequiredDecisionAddressedByUserInput();
-      this.task.prompt = `${this.task.prompt}\n\nUSER UPDATE:\n${executionMessage}`;
+      this.takeUserAnswer(executionMessage, personText);
     }
     await this.toolRegistry?.refreshUnreachableTools?.();
     this.toolRegistry.setCanvasSessionCutoff(shouldStartNewCanvasSession ? Date.now() : null);

@@ -52,7 +52,9 @@ describe("SMTP authenticated transport", () => {
     vi.restoreAllMocks();
   });
 
-  async function begin(oauth = false, implicit = false) {
+  type Message = Partial<Parameters<EmailClient["sendEmail"]>[0]>;
+
+  async function begin(oauth = false, implicit = false, message: Message = {}) {
     const client = new EmailClient({
       imapHost: "imap.example.com",
       imapPort: 993,
@@ -68,6 +70,7 @@ describe("SMTP authenticated transport", () => {
       to: "recipient@example.com",
       subject: "control",
       text: "hello",
+      ...message,
     });
     // Attach rejection handling before driving the fake transport.
     const outcome = result.then(
@@ -163,4 +166,95 @@ describe("SMTP authenticated transport", () => {
       });
     },
   );
+
+  /** Send over implicit TLS and read the DATA stream the way an SMTP server does. */
+  async function deliver(message: Message) {
+    const { outcome } = await begin(false, true, message);
+    tls.secure();
+    tls.reply("220 ready\r\n");
+    tls.reply("250 AUTH PLAIN\r\n");
+    tls.reply("235 authenticated\r\n");
+    tls.reply("250 sender\r\n");
+    tls.reply("250 recipient\r\n");
+    expect(tls.writes.at(-1)).toBe("DATA\r\n");
+    const dataStart = tls.writes.length;
+    tls.reply("354 data\r\n");
+    tls.reply("250 accepted\r\n");
+    expect(await outcome).toHaveProperty("value", expect.any(String));
+
+    const wire = tls.writes.slice(dataStart).join("");
+    const lines = wire.split("\r\n");
+    const end = lines.indexOf(".");
+    const received = lines.slice(0, end).map((line) => line.replace(/^\./, ""));
+    const bodyStart = received.indexOf("") + 1;
+    return {
+      wire,
+      headers: received.slice(0, bodyStart - 1),
+      body: received.slice(bodyStart).join("\r\n"),
+      commands: lines.slice(end + 1).filter(Boolean),
+    };
+  }
+
+  it.each([
+    ["CRLF", "first\r\n.\r\nsecond\r\n..\r\n.third"],
+    ["LF", "first\n.\nsecond\n..\n.third"],
+    ["CR", "first\r.\rsecond\r..\r.third"],
+  ])("delivers lines that start with a dot complete (%s line breaks)", async (_name, text) => {
+    const { wire, body, commands } = await deliver({ text });
+    expect(body).toBe("first\r\n.\r\nsecond\r\n..\r\n.third\r\n");
+    expect(commands).toEqual(["QUIT"]);
+    expect(wire).not.toMatch(/\r(?!\n)|(?<!\r)\n/);
+  });
+
+  it("delivers a body that starts and ends with a dot line", async () => {
+    const { body, commands } = await deliver({ text: ".\nmiddle\n." });
+    expect(body).toBe(".\r\nmiddle\r\n.\r\n");
+    expect(commands).toEqual(["QUIT"]);
+  });
+
+  it("sends a message without leading dots unchanged", async () => {
+    // U+2028 is a line break to a multiline RegExp but not to SMTP.
+    const text = "Hello.\r\n\r\nSee v1.2 ... done.\u2028.kept\r\n  .indented";
+    const { wire, headers, body, commands } = await deliver({ text });
+    expect(wire).toBe(`${headers.join("\r\n")}\r\n\r\n${text}\r\n\r\n.\r\nQUIT\r\n`);
+    expect(body).toBe(`${text}\r\n`);
+    expect(commands).toEqual(["QUIT"]);
+  });
+
+  it.each([
+    ["a plain body", "see file\r\nthanks", ["see file", "thanks"]],
+    ["a body with a dot line", "see file\n.\nthanks", ["see file", ".", "thanks"]],
+  ])("keeps attachments intact beside %s", async (_name, text, textLines) => {
+    const content = Buffer.from(Array.from({ length: 200 }, (_, index) => index));
+    const { headers, body, commands } = await deliver({
+      text,
+      attachments: [
+        {
+          filename: "data.bin",
+          contentType: "application/octet-stream",
+          size: content.length,
+          content,
+        },
+      ],
+    });
+    const boundary = /boundary="([^"]+)"/.exec(headers.join("\r\n"))?.[1];
+    expect(body).toBe(
+      [
+        `--${boundary}`,
+        "Content-Type: text/plain; charset=UTF-8",
+        "Content-Transfer-Encoding: 7bit",
+        "",
+        ...textLines,
+        `--${boundary}`,
+        'Content-Type: application/octet-stream; name="data.bin"',
+        "Content-Transfer-Encoding: base64",
+        'Content-Disposition: attachment; filename="data.bin"',
+        "",
+        ...(content.toString("base64").match(/.{1,76}/g) ?? []),
+        `--${boundary}--`,
+        "",
+      ].join("\r\n"),
+    );
+    expect(commands).toEqual(["QUIT"]);
+  });
 });

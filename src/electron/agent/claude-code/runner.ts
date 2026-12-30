@@ -62,6 +62,13 @@ import {
 import { ClaudeCodeProgress } from "./progress";
 import { ClaudeCodeSettingsManager } from "./settings";
 import { isSupportedVersion, readClaudeVersion } from "./status";
+import {
+  CLAUDE_CODE_STUDIO_TOOLS,
+  allowedStudioTools,
+  studioInputForHistory,
+  studioToolOf,
+  type StudioTurnTools,
+} from "./studio-tools";
 import { TurnFiles } from "./turn-files";
 import { claudeCodeUsageLimits, type ClaudeCodeUsageLimits } from "./usage-limits";
 
@@ -159,6 +166,8 @@ export function buildClaudeArgs(input: {
   review?: boolean;
   /** Bedrock and the like name models their own way; Claude Code translates only the family. */
   cloud?: boolean;
+  /** The session is an agent of a film's crew: the Studio tools need no question. */
+  studio?: boolean | ReadonlySet<string>;
 }): string[] {
   // Saved tasks are read back unchecked, so only known names ever reach the command line.
   const model = CLAUDE_CODE_MODELS.find((name) => name === input.options?.model);
@@ -188,6 +197,13 @@ export function buildClaudeArgs(input: {
     "--no-chrome",
     "--tools",
     (input.review ? CLAUDE_CODE_REVIEW_TOOLS : CLAUDE_CODE_TOOLS).join(","),
+    // "--tools" names only the program's own tools; those of a connection are allowed by name.
+    ...(input.studio && !input.review
+      ? [
+          "--allowedTools",
+          [...(input.studio === true ? CLAUDE_CODE_STUDIO_TOOLS : input.studio)].join(","),
+        ]
+      : []),
     "--settings",
     input.autoSettingsPath ?? JSON.stringify(buildClaudeSettings()),
     ...(model ? ["--model", input.cloud ? model : CLAUDE_CODE_MODEL_IDS[model]] : []),
@@ -209,7 +225,13 @@ const isExpectedMode = (mode: unknown, auto: boolean): boolean =>
   mode === "default" || mode === "manual" || (auto && mode === "auto");
 
 /** Why this start is unsafe, or null when every check CoWork relies on is in place. */
-export function findUnsafeStart(init: Message, auto = false, review = false): string | null {
+export function findUnsafeStart(
+  init: Message,
+  auto = false,
+  review = false,
+  /** Only for a turn that was given the Studio tools. */
+  studio: boolean | ReadonlySet<string> = false,
+): string | null {
   const servers = Array.isArray(init.mcp_servers) ? init.mcp_servers.filter(isRecord) : [];
   const ours = servers.find((server) => server.name === APPROVAL_SERVER_NAME);
   if (ours?.status !== "connected") return "the approval connection is missing";
@@ -218,6 +240,8 @@ export function findUnsafeStart(init: Message, auto = false, review = false): st
     return "the permission mode is different";
   }
   const allowed = new Set<string>(review ? CLAUDE_CODE_REVIEW_TOOLS : CLAUDE_CODE_TOOLS);
+  if (studio && !review)
+    for (const name of studio === true ? CLAUDE_CODE_STUDIO_TOOLS : studio) allowed.add(name);
   if (!Array.isArray(init.tools) || init.tools.some((tool) => !allowed.has(String(tool)))) {
     return "unexpected tools are available";
   }
@@ -262,8 +286,11 @@ function describeToolUse(
       return { tool: "web_fetch", input: { url: cut(input.url) } };
     case "WebSearch":
       return { tool: "web_search", input: { query: cut(input.query) } };
-    default:
+    default: {
+      const studio = studioToolOf(name);
+      if (studio) return { tool: studio, input: studioInputForHistory(input) };
       return { tool: name.slice(0, 80), input: {} };
+    }
   }
 }
 
@@ -344,6 +371,8 @@ export interface ClaudeCodeRunnerInput {
   getOptions?: () => ClaudeCodeOptions | undefined;
   /** The messages a forked task was created with, which Claude Code has not seen; else "". */
   earlierHistory?: () => string;
+  /** The Studio tools when the session is an agent of a film's crew; asked for every turn. */
+  getStudio?: () => Promise<StudioTurnTools | null>;
   limits?: Pick<ClaudeCodeUsageLimits, "observe" | "refresh">;
   isEnabled?: () => boolean;
   env?: NodeJS.ProcessEnv;
@@ -474,12 +503,12 @@ export class ClaudeCodeRunner {
       const first = history
         ? `This conversation continues from an earlier one. Its messages were:\n\n${history}\n\nThe user's new message is:\n\n${prompt}`
         : prompt;
-      let outcome = await this.runTurn(first, images, resume, active);
+      let outcome = await this.runTurn(first, images, resume, active, Boolean(history));
       if (outcome.missingSession && !active.abort.signal.aborted) {
         this.input.emitEvent("progress_update", {
           phase: "claude_code_runtime",
           message:
-            "Claude Code no longer has the earlier conversation, so a new one was started. It knows only your first message and this one.",
+            "Claude Code no longer has the earlier conversation, so a new one was started. Your first message and this one are included.",
           state: "active",
         });
         const original = this.input.originalPrompt().trim();
@@ -487,7 +516,7 @@ export class ClaudeCodeRunner {
           original && original !== prompt.trim()
             ? `The earlier conversation is not available. The user's first message was:\n\n${original}\n\nTheir new message is:\n\n${prompt}`
             : prompt;
-        outcome = await this.runTurn(restarted, images, undefined, active);
+        outcome = await this.runTurn(restarted, images, undefined, active, true);
       }
       finished = outcome.result.stopReason !== "cancelled";
       return outcome.result;
@@ -502,11 +531,29 @@ export class ClaudeCodeRunner {
     }
   }
 
+  /** The Studio tools for this turn. Without an answer the turn still runs, and says so. */
+  private async studioForTurn(): Promise<StudioTurnTools | null> {
+    // A second opinion and a brief of another agent only read.
+    if (this.input.review || this.input.delegated) return null;
+    try {
+      return (await this.input.getStudio?.()) ?? null;
+    } catch (error) {
+      log.warn("Could not ask the Studio about this session:", error);
+      this.input.emitEvent("progress_update", {
+        phase: "claude_code_runtime",
+        message: "The Studio did not answer, so Claude Code works without its tools this time.",
+        state: "active",
+      });
+      return null;
+    }
+  }
+
   private async runTurn(
     prompt: string,
     images: readonly LLMImageContent[],
     resume: string | undefined,
     active: NonNullable<ClaudeCodeRunner["active"]>,
+    restoreContext: boolean,
   ): Promise<TurnOutcome> {
     const workspace = this.input.getWorkspace();
     // Cards of this turn are withdrawn when the turn ends for any reason.
@@ -549,6 +596,11 @@ export class ClaudeCodeRunner {
       return readsOnly ? "ask" : access;
     };
     const auto = currentAccess() === "auto";
+    const studio = await this.studioForTurn();
+    if (restoreContext && studio?.briefing) {
+      prompt = `Current Studio project context:\n${await studio.briefing()}\n\n${prompt}`;
+    }
+    const studioTools = studio ? allowedStudioTools(studio) : undefined;
     let hookSeen = false;
     const onHook = async (event: HookEvent): Promise<HookAnswer> => {
       hookSeen = true;
@@ -556,6 +608,7 @@ export class ClaudeCodeRunner {
       const checked = await checkHardLimits(event.tool, event.input, {
         workspace: this.input.getWorkspace(),
         signal,
+        studioTools,
       });
       if (checked.refusal !== null) return { decision: "deny", reason: checked.refusal };
       // The person changed the access during the turn, or auto mode is not running after all.
@@ -574,6 +627,7 @@ export class ClaudeCodeRunner {
           delegated: readsOnly,
           unattended: access === "full",
           commandOutputs,
+          studioTools,
           signal,
           ask: (question) =>
             oneAtATime(async () => !signal.aborted && this.input.ask(question, signal, access)),
@@ -589,7 +643,30 @@ export class ClaudeCodeRunner {
         touch();
       }
     };
-    const server = await startApprovalServer(decide, auto ? { onHook } : {});
+    const callStudio = async (
+      crew: StudioTurnTools,
+      ...[tool, input, gone]: Parameters<StudioTurnTools["call"]>
+    ) => {
+      // While an agent waits for a message, its turn is not silent.
+      openRequests += 1;
+      try {
+        // Throws when the person took the access away during the turn.
+        this.input.getAccess();
+        return await crew.call(tool, input, AbortSignal.any([gone, signal]));
+      } catch (error) {
+        if (!signal.aborted) log.warn(`${tool} failed:`, error);
+        throw error;
+      } finally {
+        openRequests -= 1;
+        touch();
+      }
+    };
+    const server = await startApprovalServer(decide, {
+      ...(auto ? { onHook } : {}),
+      ...(studio
+        ? { studio: { tools: studio.tools, call: (...call) => callStudio(studio, ...call) } }
+        : {}),
+    });
 
     let directory: string | undefined;
     try {
@@ -622,6 +699,7 @@ export class ClaudeCodeRunner {
           resume,
           options: this.input.getOptions?.(),
           cloud: usesCloudProvider(env),
+          studio: studioTools ?? false,
         }),
         {
           cwd: workspace.path,
@@ -644,6 +722,7 @@ export class ClaudeCodeRunner {
         },
         auto,
         review,
+        studio: studioTools ?? false,
         checksMissing: () => auto && !hookSeen,
         promptId,
         hasOpenRequest: () => openRequests > 0,
@@ -688,6 +767,7 @@ export class ClaudeCodeRunner {
       onAllowed: (callback: (id: string) => void) => void;
       auto: boolean;
       review: boolean;
+      studio: boolean | ReadonlySet<string>;
       /** The hook reports before the first model call, so it is in place or the turn ends. */
       checksMissing: () => boolean;
       /** The id of the message that started the turn. */
@@ -778,7 +858,7 @@ export class ClaudeCodeRunner {
     };
 
     const onInit = (message: Message) => {
-      const problem = findUnsafeStart(message, options.auto, options.review);
+      const problem = findUnsafeStart(message, options.auto, options.review, options.studio);
       if (problem) return fail(claudeCodeErrors.unsafeStart(problem));
       if (started) return;
       started = true;

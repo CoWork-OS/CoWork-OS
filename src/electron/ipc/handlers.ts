@@ -296,7 +296,6 @@ import { createTaskDeleter } from "../sessions/task-deletion";
 
 import { ActivityRepository } from "../activity/activity-repository-facades";
 
-import { resolveSelectedAgentRoleIds } from "../agents/mentions";
 import {
   newAgentRoleComputerFields,
   normalizeAgentRoleComputerFields,
@@ -397,7 +396,6 @@ import {
   type ComposerDraft,
 } from "../../shared/composer-drafts";
 import { isTerminalTaskStatus } from "../../shared/task-status";
-import { normalizeBotConversationAgentConfig } from "../../shared/bot-conversation-config";
 import type { MailboxCommitmentState, MailboxSendOutcomeResolution } from "../../shared/mailbox";
 import * as os from "os";
 import { AgentDaemon } from "../agent/daemon";
@@ -566,12 +564,9 @@ import { setupManagedSessionHandlers } from "./managed-session-handlers";
 import { setupSessionInviteAcceptHandler } from "./session-invite-handlers";
 import { setupFileHubHandlers } from "./file-hub-handlers";
 import { setupWorkspaceProjectHandlers } from "./workspace-project-handlers";
-import { admitFirstTask } from "./first-task-admission";
-import {
-  checkComparisonAgentOptions,
-  checkDraftModel,
-  draftComparisonCriteria,
-} from "./draft-task-launch";
+import { createPersonTaskStarter } from "./start-person-task";
+import { createWorkspaceRemover } from "./workspace-removal";
+import { setupStudioHandlers } from "./studio-handlers";
 import { WorkspaceProjectService } from "../projects/WorkspaceProjectService";
 import { setupTaskTraceHandlers } from "./task-trace-handlers";
 import { setupSessionArchiveHandlers } from "./session-archive-handlers";
@@ -764,13 +759,9 @@ import { setupMessageRerunHandlers } from "./message-rerun-handlers";
 import { setupWorktreeHandlers } from "./worktree-handlers";
 import { setWorkspaceRootsSource } from "../agent/claude-code/locate";
 import { claudeCodeTurnPermits } from "../agent/claude-code/provenance";
-import {
-  getConnectedAgentRuntime,
-  isPersonalRuntime,
-  personalRuntimeName,
-} from "../../shared/connected-agents";
+import { isPersonalRuntime, personalRuntimeName } from "../../shared/connected-agents";
 import { ClaudeCodeSettingsManager } from "../agent/claude-code/settings";
-import { connectedAgentRuntime, ConnectedAgentsStore } from "../agent/connected-agents/settings";
+import { ConnectedAgentsStore } from "../agent/connected-agents/settings";
 import { setupConnectedAgentHandlers } from "./connected-agent-handlers";
 import { setupMeshyHandlers } from "./meshy-handlers";
 import { AnswerDataError, readAnswerDataTable } from "../answer-surfaces/answer-data";
@@ -1522,6 +1513,8 @@ export async function setupIpcHandlers(
     getDailyBriefingService?: () =>
       | import("../briefing/DailyBriefingService").DailyBriefingService
       | null;
+    /** Films made with code; null when it isn't available here. */
+    getStudio?: () => import("../studio").StudioService | null;
   },
 ) {
   if (options?.getMainWindow) mainWindowGetter = options.getMainWindow;
@@ -4740,148 +4733,22 @@ export async function setupIpcHandlers(
   });
 
   // Task handlers
+  const startPersonTask = createPersonTaskStarter({
+    tasks: taskRepo,
+    workspaces: workspaceRepo,
+    roles: agentRoleRepo,
+    daemon: agentDaemon,
+    ensureWorkContext: (task) => workContextService.ensureForTask(task),
+    scheduleTitle: scheduleTaskTitleGeneration,
+  });
   ipcMain.handle(IPC_CHANNELS.TASK_CREATE, async (event, data) => {
     checkRateLimit(IPC_CHANNELS.TASK_CREATE);
-    const validated = validateInput(TaskCreateSchema, data, "task");
-    const {
-      title,
-      prompt,
-      workspaceId,
-      budgetTokens,
-      budgetCost,
-      agentConfig,
-      assignedAgentRoleId,
-      images: validatedImages,
-      generateTitle,
-    } = validated;
-    const botNormalizedAgentConfig = normalizeBotConversationAgentConfig(agentConfig);
-    const accessProfileAgentConfig = applyDefaultAccessProfile(
-      botNormalizedAgentConfig,
-      PermissionSettingsManager.loadSettings(),
-    );
-    const normalizedAgentConfig: AgentConfig | undefined = accessProfileAgentConfig
-      ? {
-          ...accessProfileAgentConfig,
-          ...(accessProfileAgentConfig.autonomousMode ? { allowUserInput: false } : {}),
-          // A temporary session keeps nothing: no memory and no Chronicle, whatever else asked.
-          ...(accessProfileAgentConfig.temporary === true
-            ? { temporary: true, retainMemory: false, chronicleMode: "disabled" as const }
-            : {}),
-        }
-      : undefined;
-    const connectedAgent = getConnectedAgentRuntime(normalizedAgentConfig);
-    if (normalizedAgentConfig && connectedAgent) {
-      // The name and the offered choices come from the saved agent, not from the window.
-      normalizedAgentConfig.externalRuntime = connectedAgentRuntime(
-        connectedAgent.agentId,
-        connectedAgent.options,
-      );
-      if (normalizedAgentConfig.compareGroupId) {
-        checkComparisonAgentOptions(
-          connectedAgent.options,
-          normalizedAgentConfig.externalRuntime.options,
-        );
-      }
-    }
-
-    const mentionedAgentRoleIds = validated.agentMentions?.length
-      ? resolveSelectedAgentRoleIds(
-          prompt,
-          validated.agentMentions,
-          await agentRoleRepo.findAll(false),
-        )
-      : [];
-    checkDraftModel(normalizedAgentConfig);
-    const taskInput: Omit<Task, "id" | "createdAt" | "updatedAt"> = {
-      ...draftComparisonCriteria(normalizedAgentConfig),
-      title,
-      prompt,
-      // Collaborative setup is prepared from the durable queue, including after a crash.
-      status: normalizedAgentConfig?.collaborativeMode ? "queued" : "pending",
-      workspaceId,
-      budgetTokens,
-      budgetCost,
-      agentConfig: normalizedAgentConfig,
-      assignedAgentRoleId,
-      ...(mentionedAgentRoleIds.length ? { mentionedAgentRoleIds } : {}),
+    return startPersonTask(validateInput(TaskCreateSchema, data, "task"), {
+      fromMainWindow: isMainWindowSender(event, computerUseMainWindow()),
       // The owner typed this prompt into the desktop composer, so it may expose the admin-lane
       // tools (Task.promptProvenance). Set here, never read from the renderer's payload.
-      ...USER_TYPED_TASK_PROMPT,
-    };
-    if (validated.submissionId && !(await workspaceRepo.findById(workspaceId))) {
-      throw new Error("The first task's workspace is no longer available.");
-    }
-    const submission = validated.submissionId
-      ? await admitFirstTask(
-          taskRepo,
-          validated.submissionId,
-          taskInput,
-          LLMProviderFactory.getConfigStatus(),
-        )
-      : { task: await taskRepo.create(taskInput), created: true };
-    // A reply may be lost after the durable insert. The original owner alone starts side effects.
-    if (!submission.created) return submission.task;
-    const task = submission.task;
-    // Claude Code and other added agents start only for a person at this app's own window.
-    if (isMainWindowSender(event, computerUseMainWindow()))
-      claudeCodeTurnPermits.permitTask(task.id);
-
-    if (
-      generateTitle &&
-      !normalizedAgentConfig?.botConversation &&
-      // Writing a title would send the prompt to another provider.
-      !isPersonalRuntime(normalizedAgentConfig)
-    ) {
-      scheduleTaskTitleGeneration(task, prompt, normalizedAgentConfig);
-    }
-
-    try {
-      await workContextService.ensureForTask(task);
-    } catch (error) {
-      logger.warn("Failed to register task WorkContext:", error);
-    }
-
-    if (!isTempWorkspaceId(workspaceId)) {
-      try {
-        await workspaceRepo.updateLastUsedAt(workspaceId);
-      } catch (error) {
-        logger.warn("Failed to update workspace last used time:", error);
-      }
-    }
-
-    // Bot conversations are created as dormant chat identities. The first
-    // user message starts the executor, so opening a bot never creates an
-    // unsolicited assistant reply or an execution-step timeline.
-    if (normalizedAgentConfig?.botConversation) {
-      return task;
-    }
-
-    // A team may need asynchronous role selection and lane planning. Its queued
-    // request is already durable and the daemon alone publishes the runnable team.
-    if (normalizedAgentConfig?.collaborativeMode) {
-      void agentDaemon.startTask(task, validatedImages).catch((error: unknown) => {
-        agentDaemon.failTask(
-          task.id,
-          error instanceof Error ? error.message : "Failed to start team",
-          {
-            expectedRunId: task.runId ?? task.id,
-          },
-        );
-      });
-      return task;
-    }
-    try {
-      await agentDaemon.startTask(task, validatedImages);
-    } catch (error: Any) {
-      agentDaemon.failTask(task.id, error.message || "Failed to start task", {
-        expectedRunId: task.runId ?? task.id,
-      });
-      throw new Error(
-        error.message || "Failed to start task. Please check your LLM provider settings.",
-      );
-    }
-
-    return task;
+      provenance: USER_TYPED_TASK_PROMPT,
+    });
   });
 
   handleTaskRead(IPC_CHANNELS.TASK_GET, async (_, id: string) => {
@@ -5814,6 +5681,7 @@ export async function setupIpcHandlers(
     closeBrowserTabViews: closeBrowserTabViewsForTask,
     purgeTaskFiles: (params) => MemoryWorkspacePurgeService.purgeTaskFiles(params),
     emptyTempFolder: emptyTempWorkspaceDirectory,
+    onDeleted: (taskId) => options?.getStudio?.()?.sessionDeleted(taskId),
     logger,
   });
 
@@ -5950,36 +5818,20 @@ export async function setupIpcHandlers(
     withEffectiveAccessProfile,
   );
 
+  const removeWorkspace = createWorkspaceRemover({
+    workspaces: workspaceRepo,
+    tasks: taskRepo,
+    deleteTask: deleteTaskCompletely,
+    purgeMemory: (workspace) => MemoryWorkspacePurgeService.purgeWorkspace(workspace),
+    studio: () => options?.getStudio?.() ?? null,
+    removed: (workspaceId) => personalAppFolders.closeWorkspace(workspaceId),
+  });
   // Remove a workspace from CoWork: its sessions (each deleted like TASK_DELETE), its
   // memory in every store, then the workspace record. Files in the folder are never touched.
   ipcMain.handle(IPC_CHANNELS.WORKSPACE_REMOVE, async (_, rawId: unknown) => {
     checkRateLimit(IPC_CHANNELS.WORKSPACE_REMOVE, RATE_LIMIT_CONFIGS.limited);
     const workspaceId = validateInput(WorkspaceIdSchema, rawId, "workspace id");
-    const workspace = await workspaceRepo.findById(workspaceId);
-    if (!workspace) throw new Error("This folder is no longer in CoWork.");
-    if (workspace.isTemp || isTempWorkspaceId(workspace.id)) {
-      throw new Error("The scratch workspace for work without a folder can't be removed.");
-    }
-    const tasks = await taskRepo.findByWorkspace(workspaceId);
-    for (const task of tasks) {
-      // A temporary session's sub-agents are already gone with it.
-      if (!(await taskRepo.findById(task.id))) continue;
-      await deleteTaskCompletely(task.id);
-    }
-    const memory = await MemoryWorkspacePurgeService.purgeWorkspace({
-      id: workspaceId,
-      path: workspace.path,
-    });
-    const result = await workspaceRepo.removeWithHistory(workspaceId);
-    if (!result.removed) {
-      throw new Error(
-        result.blockers.length > 0
-          ? `This folder is still used by ${result.blockers.join(", ")}. Remove those first.`
-          : "This folder could not be removed.",
-      );
-    }
-    personalAppFolders.closeWorkspace(workspaceId);
-    return { removed: true, tasks: tasks.length, memoryErrors: Object.keys(memory.errors) };
+    return removeWorkspace(workspaceId);
   });
 
   // ============ Sub-Agent / Parallel Agent Handlers ============
@@ -11739,6 +11591,14 @@ export async function setupIpcHandlers(
     getMainWindow: computerUseMainWindow,
     listJobEvents: (taskId) => taskEventRepo.findByTaskIds([taskId], ["gpu_job_updated"]),
     logJobUpdate: (taskId, update) => agentDaemon.logEvent(taskId, "gpu_job_updated", update),
+  });
+
+  // Studio: films made with code. Its agents on this computer start like any new session.
+  options?.getStudio?.()?.setSessionStarter(startPersonTask);
+  setupStudioHandlers({
+    getMainWindow: computerUseMainWindow,
+    isOwner: isLocalOwner,
+    service: () => options?.getStudio?.() ?? null,
   });
 
   // Settings > AI & Models > Claude Code: the person's own installed Claude Code as a runtime.

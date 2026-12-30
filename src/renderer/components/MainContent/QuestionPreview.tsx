@@ -95,9 +95,9 @@ export function QuestionPreview({ preview }: { preview: StructuredQuestion["prev
         >
           {open
             ? "Show less"
-            : lineCount > 1
+            : lineCount > FOLDED_LINES + 2
               ? `Show all ${lineCount.toLocaleString()} lines`
-              : "Show all"}
+              : `Show all ${text.length.toLocaleString()} characters`}
           {open ? (
             <ChevronUp size={13} strokeWidth={2} aria-hidden="true" />
           ) : (

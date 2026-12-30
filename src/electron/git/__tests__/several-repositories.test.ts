@@ -299,7 +299,12 @@ describeWithSqlite("a session in several repositories", { timeout: 60_000 }, () 
       [shown[0], shown[0]],
     ])
       await expect(manager.getProjectStarts(project, pins)).rejects.toThrow();
-    await expect(manager.getProjectStarts(project, shown, () => false)).rejects.toThrow("shop-api");
+    // Pinned repositories are checked in parallel. Deny one at a time so the error is unambiguous.
+    for (const denied of [api, web]) {
+      await expect(
+        manager.getProjectStarts(project, shown, (folder) => folder !== denied),
+      ).rejects.toThrow(`The repository ${path.basename(denied)} is unavailable`);
+    }
     await expect(manager.getProjectStarts(web, shown)).rejects.toThrow("one repository now");
   });
 

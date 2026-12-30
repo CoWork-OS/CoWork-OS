@@ -50,6 +50,19 @@ describe("GPU machine settings", () => {
     expect(Machines.list()).toEqual([]);
   });
 
+  it("restores a rental under its old id only when that id is absent", () => {
+    const saved = Machines.save({ name: "A10", host: "203.0.113.5" });
+    Machines.trustHostKey(saved.id, KEY);
+    Machines.remove(saved.id);
+    expect(() => Machines.save(saved)).toThrow("no longer");
+    const restored = Machines.restoreRental({ ...saved, host: "203.0.113.6" });
+    Machines.clearCache();
+    expect(Machines.get(saved.id)).toEqual(restored);
+    expect(restored.hostKey).toBeUndefined();
+    expect(() => Machines.restoreRental(saved)).toThrow("already");
+    expect(Machines.list()).toEqual([restored]);
+  });
+
   it("forgets a trusted key when the address changes", () => {
     const { id } = Machines.save({ name: "A10", host: "203.0.113.5" });
     Machines.trustHostKey(id, KEY);

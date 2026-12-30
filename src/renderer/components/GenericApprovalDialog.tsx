@@ -455,7 +455,8 @@ export function GenericApprovalDialog({
     });
   }
 
-  if (reviewedEffect.version === 1 && reviewedEffect.provider === "gmail") {
+  const isInboxDraft = reviewedEffect.provider === "mailbox";
+  if (reviewedEffect.version === 1 && (reviewedEffect.provider === "gmail" || isInboxDraft)) {
     const operation = readString(reviewedEffect, "operation");
     const emailOperation = [
       "send_draft",
@@ -467,7 +468,7 @@ export function GenericApprovalDialog({
       "update_draft",
     ].includes(operation ?? "");
     const effectLabels: Record<string, string> = {
-      send_draft: "Send this existing Gmail draft",
+      send_draft: isInboxDraft ? "Send this inbox draft" : "Send this existing Gmail draft",
       send_email: "Send this Gmail message",
       send_message: "Send this Gmail message",
       reply_to_thread: "Reply to this Gmail thread",
@@ -508,6 +509,9 @@ export function GenericApprovalDialog({
             </div>
           ),
         });
+      }
+      if (Array.isArray(reviewedMessage.notes) && reviewedMessage.notes.length > 0) {
+        rows.push({ label: "Note", value: reviewedMessage.notes.join(" ") });
       }
       const attachments = reviewedMessage.attachments;
       if (Array.isArray(attachments) && attachments.length > 0) {

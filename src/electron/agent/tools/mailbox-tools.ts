@@ -2,8 +2,13 @@ import { dispatchExternal } from "../runtime/external-action";
 import type Database from "better-sqlite3";
 import { Workspace } from "../../../shared/types";
 import { AgentDaemon } from "../daemon";
-import { MailboxService } from "../../mailbox/MailboxService";
+import {
+  MailboxService,
+  type MailboxCalendarEvent,
+  type MailboxDraftEmail,
+} from "../../mailbox/MailboxService";
 import { recordUntrustedContentRead } from "../security/untrusted-content-source";
+import { approvalActionCardFromDetails } from "../../../shared/approval-action-card";
 import type {
   MailboxComposeDraftInput,
   MailboxComposeMode,
@@ -60,15 +65,7 @@ interface MailboxActionInput {
   body_html?: string;
 }
 
-const MUTATING_ACTION_TYPES = new Set([
-  "archive",
-  "trash",
-  "mark_read",
-  "label",
-  "send_draft",
-  "discard_draft",
-  "schedule_event",
-]);
+const MUTATING_ACTION_TYPES = new Set(["archive", "trash", "mark_read", "label", "discard_draft"]);
 
 function normalizeComposeMode(mode: MailboxActionInput["mode"]): MailboxComposeMode {
   return mode === "reply" || mode === "reply_all" || mode === "forward" ? mode : "new";
@@ -116,6 +113,34 @@ const MAILBOX_CONTENT_ACTIONS = new Set<string>([
   "review_bulk_action",
 ]);
 
+/** What the approval shows. The email card and the approval dialog read it. */
+function reviewedDraftEffect(email: MailboxDraftEmail): Record<string, unknown> {
+  return {
+    version: 1,
+    provider: "mailbox",
+    operation: "send_draft",
+    message: {
+      to: email.to,
+      subject: email.subject,
+      body: email.body,
+      notes: email.replyAll
+        ? ["AgentMail replies to everyone on the last message and picks the final recipients."]
+        : [],
+    },
+  };
+}
+
+/** The same shape as a `calendar_action` review, so the calendar card and dialog draw it. */
+function reviewedEventEffect(scheduled: MailboxCalendarEvent): Record<string, unknown> {
+  return {
+    version: 1,
+    provider: "google_calendar",
+    operation: "create_event",
+    calendarId: scheduled.calendarId,
+    event: scheduled.event,
+  };
+}
+
 export class MailboxTools {
   private mailboxService: MailboxService;
 
@@ -134,6 +159,74 @@ export class MailboxTools {
 
   isAvailable(): boolean {
     return this.mailboxService.isAvailable();
+  }
+
+  /** Asks about the exact email, then sends that email or nothing. */
+  private async sendDraft(input: MailboxActionInput): Promise<Any> {
+    const email = await this.mailboxService.previewDraftSend({
+      proposalId: input.proposal_id,
+      threadId: input.thread_id,
+      draftId: input.draft_id,
+    });
+    const approved = await this.daemon.requestApproval(
+      this.taskId,
+      "external_service",
+      "Send an inbox draft",
+      {
+        thread_id: email.threadId,
+        proposal_id: input.proposal_id,
+        draft_id: email.draftId,
+        action_type: input.type,
+        reviewedEffect: reviewedDraftEffect(email),
+      },
+    );
+    if (!approved) throw new Error("User denied mailbox action");
+    return dispatchExternal(() =>
+      this.mailboxService.applyAction(
+        {
+          proposalId: input.proposal_id,
+          threadId: email.threadId,
+          type: "send_draft",
+          draftId: email.draftId,
+        },
+        email,
+      ),
+    );
+  }
+
+  /** Asks about the exact calendar event, then creates that event or nothing. */
+  private async scheduleEvent(input: MailboxActionInput): Promise<Any> {
+    const scheduled = await this.mailboxService.previewScheduleEvent({
+      proposalId: input.proposal_id,
+      threadId: input.thread_id,
+    });
+    const details = {
+      thread_id: scheduled.threadId,
+      proposal_id: input.proposal_id,
+      action_type: input.type,
+      reviewedEffect: reviewedEventEffect(scheduled),
+    };
+    // The sender wrote the title. One that leaves no card to show is not asked about.
+    if (!approvalActionCardFromDetails(details)) {
+      throw new Error("The calendar event has no readable title to show for approval");
+    }
+    const approved = await this.daemon.requestApproval(
+      this.taskId,
+      "external_service",
+      "Create a calendar event for an email thread",
+      details,
+    );
+    if (!approved) throw new Error("User denied mailbox action");
+    return dispatchExternal(() =>
+      this.mailboxService.applyAction(
+        {
+          proposalId: input.proposal_id,
+          threadId: scheduled.threadId,
+          type: "schedule_event",
+        },
+        scheduled,
+      ),
+    );
   }
 
   async executeAction(input: MailboxActionInput): Promise<Any> {
@@ -247,6 +340,14 @@ export class MailboxTools {
       }
       case "apply_action":
         if (!input.type) throw new Error("Missing type for apply_action");
+        if (input.type === "send_draft") {
+          data = await this.sendDraft(input);
+          break;
+        }
+        if (input.type === "schedule_event") {
+          data = await this.scheduleEvent(input);
+          break;
+        }
         if (MUTATING_ACTION_TYPES.has(input.type)) {
           const approved = await this.daemon.requestApproval(
             this.taskId,

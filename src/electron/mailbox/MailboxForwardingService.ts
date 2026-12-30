@@ -8,6 +8,7 @@ import { randomUUID } from "crypto";
 import { computeNextRunAtMs } from "../cron/schedule";
 import { MailboxAutomationRegistry } from "./MailboxAutomationRegistry";
 import { GoogleWorkspaceSettingsManager } from "../settings/google-workspace-manager";
+import { toHeaderValue } from "../utils/email-header";
 import { gmailRequest } from "../utils/gmail-api";
 import { createLogger } from "../utils/logger";
 import { GOOGLE_SCOPE_GMAIL_MODIFY, hasScope } from "../../shared/google-workspace";
@@ -122,7 +123,7 @@ function encodeMessage(raw: string): string {
 }
 
 function escapeHeader(value: string): string {
-  return value.replace(/[\r\n]+/g, " ").trim();
+  return toHeaderValue(value).trim();
 }
 
 function extractPlainText(payload: Any): string {
@@ -273,7 +274,7 @@ function buildForwardedMime(params: {
   for (const attachment of params.attachments) {
     parts.push(
       `--${boundary}`,
-      `Content-Type: ${attachment.mimeType}; name="${escapeHeader(attachment.filename)}"`,
+      `Content-Type: ${escapeHeader(attachment.mimeType)}; name="${escapeHeader(attachment.filename)}"`,
       `Content-Disposition: attachment; filename="${escapeHeader(attachment.filename)}"`,
       "Content-Transfer-Encoding: base64",
       "",

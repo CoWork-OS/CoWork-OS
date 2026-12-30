@@ -13,6 +13,7 @@ import { deleteAnswerSurfaceStateForTask } from "../answer-surfaces/answer-surfa
 import { deleteAnswerToolDataForTask } from "../answer-surfaces/tool-data-sql";
 import { deleteConnectorScreensForTask } from "../connector-screens/screen-sql";
 import { deleteTaskProposalsForTask } from "../task-proposals/task-proposal-sql";
+import { detachStudioSeatsFromTask } from "../studio/store/studio-schema";
 import {
   assertApprovalDraftsCurrent,
   captureApprovalDrafts,
@@ -90,7 +91,7 @@ import {
   hasRunningOrchestrationRunRootedAt,
 } from "./orchestration-records-sql";
 import { findTaskIdsStartedBy, isTaskInTemporarySession } from "./temporary-session-sql";
-import { removeWorkspaceWithHistory } from "./workspace-removal-sql";
+import { removeWorkspaceWithHistory, workspaceRemovalBlockers } from "./workspace-removal-sql";
 import { deleteWorkspaceMemoriesOlderThan } from "../memory/memory-retention-sql";
 import {
   flushPendingTimelineEvent,
@@ -429,6 +430,11 @@ export class WorkspaceStore {
   delete(id: string): void {
     const stmt = this.db.prepare("DELETE FROM workspaces WHERE id = ?");
     stmt.run(id);
+  }
+
+  /** What `removeWithHistory` would refuse for, asked before anything of the workspace goes. */
+  removalBlockers(id: string): string[] {
+    return workspaceRemovalBlockers(this.db, id);
   }
 
   /** The workspace and its history rows, unless configuration still binds it (WORKSPACE_REMOVE). */
@@ -2354,6 +2360,8 @@ export class TaskStore {
       deleteTaskProposalsForTask(this.db, taskId);
       // Interactive screens its connectors showed.
       deleteConnectorScreensForTask(this.db, taskId);
+      // Its place in a film's crew stays and can be started again.
+      detachStudioSeatsFromTask(this.db, taskId);
 
       // Delete hook_sessions (task_id NOT NULL)
       const deleteHookSessions = this.db.prepare("DELETE FROM hook_sessions WHERE task_id = ?");

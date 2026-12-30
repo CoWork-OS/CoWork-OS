@@ -1,4 +1,5 @@
 import type { GoogleWorkspaceSettingsData } from "../../shared/types";
+import { toHeaderValue } from "./email-header";
 import { gmailRequest, type GmailRequestOptions } from "./gmail-api";
 
 function stringOrCsv(value: unknown): string {
@@ -11,10 +12,12 @@ export function buildRawEmail(input: Record<string, unknown>): string {
   const to = stringOrCsv(input.to);
   const cc = stringOrCsv(input.cc);
   const bcc = stringOrCsv(input.bcc);
-  if (to) headers.push(`To: ${to}`);
-  if (cc) headers.push(`Cc: ${cc}`);
-  if (bcc) headers.push(`Bcc: ${bcc}`);
-  if (typeof input.subject === "string" && input.subject) headers.push(`Subject: ${input.subject}`);
+  if (to) headers.push(`To: ${toHeaderValue(to)}`);
+  if (cc) headers.push(`Cc: ${toHeaderValue(cc)}`);
+  if (bcc) headers.push(`Bcc: ${toHeaderValue(bcc)}`);
+  if (typeof input.subject === "string" && input.subject) {
+    headers.push(`Subject: ${toHeaderValue(input.subject)}`);
+  }
   headers.push(
     "MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',

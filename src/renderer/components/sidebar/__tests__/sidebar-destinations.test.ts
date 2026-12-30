@@ -42,6 +42,7 @@ describe("getActiveSidebarDestination", () => {
     expect(active("team")).toBe("team");
     expect(active("inboxAgent")).toBe("inbox");
     expect(active("agents")).toBe("agents");
+    expect(active("studio")).toBe("studio");
     expect(active("missionControl")).toBe("missionControl");
     expect(active("settings")).toBeNull();
     // Git Changes only exists in the browser host, so the desktop app highlights nothing.
@@ -81,11 +82,13 @@ describe("getSidebarRailLayout", () => {
       "automations",
       "library",
       "build",
+      "studio",
     ]);
     expect(ids(desktop.more)).toEqual(["devices", "missionControl", "projectPlan", "personalApps"]);
     const browser = getSidebarRailLayout({ isCalm: false, isBrowserHost: true }, []);
     expect(ids(browser.rail)).not.toContain("work");
     expect(ids(browser.rail)).not.toContain("build");
+    expect(ids(browser.rail)).not.toContain("studio");
 
     const calm = getSidebarRailLayout({ isCalm: true, isBrowserHost: false }, []);
     expect(ids(calm.rail).slice(0, 3)).toEqual(["home", "work", "team"]);
@@ -117,10 +120,10 @@ describe("getSidebarRailLayout", () => {
     // Build was a pin before it moved to the rail; it shows once, in its fixed place.
     const pins = ["missionControl", "build", "devices"] as const;
     const layout = getSidebarRailLayout(desktopContext, pins);
-    expect(ids(layout.rail).slice(-4)).toEqual(["library", "build", "missionControl", "devices"]);
+    expect(ids(layout.rail).slice(-4)).toEqual(["build", "studio", "missionControl", "devices"]);
     // In Calm, Devices is part of Team.
     expect(ids(getSidebarRailLayout(calmContext, pins).rail).slice(-2)).toEqual([
-      "build",
+      "studio",
       "missionControl",
     ]);
   });
@@ -144,6 +147,7 @@ describe("getSidebarRailLayout", () => {
       "agents",
       "library",
       "build",
+      "studio",
     ]);
   });
 
@@ -177,7 +181,7 @@ describe("rail shortcuts and reordering", () => {
       "automations",
       "library",
       "build",
-      "missionControl",
+      "studio",
     ]);
   });
 
@@ -218,7 +222,7 @@ describe("rail shortcuts and reordering", () => {
       [],
       ["home", "inbox", "agents", "automations", "library"],
     );
-    expect(ids(saved.rail).slice(-3)).toEqual(["work", "team", "build"]);
+    expect(ids(saved.rail).slice(-4)).toEqual(["work", "team", "build", "studio"]);
   });
 
   it("shifts an item one place and stops at the ends", () => {

@@ -77,6 +77,7 @@ import type {
   StorageTrashResult,
 } from "../shared/storage-usage";
 import { GPU_MACHINE_IPC_CHANNELS } from "../shared/gpu-machines";
+import { STUDIO_IPC_CHANNELS, type StudioAPI, type StudioChange } from "../shared/studio";
 import {
   CONNECTOR_SCREEN_IPC_CHANNELS,
   type ConnectorScreenCallOutcome,
@@ -1770,8 +1771,18 @@ const personalApps: import("../shared/personal-apps").PersonalAppsAPI = {
   setPinned: (input) => ipcRenderer.invoke(IPC_CHANNELS.PERSONAL_APPS_REQUEST, "setPinned", input),
 };
 
+const studio: StudioAPI = {
+  request: (method, input) => ipcRenderer.invoke(STUDIO_IPC_CHANNELS.REQUEST, method, input),
+  onChanged: (listener) => {
+    const handler = (_: Electron.IpcRendererEvent, change: StudioChange) => listener(change);
+    ipcRenderer.on(STUDIO_IPC_CHANNELS.CHANGED, handler);
+    return () => ipcRenderer.removeListener(STUDIO_IPC_CHANNELS.CHANGED, handler);
+  },
+};
+
 contextBridge.exposeInMainWorld("electronAPI", {
   personalApps,
+  studio,
   // Dialog APIs
   selectFolder: (defaultPath?: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.DIALOG_SELECT_FOLDER, defaultPath),
@@ -6313,6 +6324,8 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     request: import("../shared/file-hub").LibraryArtifactRequest,
   ) => Promise<import("../shared/file-hub").LibraryArtifactPage>;
   personalApps?: import("../shared/personal-apps").PersonalAppsAPI;
+  /** Films made with code by several agents. Desktop only. */
+  studio?: StudioAPI;
   listHubFiles: (
     options: import("./file-hub/types").FileHubListOptions,
   ) => Promise<import("./file-hub/types").UnifiedFile[]>;

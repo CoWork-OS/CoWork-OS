@@ -241,6 +241,36 @@ describe("GenericApprovalDialog", () => {
     expect(html).toContain("The revised report is ready.");
   });
 
+  it("shows the email of an inbox draft before it is sent", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(GenericApprovalDialog, {
+        approval: makeApproval({
+          description: "Send an inbox draft",
+          details: {
+            reviewedEffect: {
+              version: 1,
+              provider: "mailbox",
+              operation: "send_draft",
+              message: {
+                to: ["reader@example.com"],
+                subject: "Weekly report",
+                body: "The numbers are in.",
+                notes: ["Replies go to everyone."],
+              },
+            },
+          },
+        }),
+        onRespond: vi.fn(),
+      }),
+    );
+
+    expect(html).toContain("Send this inbox draft");
+    expect(html).toContain("reader@example.com");
+    expect(html).toContain("Weekly report");
+    expect(html).toContain("The numbers are in.");
+    expect(html).toContain("Replies go to everyone.");
+  });
+
   it("shows the selected Gmail label set before a bulk change", () => {
     const html = renderToStaticMarkup(
       React.createElement(GenericApprovalDialog, {

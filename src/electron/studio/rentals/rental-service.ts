@@ -676,7 +676,6 @@ export class RentalService implements RentalPort, StudioPart {
       entry.notes.pendingCapUsd !== undefined ||
       entry.notes.pendingStop !== undefined;
     if (entry.rental.recovered && !pending) return;
-    const { id } = entry.rental;
     // The price might have arrived after the edit. Recomputing a stop from a
     // rounded cap can differ from the timestamp actually sent to the provider.
     const agreed =

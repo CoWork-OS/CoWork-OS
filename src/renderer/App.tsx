@@ -22,7 +22,6 @@ import {
   hasBrowserHostFolderPicker,
 } from "./host/browser-host-folders";
 import { BrowserFolderPickerHost } from "./components/BrowserFolderPicker/BrowserFolderPicker";
-import { LinkedWorkflowReview } from "./components/workflow-review/WorkflowReview";
 import type { WorkPaneState } from "./components/work/WorkView";
 import {
   navigationModalOpen,
@@ -497,6 +496,12 @@ const RightPanel = preloadableLazy(() =>
 // Shown only with two or more tabs open, so it loads on first use.
 const AgentHandoffDialog = lazy(() => import("./components/AgentHandoff/AgentHandoffDialog"));
 const ContinueChatDialog = lazy(() => import("./components/ContinueChat/ContinueChatDialog"));
+// Browser review links are handled from the URL hash. Desktop startup doesn't need this dialog.
+const LinkedWorkflowReview = lazy(() =>
+  import("./components/workflow-review/WorkflowReview").then((module) => ({
+    default: module.LinkedWorkflowReview,
+  })),
+);
 const ChangesPane = preloadableLazy(() =>
   import("./components/BranchReview/ChangesPane").then((module) => module.default),
 );
@@ -10485,7 +10490,11 @@ export function App() {
       )}
       <PrivateBrowserPrompts />
       {isBrowserHost && <BrowserFolderPickerHost />}
-      {isBrowserHost && <LinkedWorkflowReview />}
+      {isBrowserHost && (
+        <Suspense fallback={null}>
+          <LinkedWorkflowReview />
+        </Suspense>
+      )}
       <div
         className={`title-bar${RAIL_VIEWS.has(currentView) ? " title-bar-shell" : ""}`}
         style={

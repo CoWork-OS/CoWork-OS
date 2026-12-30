@@ -116,12 +116,13 @@ describe("the sample script", () => {
     expect(view.history).toEqual([88]);
   });
 
-  it("does not take a broken driver for a machine without cards", async () => {
+  it("never reports an idle machine when the driver fails", async () => {
     box.tool("nvidia-smi", "echo 'Driver/library version mismatch'; exit 18");
     const telemetry = telemetryOf();
     await telemetry.check(machine);
     expect(telemetry.view(machine)).toMatchObject({ reachable: "yes", gpus: [], history: [null] });
-    expect(telemetry.lastBusyAt(machine.id)).toBeUndefined();
+    // The sample also reads the real host CPU load. A busy runner is doing work.
+    expect(telemetry.idleAt(machine.id)).toBeUndefined();
   });
 });
 
@@ -230,6 +231,18 @@ describe("watching", () => {
     await tick(16_000);
     expect(calls).toHaveLength(2);
     expect(telemetry.view(machines[0]).reachable).toBe("yes");
+  });
+
+  it("distinguishes unknown GPU readings from CPU work when the driver fails", async () => {
+    answer = () => "cpus=4\nload=0\njobs=0\ncards=failed\nsample=end\n";
+    await tick();
+    expect(telemetry.view(machine).reachable).toBe("yes");
+    expect(telemetry.lastBusyAt(machine.id)).toBeUndefined();
+    expect(telemetry.idleAt(machine.id)).toBeUndefined();
+    answer = () => "cpus=4\nload=3\njobs=0\ncards=failed\nsample=end\n";
+    await tick(MINUTE);
+    expect(telemetry.lastBusyAt(machine.id)).toBe(now);
+    expect(telemetry.idleAt(machine.id)).toBeUndefined();
   });
 
   it("calls a machine idle after ten quiet minutes in a row", async () => {

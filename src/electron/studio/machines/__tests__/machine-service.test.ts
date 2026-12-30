@@ -135,6 +135,15 @@ const remote = (files: Record<string, string>, id = "film1234-render-s1-abcdef")
     box.write(`home/.cowork/jobs/${id}/${name}`, content);
   }
 };
+/** The live process must also belong to the same boot, just like a real job. */
+const runningRemote = () =>
+  remote({
+    pid: String(process.pid),
+    boot:
+      process.platform === "linux"
+        ? fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8")
+        : "",
+  });
 const exit = (code: number, secondsAgo = 120) => ({
   exit: String(code),
   ended: String(Math.floor(Date.now() / 1000) - secondsAgo),
@@ -768,11 +777,7 @@ describe("following", () => {
     expect(service.alerts().map((alert) => alert.kind)).toContain("machine_unreachable");
     expect(ended).not.toHaveBeenCalled();
     box.offline = false;
-    remote({ pid: String(process.pid) });
-    if (process.platform === "linux") {
-      const boot = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8");
-      box.write("home/.cowork/jobs/film1234-render-s1-abcdef/boot", boot);
-    }
+    runningRemote();
     await later(5 * MINUTE);
     expect((await job()).state).toBe("running");
     expect((await job()).error).toBeUndefined();
@@ -801,11 +806,7 @@ describe("following", () => {
   });
 
   it("warns of a job that draws nothing new for much longer than usual", async () => {
-    remote({ pid: String(process.pid) });
-    if (process.platform === "linux") {
-      const boot = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8");
-      box.write("home/.cowork/jobs/film1234-render-s1-abcdef/boot", boot);
-    }
+    runningRemote();
     frame(1, 4_000);
     frame(2, 3_900);
     const frames = { remoteDir: "out/s1", start: 1, end: 9 };
@@ -1018,8 +1019,9 @@ describe("before a machine is ended", () => {
   });
 
   it("closes its jobs once it is gone", async () => {
-    remote({ pid: String(process.pid) });
+    runningRemote();
     await open(stored());
+    expect((await job()).state).toBe("running");
     const at = Date.now() - MINUTE;
     await service.machineEnded("m1", at);
     expect(await job()).toMatchObject({
@@ -1108,11 +1110,7 @@ describe("a returning rental", () => {
 
   it("recovers a Linux job after reopening before the rental returns and blocks a stale retry", async () => {
     rental = active();
-    remote({ pid: String(process.pid) });
-    if (process.platform === "linux") {
-      const boot = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8");
-      box.write(`home/.cowork/jobs/${command().remoteJobId}/boot`, boot);
-    }
+    runningRemote();
     await open(command());
     expect((await job()).state).toBe("running");
     rental = { ...rental, state: "ended" };

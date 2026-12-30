@@ -306,6 +306,96 @@ describeWithSqlite("MailboxService", () => {
     ).toBe(false);
   });
 
+  describe("creating a calendar event that a person approved", () => {
+    const threadId = "gmail-thread:alpha";
+    let calendarSpy: ReturnType<typeof vi.spyOn>;
+    let settingsSpy: ReturnType<typeof vi.spyOn>;
+    let busy: Array<{ start: { dateTime: string } }>;
+
+    beforeEach(async () => {
+      busy = [];
+      calendarSpy = vi
+        .spyOn(await import("../../utils/google-calendar-api"), "googleCalendarRequest")
+        .mockImplementation((async () => ({ data: { items: busy } })) as never);
+      const { GoogleWorkspaceSettingsManager } =
+        await import("../../settings/google-workspace-manager");
+      settingsSpy = vi
+        .spyOn(GoogleWorkspaceSettingsManager, "loadSettings")
+        .mockReturnValue({ enabled: true } as never);
+    });
+    afterEach(() => {
+      calendarSpy.mockRestore();
+      settingsSpy.mockRestore();
+    });
+
+    const createdEvents = () =>
+      calendarSpy.mock.calls
+        .map(([, request]: Any[]) => request)
+        .filter((request: Any) => request.method === "POST");
+    const proposal = async () => {
+      await service.scheduleReply(threadId);
+      const detail = await service.getThread(threadId);
+      return detail!.proposals.find((entry) => entry.type === "schedule")!;
+    };
+
+    it("creates the event that was previewed, without changing anything before", async () => {
+      const { id: proposalId, preview } = await proposal();
+      const [slot] = preview!.slotOptions as Array<{ label: string; start: string; end: string }>;
+      const scheduled = await service.previewScheduleEvent({ proposalId });
+      expect(scheduled).toEqual({
+        threadId,
+        calendarId: "primary",
+        event: {
+          summary: "Q2 launch review",
+          description: `Scheduled from Inbox Agent. Suggested slot: ${slot.label}`,
+          start: { dateTime: slot.start },
+          end: { dateTime: slot.end },
+          attendees: [{ email: "alex@acme.com" }],
+        },
+      });
+      expect(createdEvents()).toEqual([]);
+
+      await service.applyAction({ threadId, proposalId, type: "schedule_event" }, scheduled);
+      expect(createdEvents()).toEqual([
+        { method: "POST", path: "/calendars/primary/events", body: scheduled.event },
+      ]);
+    });
+
+    it.each([
+      ["title", "UPDATE mailbox_threads SET subject = 'Other subject'"],
+      ["guest", `UPDATE mailbox_threads SET participants_json = '[{"email":"other@example.com"}]'`],
+      [
+        "proposed time",
+        `UPDATE mailbox_action_proposals SET preview_json =
+          '{"slotOptions":[{"label":"Later","start":"2030-01-07T10:00:00.000Z","end":"2030-01-07T10:30:00.000Z"}]}'`,
+      ],
+    ])("creates nothing when the %s changed after approval", async (_name, change) => {
+      const { id: proposalId } = await proposal();
+      const scheduled = await service.previewScheduleEvent({ proposalId });
+      db.exec(change);
+
+      await expect(
+        service.applyAction({ threadId, proposalId, type: "schedule_event" }, scheduled),
+      ).rejects.toThrow("changed after approval");
+      expect(createdEvents()).toEqual([]);
+    });
+
+    it("creates nothing when the slot was taken while the person decided", async () => {
+      const scheduled = await service.previewScheduleEvent({ threadId });
+      busy = [{ start: scheduled.event.start }];
+
+      await expect(
+        service.applyAction({ threadId, type: "schedule_event" }, scheduled),
+      ).rejects.toThrow("changed after approval");
+      expect(createdEvents()).toEqual([]);
+    });
+
+    it("still creates an event from the inbox screen, which has no approval step", async () => {
+      await service.applyAction({ threadId, type: "schedule_event" });
+      expect(createdEvents()).toHaveLength(1);
+    });
+  });
+
   describe("sending a draft that a person approved", () => {
     const threadId = "gmail-thread:alpha";
     let gmailRequestSpy: ReturnType<typeof vi.spyOn>;

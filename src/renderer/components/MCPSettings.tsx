@@ -2140,7 +2140,11 @@ export function MCPSettings({
           >
             <div className="mcp-modal-header">
               <h3>Configure Server</h3>
-              <button className="mcp-modal-close" onClick={() => setEditingServer(null)}>
+              <button
+                className="mcp-modal-close"
+                aria-label="Close"
+                onClick={() => setEditingServer(null)}
+              >
                 <svg
                   width="20"
                   height="20"

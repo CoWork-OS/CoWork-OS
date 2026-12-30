@@ -1443,6 +1443,7 @@ export function ConnectorsSettings({
               </div>
               <button
                 className="mcp-modal-close"
+                aria-label="Close"
                 onClick={() => {
                   setIntegrationModal(null);
                   onSetupClosed?.();
@@ -1504,7 +1505,11 @@ export function ConnectorsSettings({
           >
             <div className="cm-custom-modal-header">
               <h3>Custom connector</h3>
-              <button className="mcp-modal-close" onClick={() => setShowCustomForm(false)}>
+              <button
+                className="mcp-modal-close"
+                aria-label="Close"
+                onClick={() => setShowCustomForm(false)}
+              >
                 ×
               </button>
             </div>

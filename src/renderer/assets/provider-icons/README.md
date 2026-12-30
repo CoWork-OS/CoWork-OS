@@ -11,6 +11,7 @@ Each logo belongs to its company and is used only to show which provider is in u
 | `bf16.png`                     | [BF16-AI](https://github.com/BF16-AI)                                                                                                     |
 | `mlx.png`                      | [ml-explore](https://github.com/ml-explore)                                                                                               |
 | `morse.png`                    | [trymorse](https://github.com/trymorse), with less margin                                                                                 |
+| `nodecode.png`                 | [nodecode-ai](https://github.com/nodecode-ai)                                                                                             |
 | `scrokroad.png`                | [Scrokroad](https://github.com/Scrokroad)                                                                                                 |
 | `synthetic.png`                | [synthetic-lab](https://github.com/synthetic-lab)                                                                                         |
 

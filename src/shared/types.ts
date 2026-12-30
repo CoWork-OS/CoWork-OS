@@ -10102,6 +10102,7 @@ export const CUSTOM_LLM_PROVIDER_TYPES = [
   "bf16",
   "cheaperinference",
   "scrokroad",
+  "nodecode",
   "kimi-code",
   "kimi-coding",
   "anthropic-compatible",

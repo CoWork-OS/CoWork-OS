@@ -577,6 +577,19 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     description: "OpenAI-compatible API for open-weight models, including uncensored variants.",
   },
   {
+    id: "nodecode",
+    name: "Nodecode",
+    compatibility: "openai",
+    baseUrl: "https://api.nodecode.ai/v1",
+    defaultModel: "nodecode-cyber-v1",
+    knownModels: ["nodecode-cyber-v1"],
+    apiKeyLabel: "Nodecode API Key",
+    apiKeyPlaceholder: "sk-nc-...",
+    apiKeyUrl: "https://nodecode.ai/account/keys",
+    description:
+      "OpenAI-compatible API for Cyber v1, an uncensored DeepSeek V4.1 Flash for coding and authorized security testing.",
+  },
+  {
     id: "kimi-code",
     name: "Kimi Code",
     compatibility: "openai",

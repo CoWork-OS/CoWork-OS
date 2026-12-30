@@ -32,6 +32,8 @@ CoWork OS is a free, open-source alternative to Claude Cowork: an AI agent deskt
 
 <p align="center"><sub>MIT licensed · runs on your machine · 29,000+ automated tests · <a href="ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">independent security assessment</a> · <a href="docs/security-guide.md#post-quantum-readiness">post-quantum ready</a> · contributions welcome</sub></p>
 
+<p align="center">If CoWork OS is useful to you, <a href="https://github.com/CoWork-OS/CoWork-OS">a star on GitHub</a> helps other people find it.</p>
+
 ## What you can do with it
 
 - **Turn a folder of files into finished work.** "Make a spreadsheet of these invoices with a total per vendor" — the spreadsheet opens beside the chat, editable, and you can ask for changes in place.
@@ -170,7 +172,7 @@ Use `--from openclaw` for OpenClaw, `--from claude-code` or `--from cursor` for 
 - **Questions and ideas:** [GitHub Discussions](https://github.com/CoWork-OS/CoWork-OS/discussions)
 - **Bugs and requests:** [Issues](https://github.com/CoWork-OS/CoWork-OS/issues). We reply within a day.
 - **Contribute:** start with a [good first issue](https://github.com/CoWork-OS/CoWork-OS/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) and read [CONTRIBUTING.md](CONTRIBUTING.md).
-- **Read Chinese?** [`i18n/README.zh-CN.md`](i18n/README.zh-CN.md) needs a native-speaker review: see [#635](https://github.com/CoWork-OS/CoWork-OS/issues/635).
+- **Speak another language?** The app's screens can be translated one at a time: see [Interface text and languages](docs/development.md#interface-text-and-languages).
 - **Security reports:** [SECURITY.md](SECURITY.md)
 
 <!-- COWORK_PUBLIC_ADOPTION_STATS_START -->

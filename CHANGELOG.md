@@ -191,6 +191,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Text in diagrams is easier to read, above all in the dark theme: labels on coloured boxes, notes, charts, timelines and packet diagrams no longer take a colour that disappears into the background.
 - `compile_latex` now works on a computer without an OS sandbox, such as a plain Linux container, when the task runs in Full access. There the agent could already run `pdflatex` itself without a sandbox. Other access profiles still refuse, and the message now says why and what to do instead. Before, it refused everywhere and the agent kept retrying.
 
+### Thanks
+
+Pull requests in this release came from @carrabre, @garrett-serviss, @jmmunoz-code, @MikeiasYuri, @mnm364, @pcaarvalho and @robpalumbowow.
+
+The notes for 0.5.62 to 0.5.66 left out the people who contributed to them: @AndreIsraelAO, @binyangzhu000-sudo, @danruif, @fab-keak, @FiendSaws, @HeyImBG, @hskl18, @leggetter, @LetMeSleep8h, @pcaarvalho, @pdonohoe02, @robpalumbowow, @rogerthat68, @s1reyash, @sachinkrgarg and @wang2-lat. Thank you.
+
 ## [0.5.66]
 
 See [Release Notes 0.5.66](docs/release-notes-0.5.66.md) for highlights and upgrade notes.

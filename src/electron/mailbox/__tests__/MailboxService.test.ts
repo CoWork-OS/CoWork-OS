@@ -396,6 +396,91 @@ describeWithSqlite("MailboxService", () => {
     });
   });
 
+  describe("previewing an inbox change for approval", () => {
+    const threadId = "gmail-thread:alpha";
+
+    it("finds the thread through a proposal", async () => {
+      await service.scheduleReply(threadId);
+      const [{ id: proposalId }] = (await service.getThread(threadId))!.proposals;
+      expect(await service.previewInboxChange({ type: "trash", proposalId })).toEqual({
+        threadId,
+        subject: "Q2 launch review",
+      });
+    });
+
+    it("names a label by its name in the thread's own account", async () => {
+      const { account_id: accountId } = db
+        .prepare("SELECT account_id FROM mailbox_threads WHERE id = ?")
+        .get(threadId) as { account_id: string };
+      const other = "gmail:other@example.com";
+      db.prepare(
+        `INSERT INTO mailbox_accounts (id, provider, address, display_name, status, capabilities_json, created_at, updated_at)
+         VALUES (?, 'gmail', 'other@example.com', 'Other', 'connected', '[]', ?, ?)`,
+      ).run(other, now, now);
+      const insert = db.prepare(
+        `INSERT INTO mailbox_labels (id, account_id, provider_label_id, name, created_at, updated_at)
+         VALUES (?, ?, 'Label_7', ?, ?, ?)`,
+      );
+      insert.run("other-label", other, "A label elsewhere", now, now);
+      insert.run("label", accountId, "Later", now, now);
+
+      const preview = (label?: string) =>
+        service.previewInboxChange({ type: "label", threadId, label });
+      expect(await preview("Label_7")).toMatchObject({ threadId, labelName: "Later" });
+      expect(await preview("Unknown")).toMatchObject({ threadId, labelName: "Unknown" });
+      await expect(preview()).rejects.toThrow("Missing label");
+    });
+
+    it("names labels that are stored as folders, by their latest name", async () => {
+      const { account_id: accountId } = db
+        .prepare("SELECT account_id FROM mailbox_threads WHERE id = ?")
+        .get(threadId) as { account_id: string };
+      db.prepare(
+        `INSERT INTO mailbox_folders (id, account_id, provider_folder_id, name, role, created_at, updated_at)
+         VALUES ('folder', ?, 'Label_8', 'Presentations', 'sent', ?, ?)`,
+      ).run(accountId, now, now);
+      db.prepare(
+        `INSERT INTO mailbox_labels (id, account_id, provider_label_id, name, created_at, updated_at)
+         VALUES ('label', ?, 'Label_8', 'Old name', ?, ?)`,
+      ).run(accountId, now - 1_000, now - 1_000);
+
+      expect(
+        await service.previewInboxChange({ type: "label", threadId, label: "Label_8" }),
+      ).toEqual({ threadId, subject: "Q2 launch review", labelName: "Presentations" });
+    });
+
+    it.each([
+      ["TRASH", "trash"],
+      ["SPAM", "spam"],
+    ])("says that Gmail moves a thread labelled %s", async (label, movesTo) => {
+      expect(await service.previewInboxChange({ type: "label", threadId, label })).toMatchObject({
+        movesTo,
+      });
+      db.exec("UPDATE mailbox_threads SET provider = 'agentmail'");
+      expect(
+        await service.previewInboxChange({ type: "label", threadId, label }),
+      ).not.toHaveProperty("movesTo");
+    });
+
+    it("names the draft that is discarded, also when a newer one follows", async () => {
+      const insertDraft = (id: string, updatedAt: number) =>
+        db
+          .prepare(
+            `INSERT INTO mailbox_drafts
+              (id, thread_id, subject, body_text, tone, rationale, schedule_notes, metadata_json, created_at, updated_at)
+             VALUES (?, ?, ?, 'Text', 'concise', 'Test', NULL, '{}', ?, ?)`,
+          )
+          .run(id, threadId, `Subject of ${id}`, updatedAt, updatedAt);
+      insertDraft("draft-1", now);
+      const change = await service.previewInboxChange({ type: "discard_draft", threadId });
+      expect(change).toEqual({ threadId, draftId: "draft-1", subject: "Subject of draft-1" });
+
+      insertDraft("draft-2", now + 1_000);
+      await service.applyAction({ type: "discard_draft", ...change });
+      expect(db.prepare("SELECT id FROM mailbox_drafts").all()).toEqual([{ id: "draft-2" }]);
+    });
+  });
+
   describe("sending a draft that a person approved", () => {
     const threadId = "gmail-thread:alpha";
     let gmailRequestSpy: ReturnType<typeof vi.spyOn>;

@@ -9562,8 +9562,8 @@ describe("TaskExecutor step loop control", () => {
             const target = path.join(executor.workspace.path, filename);
             fs.writeFileSync(target, "42");
             if (kind === "stale") {
-              // Older than the tool call however long the step took to reach it.
-              const stale = new Date(beforeStep - 150);
+              // Stay stale even if the timestamp lands on a whole second.
+              const stale = new Date(beforeStep - 2_000);
               fs.utimesSync(target, stale, stale);
             }
             if (kind === "coarse clock") {

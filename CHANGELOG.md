@@ -69,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A plan step that only runs a script, such as "Run check_totals.py on the spreadsheet", no longer has to change a file. Before, a task could end as "The task didn't finish" or "Partly done" although the script had run without an error. A file saved by the step before it no longer counts for or against a step either, and a command that waits for your approval is no longer shown as run.
 - The short messages at the top right have a close button you can see, a warning has its own icon, and the second button can be read in the Calm theme. They are also quieter: a plain card with a small status icon, just below the title bar.
 - A follow-up answered in a few words, such as "Paris.", shows that answer. Before, the session, its alert and the reply to another bot or a channel could carry an answer from an earlier turn instead.
 - The agent settings show the right command to set up Hermes Agent in a terminal, `hermes acp --setup`. Before, they showed one that doesn't exist.

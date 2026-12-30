@@ -14,6 +14,12 @@ describe("ToastContainer", () => {
     expect(html.replace(/<[^>]*>/g, "")).toBe("Saved");
   });
 
+  it("draws the star instead of the status icon when asked", () => {
+    const html = draw({ type: "info", icon: "star", title: "Enjoying CoWork OS?" });
+    expect(html).toMatch(/<svg[^>]*lucide-star[^>]*toast-icon-star"/);
+    expect(html).not.toContain("toast-icon-info");
+  });
+
   it("always offers a labelled close button and marks a secondary action", () => {
     const html = draw({
       type: "info",

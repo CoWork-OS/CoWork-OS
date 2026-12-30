@@ -11,6 +11,10 @@ Open **What’s new** to browse the deck. Closing it keeps the notices available
 An unseen service change can open the deck automatically. Opening the deck marks notices
 as seen. Dismissing a notice with its close button hides that notice permanently.
 
+The request to star the project on GitHub is not a notice. It is a toast that appears once per
+profile, after 10 finished tasks and 30 seconds without input
+(`src/renderer/hooks/useStarRequest.ts`). Don't add a second request here.
+
 ## Adding a notice
 
 Append an entry to `SIDEBAR_NOTICES`:

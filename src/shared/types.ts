@@ -11814,6 +11814,8 @@ export interface WatchdogDecision {
 export interface ToastNotification {
   id: string;
   type: "success" | "error" | "info" | "warning";
+  /** Drawn instead of the icon that belongs to `type`. */
+  icon?: "star";
   title: string;
   message?: string;
   taskId?: string;

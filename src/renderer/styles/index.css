@@ -8954,7 +8954,8 @@ a,
   color: var(--color-error);
 }
 
-.toast-icon-warning {
+.toast-icon-warning,
+.toast-icon-star {
   color: var(--color-warning);
 }
 

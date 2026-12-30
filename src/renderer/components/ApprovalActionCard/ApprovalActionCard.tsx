@@ -1,11 +1,14 @@
 import { memo, type ReactNode } from "react";
-import { CalendarDays, Check, MapPin, Users, X } from "lucide-react";
+import { CalendarDays, Check, Mail, MapPin, Users, X } from "lucide-react";
 import {
   actionCardProviderLabel,
   actionCardReceipt,
   formatActionCardWhen,
   type ApprovalActionCard as ApprovalActionCardData,
+  type ApprovalCalendarCard,
 } from "../../../shared/approval-action-card";
+import { emailCardTitle } from "../../../shared/approval-email-card";
+import { ApprovalEmailBody } from "./ApprovalEmailBody";
 import "./approval-action-card.css";
 
 type ApprovalActionCardProps = {
@@ -19,7 +22,7 @@ type ApprovalActionCardProps = {
   footer?: ReactNode;
 };
 
-const OPERATION_EYEBROW: Record<ApprovalActionCardData["operation"], string> = {
+const OPERATION_EYEBROW: Record<ApprovalCalendarCard["operation"], string> = {
   create: "New event",
   update: "Event change",
   delete: "Delete event",
@@ -34,9 +37,52 @@ export function attendeeInitials(attendee: string): string {
   return letters.toUpperCase();
 }
 
+/** The event a calendar change is about: title, time, place and people. */
+function CalendarBody({ card, pending }: { card: ApprovalCalendarCard; pending: boolean }) {
+  const when = formatActionCardWhen(card);
+  const attendeeCount = card.attendees.length + card.attendeesOmitted;
+  const isDelete = card.operation === "delete";
+  return (
+    <div className="approval-action-card-body">
+      <div className="approval-action-card-title" data-struck={isDelete ? "true" : undefined}>
+        {card.title}
+      </div>
+      {when && <div className="approval-action-card-when">{when}</div>}
+      {card.location && (
+        <div className="approval-action-card-line">
+          <MapPin size={13} strokeWidth={1.8} aria-hidden="true" />
+          <span>{card.location}</span>
+        </div>
+      )}
+      {attendeeCount > 0 && (
+        <div className="approval-action-card-attendees">
+          <Users size={13} strokeWidth={1.8} aria-hidden="true" />
+          <ul aria-label={`${attendeeCount} ${attendeeCount === 1 ? "attendee" : "attendees"}`}>
+            {card.attendees.map((attendee, index) => (
+              <li key={`${attendee}-${index}`} title={attendee}>
+                <span className="approval-action-card-avatar" aria-hidden="true">
+                  {attendeeInitials(attendee)}
+                </span>
+                <span className="approval-action-card-attendee">{attendee}</span>
+              </li>
+            ))}
+            {card.attendeesOmitted > 0 && (
+              <li className="approval-action-card-more">+{card.attendeesOmitted} more</li>
+            )}
+          </ul>
+        </div>
+      )}
+      {card.description && pending && (
+        <p className="approval-action-card-description">{card.description}</p>
+      )}
+    </div>
+  );
+}
+
 /**
- * A calendar change drawn as the event: the approval card while it waits, and its receipt in the
- * conversation once answered. All text is the stored card's, rendered as text.
+ * A calendar change drawn as the event, or an email drawn as the message: the approval card while
+ * it waits, and its receipt in the conversation once answered. All text is the stored card's,
+ * rendered as text.
  */
 export const ApprovalActionCard = memo(function ApprovalActionCard({
   card,
@@ -45,59 +91,32 @@ export const ApprovalActionCard = memo(function ApprovalActionCard({
   reply,
   footer,
 }: ApprovalActionCardProps) {
-  const when = formatActionCardWhen(card);
-  const attendeeCount = card.attendees.length + card.attendeesOmitted;
-  const isDelete = card.operation === "delete";
+  const isEmail = card.kind === "email";
+  const title = isEmail ? emailCardTitle(card) : OPERATION_EYEBROW[card.operation];
+  const subject = isEmail ? (card.subject ?? "") : card.title;
+  const Icon = isEmail ? Mail : CalendarDays;
   return (
     <section
       className="approval-action-card"
       data-state={state}
       data-operation={card.operation}
-      aria-label={`${OPERATION_EYEBROW[card.operation]}: ${card.title}`}
+      aria-label={subject ? `${title}: ${subject}` : title}
     >
       <header className="approval-action-card-header">
         <span className="approval-action-card-icon" aria-hidden="true">
-          <CalendarDays size={15} strokeWidth={1.8} />
+          <Icon size={15} strokeWidth={1.8} />
         </span>
         <span className="approval-action-card-eyebrow">
-          {OPERATION_EYEBROW[card.operation]} · {actionCardProviderLabel(card)}
-          {card.calendar ? ` · ${card.calendar}` : ""}
+          {title} · {actionCardProviderLabel(card)}
+          {!isEmail && card.calendar ? ` · ${card.calendar}` : ""}
         </span>
       </header>
 
-      <div className="approval-action-card-body">
-        <div className="approval-action-card-title" data-struck={isDelete ? "true" : undefined}>
-          {card.title}
-        </div>
-        {when && <div className="approval-action-card-when">{when}</div>}
-        {card.location && (
-          <div className="approval-action-card-line">
-            <MapPin size={13} strokeWidth={1.8} aria-hidden="true" />
-            <span>{card.location}</span>
-          </div>
-        )}
-        {attendeeCount > 0 && (
-          <div className="approval-action-card-attendees">
-            <Users size={13} strokeWidth={1.8} aria-hidden="true" />
-            <ul aria-label={`${attendeeCount} ${attendeeCount === 1 ? "attendee" : "attendees"}`}>
-              {card.attendees.map((attendee, index) => (
-                <li key={`${attendee}-${index}`} title={attendee}>
-                  <span className="approval-action-card-avatar" aria-hidden="true">
-                    {attendeeInitials(attendee)}
-                  </span>
-                  <span className="approval-action-card-attendee">{attendee}</span>
-                </li>
-              ))}
-              {card.attendeesOmitted > 0 && (
-                <li className="approval-action-card-more">+{card.attendeesOmitted} more</li>
-              )}
-            </ul>
-          </div>
-        )}
-        {card.description && state === "pending" && (
-          <p className="approval-action-card-description">{card.description}</p>
-        )}
-      </div>
+      {isEmail ? (
+        <ApprovalEmailBody card={card} pending={state === "pending"} />
+      ) : (
+        <CalendarBody card={card} pending={state === "pending"} />
+      )}
 
       {state === "pending" ? (
         <>

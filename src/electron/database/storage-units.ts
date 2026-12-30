@@ -818,6 +818,11 @@ export const STORAGE_UNITS = {
   worktreeInfo_update: storeUnit((db: Database.Database) => new WorktreeInfoStore(db), "update", {
     readonly: false,
   }),
+  worktreeInfo_updateRepository: storeUnit(
+    (db: Database.Database) => new WorktreeInfoStore(db),
+    "updateRepository",
+    { readonly: false },
+  ),
   worktreeInfo_delete: storeUnit((db: Database.Database) => new WorktreeInfoStore(db), "delete", {
     readonly: false,
   }),

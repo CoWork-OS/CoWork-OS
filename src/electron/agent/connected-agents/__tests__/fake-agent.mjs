@@ -68,20 +68,42 @@ const handlers = {
     authMethods: plan.authMethods ?? [],
   }),
   authenticate: () => {
+    if (plan.dieAtSignIn) process.exit(3);
+    if (plan.refuseSignIn) throw { code: -32602, message: "Login failed" };
     signedIn = true;
     return {};
   },
   "session/new": () => {
     if (!signedIn) throw { code: -32000, message: "Authentication required: code ABCD" };
+    if (plan.untrusted && !process.argv.includes("--trust")) {
+      throw { code: -32600, message: "Workspace Trust Required: this folder is not trusted." };
+    }
     return { sessionId: session, ...known() };
   },
   "session/resume": ({ sessionId }) => {
+    if (!signedIn) throw { code: -32000, message: "Authentication required: code ABCD" };
     if (plan.lost) throw { code: -32602, message: `No session ${sessionId}` };
     return known();
   },
-  "session/load": ({ sessionId }) => {
-    const update = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Old" } };
-    send({ method: "session/update", params: { sessionId, update } });
+  // plan.sessions holds one list of conversations for each page.
+  "session/list": ({ cursor }) => {
+    if (!signedIn) throw { code: -32000, message: "Authentication required: code ABCD" };
+    const page = Number(cursor ?? 0);
+    const more = page + 1 < (plan.sessions ?? []).length;
+    return {
+      sessions: plan.sessions?.[page] ?? [],
+      ...(more ? { nextCursor: `${page + 1}` } : {}),
+    };
+  },
+  "session/load": async ({ sessionId }) => {
+    const old = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Old" } };
+    for (const update of plan.replay ?? [old]) {
+      send({ method: "session/update", params: { sessionId, update } });
+    }
+    if (plan.askWhileLoading) {
+      const { method, params } = plan.askWhileLoading;
+      note({ answer: await ask(method, { sessionId, ...params }) });
+    }
     return known();
   },
   "session/set_config_option": ({ configId, value }) => {

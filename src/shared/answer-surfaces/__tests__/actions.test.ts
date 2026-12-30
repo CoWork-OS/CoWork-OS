@@ -137,6 +137,7 @@ describe("button node", () => {
 describe("surfaceOriginNote", () => {
   it("tells the model where an approved message came from", () => {
     expect(surfaceOriginNote("answer")).toContain("button in your interactive answer");
+    expect(surfaceOriginNote("connector_screen")).toContain("the connector's page proposed");
     expect(surfaceOriginNote("page")).toContain("page code proposed the text");
     expect(surfaceOriginNote("page")).toContain("approves nothing beyond what it says");
     expect(surfaceOriginNote(undefined)).toBeNull();

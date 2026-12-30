@@ -77,11 +77,26 @@ import type {
   StorageTrashResult,
 } from "../shared/storage-usage";
 import { GPU_MACHINE_IPC_CHANNELS } from "../shared/gpu-machines";
+import {
+  CONNECTOR_SCREEN_IPC_CHANNELS,
+  type ConnectorScreenCallOutcome,
+  type ConnectorScreenTool,
+  type ConnectorScreenView,
+} from "../shared/connector-screens";
 import { CLAUDE_CODE_IPC_CHANNELS } from "../shared/claude-code-runtime";
 import { CONNECTED_AGENT_IPC_CHANNELS } from "../shared/connected-agents";
+import { OUTSIDE_CHAT_IPC_CHANNELS } from "../shared/outside-chats";
 import { ONBOARDING_IPC_CHANNELS } from "../shared/onboarding";
 import { SECOND_OPINION_IPC_CHANNELS } from "../shared/second-opinion";
 import { GITHUB_WORK_CHANNELS, type GitHubProject, type GitHubWork } from "../shared/github-work";
+import {
+  PULL_REQUEST_REVIEW_CHANNELS,
+  type PullRequestFilesResult,
+  type PullRequestPageResult,
+  type PullRequestReview,
+  type PullRequestSendResult,
+  type PullRequestTarget,
+} from "../shared/pull-request-review";
 import {
   MESSAGE_RERUN_CHANNELS,
   type MessageRerunPreview,
@@ -105,6 +120,11 @@ import {
   type MainWindowTarget,
   type SessionWindowsApi,
 } from "../shared/session-windows";
+import {
+  PHONE_SCREEN_CHANNELS,
+  type PhoneScreenApi,
+  type PhoneViewEvent,
+} from "../shared/phone-screen";
 import type { MergedCheckout } from "../shared/pull-request-follow-up";
 import {
   PULL_REQUEST_WATCH_CHANNELS,
@@ -549,6 +569,7 @@ import type {
   MergeReview,
   WorktreeReviewAction,
   WorktreeReviewResult,
+  WorktreeStart,
   MigrationStatus,
   NotificationType,
   RemoteGatewayConfig,
@@ -2162,9 +2183,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   copyCamofoxStartCommand: () =>
     ipcRenderer.invoke(IPC_CHANNELS.CAMOFOX_COPY_START_COMMAND) as Promise<void>,
   resolveWorktreeBaseCommit: (data: { workspaceId: string; branch?: string }) =>
-    ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_RESOLVE_BASE_COMMIT, data) as Promise<{
-      commit: string;
-    }>,
+    ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_RESOLVE_BASE_COMMIT, data) as Promise<WorktreeStart>,
   getMergeReview: (workspaceId: string, initial?: { initialTaskId?: string; more?: boolean }) =>
     ipcRenderer.invoke(
       IPC_CHANNELS.WORKTREE_MERGE_REVIEW,
@@ -3025,6 +3044,32 @@ contextBridge.exposeInMainWorld("electronAPI", {
       return () => ipcRenderer.removeListener(SESSION_WINDOW_CHANNELS.MAIN_TARGET, heard);
     },
   } satisfies SessionWindowsApi,
+  phoneScreen: {
+    available: () => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.AVAILABLE),
+    list: () => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.LIST),
+    open: (request) => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.OPEN, request),
+    close: (viewId) => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.CLOSE, { viewId }),
+    show: (viewId, visible, side) =>
+      ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.SHOW, {
+        viewId,
+        visible,
+        ...(side ? { side } : {}),
+      }),
+    drawn: (viewId, frameId, failed) =>
+      ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.DRAWN, {
+        viewId,
+        frameId,
+        ...(failed ? { failed } : {}),
+      }),
+    input: (viewId, input) => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.INPUT, { viewId, input }),
+    picture: (viewId) => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.PICTURE, { viewId }),
+    turnOff: (viewId) => ipcRenderer.invoke(PHONE_SCREEN_CHANNELS.TURN_OFF, { viewId }),
+    onEvent: (listener) => {
+      const heard = (_event: unknown, event: PhoneViewEvent) => listener(event);
+      ipcRenderer.on(PHONE_SCREEN_CHANNELS.EVENT, heard);
+      return () => ipcRenderer.removeListener(PHONE_SCREEN_CHANNELS.EVENT, heard);
+    },
+  } satisfies PhoneScreenApi,
   previewMessageRerun: (target: MessageRerunTarget) =>
     ipcRenderer.invoke(MESSAGE_RERUN_CHANNELS.PREVIEW, target) as Promise<MessageRerunPreview>,
   rerunMessage: (request: MessageRerunRequest) =>
@@ -3166,6 +3211,35 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(GITHUB_WORK_CHANNELS.PROJECTS) as Promise<GitHubProject[]>,
   readGitHubWork: (options?: { force?: boolean }) =>
     ipcRenderer.invoke(GITHUB_WORK_CHANNELS.READ, options ?? {}) as Promise<GitHubWork>,
+  readPullRequest: (target: PullRequestTarget) =>
+    ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.READ, target) as Promise<PullRequestPageResult>,
+  readPullRequestFiles: (target: PullRequestTarget, headSha: string) =>
+    ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.FILES, {
+      ...target,
+      headSha,
+    }) as Promise<PullRequestFilesResult>,
+  submitPullRequestReview: (target: PullRequestTarget, review: PullRequestReview) =>
+    ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.SUBMIT, {
+      ...target,
+      ...review,
+    }) as Promise<PullRequestSendResult>,
+  replyToPullRequestThread: (target: PullRequestTarget, threadId: string, body: string) =>
+    ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.REPLY, {
+      ...target,
+      threadId,
+      body,
+    }) as Promise<PullRequestSendResult>,
+  resolvePullRequestThread: (target: PullRequestTarget, threadId: string, resolved: boolean) =>
+    ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.RESOLVE, {
+      ...target,
+      threadId,
+      resolved,
+    }) as Promise<PullRequestSendResult>,
+  mergeReadPullRequest: (target: PullRequestTarget, headSha: string) =>
+    ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.MERGE, {
+      ...target,
+      headSha,
+    }) as Promise<PullRequestMergeResult>,
   onPullRequestWatchesChanged: (callback: (watches: PullRequestWatch[]) => void) => {
     const listener = (_: unknown, watches: PullRequestWatch[]) => callback(watches);
     ipcRenderer.on(PULL_REQUEST_WATCH_CHANNELS.CHANGED, listener);
@@ -4772,6 +4846,44 @@ contextBridge.exposeInMainWorld("electronAPI", {
     designLanguage: boolean;
   }) => ipcRenderer.invoke(IPC_CHANNELS.ANSWER_SURFACE_REGISTER_HTML, data),
   getAnswerSurfaceLogicRunner: () => ipcRenderer.invoke(IPC_CHANNELS.ANSWER_SURFACE_LOGIC_RUNNER),
+  // Interactive screens of connectors (MCP Apps)
+  loadConnectorScreen: (data: {
+    taskId: string;
+    screenId: string;
+  }): Promise<ConnectorScreenView | null> =>
+    ipcRenderer.invoke(CONNECTOR_SCREEN_IPC_CHANNELS.LOAD, data),
+  listConnectorScreenTools: (data: {
+    taskId: string;
+    screenId: string;
+  }): Promise<ConnectorScreenTool[]> =>
+    ipcRenderer.invoke(CONNECTOR_SCREEN_IPC_CHANNELS.LIST_TOOLS, data),
+  callConnectorScreenTool: (data: {
+    taskId: string;
+    screenId: string;
+    name: string;
+    arguments: Record<string, unknown>;
+    clicked: boolean;
+  }): Promise<ConnectorScreenCallOutcome> =>
+    ipcRenderer.invoke(CONNECTOR_SCREEN_IPC_CHANNELS.CALL_TOOL, data),
+  answerConnectorScreenCall: (data: {
+    taskId: string;
+    screenId: string;
+    requestId: string;
+    allowed: boolean;
+  }): Promise<ConnectorScreenCallOutcome> =>
+    ipcRenderer.invoke(CONNECTOR_SCREEN_IPC_CHANNELS.ANSWER_CALL, data),
+  saveConnectorScreenViewState: (data: {
+    taskId: string;
+    screenId: string;
+    state: string | null;
+  }): Promise<boolean> => ipcRenderer.invoke(CONNECTOR_SCREEN_IPC_CHANNELS.SAVE_VIEW_STATE, data),
+  saveConnectorScreenModelContext: (data: {
+    taskId: string;
+    screenId: string;
+    content?: unknown[];
+    structuredContent?: unknown;
+  }): Promise<boolean> =>
+    ipcRenderer.invoke(CONNECTOR_SCREEN_IPC_CHANNELS.SAVE_MODEL_CONTEXT, data),
   loadAnswerSurfaceData: (data: {
     taskId: string;
     sources: import("../shared/answer-surfaces/data").AnswerSurfaceData;
@@ -4800,9 +4912,9 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getClaudeCodeState: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.GET_STATE),
   checkClaudeCode: () => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.CHECK_STATUS),
   getConnectedAgents: () => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.GET_STATE),
-  addConnectedAgent: (data: {
-    program: import("../shared/connected-agents").ConnectedAgentProgram;
-  }) => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.ADD, data),
+  addConnectedAgent: (data: import("../shared/connected-agents").ConnectedAgentAddition) =>
+    ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.ADD, data),
+  searchAgentRegistry: () => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.SEARCH_REGISTRY),
   updateConnectedAgent: (data: import("../shared/connected-agents").ConnectedAgentUpdate) =>
     ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.UPDATE, data),
   removeConnectedAgent: (data: { id: string }) =>
@@ -4816,6 +4928,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ) => ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.SET_NEW_SESSION, data),
   setTaskConnectedAgent: (data: import("../shared/connected-agents").ConnectedAgentForTask) =>
     ipcRenderer.invoke(CONNECTED_AGENT_IPC_CHANNELS.SET_TASK_AGENT, data),
+  getOutsideChatSources: () => ipcRenderer.invoke(OUTSIDE_CHAT_IPC_CHANNELS.SOURCES),
+  listOutsideChats: (data: { source: string }) =>
+    ipcRenderer.invoke(OUTSIDE_CHAT_IPC_CHANNELS.LIST, data),
+  openOutsideChat: (data: import("../shared/outside-chats").OutsideChatToOpen) =>
+    ipcRenderer.invoke(OUTSIDE_CHAT_IPC_CHANNELS.OPEN, data),
   setClaudeCodeEnabled: (
     data: { enabled: true; acceptedDisclosureVersion: number } | { enabled: false },
   ) => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SET_ENABLED, data),
@@ -5551,8 +5668,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   // Git Worktree APIs
   getWorktreeWorkspaceInfo: (workspaceId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_WORKSPACE_INFO, workspaceId),
-  mergeWorktree: (taskId: string, revision: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_MERGE, taskId, revision),
+  mergeWorktree: (taskId: string, revision: string, repository?: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_MERGE, taskId, revision, repository),
   cleanupWorktree: (taskId: string) => ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_CLEANUP, taskId),
   getWorktreeSettings: () => ipcRenderer.invoke(IPC_CHANNELS.WORKTREE_GET_SETTINGS),
   saveWorktreeSettings: (settings: Any) =>
@@ -6441,11 +6558,11 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   testCamofoxConnection: () => Promise<CamofoxConnectionResult>;
   /** Copies the start command, proxy password filled in, without it reaching the renderer. */
   copyCamofoxStartCommand: () => Promise<void>;
-  /** Build Compare: the commit a branch points to now, so every variant starts from it. */
+  /** The commit a branch points to now, or one per repository in a folder of several. */
   resolveWorktreeBaseCommit: (data: {
     workspaceId: string;
     branch?: string;
-  }) => Promise<{ commit: string }>;
+  }) => Promise<WorktreeStart>;
   /** Worktree changes waiting to merge, grouped by intent, with combined-state checks. */
   getMergeReview: (
     workspaceId: string,
@@ -7016,6 +7133,8 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     initialMessage?: string;
   }) => Promise<Any>;
   sessionWindows: SessionWindowsApi;
+  /** Missing in the browser version of the app. */
+  phoneScreen: PhoneScreenApi;
   previewMessageRerun: (target: MessageRerunTarget) => Promise<MessageRerunPreview>;
   rerunMessage: (request: MessageRerunRequest) => Promise<Task>;
   listMessageVersions: (taskId: string) => Promise<MessageVersions[]>;
@@ -7121,6 +7240,32 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   listGitHubProjects: () => Promise<GitHubProject[]>;
   /** Their open pull requests and issues, and the session that is on each one already. */
   readGitHubWork: (options?: { force?: boolean }) => Promise<GitHubWork>;
+  /** One pull request of these projects, or one that a session opened: its texts and checks. */
+  readPullRequest: (target: PullRequestTarget) => Promise<PullRequestPageResult>;
+  readPullRequestFiles: (
+    target: PullRequestTarget,
+    headSha: string,
+  ) => Promise<PullRequestFilesResult>;
+  /** Sends one review of exactly this commit, in the person's name. */
+  submitPullRequestReview: (
+    target: PullRequestTarget,
+    review: PullRequestReview,
+  ) => Promise<PullRequestSendResult>;
+  replyToPullRequestThread: (
+    target: PullRequestTarget,
+    threadId: string,
+    body: string,
+  ) => Promise<PullRequestSendResult>;
+  resolvePullRequestThread: (
+    target: PullRequestTarget,
+    threadId: string,
+    resolved: boolean,
+  ) => Promise<PullRequestSendResult>;
+  /** As {@link mergePullRequest}, also for a pull request that no session opened. */
+  mergeReadPullRequest: (
+    target: PullRequestTarget,
+    headSha: string,
+  ) => Promise<PullRequestMergeResult>;
   getCodeEditors: () => Promise<CodeEditorState>;
   chooseCodeEditor: (id: string | null) => Promise<CodeEditorState>;
   openInCodeEditor: (target: CodeEditorTarget) => Promise<void>;
@@ -9066,6 +9211,39 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   }) => Promise<{ url: string }>;
   /** Desktop only: the sandboxed page that runs answer-surface logic in workers. */
   getAnswerSurfaceLogicRunner?: () => Promise<{ url: string }>;
+  /** Interactive screens of connectors; the desktop app only. */
+  loadConnectorScreen?: (data: {
+    taskId: string;
+    screenId: string;
+  }) => Promise<ConnectorScreenView | null>;
+  listConnectorScreenTools?: (data: {
+    taskId: string;
+    screenId: string;
+  }) => Promise<ConnectorScreenTool[]>;
+  callConnectorScreenTool?: (data: {
+    taskId: string;
+    screenId: string;
+    name: string;
+    arguments: Record<string, unknown>;
+    clicked: boolean;
+  }) => Promise<ConnectorScreenCallOutcome>;
+  answerConnectorScreenCall?: (data: {
+    taskId: string;
+    screenId: string;
+    requestId: string;
+    allowed: boolean;
+  }) => Promise<ConnectorScreenCallOutcome>;
+  saveConnectorScreenViewState?: (data: {
+    taskId: string;
+    screenId: string;
+    state: string | null;
+  }) => Promise<boolean>;
+  saveConnectorScreenModelContext?: (data: {
+    taskId: string;
+    screenId: string;
+    content?: unknown[];
+    structuredContent?: unknown;
+  }) => Promise<boolean>;
   /** Desktop only: workspace data files a surface's logic computes from. */
   loadAnswerSurfaceData?: (data: {
     taskId: string;
@@ -9119,9 +9297,11 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   addFoundProjects?: (data: { paths: string[] }) => Promise<string[]>;
   /** Desktop only: agents the person added. The values of their variables never come back. */
   getConnectedAgents?: () => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
-  addConnectedAgent?: (data: {
-    program: import("../shared/connected-agents").ConnectedAgentProgram;
-  }) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
+  addConnectedAgent?: (
+    data: import("../shared/connected-agents").ConnectedAgentAddition,
+  ) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
+  /** Reads the public agent registry; an entry is added by its id. */
+  searchAgentRegistry?: () => Promise<import("../shared/connected-agents").RegistryAgentView[]>;
   updateConnectedAgent?: (
     data: import("../shared/connected-agents").ConnectedAgentUpdate,
   ) => Promise<import("../shared/connected-agents").ConnectedAgentsState>;
@@ -9142,6 +9322,15 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   setTaskConnectedAgent?: (
     data: import("../shared/connected-agents").ConnectedAgentForTask,
   ) => Promise<import("../shared/types").Task>;
+  /** Desktop only: chats the person had with Claude Code or an added agent outside CoWork. */
+  getOutsideChatSources?: () => Promise<import("../shared/outside-chats").OutsideChatSources>;
+  listOutsideChats?: (data: {
+    source: string;
+  }) => Promise<import("../shared/outside-chats").OutsideChatList>;
+  /** Makes the session that goes on with one, or finds the one that already does. */
+  openOutsideChat?: (
+    data: import("../shared/outside-chats").OutsideChatToOpen,
+  ) => Promise<import("../shared/outside-chats").OpenedOutsideChat>;
   /** Desktop only: the person's own Claude Code as a runtime. Status fields only, no account. */
   getClaudeCodeState?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
   checkClaudeCode?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
@@ -9803,7 +9992,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   getWorktreeWorkspaceInfo: (
     workspaceId: string,
   ) => Promise<import("../shared/types").WorktreeWorkspaceInfo>;
-  mergeWorktree: (taskId: string, revision: string) => Promise<Any>;
+  mergeWorktree: (taskId: string, revision: string, repository?: string) => Promise<Any>;
   cleanupWorktree: (taskId: string) => Promise<{ success: boolean }>;
   getWorktreeSettings: () => Promise<Any>;
   saveWorktreeSettings: (settings: Any) => Promise<{ success: boolean; error?: string }>;

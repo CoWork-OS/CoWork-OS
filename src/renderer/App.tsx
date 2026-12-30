@@ -32,6 +32,13 @@ import {
 import { isClaudeCodeRuntime } from "../shared/claude-code-runtime";
 import { isPersonalRuntime } from "../shared/connected-agents";
 import { listenForHandoff, type HandoffAction } from "./components/AgentHandoff/open-handoff";
+import { listenForPullRequest } from "./components/PullRequestReview/open-pull-request";
+import { showProjectsInSidebar } from "./utils/sidebar-shown-projects";
+import {
+  canContinueChats,
+  listenForContinueChat,
+  type ContinueChatRequest,
+} from "./components/ContinueChat/open-continue-chat";
 import { listenForBranchReview, type OpenReview } from "./components/BranchReview/open-review";
 import {
   DockContext,
@@ -39,6 +46,11 @@ import {
   useDiffDock,
   useSharedCheckout,
 } from "./components/BranchReview/dock-controls";
+import {
+  openPhoneScreen,
+  usePhoneDock,
+  usePhoneScreenAvailable,
+} from "./components/PhoneScreen/open-phone-screen";
 import {
   listenForVisualCheck,
   type VisualCheckRequest,
@@ -88,6 +100,7 @@ import {
   Globe,
   Moon,
   PanelTop,
+  Smartphone,
   SquareTerminal,
   Sun,
 } from "lucide-react";
@@ -433,8 +446,9 @@ import { resolveComposerDraftOwnerContext } from "./utils/composer-draft-owner";
 import { taskSurfaceStore } from "./state/task-surface-store";
 import { composerDraftStore } from "./state/composer-draft-store";
 import { draftGitHubSession } from "./utils/github-work-draft";
-import type { GitHubItem } from "../shared/github-work";
+import type { GitHubItem, GitHubProject } from "../shared/github-work";
 import { titleFromRequest } from "../shared/session-title";
+import { showLanguage } from "./i18n/language";
 import { prefetchWhenIdle } from "./utils/idle-prefetch";
 import { preloadableLazy } from "./utils/preloadable-lazy";
 import {
@@ -481,6 +495,7 @@ const RightPanel = preloadableLazy(() =>
 );
 // Shown only with two or more tabs open, so it loads on first use.
 const AgentHandoffDialog = lazy(() => import("./components/AgentHandoff/AgentHandoffDialog"));
+const ContinueChatDialog = lazy(() => import("./components/ContinueChat/ContinueChatDialog"));
 const ChangesPane = preloadableLazy(() =>
   import("./components/BranchReview/ChangesPane").then((module) => module.default),
 );
@@ -496,6 +511,9 @@ const SessionTabStrip = lazy(() =>
 );
 const SecondOpinionPanel = preloadableLazy(() =>
   import("./second-opinion/SecondOpinionPanel").then((module) => module.SecondOpinionPanel),
+);
+const PhoneScreenPanel = preloadableLazy(() =>
+  import("./components/PhoneScreen/PhoneScreenPanel").then((module) => module.PhoneScreenPanel),
 );
 const SideChatPanel = preloadableLazy(() =>
   import("./components/SideChatPanel").then((module) => module.SideChatPanel),
@@ -613,6 +631,7 @@ const IDLE_PREFETCHED_SCREENS = [
   BotDetailsRail.preload,
   SideChatPanel.preload,
   SecondOpinionPanel.preload,
+  PhoneScreenPanel.preload,
   SpawnedAgentSidebar.preload,
 ];
 const IDLE_PREFETCH_DELAY_MS = 2_000;
@@ -1126,6 +1145,7 @@ type SelectedTaskWorkspaceViewProps = {
   runningSendMode: RunningSendMode;
   paneNavigation: PaneNavigation;
   windowCaptureRequest: WindowCaptureRequest | null;
+  onAttachPicture: (attachment: PendingAttachment) => void;
   onWindowCaptureConsumed: (id: number) => void;
   rendererPerfLoggingEnabled: boolean;
   taskSwitchId: string | null;
@@ -1349,6 +1369,7 @@ const SelectedTaskWorkspaceView = memo(
     runningSendMode,
     paneNavigation,
     windowCaptureRequest,
+    onAttachPicture,
     onWindowCaptureConsumed,
     rendererPerfLoggingEnabled,
     taskSwitchId,
@@ -1476,12 +1497,22 @@ const SelectedTaskWorkspaceView = memo(
     );
     const [isSpreadsheetResizing, setIsSpreadsheetResizing] = useState(false);
     const closeSecondOpinionRef = useRef<(() => void) | null>(null);
+    const phone = usePhoneDock(
+      workspace?.path && !remoteTaskView && !replayControls.isReplayMode ? task?.id : undefined,
+      () => {
+        closeSidePanels();
+        setBrowserWorkbench(null);
+        setSpawnedAgentSidebar(null);
+      },
+    );
+    const closePhone = phone.close;
     const showDiff = useCallback(() => {
+      closePhone();
       if (sideChat) onCloseSideChat();
       closeSecondOpinionRef.current?.();
       setBrowserWorkbench(null);
       setSpawnedAgentSidebar(null);
-    }, [sideChat, onCloseSideChat]);
+    }, [sideChat, onCloseSideChat, closePhone]);
     const sharedRepository = useSharedCheckout(
       !remoteTaskView ? sharedCheckoutId(task, workspace) : undefined,
     );
@@ -1502,6 +1533,7 @@ const SelectedTaskWorkspaceView = memo(
     useEffect(() => {
       if (!sideChat?.task?.id) return;
       closeDiff();
+      closePhone();
       // The side chat takes the slot temporarily. The hidden file dock stays mounted
       // so closing the chat returns to the same tabs and unsaved edits.
       setBrowserWorkbench(null);
@@ -1534,9 +1566,10 @@ const SelectedTaskWorkspaceView = memo(
     /** The side chat and the second opinion cover the side panel's files, browser and helpers. */
     const closeSidePanels = useCallback(() => {
       closeDiff();
+      closePhone();
       if (sideChatOpenRef.current) onCloseSideChat();
       closeSecondOpinionRef.current?.();
-    }, [onCloseSideChat, closeDiff]);
+    }, [onCloseSideChat, closeDiff, closePhone]);
     const secondOpinions = useSecondOpinions(
       task,
       isClaudeCodeRuntime(task?.agentConfig)
@@ -1546,6 +1579,7 @@ const SelectedTaskWorkspaceView = memo(
         enabled: !remoteTaskView,
         onOpen: () => {
           closeDiff();
+          closePhone();
           if (sideChatOpenRef.current) onCloseSideChat();
           setBrowserWorkbench(null);
           setSpawnedAgentSidebar(null);
@@ -1873,6 +1907,7 @@ const SelectedTaskWorkspaceView = memo(
         spawnedAgentSidebar ||
         sideChat ||
         diffDock?.visible ||
+        phone.visible ||
         secondOpinionPanel) &&
       workspace?.path &&
       !remoteTaskView,
@@ -2437,7 +2472,7 @@ const SelectedTaskWorkspaceView = memo(
                 />
               </DockContext.Provider>
             </Suspense>
-            {(sideChat || secondOpinionPanel || diffDock?.visible) &&
+            {(sideChat || secondOpinionPanel || phone.visible || diffDock?.visible) &&
             workspace?.path &&
             !remoteTaskView ? (
               <>
@@ -2450,7 +2485,9 @@ const SelectedTaskWorkspaceView = memo(
                       ? "Resize side conversation"
                       : secondOpinionPanel
                         ? "Resize second opinion"
-                        : "Resize changes pane"
+                        : phone.visible
+                          ? "Resize phone screen"
+                          : "Resize changes pane"
                   }
                   aria-valuemin={sidebarWidthConstraints.minWidth}
                   aria-valuemax={sidebarWidthConstraints.maxWidth}
@@ -2495,6 +2532,13 @@ const SelectedTaskWorkspaceView = memo(
                           secondOpinions.close();
                           return onOpenSideChatFullThread(id);
                         }}
+                      />
+                    ) : phone.visible && task ? (
+                      <PhoneScreenPanel
+                        key={task.id}
+                        workspaceId={task.workspaceId}
+                        onClose={phone.dismiss}
+                        onPicture={onAttachPicture}
                       />
                     ) : diffDock?.visible && task && (task.worktreeBranch || sharedRepository) ? (
                       <ChangesPane
@@ -2725,6 +2769,7 @@ const SelectedTaskWorkspaceView = memo(
     prev.runningSendMode === next.runningSendMode &&
     prev.paneNavigation === next.paneNavigation &&
     prev.windowCaptureRequest === next.windowCaptureRequest &&
+    prev.onAttachPicture === next.onAttachPicture &&
     prev.onWindowCaptureConsumed === next.onWindowCaptureConsumed &&
     prev.subAgentsFocusRequest === next.subAgentsFocusRequest &&
     prev.filesFocusRequest === next.filesFocusRequest &&
@@ -3282,6 +3327,12 @@ export function App() {
   // A window captured with the global shortcut, waiting for the open composer to take it.
   const [windowCaptureRequest, setWindowCaptureRequest] = useState<WindowCaptureRequest | null>(
     null,
+  );
+  // A picture from a panel beside the session goes to its message box the same way.
+  const handleAttachPicture = useCallback(
+    (attachment: PendingAttachment) =>
+      setWindowCaptureRequest({ id: Date.now(), attachments: [attachment] }),
+    [],
   );
   const handleWindowCaptureConsumed = useCallback((id: number) => {
     setWindowCaptureRequest((current) => (current?.id === id ? null : current));
@@ -4547,6 +4598,7 @@ export function App() {
         setTransparencyEffectsEnabled(settings.transparencyEffectsEnabled !== false);
         setTypography(normalizeTypography(settings.typography));
         setUiDensity(settings.uiDensity || "focused");
+        void showLanguage(settings.language);
         if (isCommandOutputStyle(settings.commandOutputStyle)) {
           setCommandOutputStyle(settings.commandOutputStyle);
           publishCommandOutputStyle(settings.commandOutputStyle);
@@ -8439,6 +8491,7 @@ export function App() {
                 worktreeMode: taskOptions?.worktreeMode,
                 worktreeBaseBranch: taskOptions?.worktreeBaseBranch,
                 worktreeBaseCommit: taskOptions?.worktreeBaseCommit,
+                worktreeRepositories: taskOptions?.worktreeRepositories,
                 worktreeCheckCommand: taskOptions?.worktreeCheckCommand,
                 ...(taskOptions?.compareGroupId
                   ? {
@@ -8471,10 +8524,10 @@ export function App() {
     [closeSidebarDrawer, selectWorkspaceForDraft, clearRemoteTaskView],
   );
 
-  const handleStartGitHubItem = async (workspaceId: string, item: GitHubItem) => {
+  const handleStartGitHubItem = async (project: GitHubProject, item: GitHubItem) => {
     const workspace = await window.electronAPI
       .listWorkspaces()
-      .then((list) => list.find((candidate) => candidate.id === workspaceId))
+      .then((list) => list.find((candidate) => candidate.id === project.workspaceId))
       .catch(() => undefined);
     if (!workspace) {
       addToast({ type: "error", title: "Error", message: "Could not open this project" });
@@ -8484,7 +8537,7 @@ export function App() {
       closeSidebarDrawer();
       clearRemoteTaskView();
       setCurrentView("main");
-      draftGitHubSession(composerDraftStore, workspace.id, item).catch(() =>
+      draftGitHubSession(composerDraftStore, project, item).catch(() =>
         addToast({
           type: "error",
           title: "Couldn't write the request",
@@ -8589,6 +8642,10 @@ export function App() {
   const [directReview, setDirectReview] = useState<OpenReview>();
   useEffect(() => listenForBranchReview(setDirectReview), []);
   useEffect(() => listenForHandoff(setHandoff), []);
+  // Work takes the pull request itself, also when it opens only now.
+  useEffect(() => listenForPullRequest(() => setCurrentView("work")), []);
+  const [continueChat, setContinueChat] = useState<ContinueChatRequest>();
+  useEffect(() => listenForContinueChat(setContinueChat), []);
   const handleModelChange = async (
     selection: {
       providerType?: LLMProviderType;
@@ -8822,6 +8879,7 @@ export function App() {
   const unseenOutputCount = unseenOutputTaskIds.length;
   const showTitleBarTerminalToggle =
     currentView === "main" && Boolean(currentWorkspace?.path) && !remoteTaskView;
+  const phoneScreenAvailable = usePhoneScreenAvailable();
   const titleBarBrowserTaskId = showTitleBarTerminalToggle ? selectedTask?.id : undefined;
   const visibleRightPanelInput = effectiveRightCollapsed
     ? EMPTY_RIGHT_PANEL_INPUT
@@ -9532,6 +9590,16 @@ export function App() {
         shortcut: isMac ? "⌘N" : undefined,
         action: { type: "new-session" },
       },
+      ...(canContinueChats()
+        ? [
+            {
+              id: "continue-chat",
+              title: "Continue a chat from Claude Code or an agent",
+              keywords: ["resume", "import", "terminal", "codex", "earlier", "history", "outside"],
+              action: { type: "continue-chat" as const },
+            },
+          ]
+        : []),
       {
         id: "open-settings",
         title: "Open Settings",
@@ -9682,6 +9750,8 @@ export function App() {
   const handleCommandMenuAction = useCallback(
     (action: CommandMenuAction) => {
       if (action.type === "new-session") void handleNewSessionRef.current();
+      // After the menu closes, so the dialog gets the focus.
+      else if (action.type === "continue-chat") queueMicrotask(() => setContinueChat({}));
       else if (action.type === "open-personal-app") openPersonalApp(action.appId);
       else if (action.type === "open-settings") setCurrentView("settings");
       else if (action.type === "next-attention-session") goToNextAttentionSession();
@@ -10542,6 +10612,16 @@ export function App() {
                     },
                   ]
                 : []),
+              ...(titleBarBrowserTaskId && phoneScreenAvailable
+                ? [
+                    {
+                      id: "phone-screen",
+                      label: "Open phone screen",
+                      icon: <Smartphone />,
+                      onSelect: () => openPhoneScreen(titleBarBrowserTaskId),
+                    },
+                  ]
+                : []),
               ...(showTitleBarTerminalToggle &&
               (!isBrowserHost || (Boolean(selectedTaskId) && hasHostMethod("createTerminalTab")))
                 ? [
@@ -10939,9 +11019,7 @@ export function App() {
                   questions={workQuestions}
                   onNextAttentionSession={goToNextAttentionSession}
                   onOpenTask={(taskId) => void openTaskById(taskId)}
-                  onStartGitHubItem={(workspaceId, item) =>
-                    void handleStartGitHubItem(workspaceId, item)
-                  }
+                  onStartGitHubItem={(project, item) => void handleStartGitHubItem(project, item)}
                   onTasksChanged={refreshTaskLists}
                   hasMoreTasks={hasMoreTasks}
                   onLoadMoreTasks={loadMoreTasks}
@@ -11118,6 +11196,7 @@ export function App() {
                     runningSendMode={runningSendMode}
                     paneNavigation={paneNavigation}
                     windowCaptureRequest={windowCaptureRequest}
+                    onAttachPicture={handleAttachPicture}
                     onWindowCaptureConsumed={handleWindowCaptureConsumed}
                     rendererPerfLoggingEnabled={rendererPerfLoggingEnabled}
                     taskSwitchId={selectedTaskSwitchId}
@@ -11219,7 +11298,8 @@ export function App() {
           {directReview && (
             <Suspense fallback={null}>
               <OpenBranchReviewDialog
-                key={directReview.taskId}
+                key={reviewRowId(directReview)}
+                initialRepository={directReview.repository}
                 initialView={directReview.view}
                 initialReviewId={directReview.reviewId}
                 workspaceId={directReview.workspaceId}
@@ -11379,6 +11459,35 @@ export function App() {
           <BrowserView initialUrl={browserUrl} onBack={() => setCurrentView("main")} />
         </Suspense>
       )}
+      {continueChat && (
+        <Suspense fallback={null}>
+          <ContinueChatDialog
+            request={continueChat}
+            onClose={() => setContinueChat(undefined)}
+            onOpened={({ task, shows, newProject }) => {
+              closeSidebarDrawer();
+              if (newProject) showProjectsInSidebar([task.workspaceId]);
+              void openTaskById(task.id, task);
+              if (shows === "all") return;
+              addToast({
+                type: "info",
+                title:
+                  shows === "newest"
+                    ? "Only the newest messages are shown"
+                    : "The earlier messages can't be shown here",
+                message: "The program still has the whole chat and goes on from there.",
+              });
+            }}
+            onOpenSettings={(source) => {
+              setContinueChat(undefined);
+              handleCommandMenuOpenSetting({
+                tab: "aimodels",
+                sub: source?.program === "claude" ? "claude" : "agents",
+              });
+            }}
+          />
+        </Suspense>
+      )}
       {commandMenuOpen && (
         <Suspense fallback={null}>
           <CommandMenu
@@ -11409,3 +11518,4 @@ export function App() {
     </div>
   );
 }
+import { reviewRowId } from "../shared/project-repositories";

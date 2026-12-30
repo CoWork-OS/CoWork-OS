@@ -9,20 +9,24 @@ import type { Task } from "../../../shared/types";
 import { PullRequestMerge } from "../PullRequestFollowUp/PullRequestMerge";
 import { usePullRequestWatchActions } from "../PullRequestFollowUp/PullRequestWatchControl";
 import { getSidebarSessionTitle } from "../Sidebar";
+import type { OpenPullRequest } from "./GitHubWorkList";
 import "./pull-request-watch-list.css";
 
 function WatchRow({
   watch,
   task,
   onOpenTask,
+  onOpenPullRequest,
 }: {
   watch: PullRequestWatch;
   task: Task | undefined;
   onOpenTask: (taskId: string) => void;
+  onOpenPullRequest?: OpenPullRequest;
 }) {
   const { pr, status } = watch;
   const { busy, error, start, stop } = usePullRequestWatchActions(watch.taskId, pr);
   const title = status?.title || `Pull request #${pr.number}`;
+  const row = `watched ${pr.url}`;
   return (
     <li className="pr-watch-row" data-phase={watch.phase}>
       <div className="pr-watch-main">
@@ -51,6 +55,17 @@ function WatchRow({
         </span>
         <div className="pr-watch-actions">
           {status && <PullRequestMerge taskId={watch.taskId} status={status} />}
+          {onOpenPullRequest && (
+            <button
+              type="button"
+              className="work-view-more"
+              data-row={row}
+              aria-label={`Review the changes of ${pr.repo} #${pr.number}`}
+              onClick={() => onOpenPullRequest({ url: pr.url, taskId: watch.taskId }, row)}
+            >
+              Review changes
+            </button>
+          )}
           {canKeepGoing(watch) && (
             <button type="button" className="work-view-more" disabled={busy} onClick={start}>
               Keep going
@@ -81,10 +96,12 @@ export function PullRequestWatchList({
   watches,
   tasks,
   onOpenTask,
+  onOpenPullRequest,
 }: {
   watches: readonly PullRequestWatch[];
   tasks: readonly Task[];
   onOpenTask: (taskId: string) => void;
+  onOpenPullRequest?: OpenPullRequest;
 }) {
   if (watches.length === 0)
     return (
@@ -104,6 +121,7 @@ export function PullRequestWatchList({
           watch={watch}
           task={tasks.find((task) => task.id === watch.taskId)}
           onOpenTask={onOpenTask}
+          onOpenPullRequest={onOpenPullRequest}
         />
       ))}
     </ul>

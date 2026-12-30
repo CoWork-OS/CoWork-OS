@@ -11,6 +11,7 @@ import { ToolAttemptStore, UnresolvedEffectsError } from "./tool-attempt-sql";
 import { isAssistantApprovalInputRequest } from "../agent/assistant-approval";
 import { deleteAnswerSurfaceStateForTask } from "../answer-surfaces/answer-surface-state-sql";
 import { deleteAnswerToolDataForTask } from "../answer-surfaces/tool-data-sql";
+import { deleteConnectorScreensForTask } from "../connector-screens/screen-sql";
 import { deleteTaskProposalsForTask } from "../task-proposals/task-proposal-sql";
 import {
   assertApprovalDraftsCurrent,
@@ -140,6 +141,7 @@ import {
   WorkspacePermissions,
   isTempWorkspaceId,
   WorktreeInfo,
+  WorktreeRepository,
   WorktreeStatus,
   MergeResult,
   ChannelSpecialization,
@@ -2350,6 +2352,8 @@ export class TaskStore {
       deleteAnswerToolDataForTask(this.db, taskId);
       // Tasks this task's agent proposed (suggested tasks).
       deleteTaskProposalsForTask(this.db, taskId);
+      // Interactive screens its connectors showed.
+      deleteConnectorScreensForTask(this.db, taskId);
 
       // Delete hook_sessions (task_id NOT NULL)
       const deleteHookSessions = this.db.prepare("DELETE FROM hook_sessions WHERE task_id = ?");
@@ -9642,8 +9646,8 @@ export class WorktreeInfoStore {
 
   create(info: WorktreeInfo): WorktreeInfo {
     const stmt = this.db.prepare(`
-      INSERT INTO worktree_info (task_id, workspace_id, repo_path, worktree_path, branch_name, base_branch, base_commit, status, created_at, last_commit_sha, last_commit_message, merge_result)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO worktree_info (task_id, workspace_id, repo_path, worktree_path, branch_name, base_branch, base_commit, status, created_at, last_commit_sha, last_commit_message, merge_result, repositories)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     stmt.run(
       info.taskId,
@@ -9658,6 +9662,7 @@ export class WorktreeInfoStore {
       info.lastCommitSha ?? null,
       info.lastCommitMessage ?? null,
       info.mergeResult ? JSON.stringify(info.mergeResult) : null,
+      info.repositories ? JSON.stringify(info.repositories) : null,
     );
     return info;
   }
@@ -9700,12 +9705,34 @@ export class WorktreeInfoStore {
       fields.push("merge_result = ?");
       values.push(JSON.stringify(updates.mergeResult));
     }
+    if (updates.repositories !== undefined) {
+      fields.push("repositories = ?");
+      values.push(JSON.stringify(updates.repositories));
+    }
 
     if (fields.length === 0) return;
 
     values.push(taskId);
     const stmt = this.db.prepare(`UPDATE worktree_info SET ${fields.join(", ")} WHERE task_id = ?`);
     stmt.run(...values);
+  }
+
+  /** One repository of a session that works in several. Read and written in one step, so an
+   * automatic commit and a merge in two repositories never undo each other's record. */
+  updateRepository(
+    taskId: string,
+    repository: string,
+    updates: Partial<Omit<WorktreeRepository, "path">>,
+  ): void {
+    this.db.transaction(() => {
+      const repositories = this.findByTaskId(taskId)?.repositories;
+      if (!repositories?.some((item) => item.path === repository)) return;
+      this.update(taskId, {
+        repositories: repositories.map((item) =>
+          item.path === repository ? { ...item, ...updates, path: item.path } : item,
+        ),
+      });
+    })();
   }
 
   delete(taskId: string): void {
@@ -9733,6 +9760,16 @@ export class WorktreeInfoStore {
             "worktreeInfo.mergeResult",
           )
         : undefined,
+      ...(row.repositories
+        ? {
+            // Unreadable means no usable checkout, never an ordinary one in the project folder.
+            repositories: safeJsonParse<WorktreeRepository[]>(
+              row.repositories as string,
+              [],
+              "worktreeInfo.repositories",
+            ),
+          }
+        : {}),
     };
   }
 }

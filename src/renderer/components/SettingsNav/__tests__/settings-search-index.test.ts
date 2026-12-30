@@ -14,14 +14,14 @@ const COMPONENTS = path.resolve(__dirname, "../..");
  * render function, or one case that adds its own section headings.
  */
 const SOURCES: Record<string, readonly string[]> = {
-  general: ["GeneralSettings.tsx", "TodayPrepSetting.tsx", "TraySettings.tsx"],
-  appearance: ["AppearanceSettings.tsx", "TypographySettings.tsx"],
-  notifications: ["TraySettings.tsx"],
-  shortcuts: ["ShortcutSettings.tsx", "TraySettings.tsx"],
+  general: ["../i18n/en/general.ts", "../i18n/en/tray.ts"],
+  appearance: ["../i18n/en/appearance.ts"],
+  notifications: ["../i18n/en/tray.ts"],
+  shortcuts: ["ShortcutSettings.tsx", "../i18n/en/tray.ts"],
   voice: ["VoiceSettings.tsx", "VoiceSettings/LiveSessionSettings.tsx"],
   "aimodels:llm": ["Settings.tsx#const renderLLMPanel =", "UsageLimit/UsageLimitSetting.tsx"],
   "aimodels:claude": ["ClaudeCodeSettings.tsx"],
-  "aimodels:agents": ["ConnectedAgentsSettings.tsx"],
+  "aimodels:agents": ["ConnectedAgentsSettings.tsx", "AgentRegistry.tsx"],
   "aimodels:image": ["Settings.tsx#const renderImagePanel ="],
   "aimodels:video": ["Settings.tsx#const renderVideoPanel ="],
   "aimodels:search": ["SearchSettings.tsx"],

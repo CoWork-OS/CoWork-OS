@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FileDiff, RefreshCw, X } from "lucide-react";
+import { describeRepositories } from "../../../shared/project-repositories";
 import type { RepositoryPreflight } from "../../../shared/repository-preflight";
 import { hasHostMethod } from "../../host/browser-capabilities";
 import { changedLines } from "../BranchReview/verdict";
@@ -99,7 +100,9 @@ function EditDialog({
         <div>
           <h2>Existing edits</h2>
           <p>
-            {snapshot?.branch || branch || "HEAD"}
+            {snapshot?.repositories
+              ? describeRepositories(snapshot.repositories.map((item) => item.path))
+              : snapshot?.branch || branch || (snapshot ? "HEAD" : "")}
             {snapshot?.headCommit && ` · ${snapshot.headCommit.slice(0, 8)}`} ·{" "}
             {isolated
               ? "New checkouts start without these edits."

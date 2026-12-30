@@ -28,6 +28,7 @@ export const COMMAND_MENU_SCOPES: ReadonlyArray<{ id: CommandMenuScope; label: s
 
 export type CommandMenuAction =
   | { type: "new-session" }
+  | { type: "continue-chat" }
   | { type: "open-settings" }
   | { type: "open-personal-app"; appId: string }
   | { type: "navigate"; destination: string }

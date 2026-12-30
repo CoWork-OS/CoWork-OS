@@ -7,6 +7,8 @@ import { checkoutSignal } from "./CheckoutSignal";
 import { refreshCheckout, useCheckoutState } from "./use-checkout-state";
 import { fileReference, FileReferenceButton, type ReferenceAction } from "./FileReferenceButton";
 import { openBranchReview } from "./open-review";
+import { describeRepositories, splitRepositoryPath } from "../../../shared/project-repositories";
+import type { WorktreeReviewResult } from "../../../shared/types";
 import "./branch-review.css";
 import "./changes-pane.css";
 
@@ -26,6 +28,24 @@ export default function ChangesPane(props: ChangesProps) {
   );
 }
 
+type RepositoryChanges = NonNullable<WorktreeReviewResult["repositories"]>[number];
+
+/** The repositories a session changed, and the one to show: the person's choice while it has any. */
+export function changedRepositories(
+  repositories: RepositoryChanges[] | undefined,
+  chosen?: string,
+): { changed: RepositoryChanges[]; shown?: RepositoryChanges } {
+  const changed = repositories?.filter((item) => item.files > 0) ?? [];
+  return {
+    changed,
+    shown:
+      changed.find((item) => item.repository === chosen) ??
+      changed[0] ??
+      repositories?.find((item) => item.repository === chosen) ??
+      repositories?.[0],
+  };
+}
+
 function IsolatedChanges({
   taskId,
   workspaceId,
@@ -34,9 +54,13 @@ function IsolatedChanges({
   addToDraft,
 }: ChangesProps & { branch: string }) {
   const reading = useCheckoutState(taskId);
-  const revision = reading?.result.snapshot?.revision;
-  const signal = reading && checkoutSignal(reading.result);
-  const row = revision ? { taskId, candidate: { revision } } : undefined;
+  const [chosen, choose] = useState<string>();
+  const { changed, shown } = changedRepositories(reading?.result.repositories, chosen);
+  const repository = shown?.repository;
+  const snapshot = shown ?? reading?.result.snapshot;
+  const revision = snapshot?.revision;
+  const signal = reading && checkoutSignal({ success: reading.result.success, snapshot });
+  const row = revision ? { taskId, repository, candidate: { revision } } : undefined;
   const patch = usePatch(row, undefined, reading?.at);
   const info = patch?.inspected;
   const [checkpoint, setCheckpoint] = useState<string>();
@@ -52,11 +76,13 @@ function IsolatedChanges({
   useEffect(() => {
     setMessage("");
     setCheckpoint(undefined);
-  }, [revision]);
+  }, [revision, repository]);
   const current = info && branch === info.branch && info.revision === revision;
   const reference: ReferenceAction = (request) => {
     if (!current || !revision) return;
-    const text = fileReference(request, info.head, revision);
+    // The agent works from the session's folder, where the repositories lie side by side.
+    const path = repository ? `${repository}/${request.path}` : request.path;
+    const text = fileReference({ ...request, path }, info.head, revision);
     setMessage(
       addToDraft(text)
         ? "Added to your draft. Nothing sent."
@@ -92,7 +118,7 @@ function IsolatedChanges({
         <button
           type="button"
           className="br-pane-review"
-          onClick={() => openBranchReview({ taskId, workspaceId, view: "patch" })}
+          onClick={() => openBranchReview({ taskId, workspaceId, repository, view: "patch" })}
         >
           Branch review <ArrowUpRight size={14} aria-hidden="true" />
         </button>
@@ -112,8 +138,25 @@ function IsolatedChanges({
           <X size={15} />
         </button>
       </header>
+      {changed.length > 1 && (
+        <div className="br-pane-repositories" role="group" aria-label="Repositories">
+          {changed.map((item) => (
+            <button
+              type="button"
+              key={item.repository}
+              aria-pressed={item.repository === repository}
+              title={`${item.repository} · ${item.files} changed ${item.files === 1 ? "file" : "files"}`}
+              onClick={() => choose(item.repository)}
+            >
+              <span>{item.repository}</span>
+              <small>{item.files}</small>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="br-pane-source">
         <GitBranch aria-hidden="true" size={14} />
+        {repository && changed.length === 1 && <b>{repository}</b>}
         <span title={branch}>{branch}</span>
         {current && (
           <>
@@ -128,17 +171,16 @@ function IsolatedChanges({
             className="br-pane-state"
             role="status"
             data-warn={signal?.warn}
-            title={reading.result.message}
+            title={shown ? undefined : reading.result.message}
           >
             {busy
               ? "Refreshing…"
               : signal?.text ||
-                (reading.result.snapshot?.state === "empty"
-                  ? "No committed changes"
-                  : "Not checked")}
+                (snapshot?.state === "empty" ? "No committed changes" : "Not checked")}
             {!busy &&
-              reading.result.snapshot?.targetBlock &&
-              " · " + reading.result.snapshot.targetBlock}
+              snapshot?.targetBlock &&
+              snapshot.state !== "empty" &&
+              " · " + snapshot.targetBlock}
             <time title="Last revision read"> · {new Date(reading.at).toLocaleTimeString()}</time>
           </div>
         )}
@@ -147,11 +189,15 @@ function IsolatedChanges({
             {message}
           </div>
         )}
+        {reading?.result.besideNote && (
+          <p className="br-pane-beside">{reading.result.besideNote}</p>
+        )}
         {current && patch?.success && revision ? (
           <CandidatePatch
             key={revision}
             row={{
               taskId,
+              repository,
               candidate: { revision, pending: { length: info.pending } },
               diff: { files: info.stats.filesChanged },
               changedFiles: [],
@@ -188,7 +234,14 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
   }, []);
   const add: ReferenceAction = (request) => {
     if (!snapshot || !ready || selection !== request.path) return;
-    const text = fileReference(request, snapshot.headCommit, "");
+    const { repositories = [] } = snapshot;
+    const own = splitRepositoryPath(
+      request.path,
+      repositories.map((item) => item.path),
+    );
+    const head =
+      repositories.find((item) => item.path === own?.repository)?.commit ?? snapshot.headCommit;
+    const text = fileReference(request, head, "");
     setMessage(addToDraft(text) ? "Added to your draft. Nothing sent." : "Already in your draft.");
   };
   return (
@@ -238,8 +291,14 @@ function ProjectChanges({ workspaceId, onClose, addToDraft }: ChangesProps) {
       {snapshot && !error && (
         <div className="br-pane-source">
           <GitBranch aria-hidden="true" size={14} />
-          <span>{snapshot.branch || "HEAD"}</span>
-          <code title={snapshot.headCommit}>{snapshot.headCommit.slice(0, 8)}</code>
+          {snapshot.repositories ? (
+            <span>{describeRepositories(snapshot.repositories.map((item) => item.path))}</span>
+          ) : (
+            <>
+              <span>{snapshot.branch || "HEAD"}</span>
+              <code title={snapshot.headCommit}>{snapshot.headCommit.slice(0, 8)}</code>
+            </>
+          )}
         </div>
       )}
       <div className="br-pane-body">

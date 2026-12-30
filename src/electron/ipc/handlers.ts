@@ -142,7 +142,12 @@ import {
   type PptxPreviewRenderMode,
 } from "../utils/PptxPreviewService";
 import { extractPdfReviewData } from "../utils/pdf-review";
-import { createLocalPreviewFileUrl, createMediaPlaybackUrl, createWebPreviewUrl } from "../media";
+import {
+  createConnectorScreenUrl,
+  createLocalPreviewFileUrl,
+  createMediaPlaybackUrl,
+  createWebPreviewUrl,
+} from "../media";
 import {
   buildDelimitedSpreadsheetPreview,
   buildSpreadsheetPreviewFromFile,
@@ -317,6 +322,8 @@ import { requirePreviewScript } from "../preview/checkout-manifest";
 import { setupVisualCheckHandlers } from "./visual-check-handlers";
 import { setupRelatedBranchHandlers } from "./related-branch-handlers";
 import { setupGitHubWorkHandlers } from "./github-work-handlers";
+import { setupPhoneScreenHandlers } from "./phone-screen-handlers";
+import { setupPullRequestReviewHandlers } from "./pull-request-review-handlers";
 import { setupPullRequestWatchHandlers } from "./pull-request-watch-handlers";
 import { checkoutUser, MergedCheckouts } from "../git/merged-checkouts";
 import { getBackgroundProcessManager } from "../agent/tools/background-processes";
@@ -735,6 +742,8 @@ import { setupMemoryHealthHandlers } from "./memory-health-handlers";
 import { setupPersonalAppHandlers } from "../personal-apps/ipc";
 import { startPersonalAppReminders } from "../personal-apps/reminder-scheduler";
 import { setupAnswerSurfaceHandlers } from "./answer-surface-handlers";
+import { setupConnectorScreenHandlers } from "./connector-screen-handlers";
+import { ConnectorScreenService } from "../connector-screens/ConnectorScreenService";
 import { setupGpuMachineHandlers } from "./gpu-machine-handlers";
 import { isMainWindowSender, setupClaudeCodeHandlers } from "./claude-code-handlers";
 import {
@@ -747,6 +756,10 @@ import { setupSessionWindowHandlers } from "./session-window-handlers";
 import { setupOnboardingHandlers } from "./onboarding-handlers";
 import { setupSecondOpinionHandlers } from "./second-opinion-handlers";
 import { setupAgentHandoffHandlers } from "./agent-handoff-handlers";
+import { setupOutsideChatHandlers } from "./outside-chat-handlers";
+import { findWorkspaceOf, OutsideChats } from "../outside-chats/OutsideChats";
+import { assertAgentAccess, startsWithFullAccess } from "../outside-chats/agent-access";
+import { isProtectedWorkspaceRoot } from "../utils/workspace-roots";
 import { setupMessageRerunHandlers } from "./message-rerun-handlers";
 import { setupWorktreeHandlers } from "./worktree-handlers";
 import { setWorkspaceRootsSource } from "../agent/claude-code/locate";
@@ -756,7 +769,8 @@ import {
   isPersonalRuntime,
   personalRuntimeName,
 } from "../../shared/connected-agents";
-import { connectedAgentRuntime } from "../agent/connected-agents/settings";
+import { ClaudeCodeSettingsManager } from "../agent/claude-code/settings";
+import { connectedAgentRuntime, ConnectedAgentsStore } from "../agent/connected-agents/settings";
 import { setupConnectedAgentHandlers } from "./connected-agent-handlers";
 import { setupMeshyHandlers } from "./meshy-handlers";
 import { AnswerDataError, readAnswerDataTable } from "../answer-surfaces/answer-data";
@@ -4597,8 +4611,7 @@ export async function setupIpcHandlers(
     const { name, path: workspacePath, permissions } = validated;
 
     const resolvedPath = path.resolve(workspacePath);
-    const PROTECTED_ROOTS = ["/", "/etc", "/usr", "/bin", "/sbin", "/System", "/Library"];
-    if (PROTECTED_ROOTS.includes(resolvedPath)) {
+    if (isProtectedWorkspaceRoot(resolvedPath)) {
       throw new Error(`Cannot create a workspace at a protected system path: "${resolvedPath}".`);
     }
 
@@ -7089,7 +7102,7 @@ export async function setupIpcHandlers(
       return realPath || resolvedPath;
     },
   });
-  setupGitHubWorkHandlers({
+  const gitHubWork = setupGitHubWorkHandlers({
     workspaces: async () =>
       (await workspaceRepo.findAll()).filter(
         (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
@@ -7097,14 +7110,26 @@ export async function setupIpcHandlers(
     sessions: () => taskRepo.findGitHubSessions(),
     isOwner: checkoutReview.isOwner,
   });
+  setupPullRequestReviewHandlers({
+    projects: () => gitHubWork.projects(),
+    sessionsOn: (pr, branch) => gitHubWork.sessionsOn(pr, branch),
+    opened: async (taskId, pr) =>
+      (await taskPullRequests.list(taskId, { fresh: true })).some(
+        (opened) => opened.url.toLowerCase() === pr.url.toLowerCase(),
+      ),
+    merge: (openedBy, url, headSha) => pullRequestWatch.merge(openedBy, url, headSha),
+    isOwner: checkoutReview.isOwner,
+    authorizeTask: authorizeTaskForEvent,
+  });
+  const ownAgentSessions = async () => {
+    const { reportsStatements } = await import("../reports/reports-statement-port");
+    return reportsStatements(db).unit("usage_ownAgentSessions", []);
+  };
   const agentUsage = new AgentUsage({
     loadEnabled: () =>
       secureSettingsRepo.load<{ enabled: boolean }>("agent-usage")?.enabled === true,
     saveEnabled: (enabled) => secureSettingsRepo.save("agent-usage", { enabled }),
-    ownSessions: async () => {
-      const { reportsStatements } = await import("../reports/reports-statement-port");
-      return reportsStatements(db).unit("usage_ownAgentSessions", []);
-    },
+    ownSessions: ownAgentSessions,
   });
   setupAgentUsageHandlers({
     usage: agentUsage,
@@ -7121,6 +7146,8 @@ export async function setupIpcHandlers(
     authorizeTask: authorizeTaskForEvent,
   });
   _app.on("will-quit", () => usageLimits.stop());
+  const phoneScreens = setupPhoneScreenHandlers({ isOwner: checkoutReview.isOwner });
+  _app.on("will-quit", () => phoneScreens.quit());
   const loadSkillsConfig = (): SkillsConfig => {
     const stored = secureSettingsRepo.load<Partial<SkillsConfig>>("skills") || {};
     return {
@@ -11734,6 +11761,36 @@ export async function setupIpcHandlers(
   });
 
   setupOnboardingHandlers({ getMainWindow: computerUseMainWindow, workspaces: workspaceRepo });
+  setupOutsideChatHandlers({
+    getMainWindow: computerUseMainWindow,
+    isOwner: isLocalOwner,
+    chats: new OutsideChats({
+      claudeDir: () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"),
+      codexHome: () => process.env.CODEX_HOME || path.join(os.homedir(), ".codex"),
+      isClaudeCodeOn: () => ClaudeCodeSettingsManager.isEnabled(),
+      agents: () => ConnectedAgentsStore.list(),
+      ownSessions: ownAgentSessions,
+      getTask: async (taskId) => (await taskRepo.findById(taskId)) ?? undefined,
+      startsWithFullAccess,
+      assertAgentAccess,
+      findWorkspace: async (folder) =>
+        findWorkspaceOf(
+          folder,
+          (await workspaceRepo.findAll()).filter(
+            (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
+          ),
+        ),
+      addWorkspace: async (folder) => {
+        if (isProtectedWorkspaceRoot(folder)) {
+          throw new Error("This chat ran in a folder of the system, which can't be a project.");
+        }
+        return workspaceRepo.create(path.basename(folder), path.resolve(folder), {
+          ...DEFAULT_WORKSPACE_PERMISSIONS,
+        });
+      },
+      createSession: (input) => agentDaemon.createSessionFromChat(input),
+    }),
+  });
   setupRepositoryPreflight(agentDaemon, checkoutReview.isOwner);
 
   setupWorktreeHandlers(agentDaemon, {
@@ -11782,6 +11839,17 @@ export async function setupIpcHandlers(
       const resolved = path.resolve(workspacePath);
       return Boolean(await workspaceRepo.findByPath(resolved));
     },
+  });
+
+  setupConnectorScreenHandlers({
+    service: new ConnectorScreenService({
+      daemon: agentDaemon,
+      createPageUrl: createConnectorScreenUrl,
+    }),
+    authorizeTask: (event, taskId, capability) =>
+      capability === "view"
+        ? principalCapabilities.authorizeTaskRead(taskId, principalForEvent(event))
+        : authorizeTaskForEvent(event, taskId, capability),
   });
 
   // Interactive answer surfaces: saved control values and photos found by description.
@@ -12237,6 +12305,19 @@ function setupMCPHandlers(): void {
         MCPClientManager.getInstance().refreshToolCatalog();
       } catch {
         // Not running yet: the catalog is built with the setting when servers connect.
+      }
+    }
+    // A server hears once, when it connects, whether screens can be shown. Turning them off
+    // needs no reconnect: none is drawn from then on.
+    if (validatedUpdates.showScreens === true && current?.showScreens === false) {
+      try {
+        const manager = MCPClientManager.getInstance();
+        if (manager.getServerStatus(validatedId)?.status === "connected") {
+          await manager.disconnectServer(validatedId);
+          await manager.connectServer(validatedId);
+        }
+      } catch (error) {
+        logger.warn("Could not reconnect the connector after turning its screens on:", error);
       }
     }
     return updated ? { ...maskSalesforceEnv(updated), reviewedReadOnlyRoute: undefined } : null;

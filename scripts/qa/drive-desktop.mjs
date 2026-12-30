@@ -22,7 +22,8 @@
 //   profile    folder of the throwaway profile
 //   model      the local scripted model. `model.reply = ({ messages, tools }) => "text"` or a
 //              message with tool_calls, or a promise of a message to hold the answer back;
-//              `model.requests` lists what the app sent. While
+//              `model.requests` lists what the app sent. `model.plan` is the text of the plan's
+//              one step: name the files it writes, or the step gets no tools for writing. While
 //              `model.refuse = { status, headers, body }` is set, every request gets that error
 //   relaunch() quits and starts the app again on the same profile; returns the new { page, app }.
 //              relaunch({ crash: true }) kills it at once instead, as a crash of the computer does;
@@ -90,14 +91,14 @@ export function readOptions(argv) {
 }
 
 /** The assistant message for one request: a one-step plan, or whatever the steps file scripts. */
-export function answer(body, reply) {
+export function answer(body, reply, plan = "Do the task.") {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const tools = (body.tools ?? []).map((tool) => tool?.function?.name).filter(Boolean);
   if (JSON.stringify(messages).toLowerCase().includes("create an execution plan")) {
-    const step = { id: "1", description: "Do the task.", kind: "primary", status: "pending" };
+    const step = { id: "1", description: plan, kind: "primary", status: "pending" };
     return {
       role: "assistant",
-      content: JSON.stringify({ description: "Do the task.", steps: [step] }),
+      content: JSON.stringify({ description: plan, steps: [step] }),
     };
   }
   const scripted = reply({ messages, tools });
@@ -126,7 +127,7 @@ export async function startModel() {
           response.setHeader(name, value);
         return json(model.refuse.status, model.refuse.body);
       }
-      const message = await answer(body, model.reply);
+      const message = await answer(body, model.reply, model.plan);
       return json(200, {
         id: `chatcmpl-${model.requests.length}`,
         object: "chat.completion",
@@ -267,7 +268,11 @@ async function launch({ electron, root, home, profile, size, notifications, onPa
       main.setContentSize(width, height);
     }, size);
     // The sidebar fills before the main area does, so wait for the message box too.
-    await page.locator(".main-body textarea, .main-body [contenteditable=true]").first().waitFor();
+    // After a restart the app opens the last session, whose box is outside the main body.
+    await page
+      .locator(".main-body textarea, .main-body [contenteditable=true], .input-textarea")
+      .first()
+      .waitFor();
     return { app, page };
   } catch (error) {
     // The caller never sees this app, so close it here.

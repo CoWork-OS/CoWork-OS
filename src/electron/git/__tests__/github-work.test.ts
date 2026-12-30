@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../shared/types";
 import { readRepository } from "../../onboarding/project-history";
 import { GITHUB_WORK_FRESH_MS, GitHubWorkReader, gitHubRepositoryOf } from "../github-work";
@@ -93,7 +93,7 @@ const session = (id: string, body: Partial<GitHubSessionRow>): GitHubSessionRow 
 });
 const address = (number: number) => `https://github.com/acme/widgets/pull/${number}`;
 
-function setup(sessions: GitHubSession[] = [], pulls = [1, 2, 3].map((n) => pull(n))) {
+function setup(sessions: GitHubSessionRow[] = [], pulls = [1, 2, 3].map((n) => pull(n))) {
   const clock = { now: 1_000_000 };
   const run = vi.fn<RunGh>(async () => answer(pulls));
   const reader = new GitHubWorkReader({
@@ -139,6 +139,19 @@ describe("GitHubWorkReader", () => {
     ]);
   });
 
+  it("names every session that may have opened a pull request", async () => {
+    const pr = { owner: "Acme", repo: "widgets", number: 2, url: address(2) };
+    const { reader, run } = setup([
+      session("list", { prompt: `${address(1)} ${address(2)}` }),
+      session("branch", { branch: "branch-2" }),
+      session("other", { branch: "branch-2", workspaceId: "notes" }),
+      session("reported", { result: `Opened ${address(2)}` }),
+    ]);
+    expect(await reader.sessionsOn(pr, "branch-2")).toEqual(["list", "branch", "reported"]);
+    expect(await reader.sessionsOn(pr)).toEqual(["list", "reported"]);
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("doesn't take a list of links, or a branch of another repository or fork, for work", async () => {
     const all = [1, 2, 3, 4].map(address).join(" ");
     const { reader } = setup(
@@ -152,6 +165,106 @@ describe("GitHubWorkReader", () => {
     );
     const [project] = (await reader.read()).projects;
     expect(project.items.every((item) => !item.session)).toBe(true);
+  });
+
+  describe("a project folder that holds several repositories", () => {
+    let root: string;
+    const at = (id: string, lastUsedAt: number, folder = id): Workspace => ({
+      ...workspace(id, lastUsedAt),
+      path: path.join(root, folder),
+    });
+    /** A repository as its folder shows it: nothing here starts Git. */
+    const repository = (folder: string, name: string) => {
+      const git = path.join(root, folder, ".git");
+      fs.mkdirSync(git, { recursive: true });
+      fs.writeFileSync(path.join(git, "config"), remote("origin", `git@github.com:acme/${name}`));
+    };
+    const read = (workspaces: Workspace[], sessions: GitHubSessionRow[] = []) => {
+      const run = vi.fn<RunGh>(async () => answer([pull(1), pull(2)]));
+      return {
+        run,
+        reader: new GitHubWorkReader({
+          workspaces: () => workspaces,
+          sessions: () => sessions,
+          run,
+        }),
+      };
+    };
+    const names = (projects: { repo: string }[]) => projects.map(({ repo }) => repo);
+
+    beforeEach(() => {
+      root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "github-folder-")));
+      repository("shop/shop-web", "shop-web");
+      repository("shop/services/api", "shop-api");
+      fs.mkdirSync(path.join(root, "shop", "notes"));
+    });
+    afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+    it("lists each of them, with its folder", async () => {
+      const local = path.join(root, "shop", "elsewhere", ".git");
+      fs.mkdirSync(local, { recursive: true });
+      fs.writeFileSync(path.join(local, "config"), remote("origin", "https://gitlab.com/a/b"));
+      const { reader, run } = read([at("shop", 1), at("gone", 2)]);
+      const shop = { owner: "acme", workspaceId: "shop", name: "shop" };
+      expect(await reader.projects()).toEqual([
+        { ...shop, repo: "shop-web", folder: "shop-web" },
+        { ...shop, repo: "shop-api", folder: "services/api" },
+      ]);
+      expect(run).not.toHaveBeenCalled();
+      expect((await reader.read()).projects.map((project) => project.items.length)).toEqual([2, 2]);
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+
+    it("finds the session by its branch in every one of them", async () => {
+      const { reader } = read(
+        [at("shop", 1)],
+        [session("both", { workspaceId: "shop", branch: "branch-2" })],
+      );
+      const { projects } = await reader.read();
+      expect(projects.map(({ items }) => items.map((item) => item.session?.taskId))).toEqual([
+        [undefined, "both"],
+        [undefined, "both"],
+      ]);
+      const pr = { owner: "acme", repo: "shop-api", number: 2, url: "" };
+      expect(await reader.sessionsOn(pr, "branch-2")).toEqual(["both"]);
+      expect(await reader.sessionsOn({ ...pr, repo: "other" }, "branch-2")).toEqual([]);
+    });
+
+    it("starts in the repository's own folder when it is a project too", async () => {
+      const { reader } = read([at("shop", 2), at("web", 1, "shop/shop-web")]);
+      expect(
+        (await reader.projects()).map(({ repo, workspaceId, folder }) => [
+          repo,
+          workspaceId,
+          folder,
+        ]),
+      ).toEqual([
+        ["shop-web", "web", undefined],
+        ["shop-api", "shop", "services/api"],
+      ]);
+    });
+
+    it("doesn't look inside a repository, or take a folder full of projects for one", async () => {
+      fs.mkdirSync(path.join(root, "shop", ".git"));
+      fs.writeFileSync(path.join(root, "shop", ".git", "config"), "");
+      for (let i = 0; i < 11; i++) repository(`all/p${i}`, `p${i}`);
+      expect(await read([at("shop", 1), at("all", 2)]).reader.projects()).toEqual([]);
+    });
+
+    it("leaves room for the other projects, and stops at a limit", async () => {
+      const single = Array.from({ length: 14 }, (_, i) => {
+        repository(`one-${i}`, `one-${i}`);
+        return at(`one-${i}`, 50 - i);
+      });
+      const shown = names(await read([at("shop", 99), ...single]).reader.projects());
+      expect(shown).toHaveLength(13);
+      expect(shown.slice(0, 3)).toEqual(["shop-web", "shop-api", "one-0"]);
+      const many = Array.from({ length: 4 }, (_, folder) => {
+        for (let i = 0; i < 9; i++) repository(`set-${folder}/r${i}`, `r-${folder}-${i}`);
+        return at(`set-${folder}`, 9 - folder);
+      });
+      expect(await read(many).reader.projects()).toHaveLength(24);
+    });
   });
 
   it("asks once while an answer is fresh, and again when told to", async () => {

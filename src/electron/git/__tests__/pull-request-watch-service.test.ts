@@ -261,6 +261,36 @@ describe("merging", () => {
     t.service.stop();
   });
 
+  it("merges one that no session opened under the same guards", async () => {
+    const merged = vi.fn();
+    const t = setup({ merged });
+    t.github({ headRefOid: "b".repeat(40) });
+    expect(await t.service.merge(null, PR.url, HEAD)).toMatchObject({ newerCommit: true });
+    t.github({ reviewDecision: "REVIEW_REQUIRED" });
+    expect(await t.service.merge(null, PR.url, HEAD)).toMatchObject({ merged: false });
+    expect(t.deps.runGh).not.toHaveBeenCalled();
+    t.github({});
+    t.deps.runGh.mockImplementation(async (args: string[]) => {
+      if (args[0] === "pr") t.github({ state: "MERGED" });
+      return args[0] === "repo" ? REPO : { code: 0, stdout: "", stderr: "" };
+    });
+    expect(await t.service.merge(null, PR.url, HEAD)).toEqual({ merged: true });
+    expect(merges(t.deps.runGh)).toEqual([
+      ["pr", "merge", PR.url, "--squash", "--match-head-commit", HEAD],
+    ]);
+    expect(t.deps.readOpened).not.toHaveBeenCalled();
+    expect(merged).not.toHaveBeenCalled();
+  });
+
+  it("asks the watching session first, also when nobody names it", async () => {
+    const t = setup();
+    await t.service.watch("task-1", PR.url);
+    t.session({ state: "busy", canAsk: true });
+    expect(await t.service.merge(null, PR.url, HEAD)).toMatchObject({ merged: false });
+    expect(t.deps.runGh).not.toHaveBeenCalled();
+    t.service.stop();
+  });
+
   it("refuses while the session works, and reports GitHub's refusal", async () => {
     const t = setup();
     t.session({ state: "busy", canAsk: true });

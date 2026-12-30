@@ -1,12 +1,21 @@
+import { EventEmitter } from "events";
+import fs from "fs";
 import os from "os";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ghCandidates,
   PullRequestStatusReader,
   PULL_REQUEST_STATUS_FRESH_MS,
   resolveGh,
+  runGh,
   type RunGh,
 } from "../pull-request-status";
+
+const execFile = vi.hoisted(() => vi.fn());
+vi.mock("child_process", async (original) => ({
+  ...(await original<typeof import("child_process")>()),
+  execFile,
+}));
 
 const PR = {
   url: "https://github.com/acme/widgets/pull/42",
@@ -155,5 +164,30 @@ describe("finding gh", () => {
   it("picks the first one installed, or none", () => {
     expect(resolveGh("darwin", (file) => file === "/usr/local/bin/gh")).toBe("/usr/local/bin/gh");
     expect(resolveGh("darwin", () => false)).toBeNull();
+  });
+});
+
+describe("text for gh", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("goes through standard input, and gh may stop before it read all of it", async () => {
+    vi.spyOn(fs, "statSync").mockReturnValue({ isFile: () => true } as fs.Stats);
+    const stdin = Object.assign(new EventEmitter(), { end: vi.fn() });
+    execFile.mockImplementation((_file, _args, _options, done) => {
+      stdin.end.mockImplementation(() => {
+        stdin.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+        done(Object.assign(new Error("gh"), { code: 1 }), "", "HTTP 401");
+      });
+      return { stdin };
+    });
+    const result = await runGh(["api", "graphql", "--input", "-"], {
+      input: "a secret plan",
+      maxBuffer: 99,
+    });
+    expect(result).toMatchObject({ code: 1, stderr: "HTTP 401" });
+    expect(stdin.end).toHaveBeenCalledWith("a secret plan");
+    const [, args, options] = execFile.mock.calls[0];
+    expect(args.join(" ")).not.toContain("secret");
+    expect(options.maxBuffer).toBe(99);
   });
 });

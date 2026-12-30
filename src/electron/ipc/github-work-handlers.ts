@@ -15,7 +15,7 @@ export function setupGitHubWorkHandlers(deps: {
   workspaces(): Promise<Workspace[]>;
   sessions(): Promise<GitHubSessionRow[]>;
   isOwner(event: IpcMainInvokeEvent): boolean;
-}): void {
+}): GitHubWorkReader {
   const reader = new GitHubWorkReader({
     workspaces: deps.workspaces,
     sessions: deps.sessions,
@@ -33,4 +33,5 @@ export function setupGitHubWorkHandlers(deps: {
   handle(C.READ, (raw) =>
     reader.read(validateInput(readSchema, raw, "GitHub work request").force === true),
   );
+  return reader;
 }

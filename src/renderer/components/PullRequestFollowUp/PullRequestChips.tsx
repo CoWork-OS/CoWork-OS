@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ExternalLink, Eye, GitPullRequest, RefreshCw, Wrench } from "lucide-react";
+import { ExternalLink, Eye, FileDiff, GitPullRequest, RefreshCw, Wrench } from "lucide-react";
 import {
   describeBlocker,
   pullRequestHeadline,
@@ -16,6 +16,7 @@ import type { PullRequestWatch } from "../../../shared/pull-request-watch";
 import { usePositionUpdates } from "../../hooks/usePositionUpdates";
 import { usePullRequestStatus } from "../../hooks/usePullRequestStatus";
 import { findPullRequestWatch, usePullRequestWatches } from "../../state/pull-request-watch-store";
+import { canReviewPullRequests, openPullRequest } from "../PullRequestReview/open-pull-request";
 import { MergedCheckoutNote } from "./MergedCheckoutNote";
 import { PullRequestMerge } from "./PullRequestMerge";
 import { PullRequestWatchControl } from "./PullRequestWatchControl";
@@ -204,6 +205,18 @@ export function PullRequestDetails({
       )}
 
       <div className="prfu-popover-foot">
+        {canWatch && canReviewPullRequests() && (
+          <button
+            type="button"
+            className="prfu-link"
+            onClick={() => {
+              onClose();
+              openPullRequest({ url: pr.url, taskId });
+            }}
+          >
+            <FileDiff size={12} aria-hidden="true" /> Review changes
+          </button>
+        )}
         <button
           type="button"
           className="prfu-link"

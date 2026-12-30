@@ -9,6 +9,7 @@ import { isSecretLikePath } from "../turn-changes/turn-change-journal";
 import { redactSecrets } from "../memory/sensitive-content";
 import { summaryText } from "../agent/handoff/snapshot";
 import { GitService } from "../git/GitService";
+import { SEVERAL_REPOSITORIES } from "../git/repository-checkouts";
 import { isPathStrictlyInside } from "../utils/path-containment";
 import { isAccessPathWithin } from "../security/access-profile-paths";
 import { checkedMerge } from "./code";
@@ -74,6 +75,7 @@ export class ReleaseFiles {
     const info = await this.host.getWorktreeManager().getWorktreeInfo(task.id);
     if (!info || path.resolve(info.worktreePath) !== path.resolve(task.worktreePath))
       throw new Error("Missing original checkout.");
+    if (info.repositories) throw new Error(SEVERAL_REPOSITORIES);
     const { check, repo } = checkedMerge(this.host, task, info);
     const name = path.relative(info.worktreePath, original);
     const target = path.resolve(repo, name);

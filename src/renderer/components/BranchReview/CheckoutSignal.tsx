@@ -2,7 +2,7 @@ import { useCheckoutState } from "./use-checkout-state";
 import { AlertCircle, CheckCircle2 } from "lucide-react";
 import type { WorktreeReviewResult } from "../../../shared/types";
 
-export function checkoutSignal(result: WorktreeReviewResult) {
+export function checkoutSignal(result: Pick<WorktreeReviewResult, "success" | "snapshot">) {
   const snapshot = result.snapshot;
   if (!result.success || !snapshot) return { text: "Check unavailable", warn: true };
   if (snapshot.state === "changed" && snapshot.checkedAt)
@@ -11,7 +11,9 @@ export function checkoutSignal(result: WorktreeReviewResult) {
   if (snapshot.state === "behind") return { text: "Target advanced", warn: true };
   if (snapshot.pending) return { text: "Pending edits", warn: true };
   if (snapshot.state === "blocked") return { text: "Check blocked", warn: true };
-  if (snapshot.targetBlock) return { text: "Merge blocked", warn: true };
+  // With nothing to merge, edits in the project folder are in nobody's way.
+  if (snapshot.targetBlock && snapshot.state !== "empty")
+    return { text: "Merge blocked", warn: true };
   if (snapshot.state === "passed") {
     return {
       text:

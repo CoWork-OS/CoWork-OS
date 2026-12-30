@@ -6,6 +6,7 @@ import type {
   LLMProviderType,
   LLMReasoningEffort,
   Workspace,
+  WorktreeWorkspaceInfo,
 } from "../../../shared/types";
 import type { AccessProfileDefinition } from "../../../shared/access-profiles";
 import type { TaskProposal, TaskProposalStartOptions } from "../../../shared/task-proposals";
@@ -14,6 +15,7 @@ import {
   getLlmModelReasoningEfforts,
   getLlmReasoningEffortOptions,
 } from "../../../shared/llm-model-selection";
+import { describeRepositories } from "../../../shared/project-repositories";
 import { hasHostMethod } from "../../host/browser-capabilities";
 import { TruncatedText } from "../TruncatedText";
 
@@ -31,7 +33,17 @@ export interface SuggestedTaskOptionsContext {
 const POPOVER_GAP = 6;
 const VIEWPORT_PADDING = 12;
 
-type WorktreeAvailability = { available: boolean; reason?: string } | null;
+type WorktreeAvailability = Pick<
+  WorktreeWorkspaceInfo,
+  "available" | "reason" | "repositories"
+> | null;
+
+/** What Start does when the person leaves the switch alone; TaskProposalService decides the same. */
+export function suggestsWorktree(suggested: boolean, worktree: WorktreeAvailability): boolean {
+  // With several repositories the checkout goes without the project's other folders, so it takes
+  // the person's own choice.
+  return suggested && worktree?.available === true && !worktree.repositories;
+}
 
 /**
  * Options for one suggested task before Start (Environment, folder, Worktree, Model, Effort,
@@ -119,7 +131,7 @@ export function SuggestedTaskOptionsPopover({
     void window.electronAPI
       .getWorktreeWorkspaceInfo(workspaceId)
       .then((info) => {
-        if (current) setWorktree({ available: info.available === true, reason: info.reason });
+        if (current) setWorktree(info);
       })
       .catch((error: unknown) => {
         if (current) {
@@ -136,7 +148,7 @@ export function SuggestedTaskOptionsPopover({
 
   const worktreeOn = value?.worktreeMode
     ? value.worktreeMode === "worktree"
-    : proposal.suggestedWorktree && worktree?.available === true;
+    : suggestsWorktree(proposal.suggestedWorktree, worktree);
 
   const providerType = value?.providerType ?? context.providerType;
   const modelKey = value?.modelKey ?? context.modelKey;
@@ -209,7 +221,9 @@ export function SuggestedTaskOptionsPopover({
             worktree === null
               ? "Checking Git repository…"
               : worktree.available
-                ? "Run the task in its own git worktree and branch"
+                ? worktree.repositories
+                  ? `Run the task on a new branch in ${describeRepositories(worktree.repositories.map((item) => item.path))}`
+                  : "Run the task in its own git worktree and branch"
                 : worktree.reason
           }
           onClick={() => update({ worktreeMode: worktreeOn ? "local" : "worktree" })}

@@ -500,6 +500,7 @@ const WORKTREEINFO_METHODS = [
   "findByTaskId",
   "findByWorkspaceId",
   "update",
+  "updateRepository",
   "delete",
 ] as const;
 export type WorktreeInfoRepository = AsyncStore<

@@ -291,7 +291,9 @@ describe("the report", () => {
       "codex/sessions/2026/12/29/rollout-x.jsonl",
       jsonl([meta("child", { session_id: "own-codex" }), tokenRecord("r1", usage(20, 0, 2))]),
     );
-    const report = await read({ ownSessions: ["own", "own-codex"] });
+    const report = await read({
+      ownSessions: ["own", "own-codex"].map((id) => ({ id, since: 0 })),
+    });
     const claude = rowOf(report, "claude");
     expect([claude.inCowork.sessions, agentUsageTokens(claude.inCowork)]).toEqual([1, 1050]);
     expect([claude.outside.sessions, agentUsageTokens(claude.outside)]).toEqual([1, 1050]);
@@ -299,6 +301,20 @@ describe("the report", () => {
     expect(agentUsageTokens(codex.inCowork)).toBe(22);
     expect(codex.outside.sessions).toBe(0);
     expect(codex.models).toEqual([]);
+  });
+
+  it("counts a chat from outside as CoWork's from when the person went on with it there", async () => {
+    await put(
+      "claude/projects/-work-app/chat.jsonl",
+      jsonl([
+        answer({ id: "m1", session: "chat", at: NOW - 3 * HOUR }),
+        answer({ id: "m2", session: "chat", at: NOW - HOUR }),
+      ]),
+    );
+    const report = await read({ ownSessions: [{ id: "chat", since: NOW - 2 * HOUR }] });
+    const { inCowork, outside } = rowOf(report, "claude");
+    expect([outside.sessions, agentUsageTokens(outside)]).toEqual([1, 1050]);
+    expect([inCowork.sessions, agentUsageTokens(inCowork)]).toEqual([1, 1050]);
   });
 
   it("counts by when the answer came, not by the file", async () => {

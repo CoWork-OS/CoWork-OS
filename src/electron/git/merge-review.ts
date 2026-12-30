@@ -1,4 +1,5 @@
 import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
+import { repositoryCheckouts } from "./repository-checkouts";
 import { reviewAgentLabel } from "./review-agent-label";
 import type {
   MergeReview,
@@ -66,6 +67,43 @@ async function bounded<T, R>(items: T[], read: (item: T) => Promise<R>): Promise
   return values;
 }
 
+interface ReviewEntry {
+  groupKey: string;
+  compareGroupId?: string;
+  info: WorktreeInfo;
+  task: MergeReviewTask;
+}
+
+/**
+ * Most sessions change one or two of a project's repositories, and the others have nothing to
+ * review. While none has anything, or the session wasn't read yet, one row stands for it.
+ */
+function withoutUntouchedRepositories(entries: ReviewEntry[]): ReviewEntry[] {
+  const quiet = ({ info, task }: ReviewEntry) =>
+    !!info.repository &&
+    (task.inspecting ||
+      (!task.unavailable && !task.changedFiles.length && task.candidate?.state === "empty"));
+  const shown = new Set(entries.filter((entry) => !quiet(entry)).map((entry) => entry.info.taskId));
+  return entries.filter((entry) => {
+    if (!quiet(entry)) return true;
+    if (shown.has(entry.info.taskId)) return false;
+    shown.add(entry.info.taskId);
+    return true;
+  });
+}
+
+function conflictOf(a: ReviewEntry, b: ReviewEntry, files: string[]) {
+  const { repository } = a.info;
+  return {
+    taskIds: [a.task.taskId, b.task.taskId] as [string, string],
+    files: repository ? files.map((file) => `${repository}/${file}`) : files,
+    ...(repository ? { repository } : {}),
+  };
+}
+
+/** The same path in two repositories is two files. */
+const fileKey = (info: WorktreeInfo, file: string) => `${info.repository ?? ""}\0${file}`;
+
 /** A matching title is not a relationship. Only an explicit comparison denotes alternatives.
  * Every open branch contributes to the file map. Bound Git subprocesses, not visible tasks. */
 export async function buildMergeReview(
@@ -76,10 +114,12 @@ export async function buildMergeReview(
 ): Promise<MergeReview> {
   const worktrees = (await sources.listWorktrees(workspaceId))
     .filter((info) => info.workspaceId === workspaceId && OPEN_WORKTREE_STATUSES.has(info.status))
-    .sort((a, b) => a.createdAt - b.createdAt || a.taskId.localeCompare(b.taskId));
+    .sort((a, b) => a.createdAt - b.createdAt || a.taskId.localeCompare(b.taskId))
+    // A session in several repositories has a branch, a check and a merge in each.
+    .flatMap(repositoryCheckouts);
   const groups = new Map<string, MergeReviewGroup>();
   const partial = !!first && !first.more && worktrees.length > 8;
-  const entries = await bounded(worktrees, async (info) => {
+  const inspectedRows = await bounded(worktrees, async (info) => {
     const task = await sources.getTask(info.taskId);
     const valid =
       task && (!task.workspaceId || task.workspaceId === workspaceId) ? task : undefined;
@@ -124,6 +164,7 @@ export async function buildMergeReview(
     }
     const row: MergeReviewTask = {
       taskId: info.taskId,
+      ...(info.repository ? { repository: info.repository } : {}),
       title: valid?.title || info.branchName,
       branch: info.branchName,
       status: valid?.status || "missing",
@@ -144,8 +185,12 @@ export async function buildMergeReview(
     };
     return { groupKey, compareGroupId, info, task: row };
   });
-  const touched = new Map<string, Map<string, string[]>>();
-  for (const { groupKey, compareGroupId, task } of entries) {
+  const entries = withoutUntouchedRepositories(inspectedRows);
+  const touched = new Map<
+    string,
+    { path: string; repository?: string; groups: Map<string, string[]> }
+  >();
+  for (const { groupKey, compareGroupId, info, task } of entries) {
     const group: MergeReviewGroup = groups.get(groupKey) ?? {
       // Each alternative's title starts with its own letter. The group is about the shared goal.
       intent: compareGroupId ? task.title.replace(/^Approach [A-Z] · /, "") : task.title,
@@ -155,20 +200,26 @@ export async function buildMergeReview(
     group.tasks.push(task);
     groups.set(groupKey, group);
     for (const file of task.changedFiles) {
-      const byGroup = touched.get(file) ?? new Map<string, string[]>();
-      byGroup.set(groupKey, [...(byGroup.get(groupKey) ?? []), task.taskId]);
-      touched.set(file, byGroup);
+      const key = fileKey(info, file);
+      const { repository } = info;
+      const shared = touched.get(key) ?? {
+        path: repository ? `${repository}/${file}` : file,
+        ...(repository ? { repository } : {}),
+        groups: new Map<string, string[]>(),
+      };
+      shared.groups.set(groupKey, [...(shared.groups.get(groupKey) ?? []), task.taskId]);
+      touched.set(key, shared);
     }
   }
   for (const group of groups.values()) {
     if (group.compareGroupId)
       group.tasks.sort((a, b) => (a.variant ?? Infinity) - (b.variant ?? Infinity));
   }
-  const overlaps = [...touched]
-    .filter(([, groups]) => groups.size > 1)
-    .map(([path, groups]) => ({ path, taskIds: [...groups.values()].flat() }))
+  const sharedFiles = [...touched].filter(([, file]) => file.groups.size > 1);
+  const overlaps = sharedFiles
+    .map(([, { groups, ...file }]) => ({ ...file, taskIds: [...groups.values()].flat() }))
     .sort((a, b) => a.path.localeCompare(b.path));
-  const sharedPaths = new Set(overlaps.map((o) => o.path));
+  const sharedPaths = new Set(sharedFiles.map(([key]) => key));
   // Never reuse a result computed from a moving ref. A change to the set, order, grouping
   // or observed revisions of the branches starts a new coverage pass.
   const saved =
@@ -199,6 +250,8 @@ export async function buildMergeReview(
     for (let j = i + 1; j < entries.length; j++) {
       const b = entries[j];
       if (a.groupKey === b.groupKey) continue;
+      // Branches of different repositories never meet, so there is nothing to compare or to miss.
+      if (a.info.repository !== b.info.repository) continue;
       pairs++;
       if (partial) continue;
       if (
@@ -217,14 +270,14 @@ export async function buildMergeReview(
         const files = saved.get(pairs);
         if (files) {
           compared++;
-          if (files.length) conflicts.push({ taskIds: [a.task.taskId, b.task.taskId], files });
+          if (files.length) conflicts.push(conflictOf(a, b, files));
         }
         continue;
       }
       remaining++;
       if (shared.length >= MAX_PAIRS) continue;
       const overlaps = a.task.changedFiles.some(
-        (file) => sharedPaths.has(file) && b.task.changedFiles.includes(file),
+        (file) => sharedPaths.has(fileKey(a.info, file)) && b.task.changedFiles.includes(file),
       );
       if (overlaps) shared.push([pairs, a, b]);
       else if (other.length < MAX_PAIRS) other.push([pairs, a, b]);
@@ -246,8 +299,7 @@ export async function buildMergeReview(
       .catch(() => null);
     saved?.set(index, files);
     if (!files) return null;
-    const taskIds: [string, string] = [a.task.taskId, b.task.taskId];
-    return { taskIds, files };
+    return conflictOf(a, b, files);
   });
   for (const result of results)
     if (result) {
@@ -271,9 +323,9 @@ export async function buildMergeReview(
     checks: {
       overlaps,
       conflicts,
-      conflictCheckAvailable: compared === pairs && inspected === worktrees.length,
+      conflictCheckAvailable: compared === pairs && inspected === entries.length,
       coverage: {
-        total: worktrees.length,
+        total: entries.length,
         inspected,
         pairs,
         compared,

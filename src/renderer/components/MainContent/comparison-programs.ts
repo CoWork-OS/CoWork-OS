@@ -88,7 +88,9 @@ export function comparisonProgramProblem(
     if (problem) return `${label} · ${problem}`;
     if (
       agent.status.state !== "ready" ||
+      // The list has only the programs CoWork knows by itself.
       (offers.installed &&
+        agent.program !== "registry" &&
         !offers.installed.some((item) => item.program === agent.program && item.installed))
     )
       return `Check ${agent.name} in Settings before comparing.`;

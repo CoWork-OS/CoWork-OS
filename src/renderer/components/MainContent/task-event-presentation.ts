@@ -290,6 +290,25 @@ export function getBotTranscriptSpeaker(event: TaskEvent): string {
   return senderLabel || "Teammate";
 }
 
+/** The session was already open when this message was sent to it, so it cannot be its opening one. */
+function wasSentToOpenSession(event: TaskEvent): boolean {
+  return Boolean(event.payload?.deliveryMode || event.payload?.messageId);
+}
+
+/** The stored message that opened the session. Its text can go on after the prompt shown for it. */
+export function findInitialPromptEventId(
+  events: TaskEvent[],
+  trimmedPrompt: string,
+): string | null {
+  if (!trimmedPrompt) return null;
+  for (const event of events) {
+    if (getEffectiveTaskEventType(event) !== "user_message" || wasSentToOpenSession(event))
+      continue;
+    if (getUserEventDisplayMessage(event).startsWith(trimmedPrompt)) return event.id || null;
+  }
+  return null;
+}
+
 export function shouldSuppressInitialPromptUserEvent(params: {
   event: TaskEvent;
   initialPromptEventId: string | null;
@@ -301,15 +320,13 @@ export function shouldSuppressInitialPromptUserEvent(params: {
   // The app wrote it to wake the task, such as "the event you were waiting for arrived".
   if (event.payload?.hidden === true) return true;
   if (initialPromptEventId && event.id === initialPromptEventId) return true;
+  if (wasSentToOpenSession(event)) return false;
 
+  // Starting the same task again stores its opening message again, word for word.
   const promptText = normalizeInitialPromptText(trimmedPrompt);
   if (!promptText) return false;
 
-  const eventText = getUserEventDisplayMessage(event);
-  if (!eventText) return false;
-
-  const matchesPrompt = eventText === promptText || eventText.startsWith(promptText);
-  if (!matchesPrompt) return false;
+  if (getUserEventDisplayMessage(event) !== promptText) return false;
 
   if (typeof taskCreatedAt !== "number" || !Number.isFinite(taskCreatedAt) || taskCreatedAt <= 0) {
     return true;

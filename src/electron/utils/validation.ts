@@ -13,6 +13,7 @@ import {
 } from "../../shared/task-model-options";
 import { TASK_PROPOSAL_LIMITS } from "../../shared/task-proposals";
 import { MAX_CRON_EXPRESSION_LENGTH } from "../../shared/cron-schedule";
+import { isRepositoryPath, MAX_PROJECT_REPOSITORIES } from "../../shared/project-repositories";
 /**
  * Input validation schemas for IPC handlers using Zod
  * Provides type-safe validation to prevent malformed input attacks
@@ -111,6 +112,7 @@ const PermissionModeSchema = z.enum([
   "bypass_permissions",
 ]);
 const AccessProfileIdSchema = z.string().trim().min(1).max(120);
+export const RepositoryPathSchema = z.string().refine(isRepositoryPath, "Invalid repository");
 /** An agent role's "May do alone" access limit. */
 export const AgentRoleAccessProfileIdSchema = AccessProfileIdSchema;
 /** A bot's "Works on" setting; null resets it to Auto. */
@@ -384,6 +386,19 @@ export const AgentConfigSchema = z
     worktreeBaseCommit: z
       .string()
       .regex(/^[0-9a-f]{40}$/i)
+      .optional(),
+    worktreeRepositories: z
+      .array(
+        z
+          .object({
+            path: RepositoryPathSchema,
+            branch: z.string().trim().min(1).max(250),
+            commit: z.string().regex(/^[0-9a-f]{40}$/i),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(MAX_PROJECT_REPOSITORIES)
       .optional(),
     compareGroupId: z
       .string()
@@ -2761,6 +2776,7 @@ export const MCPServerConfigSchema = z.object({
     .optional(),
   disabledTools: z.array(z.string().min(1).max(200)).max(1000).optional(),
   rules: z.string().max(4000).optional(),
+  showScreens: z.boolean().optional(),
 
   // Metadata
   version: z.string().max(100).optional(),

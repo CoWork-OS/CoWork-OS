@@ -2,6 +2,8 @@ export type BranchReviewView = "patch" | "opinion" | "repositories" | "release" 
 export interface OpenReview {
   taskId: string;
   workspaceId: string;
+  /** Which repository to open, when the session works in several. */
+  repository?: string;
   view: BranchReviewView;
   section?: "remote" | "exports" | "note" | "limited";
   reviewId?: string;

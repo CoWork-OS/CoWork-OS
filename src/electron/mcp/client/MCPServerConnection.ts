@@ -39,6 +39,14 @@ import { SSETransport } from "./transports/SSETransport";
 import { WebSocketTransport } from "./transports/WebSocketTransport";
 import { StreamableHttpTransport } from "./transports/StreamableHttpTransport";
 import { redactMcpCallResult, resolveMcpServerSecrets } from "./secret-references";
+import { connectorScreensOn, screenCapabilities } from "./screen-capability";
+import { screenPageFromResource, type ConnectorScreenPage } from "./screen-page";
+import { redactResolvedSecrets } from "../../security/secret-references/known-secret-values";
+import {
+  CONNECTOR_SCREEN_LIMITS,
+  isConnectorScreenUri,
+  readToolScreenLink,
+} from "../../../shared/connector-screens";
 import { createLogger } from "../../utils/logger";
 import { isLikelyIntegrationAuthError } from "../../notifications/integration-auth";
 import {
@@ -66,6 +74,8 @@ const CLIENT_INFO = {
 };
 const logger = createLogger("MCPServerConnection");
 
+/** A connector's screen page is read again after this long. */
+const SCREEN_PAGE_TTL_MS = 5 * 60 * 1000;
 /** A read object manifest is kept this long; a failed read is retried sooner. */
 const OBJECT_MANIFEST_TTL_MS = 6 * 60 * 60 * 1000;
 const OBJECT_MANIFEST_RETRY_MS = 60 * 1000;
@@ -122,6 +132,9 @@ export class MCPServerConnection extends EventEmitter {
   private tools: MCPTool[] = [];
   /** The tools offered to callers: the object manifest tool is CoWork's, not the model's. */
   private exposedTools: MCPTool[] = [];
+  /** Tools the server keeps for its own screens; the model never sees them. */
+  private screenOnlyTools: MCPTool[] = [];
+  private screenPages = new Map<string, { page: Promise<ConnectorScreenPage>; at: number }>();
   private objectManifest: { value: ConnectorObjectManifest | null; at: number } | null = null;
   private objectManifestRequest: Promise<ConnectorObjectManifest | null> | null = null;
   /** Bumped whenever the tool list changes, so an older manifest read is not kept. */
@@ -178,6 +191,47 @@ export class MCPServerConnection extends EventEmitter {
    */
   getTools(): MCPTool[] {
     return this.exposedTools;
+  }
+
+  /** Tools only the server's own screens may call (`_meta.ui.visibility: ["app"]`). */
+  getScreenOnlyTools(): MCPTool[] {
+    return this.screenOnlyTools;
+  }
+
+  /**
+   * The page a tool names for showing its result, read with `resources/read` and kept for a few
+   * minutes. Rejects when the server has no such page or screens are off for it.
+   */
+  async readScreenPage(
+    uri: string,
+    options: Pick<MCPToolCallOptions, "beforeSend"> = {},
+  ): Promise<ConnectorScreenPage> {
+    if (!isConnectorScreenUri(uri)) throw new Error("Not a screen address");
+    if (!connectorScreensOn(this.currentConfig() ?? this.config))
+      throw new Error("Screens are off for this connector");
+    if (this.status !== "connected" || !this.transport)
+      throw new Error(`Server ${this.config.name} is not connected`);
+    const kept = this.screenPages.get(uri);
+    if (kept && Date.now() - kept.at < SCREEN_PAGE_TTL_MS) return kept.page;
+    const page = this.transport
+      .sendRequest(
+        MCP_METHODS.RESOURCES_READ,
+        { uri },
+        {
+          beforeSend: options.beforeSend,
+          signal: AbortSignal.timeout(CONNECTOR_SCREEN_LIMITS.readPageTimeoutMs),
+        },
+      )
+      .then((result) => {
+        const read = screenPageFromResource(result, uri, this.resources);
+        return { ...read, html: redactResolvedSecrets(read.html) };
+      });
+    const entry = { page, at: Date.now() };
+    this.screenPages.set(uri, entry);
+    page.catch(() => {
+      if (this.screenPages.get(uri) === entry) this.screenPages.delete(uri);
+    });
+    return page;
   }
 
   hasReadReviewRoute(route?: string): boolean {
@@ -248,7 +302,13 @@ export class MCPServerConnection extends EventEmitter {
     this.tools = Array.isArray(tools)
       ? tools.map((tool) => ({ ...tool, serverToolName: tool.name }))
       : [];
-    this.exposedTools = this.tools.filter((tool) => !isObjectManifestTool(tool));
+    const offered = this.tools.filter((tool) => !isObjectManifestTool(tool));
+    this.exposedTools = offered.filter((tool) => readToolScreenLink(tool._meta).forModel);
+    this.screenOnlyTools = offered.filter((tool) => {
+      const link = readToolScreenLink(tool._meta);
+      return !link.forModel && link.forScreen;
+    });
+    this.screenPages.clear();
     this.objectManifest = null;
     this.objectManifestRequest = null;
     this.toolsGeneration += 1;
@@ -674,7 +734,10 @@ export class MCPServerConnection extends EventEmitter {
       protocolVersion: PROTOCOL_VERSION,
       // Declare approval forms only when the transport can answer server requests.
       // Do not advertise roots: this client does not answer roots/list.
-      capabilities: this.transport.sendResponse ? { elicitation: { form: {} } } : {},
+      capabilities: {
+        ...(this.transport.sendResponse ? { elicitation: { form: {} } } : {}),
+        ...screenCapabilities(this.config),
+      },
       clientInfo: CLIENT_INFO,
     });
 
@@ -850,11 +913,13 @@ export class MCPServerConnection extends EventEmitter {
 
       case MCP_METHODS.RESOURCES_LIST_CHANGED:
         // Re-fetch resources
+        this.screenPages.clear();
         void this.refreshResources();
         this.emitConnectorEvent("resource_list_changed", notification.params);
         break;
 
       case MCP_METHODS.RESOURCES_UPDATED:
+        this.screenPages.clear();
         this.emitConnectorEvent(
           "resource_updated",
           notification.params,

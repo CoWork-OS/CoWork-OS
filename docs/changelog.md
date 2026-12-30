@@ -156,6 +156,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bots set to work in **Its own folder** (the default) start their scheduled, heartbeat, channel and other unattended runs again. Since 0.5.65 those runs stayed queued without an error. A responsibility now works in the project it was set up in, limited to the files and actions you approved, instead of moving to the bot's folder.
 - `compile_latex` now works on a computer without an OS sandbox, such as a plain Linux container, when the task runs in Full access. There the agent could already run `pdflatex` itself without a sandbox. Other access profiles still refuse, and the message now says why and what to do instead. Before, it refused everywhere and the agent kept retrying.
 
+### Thanks
+
+Pull requests in this release came from @carrabre, @garrett-serviss, @jmmunoz-code, @MikeiasYuri, @mnm364, @pcaarvalho and @robpalumbowow.
+
+The notes for 0.5.62 to 0.5.66 left out the people who contributed to them: @AndreIsraelAO, @binyangzhu000-sudo, @danruif, @fab-keak, @FiendSaws, @HeyImBG, @hskl18, @leggetter, @LetMeSleep8h, @pcaarvalho, @pdonohoe02, @robpalumbowow, @rogerthat68, @s1reyash, @sachinkrgarg and @wang2-lat. Thank you.
+
 ## [0.5.66]
 
 See [Release Notes 0.5.66](release-notes-0.5.66.md) for highlights and upgrade notes.

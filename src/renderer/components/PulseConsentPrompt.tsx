@@ -59,7 +59,7 @@ export function PulseConsentPrompt({ tasks }: { tasks: Task[] }) {
       // Top right, where app toasts appear: at the bottom it covered the composer's Send button.
       style={{
         position: "fixed",
-        top: 48,
+        top: 56,
         right: 16,
         zIndex: 1000,
         maxWidth: 360,

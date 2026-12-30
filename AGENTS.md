@@ -139,6 +139,11 @@ These are not checked mechanically. Follow them in new and changed code.
   command for one from the renderer, answer it with an "always allow", or start it without
   `admitConnectedAgentTurn` and the Full access check. An agent from the public registry starts only
   from a launch that passed `launchSchema` in `registry.ts` there, and only when it is installed.
+- Claude Code and Codex on the person's servers run only through `src/electron/studio/servers/`. A turn
+  spends one `PersonPermit` from a click in the main window. Never read or copy a sign-in there, pass
+  an API key, or switch accounts automatically.
+- Only `src/electron/studio/rentals/` may order or end a paid machine, and only for a request from the
+  main window, or the ending the person agreed to when renting. Never give an agent a tool for it.
 
 ## IPC and the renderer
 

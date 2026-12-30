@@ -321,6 +321,33 @@ This is separate from the coarse workspace `network` capability:
 The session-level "Approve all" convenience toggle also stays narrow. It can auto-approve
 `run_command` and `network_access`, but not `data_export`.
 
+### Inbox actions
+
+`mailbox_action` asks before it changes the inbox, sends a stored draft or creates a calendar event.
+The card shows the exact email or event, and only that one is sent or created: if the draft, the
+title, the guest or the time changed while the card was open, nothing happens and the agent has to
+ask again.
+
+For a change to the inbox, the title says what happens, such as "Move an email thread to the trash".
+The thread's subject, or the draft's when a draft is discarded, stands in a box below it, with the
+name of the label when one is added. Gmail moves a thread that gets its `TRASH` or `SPAM` label, so
+the title says that instead. The sender writes the subject, so it is shown on one line, cut
+at 160 characters and without control or invisible characters, and it is never part of the title.
+Only the thread or draft on the card is changed, also when the agent named just a proposal.
+
+**Always allow** covers one of three kinds, each with its own effect class:
+
+- changing the inbox, such as archiving or labelling a thread (`ordinary`)
+- sending stored drafts (`email_send`)
+- creating calendar events from emails (`calendar_event`)
+
+An allow saved before these kinds existed covers inbox changes only, so the next draft or event asks
+again. Saved deny rules still cover all three.
+
+Tests: `src/electron/agent/runtime/__tests__/permission-effect-scopes.test.ts`,
+`src/electron/agent/tools/__tests__/mailbox-tools.test.ts` and
+`src/electron/mailbox/__tests__/MailboxService.test.ts`.
+
 ### Looking at pictures and PDF pages
 
 The card for `analyze_image` or `read_pdf_visual` shows what would be sent: the picture, or the first

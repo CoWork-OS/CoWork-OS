@@ -89,6 +89,16 @@ function sanitizeHeaderValue(value: string): string {
   return value.replace(/[\r\n]/g, "");
 }
 
+/**
+ * Encode a message for SMTP DATA: CRLF line endings, a second dot on lines that start with one
+ * (RFC 5321 section 4.5.2), then the closing line.
+ */
+function encodeSmtpData(message: string): string {
+  // Not /^\./gm: with the m flag, ^ also matches after U+2028 and U+2029.
+  const escaped = message.replace(/\r\n|\r|\n/g, "\r\n").replace(/(^|\r\n)\./g, "$1..");
+  return `${escaped}\r\n.\r\n`;
+}
+
 function parseHeaderBlock(headerText: string): Map<string, string> {
   const headers = new Map<string, string>();
   const normalized = normalizeMimeLineEndings(headerText);
@@ -1232,7 +1242,7 @@ export class EmailClient extends EventEmitter {
               "",
             ].join("\r\n")
           : `${body}\r\n`;
-      const email = headers.join("\r\n") + "\r\n\r\n" + emailBody + "\r\n.\r\n";
+      const email = encodeSmtpData(`${headers.join("\r\n")}\r\n\r\n${emailBody}`);
 
       // Connect to SMTP
       const connectSmtp = () => {

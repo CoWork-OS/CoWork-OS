@@ -851,6 +851,7 @@ const WORKSPACE_METHODS = [
   "updateLastUsedAt",
   "updatePath",
   "delete",
+  "removalBlockers",
   "removeWithHistory",
   "upsertWithId",
 ] as const;

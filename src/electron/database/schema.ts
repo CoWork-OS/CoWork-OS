@@ -13,6 +13,7 @@ import { ANSWER_SURFACE_STATE_SCHEMA } from "../answer-surfaces/answer-surface-s
 import { ANSWER_TOOL_DATA_SCHEMA } from "../answer-surfaces/tool-data-sql";
 import { CONNECTOR_SCREEN_SCHEMA } from "../connector-screens/screen-sql";
 import { TASK_PROPOSAL_SCHEMA } from "../task-proposals/task-proposal-sql";
+import { STUDIO_SCHEMA } from "../studio/store/studio-schema";
 import { DISPATCH_BUDGET_SCHEMA } from "../automation/dispatch-budget-store";
 import Database from "better-sqlite3";
 import path from "path";
@@ -981,6 +982,7 @@ export class DatabaseManager {
       ${ANSWER_TOOL_DATA_SCHEMA}
       ${TASK_PROPOSAL_SCHEMA}
       ${CONNECTOR_SCREEN_SCHEMA}
+      ${STUDIO_SCHEMA}
       ${BOT_RESPONSIBILITY_SCHEMA}
       ${BOT_NOTIFICATION_SCHEMA}
       ${NOTIFICATION_INBOX_SCHEMA}

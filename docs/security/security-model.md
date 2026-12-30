@@ -153,6 +153,40 @@ The `gpu_*` tools run commands on, and copy files to and from, a machine outside
 
 See [Cloud GPU machines](../cloud-gpu.md).
 
+### Studio
+
+[Studio](../studio.md) coordinates agents, files and jobs in a project. Roles are suggestions.
+The current seat determines which project and tool catalog an agent can use. An assignment alone
+does not start a turn. A handover rechecks the selected account and work or file revision.
+Local sessions retain their workspace access even when project records are separate.
+A file approval is tied to its digest. The review dialog shows plain text and never executes a submission.
+
+- **Money**: only the person can rent or end a machine, in the desktop window, with the price in view. No
+  agent tool and no other window can. The main process reads the price again, checks the monthly limit
+  and records the rental before it sends one order. An order without a clear answer is searched for, never
+  repeated. The one automatic ending needs the person's choice when renting, and every frame verified by
+  checksum;
+- **Provider keys** are stored encrypted and go only to that provider's fixed address. The window learns
+  only whether a key exists;
+- **Agents on the person's own sign-in** (Claude Code, added agents, programs on servers) start only after
+  a click in the main window, once per click. Messages from other agents wait for that click;
+- **Automatic starts** require an available model on the chosen provider. Changing to a plan,
+  choosing a Mixture of Agents preset or deleting a session stops automatic delivery.
+- **Messages between agents**, quoted replies and cut metadata carry outside text. Only the person's
+  own replies can answer a pending question.
+- **Crew tools** reach a session only when it belongs to a project’s crew. Added agents use a server on
+  `127.0.0.1` with one random token for each agent;
+- **Project jobs** started by an agent need **Crew may use it** for that project and machine.
+  The `gpu_*` tools still ask for task-level consent. General, research and writing jobs send
+  only explicitly selected inputs. Results can be retrieved by selection or agent submission.
+  Only film projects support frame-based automatic completion.
+- **Film renders** can also copy scripts, settings and notes from the film folder. Studio filters names
+  that suggest keys on automatic transfers, agent requests and folder uploads. The person can name
+  individual files outside the permanent exclusions. CoWork does not search inside files.
+- **Programs on servers** are the person's unchanged installations with the sign-in made there. CoWork never
+  reads, copies or stores that sign-in and never passes them an API key. They run outside CoWork's sandbox with
+  the rights of the server's user.
+
 ### Approval Context
 
 When CoWork asks for approval on export-sensitive actions, the prompt can include:

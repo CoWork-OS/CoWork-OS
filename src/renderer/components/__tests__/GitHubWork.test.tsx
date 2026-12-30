@@ -24,8 +24,8 @@ vi.mock("../../state/github-work-store", () => ({
   }),
 }));
 
-// One time for every item: reading the clock per item puts a later one first when it ticks in between.
-const NOW = Date.now();
+// One time for every item: the list puts the newest first, so a clock read per item can reorder it.
+const UPDATED_AT = Date.now();
 const item = (number: number, body: Partial<GitHubItem> = {}): GitHubItem => ({
   kind: "issue",
   owner: "acme",
@@ -34,7 +34,7 @@ const item = (number: number, body: Partial<GitHubItem> = {}): GitHubItem => ({
   url: `https://github.com/acme/widgets/issues/${number}`,
   title: `Item ${number}`,
   author: "sam",
-  updatedAt: NOW,
+  updatedAt: UPDATED_AT,
   ...body,
 });
 const project = (

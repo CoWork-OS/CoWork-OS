@@ -1,36 +1,29 @@
-import {
-  Bot,
-  CodeXml,
-  Ghost,
-  MousePointer2,
-  Orbit,
-  Pi,
-  Sparkles,
-  type LucideIcon,
-} from "lucide-react";
-import type { ConnectedAgentKind } from "../../shared/connected-agents";
-import { LLMProviderIcon } from "./llm-provider-icons";
+import { Bot } from "lucide-react";
+import type { ConnectedAgentKind, ConnectedAgentProgram } from "../../shared/connected-agents";
+import { BrandLogo } from "./llm-provider-icons";
 
-/** Those whose maker is also a provider in CoWork. */
-const LOGOS: Partial<Record<ConnectedAgentKind, string>> = {
-  opencode: "opencode",
-  copilot: "github-copilot",
-  grok: "xai",
+/** Each program's own logo, by file name in `assets/provider-icons/`. */
+const AGENT_LOGOS: Record<ConnectedAgentProgram, string> = {
+  "codex-acp": "codex.svg",
+  agy: "antigravity.svg",
+  muse: "muse.svg",
+  opencode: "opencode.svg",
+  hermes: "hermes-agent.svg",
+  droid: "factory-droid.svg",
+  copilot: "github-copilot.svg",
+  cursor: "cursor.svg",
+  grok: "grok.svg",
+  kiro: "kiro.svg",
+  pi: "pi.svg",
 };
 
-const ICONS: Partial<Record<ConnectedAgentKind, LucideIcon>> = {
-  "codex-acp": CodeXml,
-  agy: Orbit,
-  muse: Sparkles,
-  cursor: MousePointer2,
-  kiro: Ghost,
-  pi: Pi,
-};
-
-/** The agent's own logo where CoWork has it, else a neutral icon. The caller names the agent. */
+/**
+ * The agent's own logo, or a neutral icon for one from the public registry, whose picture CoWork
+ * doesn't have. The caller names the agent.
+ */
 export function AgentIcon({ program, size = 16 }: { program: ConnectedAgentKind; size?: number }) {
-  const logo = LOGOS[program];
-  if (logo) return <LLMProviderIcon provider={logo} size={size} />;
-  const Icon = ICONS[program] ?? Bot;
-  return <Icon className="llm-provider-icon" size={size} strokeWidth={1.5} aria-hidden="true" />;
+  if (Object.hasOwn(AGENT_LOGOS, program)) {
+    return <BrandLogo file={AGENT_LOGOS[program as ConnectedAgentProgram]} size={size} />;
+  }
+  return <Bot className="llm-provider-icon" size={size} strokeWidth={1.5} aria-hidden="true" />;
 }

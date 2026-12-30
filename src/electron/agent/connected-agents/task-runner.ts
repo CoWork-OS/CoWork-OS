@@ -1,6 +1,7 @@
 /** Connects ConnectedAgentRunner to one CoWork task: its access, cards, events and history. */
 import { getConnectedAgentRuntime } from "../../../shared/connected-agents";
 import type { Task, Workspace } from "../../../shared/types";
+import { getStudioBridge } from "../../studio/crew/bridge";
 import { loadPolicies } from "../../admin/policies";
 import { assertAcpxExecutionAuthority } from "../AcpxRuntimeRunner";
 import { UNATTENDED_ANSWER_MS } from "../approval-timeouts";
@@ -72,6 +73,18 @@ export function createConnectedAgentTaskRunner(input: {
         message: "The agent's conversation started.",
         [SAVED_SESSION_FIELD]: { id, agentId, cwd: input.getWorkspace().path },
       }),
+    getStudio: async () => {
+      const bridge = getStudioBridge();
+      const seat = await bridge?.seatForTask(taskId);
+      if (!bridge || !seat) return null;
+      return {
+        access: await bridge.mcpFor(seat.seatId, seat.kind),
+        briefing: bridge.briefingForTask
+          ? () => bridge.briefingForTask!(taskId, seat.seatId)
+          : undefined,
+        openTurn: (check) => bridge.openMcpTurn(seat.seatId, check),
+      };
+    },
     earlierConversation: () => {
       const task = input.getTask();
       const source = openingSourceOf(task, (id) => daemon.getTask(id));

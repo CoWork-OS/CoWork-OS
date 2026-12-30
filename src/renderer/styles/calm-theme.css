@@ -293,6 +293,10 @@ html.visual-calm .calm-popover {
   transform-origin: top left;
 }
 
+html.visual-calm .toast {
+  box-shadow: var(--calm-shadow-pop);
+}
+
 html.visual-calm .calm-popover-right {
   left: auto;
   right: 0;
@@ -2419,7 +2423,6 @@ html.visual-calm .btn-primary,
 html.visual-calm .button-primary,
 html.visual-calm .dp-primary-btn,
 html.visual-calm .dp-filter-chip.active,
-html.visual-calm .toast-action-btn,
 html.visual-calm .quick-task-submit,
 html.visual-calm .quick-task-fab,
 html.visual-calm .slider-value,

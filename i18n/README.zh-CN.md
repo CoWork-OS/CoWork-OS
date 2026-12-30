@@ -33,6 +33,8 @@ CoWork OS 是一款免费、开源的 macOS 和 Windows 桌面应用，帮你完
 
 <p align="center"><sub>MIT 协议 · 在你自己的电脑上运行 · 25,000+ 项自动化测试 · <a href="../ZeroLeaks-Report-jn70f56art03m4rj7fp4b5k9p180aqfd.pdf">独立安全评估</a> · 欢迎贡献</sub></p>
 
+<p align="center">如果 CoWork OS 对你有帮助，欢迎<a href="https://github.com/CoWork-OS/CoWork-OS">在 GitHub 上点个 Star</a>，让更多人发现它。</p>
+
 ## 你可以用它做什么
 
 - **把一文件夹的文件变成成品。**“把这些发票整理成表格，按供应商汇总金额”——表格直接在对话旁打开，可以编辑，也可以原地让它继续修改。

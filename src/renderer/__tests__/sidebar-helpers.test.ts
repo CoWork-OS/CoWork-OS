@@ -307,6 +307,7 @@ describe("capitalizeSidebarSessionTitle", () => {
 
   it("keeps already-capitalized and acronym-leading titles unchanged", () => {
     expect(capitalizeSidebarSessionTitle("VPN setup")).toBe("VPN setup");
+    expect(capitalizeSidebarSessionTitle("@light · First light")).toBe("@light · First light");
   });
 });
 

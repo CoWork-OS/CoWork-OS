@@ -1,0 +1,313 @@
+import { describe, expect, it } from "vitest";
+import {
+  STUDIO_FIRST_TASK,
+  type StudioMessage,
+  type StudioSeat,
+  type StudioTurn,
+} from "../../../../shared/studio";
+import {
+  channelRows,
+  claimName,
+  CREW_ROLES,
+  describeSend,
+  describeWaiting,
+  formatDay,
+  handleNames,
+  handOverState,
+  addressedHandles,
+  isAddress,
+  lastReceivers,
+  mentionAt,
+  messagePieces,
+  messagePreview,
+  openQuestions,
+  seatsToHandOver,
+  shortModelName,
+  splitPrompt,
+  suggestHandle,
+  toggleRole,
+  withNewest,
+  withOlder,
+  type ChannelHistory,
+} from "../crew-model";
+import { turnParts, turnSummary } from "../turn-model";
+import { filmSnapshot, serverTurns, STUDIO_NOW } from "./fixtures";
+
+const { seats, messages } = filmSnapshot();
+const [opus, light, codex, checker] = seats;
+const as = (seat: StudioSeat, change: Partial<StudioSeat>): StudioSeat => ({ ...seat, ...change });
+const message = (seq: number, change: Partial<StudioMessage>): StudioMessage => ({
+  ...messages[0],
+  id: `m${seq}`,
+  seq,
+  createdAt: STUDIO_NOW + seq * 1_000,
+  toEveryone: false,
+  deliveries: [],
+  ...change,
+});
+
+describe("names", () => {
+  it("makes a free handle from what people call the model", () => {
+    expect(shortModelName("Claude Opus 5.6")).toBe("opus");
+    expect(shortModelName("GPT-6.3 Astra")).toBe("astra");
+    expect(shortModelName("glm-5.3")).toBe("glm");
+    expect(shortModelName("Codex ACP")).toBe("codex");
+    expect(suggestHandle("opus", [])).toBe("opus");
+    expect(suggestHandle("opus", ["opus", "opus-2"])).toBe("opus-3");
+    expect(suggestHandle("crew", [])).toBe("crew-2");
+    expect(suggestHandle("  42 ", [])).toBe("agent");
+    expect(suggestHandle("x".repeat(60), ["x".repeat(21)])).toBe(`${"x".repeat(21)}-2`);
+  });
+
+  it("keeps a list of names short", () => {
+    expect(handleNames([opus])).toBe("@opus");
+    expect(handleNames(seats.slice(0, 3))).toBe("@opus, @light and @codex");
+    expect(handleNames(seats)).toBe("@opus, @light and 2 others");
+  });
+
+  it("puts a job into the text and takes only that out again", () => {
+    const [scenes, look] = CREW_ROLES;
+    const both = toggleRole(toggleRole("My own words.", scenes), look);
+    expect(both.split("\n")).toEqual(["My own words.", scenes.text, look.text]);
+    expect(toggleRole(both, scenes)).toBe(`My own words.\n${look.text}`);
+  });
+
+  it("names what is reserved", () => {
+    expect(claimName("shot:s3")).toBe("s3");
+    expect(claimName("path:src/a.py")).toBe("src/a.py");
+    expect(claimName("path:")).toBe("The whole film folder");
+    expect(claimName("path:", "film")).toBe("The whole film folder");
+    expect(claimName("path:", "writing")).toBe("The whole project folder");
+    expect(claimName("path:", "research")).toBe("The whole project folder");
+    expect(claimName("path:", "general")).toBe("The whole project folder");
+    expect(claimName("mac-gpu")).toBe("This computer's graphics card");
+  });
+});
+
+describe("who starts", () => {
+  it("offers a manual handover for a held idle agent without starting a normal queue twice", () => {
+    const idle = as(light, { state: "idle", waiting: 1, wakesItself: true });
+    expect(handOverState(idle)).toBe("none");
+    for (const wakeHold of ["paused", "rate", "hops", "broadcast", "retry"] as const) {
+      expect(handOverState({ ...idle, wakeHold })).toBe("ready");
+      expect(handOverState({ ...idle, wakeHold, state: "working" })).toBe("none");
+      expect(handOverState({ ...idle, wakeHold, waiting: 0 })).toBe("none");
+    }
+  });
+
+  it("offers to hand over only where a click does something", () => {
+    expect(seatsToHandOver(seats).map((seat) => seat.handle)).toEqual(["opus", "checker"]);
+    expect(handOverState(as(codex, { waiting: 1 }))).toBe("busy");
+    expect(handOverState(as(codex, { waiting: 1, state: "idle" }))).toBe("ready");
+    expect(handOverState(as(light, { waiting: 1 }))).toBe("none");
+    expect(handOverState(as(light, { waiting: 1, state: "failed" }))).toBe("ready");
+  });
+
+  it("says before sending what the message does", () => {
+    expect(describeSend([])).toBe("Choose who gets this message.");
+    expect(describeSend([checker, as(light, { state: "idle" })])).toBe(
+      "Starts @checker and @light.",
+    );
+    expect(describeSend([opus])).toBe("@opus is working and gets it next.");
+    expect(describeSend([light])).toBe("@light waits for your answer in its session first.");
+    expect(describeSend([codex])).toContain("waits until it is read or you hand it over");
+    expect(describeSend([as(codex, { state: "offline" })])).toBe(
+      "@codex can't be reached, so the message waits.",
+    );
+    expect(describeSend([checker, opus])).toBe("Starts @checker. @opus gets it next.");
+  });
+
+  it("names everybody in few words when a message goes to all", () => {
+    expect(describeSend(seats)).toBe(
+      "Starts @checker. @opus gets it next. @light after your answer. Waits for @codex, in a turn.",
+    );
+    expect(describeSend([opus, codex])).toBe(
+      "Starts nobody now. @opus gets it next. Waits for @codex, in a turn.",
+    );
+  });
+
+  it("says under a message who has not got it", () => {
+    const waiting = (seat: StudioSeat, change: Partial<StudioMessage> = {}) =>
+      message(9, {
+        fromSeatId: "seat-codex",
+        deliveries: [{ seatId: seat.id, state: "waiting", at: 0 }],
+        ...change,
+      });
+    expect(describeWaiting(waiting(opus), seats, false)).toBe("Not handed over to @opus yet.");
+    expect(describeWaiting(waiting(light), seats, false)).toBe("Not read by @light yet.");
+    expect(describeWaiting(waiting(light), seats, true)).toContain("until you end the pause");
+    expect(describeWaiting(waiting(light, { toEveryone: true }), seats, false)).toBe(
+      "@light reads it next turn.",
+    );
+    expect(describeWaiting(messages[2], seats, false)).toBeNull();
+    // An agent that left can't get anything any more.
+    expect(describeWaiting(waiting(opus), [], false)).toBeNull();
+  });
+});
+
+describe("the channel", () => {
+  it("finds questions that nobody answered", () => {
+    expect([...openQuestions(messages)]).toEqual(["message-5"]);
+    const question = message(1, { fromSeatId: light.id, forDirector: true });
+    const other = message(2, { fromSeatId: opus.id, forDirector: true });
+    const notice = message(3, { kind: "system", forDirector: true });
+    const answer = message(4, { toSeatIds: [light.id] });
+    expect([...openQuestions([question, other, notice, answer])]).toEqual(["m2"]);
+    expect(openQuestions([question, other, message(4, { toEveryone: true })]).size).toBe(0);
+    expect(openQuestions([message(1, { toEveryone: true }), { ...question, seq: 2 }]).size).toBe(1);
+    const asked = [question, other, notice];
+    expect([...openQuestions(asked, { upTo: 1, ids: ["m3"] })]).toEqual(["m2"]);
+    expect(openQuestions(asked, { upTo: 3, ids: [] }).size).toBe(0);
+  });
+
+  it("keeps a review's recipients without treating the review as an answer", () => {
+    const question = message(1, { fromSeatId: light.id, forDirector: true });
+    const review = message(2, { kind: "review", toSeatIds: [light.id] });
+    expect(lastReceivers([question, review], seats)).toEqual({
+      everyone: false,
+      seatIds: [light.id],
+    });
+    expect([...openQuestions([question, review])]).toEqual(["m1"]);
+  });
+
+  it("writes to whom the person wrote last", () => {
+    expect(lastReceivers(messages, seats)).toEqual({ everyone: true, seatIds: [] });
+    const mine = message(8, { toSeatIds: [opus.id, "seat-gone"] });
+    expect(lastReceivers([...messages, mine], seats)).toEqual({
+      everyone: false,
+      seatIds: [opus.id],
+    });
+    // Never everyone by itself once it is not known: that would start every agent.
+    expect(lastReceivers([mine], [light])).toBeNull();
+    const others = Array.from({ length: 200 }, (_, index) =>
+      message(index + 1, { fromSeatId: opus.id }),
+    );
+    expect(lastReceivers(others, seats)).toBeNull();
+    expect(lastReceivers(others.slice(1), seats)).toEqual({ everyone: true, seatIds: [] });
+  });
+
+  it("keeps messages that leave the snapshot, but never hides a hole between them", () => {
+    const from = (first: number, last: number) =>
+      Array.from({ length: last - first + 1 }, (_, index) => message(first + index, {}));
+    const seqs = (history: ChannelHistory) =>
+      [...history.earlier, ...history.newest].map((entry) => entry.seq);
+    const start = { newest: from(11, 20), earlier: from(5, 10), atStart: true };
+    const later = withNewest(start, from(14, 23));
+    expect(seqs(later)).toEqual(from(5, 23).map((entry) => entry.seq));
+    expect(later.atStart).toBe(true);
+    expect(seqs(withNewest(start, from(21, 30)))).toEqual(from(5, 30).map((entry) => entry.seq));
+
+    const overnight = withNewest(start, from(40, 49));
+    expect(overnight).toMatchObject({ earlier: [], atStart: false });
+    // An answer to a question from before the hole does not fit any more.
+    expect(withOlder(overnight, from(1, 4), 5)).toBe(overnight);
+    expect(seqs(withOlder(overnight, from(35, 39).reverse(), 40))).toEqual(
+      from(35, 49).map((entry) => entry.seq),
+    );
+    expect(withOlder(overnight, [], 40).atStart).toBe(true);
+  });
+
+  it("puts a day line where a new day begins and joins what belongs together", () => {
+    const day = 24 * 3_600_000;
+    const rows = channelRows([
+      message(1, { createdAt: STUDIO_NOW - day }),
+      message(2, { createdAt: STUDIO_NOW }),
+      message(3, { createdAt: STUDIO_NOW + 60_000 }),
+      message(4, { createdAt: STUDIO_NOW + 120_000, toSeatIds: [opus.id] }),
+    ]);
+    expect(rows.map((row) => (row.kind === "day" ? "day" : row.follows))).toEqual([
+      "day",
+      false,
+      "day",
+      false,
+      true,
+      false,
+    ]);
+    expect(formatDay(STUDIO_NOW, STUDIO_NOW)).toBe("Today");
+    expect(formatDay(STUDIO_NOW - day, STUDIO_NOW)).toBe("Yesterday");
+    expect(formatDay(STUDIO_NOW - 3 * day, STUDIO_NOW)).toBe("Saturday 26 December");
+    expect(formatDay(STUDIO_NOW - 400 * day, STUDIO_NOW)).toMatch(/2025$/);
+  });
+
+  it("finds code, addresses and names, and leaves the rest as text", () => {
+    const text =
+      "@opus see `a.py` (https://example.com/a?b=1). Not me@opus or @nobody\n```py\nx=1\n```";
+    const pieces = messagePieces(text, new Set(["opus"]));
+    expect(pieces.filter((piece) => piece.kind !== "text")).toEqual([
+      { kind: "mention", text: "@opus" },
+      { kind: "code", text: "a.py" },
+      { kind: "link", text: "https://example.com/a?b=1" },
+      { kind: "block", text: "x=1" },
+    ]);
+    expect(messagePieces("javascript:alert(1) <b>x</b>", new Set())).toEqual([
+      { kind: "text", text: "javascript:alert(1) <b>x</b>" },
+    ]);
+  });
+
+  it("condenses markdown for quoted, collapsed and reply previews", () => {
+    const text = "**Öneri:**\n- Bir\n- İki\n\n`**literal**`";
+    expect(messagePreview(text, 80)).toBe("Öneri: • Bir • İki **literal**");
+    expect(messagePreview(text, 6)).toBe("Öneri:…");
+  });
+
+  it("knows which name is being typed, and whether it addresses the message", () => {
+    expect(mentionAt("@", 1)).toEqual({ query: "", from: 0 });
+    expect(mentionAt("Hi @Li there", 6)).toEqual({ query: "li", from: 3 });
+    expect(mentionAt("me@li", 5)).toBeNull();
+    expect(mentionAt("@light ", 7)).toBeNull();
+    expect(isAddress("")).toBe(true);
+    expect(isAddress("@opus, @light ")).toBe(true);
+    expect(isAddress("Ask ")).toBe(false);
+    expect(addressedHandles("@opus, @light and @opus look at s4 with @sound")).toEqual([
+      "opus",
+      "light",
+    ]);
+    expect(addressedHandles("Ask @light")).toEqual([]);
+  });
+});
+
+describe("turns on a server", () => {
+  const [turn] = serverTurns();
+
+  it("puts tools that follow one another together, with their results", () => {
+    const parts = turnParts([
+      ...turn.events,
+      { type: "tool", id: "a", name: "Read", summary: "a.py" },
+      { type: "tool", id: "b", name: "Edit", summary: "b.py" },
+      { type: "tool_done", id: "b", ok: false, summary: "No such file" },
+      { type: "tool_done", id: "unknown", ok: true },
+      { type: "text", text: "  " },
+    ]);
+    expect(parts.map((part) => part.kind)).toEqual(["text", "tools", "notice", "tools"]);
+    expect(parts[3]).toEqual({
+      kind: "tools",
+      tools: [
+        { id: "a", name: "Read", summary: "a.py", state: "open" },
+        { id: "b", name: "Edit", summary: "b.py", state: "failed", result: "No such file" },
+      ],
+    });
+  });
+
+  it("sums up only what the program reported", () => {
+    const ended = (change: Partial<StudioTurn>): StudioTurn => ({
+      ...turn,
+      state: "done",
+      endedAt: turn.startedAt + 90_000,
+      ...change,
+    });
+    expect(turnSummary(turn)).toBe("");
+    expect(turnSummary(ended({}))).toBe("Done · 2 min");
+    expect(
+      turnSummary(ended({ usage: { inputTokens: 12_000, outputTokens: 345, costUsd: 0.42 } })),
+    ).toBe("Done · 2 min · 12,345 tokens · $0.42 reported");
+  });
+});
+
+it("parts an agent's first task from the briefing before it", () => {
+  const first = `You are @light in the crew.\nRules${STUDIO_FIRST_TASK}Fix s3`;
+  expect(splitPrompt(first)).toEqual({
+    briefing: "You are @light in the crew.\nRules",
+    task: "Fix s3",
+  });
+  expect(splitPrompt("Darker, please")).toEqual({ briefing: null, task: "Darker, please" });
+});

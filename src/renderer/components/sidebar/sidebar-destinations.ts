@@ -3,6 +3,7 @@ import {
   ContactRound,
   AppWindow,
   Bot,
+  PanelsTopLeft,
   GitBranch,
   Hammer,
   House,
@@ -28,6 +29,7 @@ export type SidebarDestinationId =
   | "devices"
   | "missionControl"
   | "build"
+  | "studio"
   | "projectPlan"
   | "personalApps";
 
@@ -129,6 +131,15 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     placement: "rail",
     views: ["build"],
     isVisible: desktopOrCalm,
+  },
+  {
+    // Shared projects, agents, Linux jobs and review.
+    id: "studio",
+    label: "Studio",
+    icon: PanelsTopLeft,
+    placement: "rail",
+    views: ["studio"],
+    isVisible: ({ isBrowserHost }) => !isBrowserHost,
   },
   {
     id: "devices",

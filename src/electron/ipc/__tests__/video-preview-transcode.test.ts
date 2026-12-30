@@ -81,7 +81,12 @@ describe("prepareVideoPreviewCopy", () => {
     size: number,
     run: PreviewCommand,
     platform: NodeJS.Platform = "darwin",
-  ) => prepareVideoPreviewCopy(file, { size, mtimeMs: 1 }, { run, platform, cacheDir });
+  ) =>
+    prepareVideoPreviewCopy(
+      file,
+      { size, mtimeMs: 1, ino: 1, ctimeMs: 1, blocks: 0, dev: 1 },
+      { run, platform, cacheDir },
+    );
 
   it("converts a ProRes file of any size, once", async () => {
     const run = programs(probe(prores));
@@ -99,6 +104,28 @@ describe("prepareVideoPreviewCopy", () => {
   it("gives files with the same name in different folders their own copies", async () => {
     const run = programs(probe(prores));
     expect(await prepare("/a/clip.mov", 1, run)).not.toBe(await prepare("/b/clip.mov", 1, run));
+  });
+
+  it("makes a new copy when another file with the same size and date took the place", async () => {
+    const run = programs(probe(prores));
+    // Not below the cache: the programs above take the first path in there for the copy.
+    const file = path.join(path.dirname(cacheDir), `clip-${path.basename(cacheDir)}.mov`);
+    const saved = new Date("2026-01-03T08:30:00Z");
+    const open = async () =>
+      prepareVideoPreviewCopy(file, await fs.stat(file), { run, platform: "darwin", cacheDir });
+    try {
+      await fs.writeFile(file, "content-A");
+      await fs.utimes(file, saved, saved);
+      const first = await open();
+      await fs.chmod(file, 0o600);
+      expect(await open()).toBe(first);
+      await fs.writeFile(`${file}.new`, "content-B");
+      await fs.utimes(`${file}.new`, saved, saved);
+      await fs.rename(`${file}.new`, file);
+      expect(await open()).not.toBe(first);
+    } finally {
+      await fs.rm(file, { force: true });
+    }
   });
 
   it("plays a MOV that needs no copy, and a large H.265 one, as they are", async () => {

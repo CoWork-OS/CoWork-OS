@@ -5,8 +5,10 @@ physics simulation, a training run. It connects over SSH, starts the work, waits
 for it without using the model, and copies the result back into your folder.
 
 It works with any provider that gives you a Linux machine and an SSH login, such as
-Lambda, and with your own workstation. CoWork does not rent, start or shut down
-machines and needs no provider account or API key.
+Lambda, and with your own workstation. For a machine you add yourself CoWork needs no
+provider account or API key, and never starts it or shuts it down.
+[Studio](studio.md#rent-a-machine) can also rent one for you from Lambda, Runpod or
+Shadeform, after you see the price and agree to it.
 
 ## Add a machine
 
@@ -77,17 +79,19 @@ from the files the task delivers.
 
 ### Files
 
-Everything CoWork writes on the machine is in two places inside its folder:
-`cowork/<task>/` for the task's files and `.cowork/jobs/` for job logs. CoWork does not
+CoWork uses `cowork/<task>/` for a task and `cowork/<project>/` for a
+[Studio project](studio.md#run-a-job-on-linux). Job logs live in `.cowork/jobs/`. CoWork does not
 delete them. One copy can hold up to 20,000 files or 8 GB. An upload leaves out `.git`,
 `.cowork` and files that usually hold keys or sign-ins, such as `.env` and `.pem` files.
-A download leaves out links and tells the agent which.
+A download leaves out links and tells the agent which. Studio sends only what changed and
+keeps a file that was changed on the machine beside the new one.
 
 ## What it costs
 
 You pay your provider for as long as the machine exists, whether or not a job runs.
-**Shut it down with your provider when you are done**, after downloading what you need:
-its disk is usually erased.
+Download what you need before ending the machine. Its disk is usually erased. Use your provider
+for a machine you rented there. For a Studio rental, use **Machines** and check the
+[automatic ending plan](studio.md#rent-a-machine). Only films can use a frame-based ending.
 
 ## Safety
 

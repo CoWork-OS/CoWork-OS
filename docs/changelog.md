@@ -13,6 +13,11 @@ See [Release Notes 0.5.70](release-notes-0.5.70.md) for highlights and upgrade n
 
 ### Added
 
+- **[Studio](studio.md)** brings agents into one desktop project for research, writing, film or general work. Assign tasks, reserve files and follow conversations in a shared channel with Markdown. You can hand a draft from Claude Code on your computer to Codex on a Linux server, then review the exact version submitted. Edits need a new approval.
+- **[Studio machines](studio.md#run-a-job-on-linux)** run CPU and GPU jobs over SSH. Choose the files to send, inspect logs and collect results. Film projects add shot tracking, missing-frame retries and frame notes. You can also rent through Lambda, Runpod or Shadeform. A Lambda spending alert leaves the machine running until you end the rental.
+- **Coding agent logos** identify built-in programs such as Codex, Hermes Agent, Factory Droid, Cursor, Kiro and Pi in the agent picker and conversations. Programs added from the public registry keep the generic icon.
+- The Gmail approval card shows recipients including Bcc, the subject, attachments and message text. It flags long lists or text that do not fit. For a stored inbox draft, you see the email before sending and a later edit requires a fresh review.
+- Zipline is available in the hosted MCP server registry.
 - **Phone screen**: keep the live screen of an iPhone simulator, an Android emulator or a connected Android phone beside a session. Click, swipe, scroll and type on it, start or turn off a simulator, and put a picture of the screen into your message. Choose **Open phone screen** in a session's **…** menu. It needs Xcode or Android's `adb` on your computer, and agents get no access through it. See [Phone screen](phone-screen.md).
 - **Several repositories in one project**: when a project folder holds more than one Git repository, such as a shop and its API, **On a new branch** starts one session that works on a branch in each. **Diff** has a tab per repository, one check command answers for all of them together, and each is merged on its own. **Work > GitHub** lists the open pull requests and issues of each. See [Worktrees](worktrees.md#several-repositories-in-one-project-folder).
 - **Review a pull request**: click a pull request in **Work > GitHub** to read its description, checks, discussion and changes in CoWork. Comment on single lines, reply, resolve, approve or request changes, and merge exactly the commit you see. What you write is kept until you send it, also after a restart. It uses your own `gh` sign-in. See [Reviewing a pull request](pull-request-review.md).
@@ -64,6 +69,7 @@ See [Release Notes 0.5.70](release-notes-0.5.70.md) for highlights and upgrade n
 
 ### Changed
 
+- After ten finished tasks, CoWork may ask once per profile for a GitHub star during a quiet moment. The button opens the repository in your browser.
 - Settings has 18 pages in five groups instead of 29 in eight, and opens on a new **General** page. Everything the agent can use is on **Tools & Integrations**; permissions, safety limits, secrets and organization policies are on **Security**; notifications have their own page. **Appearance** holds only looks, and the setup wizard, message box, Home and menu bar settings are on **General**. Your settings are unchanged.
 - The icon rail on the left is the one place to switch screens. **Build** has its own icon there in every visual style, so the **Home / Build / Bots** tabs above the Calm session list are gone. Pinned screens sit with the other icons and can be moved anywhere among them, and **More** comes last with the rest. **Bots** has a robot icon, so it no longer looks like Team or Mission Control. **Add tools** left the More menu; it is the first tab of **Settings > Tools & Integrations**. In the Modern and Terminal styles the shortcut for Devices is now Cmd/Ctrl+8.
 - **Library** opens on the files your sessions made, in every project, instead of the project folder. They are grouped by day, pictures show a preview, and each row links to its session; what else you can do with a file is behind **…**. Pick one project to see only its files. Documents, spreadsheets, slides, notes and web pages that a session wrote are now listed too, not only pictures, videos and PDFs, and so is what a command made when the answer names it; files from the sessions of the last 90 days are added after the update. A file that a session saved several times is listed once. The project folder is under **Project files**, now for any of your projects, and the smallest window shows several files instead of one.
@@ -109,6 +115,13 @@ See [Release Notes 0.5.70](release-notes-0.5.70.md) for highlights and upgrade n
 
 ### Fixed
 
+- When the agent asks to archive, trash or label an email thread, mark it as read or discard a draft, the request says which of these it is and shows the subject. Before, it said only "Apply mailbox action". Only the thread or draft on the card is changed. See [Inbox actions](permission-system.md#inbox-actions).
+- When the agent turns an email into a calendar event, the request for your approval shows the event: title, time and guest. Only that event is created. **Always allow** for an inbox action such as archiving no longer covers sending drafts or creating events. If you saved one before, the next draft or event asks again. See [Inbox actions](permission-system.md#inbox-actions).
+- The short messages at the top right have a close button you can see, a warning has its own icon, and the second button can be read in the Calm theme. They are also quieter: a plain card with a small status icon, just below the title bar.
+- A plan step that only runs a script, such as "Run check_totals.py on the spreadsheet", no longer has to change a file. Before, a task could end as "The task didn't finish" or "Partly done" although the script had run without an error. A file saved by the step before it no longer counts for or against a step either, and a command that waits for your approval is no longer shown as run.
+- Gmail reviews raw messages from their decoded source and rejects requests that mix raw source with separate message fields. Line breaks in email headers are replaced with spaces.
+- Outgoing SMTP mail preserves lines beginning with a dot, including a line with just a dot.
+- MCP servers using Streamable HTTP receive encoded tool and event names when needed and the requested `Mcp-Param` headers. Saved event triggers send those headers after a restart.
 - **Security:** a window that accepted a session invite can no longer do what only the owner may. It could change permissions and settings, answer questions of any session, add MCP servers, open a terminal, delete private sessions and see their titles, messages and notifications. Such a window now reaches only what the shared session needs, and it reloads when it accepts the invite, so nothing of the owner's stays on the page.
 - **Security:** a command run with bash no longer picks up the keys and paths that your `.bashrc` exports. Commands get a minimal environment on purpose, and this went around it.
 - Installing a ClawHub skill keeps to the author on its card or in the page address you paste. When several authors use one name, such as `pdf`, every card said "ClawHub skill not found", an address lost its author, and one author's installed skill counted as everyone's. Now the right one installs, only its card says **Installed**, and CoWork refuses when ClawHub answers with another author's skill. See [ClawHub](skill-store-and-external-skills.md#2-clawhub).
@@ -239,6 +252,12 @@ See [Release Notes 0.5.70](release-notes-0.5.70.md) for highlights and upgrade n
 - A new bot responsibility starts with a budget of 200,000 tokens instead of 8,000, which was too small for any run. A finished answer is also kept when an optional rewrite of it fails.
 - A DeepSeek reply that was cut off on their side no longer passes for a finished answer. When DeepSeek is out of capacity, CoWork waits and tries again.
 - `write_file` can create an empty file.
+
+### Thanks
+
+Pull requests in this release came from @carrabre, @garrett-serviss, @jmmunoz-code, @MikeiasYuri, @mnm364, @pcaarvalho and @robpalumbowow.
+
+The notes for 0.5.62 to 0.5.66 left out the people who contributed to them: @AndreIsraelAO, @binyangzhu000-sudo, @danruif, @fab-keak, @FiendSaws, @HeyImBG, @hskl18, @leggetter, @LetMeSleep8h, @pcaarvalho, @pdonohoe02, @robpalumbowow, @rogerthat68, @s1reyash, @sachinkrgarg and @wang2-lat. Thank you.
 
 ## [0.5.66]
 

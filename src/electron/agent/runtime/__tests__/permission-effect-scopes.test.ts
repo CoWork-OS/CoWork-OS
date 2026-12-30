@@ -130,6 +130,82 @@ describe("standing HTTP approval effect isolation", () => {
     expect(filterTrustedManifestRules([read], [read]).rules).toEqual([read]);
   });
 
+  describe("inbox actions, which share one tool name", () => {
+    const inboxRequest = (action: string, rules: PermissionRule[] = []) => ({
+      workspace,
+      mode: "default" as const,
+      approvalType: "external_service" as const,
+      toolName: "external_service",
+      toolInput: { thread_id: "thread-1", action_type: action },
+      rules,
+    });
+    const alwaysAllow = (action: string): PermissionRule => ({
+      source: "workspace_db",
+      effect: "allow",
+      scope: normalizePermissionScope(PermissionEngine.inferScope(inboxRequest(action))),
+    });
+    const decide = (action: string, rules: PermissionRule[]) =>
+      PermissionEngine.evaluate(inboxRequest(action, rules)).decision;
+    const legacyScope = { kind: "tool" as const, toolName: "external_service" };
+
+    it.each([
+      ["archive", { archive: "allow", label: "allow", send_draft: "ask", schedule_event: "ask" }],
+      ["send_draft", { archive: "ask", send_draft: "allow", schedule_event: "ask" }],
+      ["schedule_event", { archive: "ask", send_draft: "ask", schedule_event: "allow" }],
+    ])("keeps an Always allow for %s to its own kind of action", (action, expected) => {
+      const rule = alwaysAllow(action);
+      for (const [other, decision] of Object.entries(expected)) {
+        expect(decide(other, [rule]), other).toBe(decision);
+      }
+    });
+
+    it("stores the same rule for a harmless action as before", () => {
+      expect(alwaysAllow("archive").scope).toEqual({ ...legacyScope, effectClass: "ordinary" });
+    });
+
+    it.each(["session", "workspace_db", "workspace_manifest", "profile"] as const)(
+      "keeps an older %s allow without an effect class to harmless actions",
+      (source) => {
+        // A checked-in manifest can carry any metadata, so metadata alone must not widen a rule.
+        const metadata =
+          source === "session" ? undefined : { legacyAutonomyType: "external_service" };
+        const rule: PermissionRule = { source, effect: "allow", scope: legacyScope, metadata };
+        expect(decide("archive", [rule])).toBe("allow");
+        expect(decide("send_draft", [rule])).toBe("ask");
+        expect(decide("schedule_event", [rule])).toBe("ask");
+      },
+    );
+
+    it("keeps every saved deny as broad as it was", () => {
+      for (const scope of [legacyScope, alwaysAllow("archive").scope]) {
+        const rule: PermissionRule = { source: "workspace_db", effect: "deny", scope };
+        for (const action of ["archive", "send_draft", "schedule_event"]) {
+          expect(decide(action, [rule]), action).toBe("deny");
+        }
+      }
+    });
+
+    it("leaves a task that auto-approves the whole approval type as it was", () => {
+      const rule: PermissionRule = {
+        source: "session",
+        effect: "allow",
+        scope: legacyScope,
+        metadata: { legacyAutonomyType: "external_service" },
+      };
+      expect(decide("send_draft", [rule])).toBe("allow");
+      expect(decide("schedule_event", [rule])).toBe("allow");
+    });
+
+    it("says on the card what an Always allow would cover", () => {
+      const preview = (action: string) =>
+        PermissionEngine.evaluate(inboxRequest(action)).scopePreview;
+      expect(preview("send_draft")).toBe("tool external_service (sends inbox drafts)");
+      expect(preview("schedule_event")).toBe(
+        "tool external_service (creates calendar events from emails)",
+      );
+    });
+  });
+
   it("retains benign default GET and HEAD with safe headers", () => {
     for (const input of [{}, { method: "HEAD" }, { headers: { Accept: "text/plain" } }]) {
       const rule = saved(input);

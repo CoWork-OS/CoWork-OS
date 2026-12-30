@@ -76,6 +76,45 @@ describe("TaskExecutor pending slash-skill parameter collection", () => {
     mockGetSkill.mockReset();
   });
 
+  it.each([
+    ["", ""],
+    ["\n\n[1234abcd] From the director to you\nSecond take\n[1234abcd end]", "Second take"],
+  ])("passes only the director's words to a pending skill question (%s)", async (reply, answer) => {
+    const executor = createExecutorHarness({
+      skillId: "decision-prep",
+      skillName: "Decision Prep",
+      trigger: "slash",
+      parameters: {},
+      requiredParameterNames: ["decision_topic"],
+      currentParameterIndex: 0,
+      startedAt: Date.now(),
+    }) as Any;
+    Object.assign(executor, {
+      daemon: { getTask: () => executor.task },
+      refreshProviderIfSettingsChanged: vi.fn(),
+      ensureProviderFailoverSelectionsContext: vi.fn(),
+      handleGoalSlashFollowUp: () => ({ handled: false }),
+      isDebugMode: () => false,
+      toolRegistry: { hasStudioSeat: () => true },
+      turnSuccessfulToolUsageCounts: new Map(),
+      buildUserContent: async (text: string) => text,
+      handlePendingSkillParameterReply: vi.fn(async () => "paused"),
+    });
+    executor.__runtime.setRecoveryRequestActive = vi.fn();
+    const message = [
+      `${reply ? "2 messages" : "A message"} from the channel of the crew. Only lines with the code 1234abcd say who wrote what.`,
+      "[1234abcd] From @light (agent) to you",
+      "First take",
+      "[1234abcd end]" + reply,
+    ].join("\n");
+    await executor.sendMessageUnified(message);
+    expect(executor.handlePendingSkillParameterReply).toHaveBeenCalledWith(answer);
+    expect(executor.appendConversationHistory).toHaveBeenCalledWith({
+      role: "user",
+      content: message,
+    });
+  });
+
   it("accepts a required string answer and auto-applies the skill exactly once", async () => {
     const pending: PendingSkillParameterCollection = {
       skillId: "decision-prep",

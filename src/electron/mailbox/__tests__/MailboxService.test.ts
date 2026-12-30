@@ -431,6 +431,37 @@ describeWithSqlite("MailboxService", () => {
       await expect(preview()).rejects.toThrow("Missing label");
     });
 
+    it("names labels that are stored as folders, by their latest name", async () => {
+      const { account_id: accountId } = db
+        .prepare("SELECT account_id FROM mailbox_threads WHERE id = ?")
+        .get(threadId) as { account_id: string };
+      db.prepare(
+        `INSERT INTO mailbox_folders (id, account_id, provider_folder_id, name, role, created_at, updated_at)
+         VALUES ('folder', ?, 'Label_8', 'Presentations', 'sent', ?, ?)`,
+      ).run(accountId, now, now);
+      db.prepare(
+        `INSERT INTO mailbox_labels (id, account_id, provider_label_id, name, created_at, updated_at)
+         VALUES ('label', ?, 'Label_8', 'Old name', ?, ?)`,
+      ).run(accountId, now - 1_000, now - 1_000);
+
+      expect(
+        await service.previewInboxChange({ type: "label", threadId, label: "Label_8" }),
+      ).toEqual({ threadId, subject: "Q2 launch review", labelName: "Presentations" });
+    });
+
+    it.each([
+      ["TRASH", "trash"],
+      ["SPAM", "spam"],
+    ])("says that Gmail moves a thread labelled %s", async (label, movesTo) => {
+      expect(await service.previewInboxChange({ type: "label", threadId, label })).toMatchObject({
+        movesTo,
+      });
+      db.exec("UPDATE mailbox_threads SET provider = 'agentmail'");
+      expect(
+        await service.previewInboxChange({ type: "label", threadId, label }),
+      ).not.toHaveProperty("movesTo");
+    });
+
     it("names the draft that is discarded, also when a newer one follows", async () => {
       const insertDraft = (id: string, updatedAt: number) =>
         db

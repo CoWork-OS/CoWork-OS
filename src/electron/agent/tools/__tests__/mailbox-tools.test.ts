@@ -250,6 +250,29 @@ describe("MailboxTools", () => {
       );
     });
 
+    it.each([
+      ["trash", "Move an email thread to the trash"],
+      ["spam", "Move an email thread to spam"],
+    ])("says that a label moves the thread to %s", async (movesTo, title) => {
+      const label = movesTo.toUpperCase();
+      previewInboxChange.mockResolvedValue({
+        threadId: "thread-1",
+        subject: "Q2 launch review",
+        labelName: label,
+        movesTo,
+      });
+      await change({ type: "label", label, thread_id: "thread-1" });
+
+      expect(card()).toEqual({
+        question: `${title} Do you want CoWork to continue?`,
+        preview: {
+          label: "Label and email thread",
+          text: `Label: ${label}\nThread: Q2 launch review`,
+        },
+      });
+      expect(requestApproval.mock.calls[0][3].action_type).toBe("label");
+    });
+
     it("shows the draft's subject and discards that draft", async () => {
       previewInboxChange.mockResolvedValue({
         threadId: "thread-1",

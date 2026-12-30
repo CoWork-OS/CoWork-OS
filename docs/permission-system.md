@@ -330,7 +330,8 @@ ask again.
 
 For a change to the inbox, the title says what happens, such as "Move an email thread to the trash".
 The thread's subject, or the draft's when a draft is discarded, stands in a box below it, with the
-name of the label when one is added. The sender writes the subject, so it is shown on one line, cut
+name of the label when one is added. Gmail moves a thread that gets its `TRASH` or `SPAM` label, so
+the title says that instead. The sender writes the subject, so it is shown on one line, cut
 at 160 characters and without control or invisible characters, and it is never part of the title.
 Only the thread or draft on the card is changed, also when the agent named just a proposal.
 

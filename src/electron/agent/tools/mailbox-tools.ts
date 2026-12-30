@@ -76,6 +76,12 @@ const INBOX_CHANGE_TITLES = new Map<string, string>([
   ["discard_draft", "Discard an email draft"],
 ]);
 
+/** Titles for adding a label that Gmail answers by moving the thread. */
+const LABEL_MOVE_TITLES = {
+  trash: "Move an email thread to the trash",
+  spam: "Move an email thread to spam",
+} as const;
+
 const MAX_SHOWN_CHARACTERS = 160;
 /** Characters that draw nothing. They can hide text or change the order it is read in. */
 const UNSEEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
@@ -276,7 +282,8 @@ export class MailboxTools {
       label: input.label,
       draftId: input.draft_id,
     });
-    const approved = await this.daemon.requestApproval(this.taskId, "external_service", title, {
+    const cardTitle = change.movesTo ? LABEL_MOVE_TITLES[change.movesTo] : title;
+    const approved = await this.daemon.requestApproval(this.taskId, "external_service", cardTitle, {
       thread_id: change.threadId,
       proposal_id: input.proposal_id,
       draft_id: change.draftId,

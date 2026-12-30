@@ -1787,7 +1787,15 @@ export interface MailboxInboxChange {
   draftId?: string;
   /** Set only when a label is added: its name when the mailbox knows it, else what was asked for. */
   labelName?: string;
+  /** Set when the label is one that Gmail answers by moving the thread there. */
+  movesTo?: "trash" | "spam";
 }
+
+/** Gmail's own labels that move a thread out of the inbox when they are added. */
+const GMAIL_MOVING_LABELS = new Map<string, "trash" | "spam">([
+  ["TRASH", "trash"],
+  ["SPAM", "spam"],
+]);
 
 export class MailboxService {
   private static backgroundServices = new Set<MailboxService>();
@@ -6079,14 +6087,27 @@ export class MailboxService {
     }
     if (input.type !== "label") return { threadId: thread.id, subject: thread.subject };
     if (!input.label) throw new Error("Missing label for label action");
-    const known = (await this.listMailboxLabels()).find(
-      (label) => label.accountId === thread.accountId && label.providerLabelId === input.label,
-    );
+    const gmail = thread.provider === "gmail";
+    const movesTo = gmail ? GMAIL_MOVING_LABELS.get(input.label) : undefined;
     return {
       threadId: thread.id,
       subject: thread.subject,
-      labelName: known?.name || input.label,
+      labelName:
+        (gmail && (await this.gmailLabelName(thread.accountId, input.label))) || input.label,
+      ...(movesTo ? { movesTo } : {}),
     };
+  }
+
+  /** The name of a Gmail label id. A label named like a folder ("Presentations") is stored as one. */
+  private async gmailLabelName(accountId: string, labelId: string): Promise<string | undefined> {
+    const labels = (await this.listMailboxLabels()).filter(
+      (label) => label.accountId === accountId && label.providerLabelId === labelId,
+    );
+    const folders = (await this.listMailboxFolders()).filter(
+      (folder) => folder.accountId === accountId && folder.providerFolderId === labelId,
+    );
+    // A renamed label can be in both; the last sync has its current name.
+    return [...labels, ...folders].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.name;
   }
 
   private async getActionThread(input: Pick<MailboxApplyActionInput, "proposalId" | "threadId">) {

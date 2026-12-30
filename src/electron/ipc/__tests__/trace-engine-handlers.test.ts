@@ -1,8 +1,9 @@
+import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC_CHANNELS } from "../../../shared/types";
 
 const mocks = vi.hoisted(() => ({
-  handlers: new Map<string, () => Promise<unknown>>(),
+  handlers: new Map<string, (event: { sender: unknown }) => Promise<unknown>>(),
   begin: vi.fn(),
   waitForApproval: vi.fn(),
   cancel: vi.fn(),
@@ -11,7 +12,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("electron", () => ({
   ipcMain: {
-    handle: (channel: string, handler: () => Promise<unknown>) =>
+    handle: (channel: string, handler: (event: { sender: unknown }) => Promise<unknown>) =>
       mocks.handlers.set(channel, handler),
   },
   shell: { openExternal: vi.fn() },
@@ -34,11 +35,13 @@ vi.mock("../../agent/llm/trace-engine-auth", async (importOriginal) => ({
 
 import { setupTraceEngineHandlers } from "../trace-engine-handlers";
 
-const invoke = (channel: string) => mocks.handlers.get(channel)!();
+const invoke = (channel: string, sender: unknown = new EventEmitter()) =>
+  mocks.handlers.get(channel)!({ sender });
 
 describe("Trace Engine handlers", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.cancel.mockReset();
     setupTraceEngineHandlers();
   });
 
@@ -66,6 +69,37 @@ describe("Trace Engine handlers", () => {
       connected: false,
     });
     expect(mocks.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["closes", "destroyed", undefined],
+    ["reloads", "did-start-navigation", { isMainFrame: true, isSameDocument: false }],
+  ])("cancels when the window that asked %s", async (_, event, details) => {
+    const window = new EventEmitter();
+    mocks.begin.mockResolvedValue("TULIP-42");
+    await invoke(IPC_CHANNELS.LLM_TRACE_ENGINE_CONNECT_START, window);
+    window.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+    expect(mocks.cancel).not.toHaveBeenCalled();
+
+    let end = (_connection: null) => {};
+    mocks.waitForApproval.mockReturnValue(new Promise((resolve) => (end = resolve)));
+    mocks.cancel.mockImplementation(() => end(null));
+    const finishing = invoke(IPC_CHANNELS.LLM_TRACE_ENGINE_CONNECT_FINISH, window);
+    window.emit(event, details);
+
+    await expect(finishing).resolves.toEqual({ success: true, connected: false });
+    expect(mocks.saveSettings).not.toHaveBeenCalled();
+    expect(window.eventNames()).toEqual([]);
+  });
+
+  it("leaves a newer request alone when the earlier window closes", async () => {
+    const [earlier, newer] = [new EventEmitter(), new EventEmitter()];
+    await invoke(IPC_CHANNELS.LLM_TRACE_ENGINE_CONNECT_START, earlier);
+    await invoke(IPC_CHANNELS.LLM_TRACE_ENGINE_CONNECT_START, newer);
+    earlier.emit("destroyed");
+    expect(mocks.cancel).not.toHaveBeenCalled();
+    newer.emit("destroyed");
+    expect(mocks.cancel).toHaveBeenCalledOnce();
   });
 
   it("returns the reason when connecting fails", async () => {

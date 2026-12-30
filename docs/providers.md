@@ -160,7 +160,7 @@ keys and messaging channel tokens, still need the key itself.
 | HuggingFace Local AI   | Install `hf-agents` and run `llama.cpp` locally                | No hosted-model usage charge; compute runs locally                                                                 |
 | oMLX                  | Start oMLX, refresh models, and select a chat model           | No hosted-model usage charge; inference runs on your oMLX server                                                    |
 | Rapid-MLX              | Run `rapid-mlx serve <model>`, refresh models, and select a chat model | No hosted-model usage charge; inference runs on your Rapid-MLX server                                    |
-| Trace Engine           | Click **Connect Trace** and approve it in Trace Engine         | No hosted-model usage charge for models on your computers; online models you add in Trace Engine bill separately     |
+| Trace Engine           | Approve CoWork in Trace Engine and paste the key               | No hosted-model usage charge for models on your computers; online models you add in Trace Engine bill separately     |
 | MLX (Apple Silicon)    | Install `mlx-lm` and use a quantized MLX model                 | No hosted-model usage charge; Apple Silicon compute runs locally                                                   |
 | Atomic Chat (local)    | Start Atomic Chat, then refresh the running `/v1/models` endpoint in Settings | No hosted-model usage charge from CoWork; Atomic Chat's selected backend and any configured upstream service still apply |
 | Groq                   | API key in Settings                                            | Free usage available subject to Groq's current limits; pay-per-token beyond free limits                            |
@@ -590,16 +590,25 @@ that server; never expose a server without `RAPID_MLX_API_KEY`.
 [Trace Engine](https://github.com/YourTraceApps/trace-engine) is a free, open-source
 (Apache-2.0) app that runs models on the Mac, Windows and Linux computers you own.
 
-1. Open **Settings > AI & Models > Model Access**, search for **Trace Engine**, and select
-   it under **Local models**.
-2. Click **Connect Trace**. Check that Trace Engine shows the same code, then approve it
-   there. The address and key are filled in and the models load.
-3. Keep `default` to use the model chosen in Trace Engine, or select another. Test the
-   connection and save.
+1. Get a key. Trace Engine gives each app its own once you approve it. With Trace Engine open
+   and Python 3 installed, run this, then approve the same code in Trace Engine:
 
-CoWork asks only the Trace Engine on this computer and accepts only a `127.0.0.1` address.
-You can also paste a key. In the browser app, the button is unavailable. Pricing counts Trace
-Engine as a local $0 provider, also for an online model you added there with your own key.
+   ```bash
+   curl -fsSLO https://raw.githubusercontent.com/YourTraceApps/trace-engine/v0.4.2/kit/python/trace_connect.py
+   python3 -c 'from trace_connect import connect; print(*connect("CoWork OS", on_code=print), sep="\n")'
+   ```
+
+   It prints the code, then the address and the key.
+
+2. Open **Settings > AI & Models > Model Access**, search for **Trace Engine**, and select
+   it under **Local models**.
+3. Paste the key, and the address if it differs from `http://127.0.0.1:47631/v1`.
+4. Refresh models and select one, or keep `default` to use the model chosen in Trace Engine.
+   Test the connection and save.
+
+Models on your own computers count as $0. Online models you add in Trace Engine, listed as
+`cloud/...`, are not counted as free. `default` can be either, so its cost shows as unknown;
+select a model by name if you use cost limits.
 
 ## Atomic Chat (Local)
 

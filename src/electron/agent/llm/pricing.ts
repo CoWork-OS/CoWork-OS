@@ -109,6 +109,17 @@ function fromMetadata(entry: ModelMetadataEntry): ModelPricing | null {
 }
 
 /**
+ * Trace Engine lists online models as "cloud/<account>/<model>". "default" is whichever model
+ * is chosen there, which can be an online one, so its cost is unknown.
+ */
+function isLocalTraceEngineModel(modelId: string): boolean {
+  const id = String(modelId || "")
+    .trim()
+    .toLowerCase();
+  return id !== "" && id !== "default" && !id.startsWith("cloud/");
+}
+
+/**
  * Resolve pricing for a model id in any shape (API id, OpenRouter id, Bedrock id,
  * CoWork catalog key). Returns null when the model is unknown.
  */
@@ -120,8 +131,13 @@ export function getModelPricing(
     .trim()
     .toLowerCase();
   if (LOCAL_PROVIDER_TYPES.has(provider)) return { inputPer1M: 0, outputPer1M: 0 };
+  if (provider === "trace-engine" && isLocalTraceEngineModel(modelId)) {
+    return { inputPer1M: 0, outputPer1M: 0 };
+  }
   // OpenRouter ":free" routes and Ollama ":latest" tags are not billed per token.
-  if (/:(?:free|latest)$/i.test(String(modelId || "").trim())) {
+  // An online Trace Engine model may be tagged ":latest" and still bill.
+  const freeTag = provider === "trace-engine" ? /:free$/i : /:(?:free|latest)$/i;
+  if (freeTag.test(String(modelId || "").trim())) {
     return { inputPer1M: 0, outputPer1M: 0 };
   }
 

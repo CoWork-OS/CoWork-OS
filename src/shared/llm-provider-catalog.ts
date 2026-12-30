@@ -653,9 +653,9 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     baseUrl: "http://127.0.0.1:47631/v1",
     defaultModel: "default",
     apiKeyLabel: "Trace Engine API Key",
-    apiKeyPlaceholder: "Filled in by Connect Trace",
+    apiKeyPlaceholder: "sk-local-...",
     description:
-      "Runs models on the Mac, Windows and Linux computers you own. The model default is the one chosen in Trace Engine.",
+      "Runs models on the Mac, Windows and Linux computers you own. The model default is the one chosen in Trace Engine. See docs/providers.md for how to get a key.",
   },
   {
     id: "mlx",

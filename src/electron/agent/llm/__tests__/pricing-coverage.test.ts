@@ -59,6 +59,8 @@ const KNOWN_UNPRICED: Record<string, string> = {
   "scrokroad::kimi-k3.1-pro-uncensored": "Scrokroad route, not in the catalogue",
   "scrokroad::qwen4-35b-uncensored": "Scrokroad route, not in the catalogue",
   "scrokroad::kimi-k3.1-pro-turbo": "Scrokroad route, not in the catalogue",
+  "trace-engine::default":
+    "alias for the model chosen in Trace Engine, which can be a paid online one",
 };
 
 function offeredModelIds(): string[] {
@@ -188,6 +190,19 @@ describe("catalogue prices for current models", () => {
     expect(
       calculateCost("llama3.2", 1_000_000, 1_000_000, 0, 0, undefined, { providerType: "ollama" }),
     ).toBe(0);
+  });
+
+  it("counts only the local models of Trace Engine as free", () => {
+    for (const local of ["gemma4:e4b", "llama3.2:latest"]) {
+      expect(getModelPricing(local, "trace-engine")).toEqual({ inputPer1M: 0, outputPer1M: 0 });
+    }
+    expect(getModelPricing("cloud/work/gpt-4.1", "trace-engine")).toEqual(
+      getModelPricing("gpt-4.1"),
+    );
+    // "default" can be an online model, so it must not look free.
+    for (const unknown of ["", "default", "cloud/work/made-up", "cloud/work/made-up:latest"]) {
+      expect(isModelPriced(unknown, "trace-engine")).toBe(false);
+    }
   });
 
   it("applies catalogue long-context tiers to the whole request", () => {

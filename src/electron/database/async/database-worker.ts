@@ -2,7 +2,7 @@ import "../../utils/startup-pack-bootstrap";
 import Database from "better-sqlite3";
 import { performance } from "perf_hooks";
 import { type MessagePort, parentPort, workerData } from "worker_threads";
-import { applyConnectionPragmas } from "../connection";
+import { applyConnectionPragmas, keepTemporaryDataInMemory } from "../connection";
 import { instrumentDatabase } from "../sqlite-instrumentation";
 import {
   DATABASE_COMMANDS,
@@ -294,6 +294,7 @@ function start(): void {
     } else {
       applyConnectionPragmas(connection, { busyTimeoutMs: data.busyTimeoutMs });
       connection.pragma("foreign_keys = ON");
+      keepTemporaryDataInMemory(connection);
     }
     const present = new Set(
       (

@@ -61,7 +61,12 @@ import {
 } from "./post-startup-maintenance";
 import { instrumentDatabase } from "./sqlite-instrumentation";
 import { TimelineProjectionOutboxRepository } from "./TimelineProjectionOutboxRepository";
-import { applyConnectionPragmas, HOST_BUSY_TIMEOUT_MS, resolveDatabasePath } from "./connection";
+import {
+  applyConnectionPragmas,
+  HOST_BUSY_TIMEOUT_MS,
+  keepTemporaryDataInMemory,
+  resolveDatabasePath,
+} from "./connection";
 import { initializeMailboxSearchIndex } from "./mailbox-search-index-schema";
 import { THREAD_SUBSCRIPTIONS_SCHEMA_SQL } from "./thread-subscriptions-schema";
 import { TASK_EVENT_MUTATION_JOURNAL_MAX_ROWS_PER_TASK } from "../../shared/task-event-mutation-journal-limits";
@@ -132,6 +137,7 @@ export class DatabaseManager {
         );
       }
       this.db.pragma("foreign_keys = ON");
+      keepTemporaryDataInMemory(this.db);
       DatabaseManager.instance = this;
       logStartupPhase("constructor-total", constructorStartedAt);
       return;
@@ -186,6 +192,7 @@ export class DatabaseManager {
     phaseStartedAt = Date.now();
     this.db.pragma("foreign_keys = ON");
     logStartupPhase("enable-foreign-keys", phaseStartedAt);
+    keepTemporaryDataInMemory(this.db);
 
     // Store as singleton instance
     DatabaseManager.instance = this;

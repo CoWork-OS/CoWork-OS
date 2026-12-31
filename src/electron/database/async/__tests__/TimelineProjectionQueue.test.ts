@@ -80,3 +80,59 @@ describe("TimelineProjectionQueue backpressure", () => {
     expect(queue.pendingCount()).toBe(20);
   });
 });
+
+describe("TimelineProjectionQueue collecting", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const setup = () => {
+    vi.useFakeTimers();
+    const outbox: Array<{ eventId: string; taskId: string }> = [];
+    const batches: number[] = [];
+    const client = {
+      execute: vi.fn(async (command: string) => {
+        if (command !== "timeline.drainProjectionOutbox") return { ok: true };
+        const processed = outbox.splice(0);
+        batches.push(processed.length);
+        return { processed, failures: [], exhausted: true };
+      }),
+    };
+    const queue = new TimelineProjectionQueue(client as never, {
+      leaseMaintenanceIntervalMs: 60_000,
+      collectMs: 100,
+    });
+    const add = (eventId: string) => {
+      outbox.push({ eventId, taskId: "task-1" });
+      queue.notifyEnqueued("task-1", eventId);
+    };
+    return { queue, add, batches };
+  };
+
+  it("projects events that arrive close together in one drain", async () => {
+    const { queue, add, batches } = setup();
+    await vi.advanceTimersByTimeAsync(100);
+    batches.length = 0;
+    for (let index = 0; index < 5; index += 1) {
+      add(`event-${index}`);
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    expect(batches).toEqual([]);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(batches).toEqual([5]);
+    expect(queue.pendingCount()).toBe(0);
+    await queue.stop(10);
+  });
+
+  it("drains at once when a reader waits, also when the wait to collect has begun", async () => {
+    const { queue, add, batches } = setup();
+    await vi.advanceTimersByTimeAsync(100);
+    batches.length = 0;
+    add("event-1");
+    const flushed = queue.flush("task-1");
+    await vi.advanceTimersByTimeAsync(1);
+    await flushed;
+    expect(batches).toEqual([1]);
+    await queue.stop(10);
+  });
+});

@@ -313,6 +313,21 @@ describe("shell-session-manager", () => {
         expect(info()).toMatchObject(failed);
         expect(await saved()).toMatchObject(failed);
       }));
+
+    it("still reports an error when the crashed shell's command later times out", () =>
+      withSession(async ({ manager, start, info }) => {
+        await start();
+        const { taskId, workspaceId } = info()!;
+        await manager.runCommand({
+          taskId,
+          workspaceId,
+          workspacePath: testUserDataDir,
+          command: "kill -9 $$",
+          timeoutMs: 1_000,
+        });
+
+        expect(info()?.lastTerminationReason).toBe("error");
+      }));
   });
 
   it("lets agent commands run past five minutes up to the run_command maximum", () => {

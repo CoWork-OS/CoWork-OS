@@ -572,7 +572,8 @@ export class ShellSessionManager {
       cwd: previousCwd,
       aliases: [],
       envKeys: [],
-      lastTerminationReason: "timeout",
+      // A shell that already ended on its own has recorded its own reason.
+      ...(processToKill ? { lastTerminationReason: "timeout" as const } : {}),
       lastError: reason,
     });
 

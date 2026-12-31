@@ -52,7 +52,7 @@ export function sharedTools(connectors: readonly string[] = []): SharedToolDefin
       name: "connector_tools",
       description: `Finds tools of the services the user connected in CoWork. ${
         named ? `Connected now: ${named}.` : "None is connected now."
-      } Use it when a task needs something from one of these services, before you look for another way in. Returns each tool's name, what it does and its input. Without a query it lists the services.`,
+      } Use it when a task needs something from one of these services, before you look for another way in. Returns the best matches with what they do and their input, and names others; ask for one of those by its exact name before you call it. Without a query it lists the services.`,
       inputSchema: {
         type: "object",
         properties: {

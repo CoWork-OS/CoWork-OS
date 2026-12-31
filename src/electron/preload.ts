@@ -223,6 +223,12 @@ import type {
 } from "../shared/types";
 import type { BotOutcomeMetrics, BotOutcomeMetricsRequest } from "../shared/bot-outcome-metrics";
 import type { TaskProposal, TaskProposalStartOptions } from "../shared/task-proposals";
+import type {
+  DeclineSkillDraftRequest,
+  SaveSkillDraftRequest,
+  SkillDraft,
+  SkillDraftResult,
+} from "../shared/skill-drafts";
 import type { BotCapabilitiesRequest, BotCapabilitySummary } from "../shared/bot-capabilities";
 import type {
   ChannelHealthResponse,
@@ -3109,6 +3115,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(IPC_CHANNELS.TASK_PROPOSAL_DO_HERE, { proposalId }),
   dismissTaskProposal: (proposalId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_PROPOSAL_DISMISS, { proposalId }),
+  listSkillDrafts: (taskId: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SKILL_DRAFT_LIST, { taskId }),
+  saveSkillDraft: (request: SaveSkillDraftRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SKILL_DRAFT_SAVE, request),
+  declineSkillDraft: (request: DeclineSkillDraftRequest) =>
+    ipcRenderer.invoke(IPC_CHANNELS.SKILL_DRAFT_DECLINE, request),
   sendStdin: (taskId: string, input: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.TASK_SEND_STDIN, { taskId, input }),
   killCommand: (taskId: string, force?: boolean, commandId?: string) =>
@@ -4276,6 +4288,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getCustomSkillSettings: () => ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_GET_SETTINGS),
   setExternalSkillDirectories: (dirs: string[]) =>
     ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_SET_EXTERNAL_DIRS, dirs),
+  setSkillSuggestions: (enabled: boolean) =>
+    ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_SET_SUGGESTIONS, enabled),
   openExternalSkillFolder: (dir: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.CUSTOM_SKILL_OPEN_EXTERNAL_FOLDER, dir),
 
@@ -7204,6 +7218,10 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   ) => Promise<Array<{ proposalId: string; taskId?: string; error?: string }>>;
   doTaskProposalHere: (proposalId: string) => Promise<void>;
   dismissTaskProposal: (proposalId: string) => Promise<void>;
+  /** Refused in a guest's window, and missing in the browser version of the app. */
+  listSkillDrafts: (taskId: string) => Promise<SkillDraft[]>;
+  saveSkillDraft: (request: SaveSkillDraftRequest) => Promise<SkillDraftResult>;
+  declineSkillDraft: (request: DeclineSkillDraftRequest) => Promise<SkillDraftResult>;
   sendStdin: (taskId: string, input: string) => Promise<boolean>;
   killCommand: (taskId: string, force?: boolean, commandId?: string) => Promise<boolean>;
   renameTask: (id: string, title: string) => Promise<void>;
@@ -8602,6 +8620,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   openCustomSkillsFolder: () => Promise<void>;
   getCustomSkillSettings: () => Promise<SkillsConfig>;
   setExternalSkillDirectories: (dirs: string[]) => Promise<SkillsConfig>;
+  setSkillSuggestions: (enabled: boolean) => Promise<SkillsConfig>;
   openExternalSkillFolder: (dir: string) => Promise<void>;
   // Skill Registry (SkillHub) APIs
   searchSkillRegistry: (

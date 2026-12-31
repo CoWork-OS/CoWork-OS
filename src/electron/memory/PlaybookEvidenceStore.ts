@@ -187,20 +187,6 @@ export class PlaybookEvidenceStore {
     return linked;
   }
 
-  /** Links whose both ends are still active, for one workspace. */
-  listActiveLinks(workspaceId: string): Array<{ from: string; to: string }> {
-    return this.db
-      .prepare(
-        `SELECT l.evidence_id AS "from", l.reinforces_evidence_id AS "to"
-         FROM playbook_success_links l
-         JOIN playbook_success_evidence a ON a.id = l.evidence_id
-         JOIN playbook_success_evidence b ON b.id = l.reinforces_evidence_id
-         WHERE a.workspace_id = ? AND b.workspace_id = ?
-         AND a.invalidated_at IS NULL AND b.invalidated_at IS NULL`,
-      )
-      .all(workspaceId, workspaceId) as Array<{ from: string; to: string }>;
-  }
-
   invalidate(id: string, reason: string): boolean {
     const changed =
       this.db

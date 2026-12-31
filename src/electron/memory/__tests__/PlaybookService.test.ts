@@ -28,7 +28,6 @@ vi.mock("../MemoryService", () => ({
 }));
 
 import { PlaybookService } from "../PlaybookService";
-import { PlaybookSkillPromoter } from "../PlaybookSkillPromoter";
 import { MemoryService } from "../MemoryService";
 import {
   PlaybookEntrySqlStore,
@@ -66,6 +65,12 @@ async function success(taskId: string, title: string, tools = ["read_file"]) {
     `approach for ${title}`,
     tools,
   );
+}
+
+/** The executions a skill draft may count as repeats (skill-draft-triggers.ts). */
+async function countedTasks(): Promise<string[]> {
+  const eligible = await PlaybookService.eligibleSuccesses(PlaybookService.getEvidenceStore()!, WS);
+  return eligible.map(({ record }) => record.taskId).sort();
 }
 
 function evidenceCount(): number {
@@ -260,7 +265,7 @@ describe("Playbook evidence capture", () => {
     await PlaybookService.captureMailboxPattern(WS, { title: "Reconcile invoices", summary: "x" });
     expect(evidenceCount()).toBe(0);
     expect(await PlaybookService.getPlaybookForContext(WS, "Reconcile invoices")).toBe("");
-    expect(await PlaybookSkillPromoter.findCandidates(WS, 1)).toEqual([]);
+    expect(await countedTasks()).toEqual([]);
   });
 });
 
@@ -342,9 +347,9 @@ describe("Playbook evidence privacy", () => {
       ids.push(captured.entryId);
       await PlaybookService.reinforceFromEvidence(WS, captured.evidenceId);
     }
-    expect(await PlaybookSkillPromoter.findCandidates(WS, 3)).toHaveLength(1);
+    expect(await countedTasks()).toEqual(["t1", "t2", "t3"]);
     db.prepare("UPDATE playbook_entries SET is_private = 1 WHERE id IN (?, ?)").run(ids[0], ids[1]);
-    expect(await PlaybookSkillPromoter.findCandidates(WS, 2)).toEqual([]);
+    expect(await countedTasks()).toEqual(["t3"]);
     expect(await PlaybookService.getPlaybookForContext(WS, "Reconcile monthly invoices")).toContain(
       "approach for Reconcile monthly invoices",
     );
@@ -361,7 +366,7 @@ describe("Playbook evidence privacy", () => {
   });
 });
 
-describe("Playbook reinforcement and promotion", () => {
+describe("Playbook reinforcement and repeats", () => {
   it("links only compatible approaches, once", async () => {
     await success("t1", "Reconcile monthly invoices", ["read_file", "write_file"]);
     await success("t2", "Reconcile monthly invoices", ["browser_navigate"]);
@@ -375,12 +380,10 @@ describe("Playbook reinforcement and promotion", () => {
     ).toEqual([]);
   });
 
-  it("promotion counts distinct eligible executions, not memory rows or chains", async () => {
-    const ids: string[] = [];
+  it("counts distinct eligible executions, not memory rows or chains", async () => {
     for (const taskId of ["t1", "t2", "t3"]) {
       const captured = await success(taskId, "Reconcile monthly invoices", ["read_file"]);
       if (captured.status !== "recorded" || !captured.evidenceId) throw new Error("setup");
-      ids.push(captured.evidenceId);
       await PlaybookService.reinforceFromEvidence(WS, captured.evidenceId);
     }
     const counts = db
@@ -391,10 +394,7 @@ describe("Playbook reinforcement and promotion", () => {
     expect(counts.reduce((sum, row) => sum + (row as { n: number }).n, 0)).toBeGreaterThan(0);
     // Repeated callbacks for t3 add nothing.
     await success("t3", "Reconcile monthly invoices", ["read_file"]);
-    const [candidate] = await PlaybookSkillPromoter.findCandidates(WS, 3);
-    expect(candidate.executionCount).toBe(3);
-    expect(candidate.sourceEvidence[0]).toMatch(/^Observed successful execution of task t\d/);
-    expect(await PlaybookSkillPromoter.findCandidates(WS, 4)).toEqual([]);
+    expect(await countedTasks()).toEqual(["t1", "t2", "t3"]);
   });
 });
 
@@ -423,6 +423,10 @@ describe("Playbook relevance gate fixtures", () => {
     ["Botanical taxonomy", "Export payroll CSV", false],
     ["Please help with the task", "Please help with a new task", false],
     ["Write a report", "Write a poem", false],
+    ["Aylık faturaları düzenle", "Faturaları düzenle", true],
+    ["İSTANBUL satış raporu hazırla", "istanbul satış raporu", true],
+    ["Lütfen bunu yap", "Lütfen şunu yap", false],
+    ["Подготовь отчёт о продажах", "Отчёт о продажах", true],
   ])("%s vs %s → %s", (query, candidate, expected) => {
     expect(scorePlaybookRelevance(query, candidate).passes).toBe(expected);
   });

@@ -124,6 +124,8 @@ import { collectConnectorScreens, type ShownConnectorScreen } from "./connector-
 import { collectChildSessions, type StartedChildSession } from "./child-sessions";
 import { ChildSessionCard } from "./ChildSessionCard";
 import { ConnectedSuggestedTasksCard } from "./SuggestedTasksCard";
+import { ConnectedSkillDraftCard } from "./SkillDraftCard";
+import { groupsByLastTimelineItem, placeSkillDrafts } from "./turn-skill-drafts";
 import {
   getAssistantBubbleStatusLabel,
   isAssistantMessageInLatestTurn,
@@ -1396,6 +1398,8 @@ interface TaskConversationFlowProps {
   botIcon?: string;
   /** Show the card for the tasks each finished turn suggested (propose_task, SuggestedTasksContext). */
   suggestedTasksEnabled?: boolean | undefined;
+  /** The skill drafts that have a card (SkillDraftsContext). */
+  shownSkillDraftIds?: ReadonlySet<string> | undefined;
 }
 
 export const TaskConversationFlow = memo(function TaskConversationFlow(
@@ -1412,6 +1416,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   const childEvents = props.childEvents;
   const childTasks = props.childTasks;
   const suggestedTasksEnabled = props.suggestedTasksEnabled === true;
+  const shownSkillDraftIds = props.shownSkillDraftIds;
   const agentGlyphs = useMemo(() => assignAgentGlyphs(childTasks), [childTasks]);
   const childTasksById = useMemo(
     () => new Map(childTasks.map((childTask) => [childTask.id, childTask])),
@@ -1858,6 +1863,15 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         proposalGroupsByLastTimelineIndex.set(timelineIndex, existing);
       }
     }
+    // A skill draft goes last, under the turn it was written from.
+    const skillDrafts = shownSkillDraftIds
+      ? placeSkillDrafts(events, { isTaskWorking, shown: shownSkillDraftIds })
+      : [];
+    const skillDraftsByLastTimelineIndex = groupsByLastTimelineItem(
+      skillDrafts,
+      events,
+      skillDrafts.length > 0 ? timelineItems.map(getTimelineItemEvents) : [],
+    );
     const pushTurnOutputsAfterTimelineItem = (timelineIndex: number) => {
       for (const turnIndex of turnOutputsByLastTimelineIndex.get(timelineIndex) ?? []) {
         const summary = turnOutputs[turnIndex];
@@ -1884,6 +1898,17 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           estimatedHeight: 96 + group.proposalIds.length * 120,
           proposalIds: group.proposalIds,
           revision: group.proposalIds.join("|"),
+          visiblePerfEventId: null,
+        });
+      }
+      for (const index of skillDraftsByLastTimelineIndex.get(timelineIndex) ?? []) {
+        const { draftId } = skillDrafts[index];
+        rows.push({
+          kind: "skill-draft",
+          key: `skill-draft:${draftId}`,
+          estimatedHeight: 340,
+          draftId,
+          revision: draftId,
           visiblePerfEventId: null,
         });
       }
@@ -2041,6 +2066,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     events,
     verboseSteps,
     suggestedTasksEnabled,
+    shownSkillDraftIds,
   ]);
   // Commands get rows of their own, apart from the event they ran after, so they can fold with
   // the steps around them.
@@ -2631,6 +2657,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               if (
                 row.kind === "image-stack" ||
                 row.kind === "suggested-tasks" ||
+                row.kind === "skill-draft" ||
                 row.kind === "connector-screen" ||
                 row.kind === "child-session" ||
                 row.kind === "turn-header"
@@ -2806,6 +2833,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               }
               if (row.kind === "suggested-tasks") {
                 return <ConnectedSuggestedTasksCard proposalIds={row.proposalIds} />;
+              }
+              if (row.kind === "skill-draft") {
+                return <ConnectedSkillDraftCard draftId={row.draftId} />;
               }
               if (row.kind === "turn-outputs") {
                 if (!workspace?.path) return null;

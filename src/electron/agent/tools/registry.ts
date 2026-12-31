@@ -245,6 +245,9 @@ import { BrowserSettingsManager } from "../../settings/browser-settings-manager"
 import { DEVELOPER_MODE_BROWSER_TOOLS } from "../../../shared/browser-settings";
 import { getCustomSkillLoader } from "../custom-skill-loader";
 import { SkillProposalService, type SkillProposalRecord } from "../skills/SkillProposalService";
+import { SkillDraftService } from "../skills/SkillDraftService";
+import { planSkillSave, writePlannedSkill } from "../skills/skill-materialization";
+import { containsSecret } from "../../memory/sensitive-content";
 import { SkillEvalService, type SkillEvalCase } from "../skills/SkillEvalService";
 import { PersonalityManager } from "../../settings/personality-manager";
 import {
@@ -6223,7 +6226,7 @@ Skill Management (create, modify, duplicate skills):
 - skill_duplicate: Duplicate an existing skill with modifications (great for variations)
 - skill_update: Update an existing skill (managed/workspace only, not bundled)
 - skill_delete: Delete a skill (managed/workspace only, not bundled)
-- skill_proposal: Create/list/evaluate/approve/reject approval-gated skill proposals (no auto-mutation)
+- skill_proposal: Draft a skill for the user to save, edit or decline in the conversation, or list/evaluate/approve/reject drafts (no auto-mutation)
 Skills are stored in ~/Library/Application Support/cowork-os/skills/ (managed) or workspace/skills/ (workspace).
 
 Code Tools (PREFERRED for code navigation and editing):
@@ -9934,6 +9937,15 @@ ${skillDescriptions}`;
 
     if (action === "create") {
       const draftSkill = input.draft_skill || {};
+      // The draft is shown in the conversation and stored with the task's events.
+      if (containsSecret(JSON.stringify(draftSkill))) {
+        return {
+          success: false,
+          action,
+          message: "draft_skill contains a password, key or token. Leave it out and try again.",
+        };
+      }
+      const drafts = new SkillDraftService(this.daemon);
       const createResult = await proposalService.create({
         problemStatement: input.problem_statement || "",
         evidence: input.evidence || [],
@@ -9949,6 +9961,7 @@ ${skillDescriptions}`;
           parameters: draftSkill.parameters,
           enabled: draftSkill.enabled,
         },
+        ...drafts.agentOffer(this.taskId),
       });
 
       if (createResult.blocked) {
@@ -9986,13 +9999,16 @@ ${skillDescriptions}`;
           requiredTools: createResult.proposal.requiredTools,
           draftSkillId: createResult.proposal.draftSkill.id,
         });
+        drafts.announce(createResult.proposal);
       }
 
       return {
         success: true,
         action,
         proposal: createResult.proposal,
-        message: "Skill proposal created and awaiting approval.",
+        message:
+          "The user now sees this draft in the conversation with Save, Edit and Not now, and decides there. " +
+          "Do not call approve unless they ask you to. No skill exists until they save it.",
       };
     }
 
@@ -10048,27 +10064,30 @@ ${skillDescriptions}`;
         };
       }
 
-      const placeholderIssues = this.validateSkillPlaceholderIntegrity(
-        proposal.draftSkill.prompt,
-        proposal.draftSkill.parameters,
-      );
-      if (placeholderIssues.length > 0) {
-        return {
-          success: false,
-          action,
-          message: "Draft skill has placeholder validation errors.",
-          placeholder_issues: placeholderIssues,
-        };
-      }
-
-      const skillLoader = this.getSkillLoader();
-      const existing = skillLoader.getSkill(proposal.draftSkill.id);
       // Approved proposals materialize in this workspace's skill folder, the one this
       // task's workspace view of the loader reads. Nothing is written until the user
       // approves, and other workspaces never see the saved skill.
-      const materializationPath =
-        existing?.filePath ||
-        path.join(this.workspace.path, "skills", `${proposal.draftSkill.id}.json`);
+      const skillLoader = this.getSkillLoader();
+      const planned = planSkillSave(skillLoader, this.workspace.path, proposal.draftSkill, {
+        replace: true,
+      });
+      if ("refused" in planned) {
+        return planned.refused.reason === "placeholders"
+          ? {
+              success: false,
+              action,
+              message: "Draft skill has placeholder validation errors.",
+              placeholder_issues: planned.refused.issues,
+            }
+          : {
+              success: false,
+              action,
+              message:
+                `Cannot apply proposal to bundled skill '${planned.refused.skillId}'. ` +
+                "Duplicate the skill first or choose a different id.",
+            };
+      }
+      const { existing, path: materializationPath } = planned.plan;
       try {
         await this.assertSkillFilesystemAccess(
           materializationPath,
@@ -10081,16 +10100,6 @@ ${skillDescriptions}`;
           action,
           message: `Skill materialization access denied: ${String(error)}`,
           path: materializationPath,
-        };
-      }
-
-      if (existing?.source === "bundled") {
-        return {
-          success: false,
-          action,
-          message:
-            `Cannot apply proposal to bundled skill '${existing.id}'. ` +
-            "Duplicate the skill first or choose a different id.",
         };
       }
 
@@ -10117,39 +10126,28 @@ ${skillDescriptions}`;
         };
       }
 
-      let materializedSkill: Any;
-      if (existing) {
-        materializedSkill = await skillLoader.updateSkill(existing.id, {
-          name: proposal.draftSkill.name,
-          description: proposal.draftSkill.description,
-          prompt: proposal.draftSkill.prompt,
-          icon: proposal.draftSkill.icon,
-          category: proposal.draftSkill.category,
-          parameters: proposal.draftSkill.parameters,
-          enabled: proposal.draftSkill.enabled,
-        });
-      } else {
-        materializedSkill = await skillLoader.createWorkspaceSkill({
-          id: proposal.draftSkill.id,
-          name: proposal.draftSkill.name,
-          description: proposal.draftSkill.description,
-          prompt: proposal.draftSkill.prompt,
-          icon: proposal.draftSkill.icon || "",
-          category: proposal.draftSkill.category || "Custom",
-          parameters: proposal.draftSkill.parameters,
-          enabled: proposal.draftSkill.enabled !== false,
-        });
+      // The user may have decided on the draft's card while this request was open.
+      const saved = await proposalService.exclusively(proposal.id, async () => {
+        if ((await proposalService.get(proposal.id))?.status !== "pending") return "decided";
+        const skill = await writePlannedSkill(skillLoader, planned.plan, proposal.draftSkill);
+        return skill && { skill, record: await proposalService.approve(proposal.id, skill.id) };
+      });
+      if (saved === "decided") {
+        return {
+          success: false,
+          action,
+          message: `The user already decided on proposal '${proposal.id}' in the conversation.`,
+        };
       }
-
-      if (!materializedSkill) {
+      if (!saved) {
         return {
           success: false,
           action,
           message: "Failed to materialize skill from proposal",
         };
       }
-
-      const approved = await proposalService.approve(proposal.id, materializedSkill.id);
+      const { skill: materializedSkill, record: approved } = saved;
+      if (approved) new SkillDraftService(this.daemon).announce(approved, "updated");
       this.daemon.logEvent(this.taskId, "log", {
         message: `Approved skill proposal '${proposal.id}' and materialized skill '${materializedSkill.id}'`,
         proposalId: proposal.id,
@@ -10189,6 +10187,7 @@ ${skillDescriptions}`;
         };
       }
 
+      new SkillDraftService(this.daemon).announce(rejected, "updated");
       this.daemon.logEvent(this.taskId, "log", {
         message: `Rejected skill proposal '${proposalId}'`,
         proposalId,
@@ -10272,31 +10271,6 @@ ${skillDescriptions}`;
       action,
       message: `Unsupported skill_proposal action: ${action}`,
     };
-  }
-
-  private validateSkillPlaceholderIntegrity(prompt: string, parameters?: Any[]): string[] {
-    const text = String(prompt || "");
-    const placeholders = new Set<string>();
-    const placeholderPattern = /{{\s*([a-zA-Z0-9_]+)\s*}}/g;
-    for (const match of text.matchAll(placeholderPattern)) {
-      if (match[1]) placeholders.add(match[1].trim());
-    }
-
-    const parameterNames = new Set(
-      Array.isArray(parameters)
-        ? parameters
-            .map((param) => String(param?.name || "").trim())
-            .filter((name) => Boolean(name))
-        : [],
-    );
-
-    const issues: string[] = [];
-    for (const placeholder of placeholders) {
-      if (!parameterNames.has(placeholder)) {
-        issues.push(`Missing parameter definition for placeholder {{${placeholder}}}`);
-      }
-    }
-    return issues;
   }
 
   /**
@@ -11130,6 +11104,7 @@ ${skillDescriptions}`;
         name: "skill_proposal",
         description:
           "Manage approval-gated skill proposals. Create proposals for missing capabilities, list pending proposals, evaluate drafts, and approve/reject proposals. " +
+          "create shows the draft in the conversation, where the user saves, edits or declines it; don't call approve afterwards unless they ask you to. " +
           "approve asks the user to review the draft and saves the skill only if they approve it; a declined proposal stays pending.",
         input_schema: {
           type: "object",

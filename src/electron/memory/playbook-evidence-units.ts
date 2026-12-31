@@ -77,7 +77,6 @@ const reader = (db: Database.Database) => store(db, 0);
 export const PLAYBOOK_EVIDENCE_UNITS = {
   playbook_find: defineReadUnit(tuple(id, id), (db, [ws, taskId]) => reader(db).find(ws, taskId)),
   playbook_get: defineReadUnit(tuple(id), (db, [evidenceId]) => reader(db).get(evidenceId)),
-  playbook_listActiveLinks: defineReadUnit(tuple(id), (db, [ws]) => reader(db).listActiveLinks(ws)),
   playbook_record: defineUnit(tuple(evidenceInput, num), (db, [input, now]) =>
     store(db, now).record(input),
   ),

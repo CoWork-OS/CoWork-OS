@@ -83,6 +83,10 @@ The larger recent feature expansion landed in `0.5.45`: Agent Builder, finance/l
 
 When the agent notices work outside your request, it proposes it as a suggested task under its answer and does not do it unasked. Click **Start** to run it as its own task (**Options** sets folder, worktree, model, effort and permissions), **Do it here** to have the same conversation do it, or **Start all**. Nothing runs until you choose. [Suggested Tasks](suggested-tasks.md)
 
+### Skill suggestions
+
+After you correct the agent, or ask for the same kind of work three times, it offers what it learned as a skill draft under its answer. Read the whole draft, then **Save** it for later tasks in the project, **Edit** it first, or choose **Not now**. Nothing is saved without your click. [Skill Suggestions](skill-suggestions.md)
+
 ### Child sessions
 
 Say "open a new session and do X" in a conversation. The agent starts it right away, a card shows how it is going, and the sidebar lists it under the session it came from. Click the card to open it. [Child Sessions](child-sessions.md)

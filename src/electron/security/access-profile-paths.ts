@@ -507,8 +507,8 @@ export function isProtectedWorkspacePath(
  *
  * - `.cowork/skills`, at any depth: the skill proposals (`proposals/`) and eval reports
  *   (`evals/`) the user reviews before a proposal becomes a skill. Writing them directly
- *   could change the draft or forge the evidence behind it. The skill_proposal tool writes
- *   these records itself, through SkillProposalService, without a file path.
+ *   could change the draft or forge the evidence behind it. The skill_proposal tool and
+ *   SkillDraftService write these records through SkillProposalService, without a file path.
  * - `skills/` at the workspace root and the `.json` files in it: the workspace skill folder
  *   CustomSkillLoader reads (setWorkspaceSkillsDir), where approved proposals are saved.
  *   Other files in that folder are not loaded as skills and stay ordinary workspace files.

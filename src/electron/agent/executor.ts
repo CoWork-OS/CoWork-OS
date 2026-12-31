@@ -714,6 +714,8 @@ import { STUDIO_TOOL_NAMES, isStudioToolName } from "../studio/tools";
 import { studioToolTimeoutMs } from "./tools/studio-tools";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
 import { userTypedFollowUpText } from "./follow-up-provenance";
+import { type SkillDraftTurn, TypedMessageLog, toolWork } from "./executor-skill-drafts";
+import { SkillDraftService, type SkillDraftOutcome } from "./skills/SkillDraftService";
 import { userTypedWords } from "./user-typed-words";
 import { buildWorkspaceRequest } from "../../shared/build-task";
 import { listAttachedFilePaths } from "./runtime/composer-draft-sent-check";
@@ -1557,6 +1559,8 @@ export class TaskExecutor {
    * sent it. The title is left out: a model rewrites it (task-title-generator.ts).
    */
   private userAuthoredTaskText = "";
+  /** What the user typed after the task started, for skill drafts. Not saved in snapshots. */
+  private readonly typedMessages = new TypedMessageLog();
   /**
    * Sessions the user mentioned in their own words in this task (cowork://tasks/<id> links in
    * the typed prompt or typed follow-ups): the only ones session_read may open.
@@ -2426,6 +2430,7 @@ export class TaskExecutor {
     }
     trimmedSummary = withGoalOutcomeSummary(trimmedSummary, goalAgentConfig?.goalMode);
     if (this.cancelled || this.task.runId !== expectedRunId) return;
+    const skillDraftTurn = this.takeSkillDraftTurn();
     const committed = await this.daemon.completeTask(this.task.id, trimmedSummary || undefined, {
       expectedRunId,
       followUp: { message, userMessage: this.lastFollowUpText ?? this.lastUserMessage },
@@ -2447,6 +2452,10 @@ export class TaskExecutor {
       this.task.runId === expectedRunId
     ) {
       this.task = { ...this.task, ...committed };
+      // A follow-up is not another success of the task, so it counts only when it was a correction.
+      if (skillDraftTurn?.correction && classifyRunOutcome(committed).successful) {
+        void this.trackLearning(this.offerSkillDraft(skillDraftTurn));
+      }
     }
   }
 
@@ -18995,6 +19004,7 @@ ${transcript}
     if (citations?.length) {
       this.emitEvent("citations_collected", { citations });
     }
+    const skillDraftTurn = this.takeSkillDraftTurn();
     void Promise.resolve(
       this.daemon.completeTask(this.task.id, finalSummary, {
         expectedRunId: this.task.runId,
@@ -19042,7 +19052,9 @@ ${transcript}
           winner.terminalStatus ?? "failed",
         );
         if (!classifyRunOutcome(winner).successful) return;
-        void this.trackLearning(this.capturePlaybookOutcome("success")).catch(() => {});
+        void this.trackLearning(
+          this.capturePlaybookOutcome("success", undefined, skillDraftTurn),
+        ).catch(() => {});
         void this.trackLearning(this.autoGenerateReport()).catch(() => {});
       })
       .catch((error: unknown) => logger.error("Failed to complete task:", error));
@@ -19501,6 +19513,7 @@ ${transcript}
   private async capturePlaybookOutcome(
     outcome: "success" | "failure",
     errorMessage?: string,
+    skillDraftTurn?: SkillDraftTurn,
   ): Promise<void> {
     if (taskDisablesMemoryCapture(this.task)) return;
     // Same task gate as injection: retainMemory:false tasks (sub-agents, verifiers) and
@@ -19534,14 +19547,6 @@ ${transcript}
 
       // Durable links to earlier independent successes with a compatible approach.
       let playbookReinforced = false;
-      let skillProposal:
-        | {
-            proposed: boolean;
-            proposalId?: string;
-            proposalStatus?: "pending" | "approved" | "rejected";
-            reason: string;
-          }
-        | undefined;
       if (outcome === "success") {
         if (capture.status === "recorded" && capture.evidenceId) {
           const reinforcement = await PlaybookService.reinforceFromEvidence(
@@ -19549,15 +19554,6 @@ ${transcript}
             capture.evidenceId,
           );
           playbookReinforced = reinforcement.linkedEvidenceIds.length > 0;
-        }
-
-        // Auto-propose skills only from durable evidence of repeated successes.
-        if (playbookReinforced) {
-          skillProposal = await import("../memory/PlaybookSkillPromoter")
-            .then(({ PlaybookSkillPromoter }) =>
-              PlaybookSkillPromoter.maybePropose(this.workspace.id, this.workspace.path),
-            )
-            .catch(() => ({ proposed: false, reason: "error" }));
         }
 
         // Extract entities/relationships from task results into the knowledge graph.
@@ -19599,12 +19595,13 @@ ${transcript}
         }
       }
 
+      const skillDraft = skillDraftTurn ? await this.offerSkillDraft(skillDraftTurn) : undefined;
       if (capture.status !== "recorded") return;
       const learningProgress = RuntimeVisibilityService.buildLearningProgress({
         task: this.task,
         outcome:
           outcome === "success"
-            ? skillProposal?.proposed
+            ? skillDraft?.offered
               ? "pending_review"
               : playbookReinforced
                 ? "reinforced"
@@ -19616,11 +19613,11 @@ ${transcript}
             : errorMessage || this.task.error || this.buildResultSummary() || "Task failed.",
         memoryCaptured: true,
         playbookReinforced,
-        skillProposal: skillProposal?.proposed
+        skillProposal: skillDraft?.offered
           ? {
-              proposalId: skillProposal.proposalId,
-              proposalStatus: skillProposal.proposalStatus,
-              reason: skillProposal.reason,
+              proposalId: skillDraft.record.id,
+              proposalStatus: skillDraft.record.status,
+              reason: `Drafted skill "${skillDraft.record.draftSkill.name}"`,
             }
           : undefined,
         evidenceRefs:
@@ -19631,6 +19628,99 @@ ${transcript}
       this.emitEvent("learning_progress", learningProgress);
     } catch {
       // Non-critical — don't disrupt task flow
+    }
+  }
+
+  /**
+   * What a skill draft would be written from, taken as the turn completes. The next turn can start
+   * while the outcome is still being saved, and must neither lose its correction to this one nor
+   * add its work. A failure here must not stop the completion.
+   */
+  private takeSkillDraftTurn(): SkillDraftTurn | undefined {
+    try {
+      const { correction, messages } = this.typedMessages.takeTurn();
+      return {
+        runId: this.task.runId,
+        correction,
+        messages: [this.userAuthoredTaskText, ...messages].filter(Boolean),
+        steps: (this.plan?.steps ?? []).map(({ description, status }) => ({ description, status })),
+        ...toolWork(this.conversationHistory),
+        usedSkill: this.appliedSkills.length > 0,
+      };
+    } catch (error) {
+      logger.warn(`${this.logTag} Could not take the turn for a skill draft:`, error);
+      return undefined;
+    }
+  }
+
+  /**
+   * Offers a skill draft for a turn that ended well, when the rules allow one
+   * (skills/SkillDraftService.ts). Background learning: a failure is logged and nothing else.
+   */
+  private async offerSkillDraft(turn: SkillDraftTurn): Promise<SkillDraftOutcome | undefined> {
+    const { runId, usedSkill, ...work } = turn;
+    try {
+      const outcome = await new SkillDraftService(this.daemon).offer({
+        ...work,
+        taskId: this.task.id,
+        usedSkill:
+          usedSkill ||
+          this.daemon.getTaskEvents(this.task.id, { types: ["skill_applied"], limit: 1 }).length >
+            0,
+        externalRuntime: Boolean(this.task.agentConfig?.externalRuntime),
+        askModel: (request) => this.askForSkillDraft(request),
+        stillCurrent: () => {
+          const current = this.daemon.getTask(this.task.id);
+          return (
+            !this.cancelled &&
+            current?.runId === runId &&
+            current !== undefined &&
+            classifyRunOutcome(current).successful
+          );
+        },
+      });
+      if (!outcome.offered) logger.debug(`${this.logTag} No skill draft: ${outcome.reason}`);
+      return outcome;
+    } catch (error) {
+      logger.warn(`${this.logTag} Skill draft failed:`, error);
+      return undefined;
+    }
+  }
+
+  /**
+   * One request to the task's model, without the retry loop: that one reports retries, failovers
+   * and used-up plans on the session, and this session's work is already finished.
+   */
+  private async askForSkillDraft(request: { system: string; prompt: string }): Promise<string> {
+    const runId = this.task.runId;
+    const stopBefore = this.task.providerStop;
+    try {
+      const response = await this.createMessageWithTimeout(
+        {
+          model: this.modelId,
+          maxTokens: 6000,
+          system: request.system,
+          messages: [{ role: "user", content: [{ type: "text", text: request.prompt }] }],
+        },
+        LLM_TIMEOUT_MS,
+        "Skill draft",
+        undefined,
+        { suppressStreaming: true },
+      );
+      if (response?.usage) {
+        this.updateTracking(
+          response.usage.inputTokens,
+          response.usage.outputTokens,
+          response.usage.cachedTokens,
+          response.usage.cacheWriteTokens,
+          response.usage.cacheWriteTtl,
+        );
+      }
+      return this.extractTextFromLLMContent(response?.content || []);
+    } catch (error) {
+      // A refused draft must not mark the finished task as refused.
+      if (this.task.runId === runId) this.setProviderStop(stopBefore);
+      throw error;
     }
   }
 
@@ -38382,6 +38472,7 @@ Return ONLY a JSON object:
                 messages.pop();
                 throw error;
               }
+              this.typedMessages?.add(userTypedFollowUpText(pendingMsg.message, pendingMsg));
               if (this.recordSubAgentEvent(pendingMsg, pendingMsg.message)) {
                 sawSubAgentResult = true;
                 settleSubAgentChecks("result_event");
@@ -45587,6 +45678,9 @@ Return ONLY a JSON object:
       opts?.messageContext,
     );
     for (const id of sessionIdsInText(this.lastUserTypedText)) this.mentionedSessionIds.add(id);
+    this.typedMessages?.startTurn(this.lastUserTypedText, {
+      continues: shouldResumeAfterFollowup || recoveredFromTurnLimit,
+    });
     // Resuming a paused plan continues the same turn, so per-turn budgets such
     // as "use write_file exactly once" must survive the user's reply.
     if (!recoveredFromTurnLimit && !shouldResumeAfterFollowup) {
@@ -46264,6 +46358,7 @@ Return ONLY a JSON object:
               // messages === this.conversationHistory here, so push persists automatically
               messages.push({ role: "user" as const, content });
               this.recordSubAgentEvent(pendingMsg, pendingMsg.message);
+              this.typedMessages?.add(userTypedFollowUpText(pendingMsg.message, pendingMsg));
               if (
                 !isPendingBotHandoff &&
                 !isRuntimeNotice(pendingMsg.notificationKind) &&

@@ -56,6 +56,52 @@ describe("SkillProposalService evidence status", () => {
 
     const approved = await service.get("sp_legacy_approved");
     expect(approved).toMatchObject({ status: "approved", evidenceStatus: "unverified" });
+
+    // Nobody can approve it, so it is not waiting for anyone. The file stays.
+    expect(await service.list("pending")).toEqual([]);
+    expect((await service.list("all")).map(({ id }) => id).sort()).toEqual([
+      "sp_legacy_approved",
+      "sp_legacy_pending",
+    ]);
+  });
+
+  it("keeps what a draft's card needs and drops malformed parts", async () => {
+    const root = workspace();
+    const service = new SkillProposalService(root);
+    const draftSkill = {
+      id: "dates",
+      name: "Dates\u200b",
+      description: "d\u202e",
+      prompt: "p\u{e0041}",
+    };
+    const offer = {
+      taskId: "task-1",
+      reason: { kind: "corrected", correction: "No, day first" } as const,
+      readUntrusted: true,
+      request: "Write the report",
+      turnEndedAt: 5,
+    };
+    const { proposal } = await service.create({ problemStatement: "Dates", draftSkill, ...offer });
+    const stored = await service.get(proposal!.id);
+    expect(stored).toMatchObject(offer);
+    // Characters nobody can see could carry instructions past the person who decides.
+    expect(stored?.draftSkill).toMatchObject({ name: "Dates", description: "d", prompt: "p" });
+
+    const file = path.join(root, ".cowork", "skills", "proposals", `${proposal!.id}.json`);
+    const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        ...raw,
+        taskId: 5,
+        reason: { kind: "repeated", count: "x" },
+        turnEndedAt: "x",
+      }),
+    );
+    const read = await service.get(proposal!.id);
+    expect(read?.taskId).toBeUndefined();
+    expect(read?.reason).toBeUndefined();
+    expect(read?.turnEndedAt).toBeUndefined();
   });
 
   it("evidence-backed and authored proposals remain approvable", async () => {

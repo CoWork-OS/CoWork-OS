@@ -50,15 +50,13 @@ describe("code-host wording helpers", () => {
   });
 
   it("formats itemPlace for GitHub, missing host, and GitLab", () => {
-    expect(itemPlace({ owner: "octocat", repo: "hello", number: 12 })).toBe(
+    expect(itemPlace({ owner: "octocat", repo: "hello", number: 12 })).toBe("octocat/hello #12");
+    expect(itemPlace({ host: undefined, owner: "octocat", repo: "hello", number: 12 })).toBe(
       "octocat/hello #12",
     );
-    expect(
-      itemPlace({ host: undefined, owner: "octocat", repo: "hello", number: 12 }),
-    ).toBe("octocat/hello #12");
-    expect(
-      itemPlace({ host: "gitlab", owner: "group", repo: "project", number: 12 }),
-    ).toBe("group/project !12");
+    expect(itemPlace({ host: "gitlab", owner: "group", repo: "project", number: 12 })).toBe(
+      "group/project !12",
+    );
   });
 
   it("builds case-insensitive repositoryKey and keeps the same name on two hosts apart", () => {

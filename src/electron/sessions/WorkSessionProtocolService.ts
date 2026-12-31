@@ -18,6 +18,10 @@ import {
   WorkSessionProtocolRepository,
   type WorkSessionTaskBinding,
 } from "../database/WorkSessionProtocolRepository";
+import {
+  CONVERSATION_SNAPSHOT_EVENT,
+  SNAPSHOT_REFERENCE_PAYLOAD,
+} from "../database/work-session-retention-sql";
 import { WorkSessionReliabilityService } from "./WorkSessionReliabilityService";
 
 const EPHEMERAL_EVENT_TYPES = new Set(["llm_streaming"]);
@@ -760,7 +764,8 @@ export class WorkSessionProtocolService {
         eventId: event.eventId || event.id,
         timestamp: event.timestamp,
         ...(typeof event.seq === "number" ? { seq: event.seq } : {}),
-        payload,
+        // Each snapshot repeats the whole conversation; its event row is the only copy read.
+        payload: eventType === CONVERSATION_SNAPSHOT_EVENT ? SNAPSHOT_REFERENCE_PAYLOAD : payload,
       },
       causalParentItemId: this.repository.getLastItem(aggregate.session.id)?.id,
       idempotencyKey,

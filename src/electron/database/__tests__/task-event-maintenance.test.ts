@@ -138,33 +138,33 @@ describe("AgentDaemon.vacuumWhenIdle", () => {
       dbManager: { getDatabase: () => ({}) },
     }) as Any;
 
-  it("vacuums immediately when no tasks are running or queued", () => {
+  it("vacuums immediately when no tasks are running or queued", async () => {
     const vacuum = vi.spyOn(TaskEventRepository.prototype, "vacuumIfNeeded").mockReturnValue(true);
-    createDaemon({ runningCount: 0, queuedCount: 0 }).vacuumWhenIdle(500);
+    await createDaemon({ runningCount: 0, queuedCount: 0 }).vacuumWhenIdle(500);
     expect(vacuum).toHaveBeenCalledWith(500);
   });
 
-  it("defers while tasks are active and retries with the lowest requested threshold", () => {
+  it("defers while tasks are active and retries with the lowest requested threshold", async () => {
     vi.useFakeTimers();
     const vacuum = vi.spyOn(TaskEventRepository.prototype, "vacuumIfNeeded").mockReturnValue(true);
     const status = { runningCount: 2, queuedCount: 0 };
     const daemon = createDaemon(status);
 
-    daemon.vacuumWhenIdle(500);
-    daemon.vacuumWhenIdle(0);
+    await daemon.vacuumWhenIdle(500);
+    await daemon.vacuumWhenIdle(0);
     expect(vacuum).not.toHaveBeenCalled();
 
     status.runningCount = 0;
-    vi.advanceTimersByTime(30 * 60 * 1000);
+    await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
     expect(vacuum).toHaveBeenCalledTimes(1);
     expect(vacuum).toHaveBeenCalledWith(0);
   });
 
-  it("does nothing once shutdown was requested", () => {
+  it("does nothing once shutdown was requested", async () => {
     const vacuum = vi.spyOn(TaskEventRepository.prototype, "vacuumIfNeeded");
     const daemon = createDaemon({ runningCount: 0, queuedCount: 0 });
     daemon.shutdownRequested = true;
-    daemon.vacuumWhenIdle(500);
+    await daemon.vacuumWhenIdle(500);
     expect(vacuum).not.toHaveBeenCalled();
   });
 });

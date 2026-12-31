@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A small leopard stands beside **CoWork OS** at the top of the left sidebar, and the name is in the interface font instead of the logo's spaced capitals.
 - When you review, reply to or merge a pull request, CoWork shows which GitHub account sends it, and refuses if another account became active since. When GitHub can't find the pull request or refuses the merge, the message names the account. See [Which account sends it](pull-request-review.md#which-account-sends-it).
 
+### Fixed
+
+- Deleting a session, temporary ones included, now also deletes the second copy of its conversation that CoWork keeps in its database. Copies left by sessions you deleted earlier are removed in the background after the update.
+- The database grows more slowly. Conversation snapshots are stored once instead of twice, and the 90-day clean-up of finished sessions now covers both copies.
+- Giving freed database space back to the disk no longer freezes the window.
+
 ## [0.5.70]
 
 See [Release Notes 0.5.70](release-notes-0.5.70.md) for highlights and upgrade notes.

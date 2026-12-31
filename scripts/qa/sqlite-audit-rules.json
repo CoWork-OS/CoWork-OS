@@ -37,6 +37,13 @@
       "owner": "database platform"
     },
     {
+      "pattern": "^src/electron/database/work-session-retention-sql\\.ts$",
+      "domain": "shared SQL",
+      "access": "How long work-session content lives. deleteWorkSessionsOfTask runs inside TaskStore.delete, a storage-domain unit behind the async TaskRepository facade. The orphan clean-up, snapshot and retention batches are maintenance commands of the database worker, on the host only as the no-worker fallback.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
       "pattern": "^src/electron/database/temporary-session-sql\\.ts$",
       "domain": "shared SQL",
       "access": "Deleting a temporary session with the tasks it started: reads whether a task is in a temporary session and which tasks it started. Called only from TaskStore methods (isInTemporarySession, findStartedTaskIds), which run as storage-domain units behind the async TaskRepository facade in repository-facades.ts; nothing calls it on the host outside a unit.",

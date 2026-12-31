@@ -25,6 +25,12 @@ import {
   insertCapturedMemory,
 } from "../../memory/memory-capture-sql";
 import {
+  deleteOrphanWorkSessionsChunk,
+  pruneWorkSessionItemsBatch,
+  slimWorkSessionSnapshotsRange,
+  type WorkSessionItemCursor,
+} from "../work-session-retention-sql";
+import {
   MAX_EMBEDDING_UPSERT_ROWS,
   type MemoryEmbeddingRow,
   upsertMemoryEmbeddingRows,
@@ -208,6 +214,35 @@ export const DATABASE_COMMANDS = {
       return { deleted: db.prepare(PRUNE_TASK_EVENTS_BATCH_SQL).run(cutoff, batchSize).changes };
     },
   },
+  /** The session copies of the events pruned above; same bounds, same repeat rule. */
+  "maintenance.pruneWorkSessionItemsBatch": {
+    kind: "write",
+    tables: ["tasks", "work_sessions", "work_session_items", "work_session_task_bindings"],
+    run(db: Database.Database, rawArgs: PruneTaskEventsBatchArgs): { deleted: number } {
+      const args = requireObject(rawArgs);
+      return {
+        deleted: pruneWorkSessionItemsBatch(
+          db,
+          requireFiniteNumber(args.cutoff, "cutoff"),
+          requireIntegerInRange(args.batchSize, "batchSize", 1, MAX_PRUNE_BATCH_SIZE),
+        ),
+      };
+    },
+  },
+  /**
+   * Give free pages back to the disk. It holds the write lock throughout, so it runs in a
+   * worker of its own (`vacuumInWorker`), never in the one that serves the app.
+   */
+  "maintenance.vacuum": {
+    kind: "exclusive",
+    tables: [],
+    run(db: Database.Database): { ok: true } {
+      db.exec("VACUUM");
+      // The rewritten file went through the WAL; without this the WAL keeps that size.
+      db.pragma("wal_checkpoint(TRUNCATE)");
+      return { ok: true };
+    },
+  },
   /** Page and freelist sizes, used to decide whether an idle-window VACUUM is due. */
   "maintenance.storageStats": {
     kind: "read",
@@ -306,6 +341,52 @@ export const DATABASE_COMMANDS = {
         db,
         requireIntegerInRange(args.afterRowid, "afterRowid", 0, Number.MAX_SAFE_INTEGER),
         requireIntegerInRange(args.limit, "limit", 1, MAX_MAINTENANCE_CHUNK),
+      );
+    },
+  },
+  "maintenance.deleteOrphanWorkSessionsChunk": {
+    kind: "write",
+    tables: [
+      "work_sessions",
+      "work_session_items",
+      "work_session_task_bindings",
+      "work_session_recovery_records",
+    ],
+    run(
+      db: Database.Database,
+      rawArgs: { limit: number },
+    ): { items: number; sessions: number; done: boolean } {
+      const args = requireObject(rawArgs);
+      return deleteOrphanWorkSessionsChunk(
+        db,
+        requireIntegerInRange(args.limit, "limit", 1, MAX_MAINTENANCE_CHUNK),
+      );
+    },
+  },
+  "maintenance.slimWorkSessionSnapshotsRange": {
+    kind: "write",
+    tables: ["work_session_items"],
+    run(
+      db: Database.Database,
+      rawArgs: { after: WorkSessionItemCursor; span: number },
+    ): { updated: number; next: WorkSessionItemCursor; done: boolean } {
+      const args = requireObject(rawArgs);
+      const after = requireObject(args.after);
+      if (typeof after.sessionId !== "string") {
+        throw new InvalidCommandArgumentsError("after.sessionId must be a string");
+      }
+      return slimWorkSessionSnapshotsRange(
+        db,
+        {
+          sessionId: after.sessionId,
+          sequence: requireIntegerInRange(
+            after.sequence,
+            "after.sequence",
+            0,
+            Number.MAX_SAFE_INTEGER,
+          ),
+        },
+        requireIntegerInRange(args.span, "span", 1, MAX_MAINTENANCE_CHUNK),
       );
     },
   },

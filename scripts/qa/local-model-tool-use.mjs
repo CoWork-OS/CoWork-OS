@@ -1,4 +1,4 @@
-/** node scripts/qa/local-model-tool-use.mjs --model=<id> [--runs=3] [--case=<text>] [--root=out/local-models]
+/** node scripts/qa/local-model-tool-use.mjs --model=<id> [--runs=3] [--case=<text>] [--download] [--root=out/local-models]
  *
  * Whether a model of src/electron/local-models/reviewed-models.ts uses CoWork's tools well enough
  * to be offered. It downloads the engine and the model like the app does, runs them with the
@@ -6,7 +6,8 @@
  *
  * A full run writes src/electron/local-models/tool-use-results.json, and only a model with a pass
  * there appears in the app. Run it again after changing the engine, a model's file or its options.
- * Downloads are gigabytes and stay in --root. Run one at a time: it keeps the GPU busy. */
+ * Downloads are gigabytes and stay in --root; --download only gets them, and goes on where it
+ * stopped. Run one test at a time: it keeps the GPU busy. */
 import { build } from "esbuild";
 import fs from "node:fs";
 import path from "node:path";
@@ -24,6 +25,7 @@ const { values: options } = parseArgs({
     model: { type: "string" },
     runs: { type: "string", default: "3" },
     case: { type: "string", default: "" },
+    download: { type: "boolean", default: false },
     root: { type: "string", default: path.join(repo, "out/local-models") },
   },
 });
@@ -40,6 +42,8 @@ async function loadApp() {
         from("LocalModelEngine", "engine"),
         from("startServer", "server-process"),
         from("LocalModelProvider", "provider"),
+        from("downloadPinnedFile", "download"),
+        from("installEngine", "engine-install"),
         from("detectHardware", "hardware"),
         from("CONTEXT_STEPS, contextThatFits", "fit"),
         from("engineBuildFor", "catalogue"),
@@ -94,6 +98,28 @@ if (!model) {
 const tools = JSON.parse(fs.readFileSync(new URL("local-model-tools.json", import.meta.url)));
 const hardware = await app.detectHardware();
 const computer = `${hardware.chip}, ${Math.round(hardware.memoryBytes / 1024 ** 3)} GB`;
+
+if (options.download) {
+  const signal = new AbortController().signal;
+  const root = path.resolve(options.root);
+  const program = await app.installEngine(root, app.engineBuildFor(hardware), { signal });
+  console.log(`Engine: ${program}`);
+  const file = path.join(root, "models", `${model.id}.gguf`);
+  if (!fs.existsSync(file)) {
+    let shown = 0;
+    await app.downloadPinnedFile(model, file, {
+      signal,
+      onProgress: (bytes) => {
+        if (Date.now() - shown < 10_000) return;
+        shown = Date.now();
+        console.log(`${((bytes / model.sizeBytes) * 100).toFixed(1)}%`);
+      },
+      onChecking: () => console.log("Checking"),
+    });
+  }
+  console.log(`Model: ${file}`);
+  process.exit(0);
+}
 
 let log = "";
 let selected = null;

@@ -1197,6 +1197,17 @@ export function assertWorkspaceReadableFileAccess(
   return resolved;
 }
 
+/** The access profile allows the path, but there is no regular file to read at it. */
+export class FileInputError extends Error {
+  constructor(
+    readonly problem: "missing" | "not_a_file",
+    message: string,
+  ) {
+    super(message);
+    this.name = "FileInputError";
+  }
+}
+
 /** Validate an existing regular file after applying the external approval path. */
 export async function assertWorkspaceReadableFileAccessWithApproval(
   workspace: Pick<Workspace, "path" | "permissions" | "isTemp">,
@@ -1224,7 +1235,7 @@ export async function assertWorkspaceReadableFileAccessWithApproval(
       ? nodeFs.realpathSync.native(access.path)
       : nodeFs.realpathSync(access.path);
   } catch {
-    throw new Error(`${label} does not exist: ${rawPath}`);
+    throw new FileInputError("missing", `${label} does not exist: ${rawPath}`);
   }
   if (!hasSameBoundCanonicalAccessPath(approvedCanonicalPath, resolvedPath)) {
     throw new Error(`${label} changed while awaiting approval: ${rawPath}`);
@@ -1241,8 +1252,10 @@ export async function assertWorkspaceReadableFileAccessWithApproval(
   try {
     stats = nodeFs.statSync(resolved.path);
   } catch {
-    throw new Error(`${label} does not exist: ${rawPath}`);
+    throw new FileInputError("missing", `${label} does not exist: ${rawPath}`);
   }
-  if (!stats.isFile()) throw new Error(`${label} is not a file: ${rawPath}`);
+  if (!stats.isFile()) {
+    throw new FileInputError("not_a_file", `${label} is not a file: ${rawPath}`);
+  }
   return resolved.path;
 }

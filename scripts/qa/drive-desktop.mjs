@@ -46,6 +46,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { closeDisposableDesktop, launchCoworkDesktop } from "./electron-launch.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
 
 const MODEL = "scripted-model";
 const TITLES = [
@@ -295,6 +296,8 @@ async function main() {
   assert(typeof run === "function", `${steps} must export a default function`);
   const { _electron: electron } = await import("playwright");
 
+  // Also covers the folders a steps file makes, since it runs in this process.
+  useQaTemp();
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-drive-"));
   const home = path.join(profile, "home");
   fs.mkdirSync(home);

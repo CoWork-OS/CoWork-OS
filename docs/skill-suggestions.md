@@ -24,7 +24,10 @@ A saved or declined card stays that way after a restart. If something goes wrong
 
 A draft is offered at most once per task, only after a turn that ended successfully, and only for one of two reasons:
 
-- **You corrected the agent.** You typed a correction in the session, such as "No, use day.month.year dates", and the turn after it ended well. Only words you typed count, not quoted text, attached files or messages from other agents.
+- **You corrected the agent.** You typed a correction in the session, in English or Turkish, and the turn after it ended well. Only words you typed count, not quoted text, attached files or messages from other agents.
+  - Clear corrections always count, such as "That's not right", "You forgot to run the tests" or "Wrong folder."
+  - Once the agent has answered, so do "No, please use day.month.year dates", rules such as "Next time put the totals first" or "In my reports the totals always come first", and how the result should be, such as "The totals should be at the top".
+  - Plain change requests such as "Make it shorter" or "Can you put the totals first?" don't count, and neither do questions or answers such as "No, that's all". If a change should hold for later tasks too, say so: "Always put the totals first".
 - **You asked for something similar at least three times.** The task that just ended and at least two earlier ones in the same project ask for a similar thing, and at least half of the tools they used are the same. Only tasks you typed count. Scheduled runs, automations, heartbeats and sub-agents never do.
 
 No draft is offered when:

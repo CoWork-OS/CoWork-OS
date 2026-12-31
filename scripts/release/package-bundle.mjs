@@ -459,7 +459,7 @@ function stoppedBeforeRetain(jobs, sourceSha) {
   );
 }
 
-async function requireFirstPreparation(release, context, { runId, runAttempt, npmToken }) {
+async function requireFirstPreparation(release, context, { runId, runAttempt }) {
   if (release.draft !== true) fail("missing bundle cannot be rebuilt during recovery");
   const current = Number(runAttempt);
   if (!Number.isSafeInteger(current) || current < 1 || current > 50)
@@ -476,13 +476,13 @@ async function requireFirstPreparation(release, context, { runId, runAttempt, np
     )
   )
     fail("conflicting registry bundle exists");
-  if (!npmToken) fail("NPM_TOKEN is required to check first publication");
+  // The npm package is public. GitHub Packages alone needs a read credential.
   const { TARGETS, inspectRegistry } = await import("./registry-publication.mjs");
   for (const target of TARGETS) {
     const state = await inspectRegistry(
       { ...target, version: context.tag.slice(1) },
       {
-        token: target.id === "npm" ? npmToken : context.token,
+        token: target.id === "github" ? context.token : undefined,
         fetchImpl: context.fetchImpl,
       },
     );
@@ -499,7 +499,6 @@ export async function prepareBundle({
   attempt = process.env.GITHUB_RUN_ATTEMPT,
   repository = process.env.GITHUB_REPOSITORY,
   token = process.env.GH_TOKEN,
-  npmToken = process.env.NPM_TOKEN,
   fetchImpl = globalThis.fetch,
 } = {}) {
   const context = { tag, sourceSha, repository, token, fetchImpl };
@@ -510,7 +509,7 @@ export async function prepareBundle({
     const manifest = await restoreAsset(existing, context, outputDir);
     return { manifest, reused: true };
   }
-  await requireFirstPreparation(release, context, { runId, runAttempt: attempt, npmToken });
+  await requireFirstPreparation(release, context, { runId, runAttempt: attempt });
   if (!Number.isSafeInteger(Number(runId)) || Number(runId) < 1) fail("invalid source run ID");
   const original = readFileSync(join(cwd, "package.json"), "utf8");
   const pkg = JSON.parse(original);
@@ -570,7 +569,6 @@ export async function restoreBundle({
   bundleDir = process.env.RELEASE_BUNDLE_DIR,
   repository = process.env.GITHUB_REPOSITORY,
   token = process.env.GH_TOKEN,
-  npmToken = process.env.NPM_TOKEN,
   allowMissing = false,
   runId = process.env.GITHUB_RUN_ID,
   runAttempt = process.env.GITHUB_RUN_ATTEMPT,
@@ -581,7 +579,7 @@ export async function restoreBundle({
   const asset = release.assets.find((item) => item.name === assetNameFor(tag, sourceSha));
   if (!asset) {
     if (!allowMissing) fail("release bundle asset not found; recovery cannot rebuild it");
-    await requireFirstPreparation(release, context, { runId, runAttempt, npmToken });
+    await requireFirstPreparation(release, context, { runId, runAttempt });
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "restored=false\n");
     return { restored: false };
   }

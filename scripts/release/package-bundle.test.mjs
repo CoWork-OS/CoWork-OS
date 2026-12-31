@@ -379,7 +379,6 @@ for (const uploadMode of ["success", "lost response", "conflict matching", "conf
           attempt: 1,
           repository: "o/r",
           token: "fake",
-          npmToken: "fake",
           fetchImpl,
         });
       if (uploadMode === "conflict different") {
@@ -399,7 +398,6 @@ for (const uploadMode of ["success", "lost response", "conflict matching", "conf
         attempt: 1,
         repository: "o/r",
         token: "fake",
-        npmToken: "fake",
         fetchImpl,
       });
       assert.equal(second.reused, true);
@@ -415,7 +413,6 @@ for (const uploadMode of ["success", "lost response", "conflict matching", "conf
         bundleDir: restored,
         repository: "o/r",
         token: "fake",
-        npmToken: "fake",
         fetchImpl,
       });
       assert.equal(result.restored, true);
@@ -508,7 +505,6 @@ test("missing bundle permits only authenticated first preparation with both vers
     sourceSha: "a".repeat(40),
     repository: "owner/repo",
     token: "fake",
-    npmToken: "fake",
   };
   let registryReads = 0;
   const fetchImpl = async (url) => {
@@ -586,7 +582,7 @@ for (const [scenario, earlier, allowed] of [
     const reads = { jobs: [], registry: 0 };
     let draft = true;
     let bundleAssets = [];
-    const fetchImpl = async (url) => {
+    const fetchImpl = async (url, options) => {
       const href = String(url);
       if (href.includes("/git/ref/tags/"))
         return new Response(JSON.stringify({ object: { type: "commit", sha } }));
@@ -606,6 +602,10 @@ for (const [scenario, earlier, allowed] of [
         return new Response(JSON.stringify({ total_count: 1, jobs: [job] }));
       }
       reads.registry++;
+      assert.equal(
+        options.headers.authorization,
+        href.startsWith("https://npm.pkg.github.com/") ? "Bearer fake" : undefined,
+      );
       return new Response(
         JSON.stringify({
           name: href.includes("npm.pkg.github.com") ? "@cowork-os/cowork-os" : "cowork-os",
@@ -619,7 +619,6 @@ for (const [scenario, earlier, allowed] of [
         sourceSha: sha,
         repository: "owner/repo",
         token: "fake",
-        npmToken: "fake",
         allowMissing: true,
         runId: 10,
         runAttempt: earlier.length + 1,
@@ -640,7 +639,6 @@ for (const [scenario, earlier, allowed] of [
     // The other first-preparation checks still apply to a later attempt.
     await assert.rejects(() => restore({ allowMissing: false }), /not found/);
     await assert.rejects(() => restore({ runId: "none" }), /invalid source run ID/);
-    await assert.rejects(() => restore({ npmToken: "" }), /NPM_TOKEN is required/);
     bundleAssets = [{ id: 5, name: `registry-packages-1.2.3-${"b".repeat(40)}.tar.gz` }];
     await assert.rejects(restore, /conflicting registry bundle/);
     bundleAssets = [];
@@ -655,7 +653,6 @@ test("finds draft release from the release list when tag lookup returns 404", as
     sourceSha: "a".repeat(40),
     repository: "owner/repo",
     token: "fake",
-    npmToken: "fake",
   };
   let listReads = 0;
   const fetchImpl = async (url) => {

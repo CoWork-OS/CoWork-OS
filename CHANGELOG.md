@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- When CoWork's own final check of a task runs out of time, the card no longer says "The model provider took too long to answer". It now says that the final check ran out of time and that the files may be fine, and offers **Check again**, which asks the agent to look at the finished files without redoing them. Other time limits that CoWork sets, such as those for a whole task, a tool, a command, an approval or a GPU job, now say so too. Time-outs of the model provider are still shown as before.
 - The final check, and any other helper that can only read, is no longer failed for not producing a file. Its own instructions mention file types such as PowerPoint, and it quotes the request it checks, so CoWork could demand a presentation from it that nobody had asked for. A task that asks for a presentation must still deliver one, and a check that cannot find the file still fails.
 
 ## [0.5.70]

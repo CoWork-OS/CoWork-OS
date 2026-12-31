@@ -27,8 +27,9 @@ import {
   type PullRequestWatchNotice,
   type WatchedSession,
 } from "../../shared/pull-request-watch";
+import { accountProblem } from "../../shared/pull-request-review";
 import { createLogger } from "../utils/logger";
-import type { RunGh } from "./pull-request-status";
+import { activeAccount, type RunGh } from "./pull-request-status";
 
 const logger = createLogger("PullRequestWatch");
 
@@ -121,14 +122,15 @@ export class PullRequestWatchService {
   }
 
   /**
-   * Merges for the person, only the commit they were shown and only while nothing stands in the
-   * way. The repository's own rules still apply: this never bypasses them. Without the session
+   * Merges for the person, only the commit they were shown, only as the account they were shown and
+   * only while nothing stands in the way. The repository's own rules still apply: this never bypasses them. Without the session
    * that opened it, the caller has checked that the person may merge it from here.
    */
   async merge(
     openedBy: string | null,
     url: string,
     headSha: string,
+    account: string,
   ): Promise<PullRequestMergeResult> {
     const pr = parsePullRequestUrl(url);
     if (!pr) throw new Error("Invalid pull request URL");
@@ -165,6 +167,9 @@ export class PullRequestWatchService {
 
       const method = await this.mergeMethod(pr);
       if (!method) return { merged: false, message: "Couldn't read how this repository merges." };
+      // Last, so that as little time as possible passes before the merge.
+      const changed = accountProblem(account, (await activeAccount(this.deps.runGh)).account);
+      if (changed) return { merged: false, message: `${changed} Nothing was merged.` };
       const out = await this.deps.runGh([
         "pr",
         "merge",
@@ -185,7 +190,7 @@ export class PullRequestWatchService {
       logger.warn(`Merging ${pr.owner}/${pr.repo}#${pr.number} was refused (exit ${out.code}).`);
       return {
         merged: false,
-        message: "GitHub refused the merge. Open it on GitHub to see which rule stopped it.",
+        message: `GitHub refused the merge. The account ${account} may not be allowed to merge here, or a rule stopped it. Open it on GitHub to see.`,
       };
     } finally {
       this.merging.delete(key);

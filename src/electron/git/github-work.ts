@@ -13,6 +13,7 @@ import {
 } from "../../shared/github-work";
 import { MAX_PROJECT_REPOSITORIES } from "../../shared/project-repositories";
 import { toPullRequestRef, type PullRequestRef } from "../../shared/pull-request-follow-up";
+import { accountIn } from "../../shared/pull-request-review";
 import type { Workspace } from "../../shared/types";
 import type { GitHubSessionRow } from "../database/github-sessions-sql";
 import { describeRemote, readRepository } from "../onboarding/project-history";
@@ -272,9 +273,12 @@ export class GitHubWorkReader {
       `asked=repo:${owner}/${repo} is:pr is:open review-requested:@me`,
     ]);
     let answer: ReturnType<typeof readGitHubAnswer> = null;
+    let account = "";
     try {
       // `gh` also fails when only a part, such as the search, was refused. The rest still counts.
-      answer = readGitHubAnswer(JSON.parse(out.stdout), project);
+      const parsed: unknown = JSON.parse(out.stdout);
+      account = accountIn(parsed);
+      answer = readGitHubAnswer(parsed, project);
     } catch {
       answer = null;
     }
@@ -296,10 +300,14 @@ export class GitHubWorkReader {
       const reason = ghProblem(out);
       if (reason === "gh_missing" || reason === "gh_signed_out")
         this.problems.set(key, PROBLEMS[reason]);
+      const error =
+        reason === "not_found"
+          ? `${account ? `The GitHub account ${account}` : "Your GitHub account"} can't see this repository.`
+          : ERRORS[reason];
       work = {
         ...(before ?? { items: [], openPullRequests: 0, openIssues: 0, readAt: 0 }),
         ...project,
-        error: `${ERRORS[reason]}${before?.readAt ? " This is the list from before." : ""}`,
+        error: `${error}${before?.readAt ? " This is the list from before." : ""}`,
       };
     }
     this.asked.set(key, now);
@@ -314,10 +322,9 @@ const PROBLEMS = {
   gh_signed_out: "Run `gh auth login` in a terminal to see your open pull requests and issues.",
 };
 
-const ERRORS: Record<ReturnType<typeof ghProblem>, string> = {
+const ERRORS: Record<Exclude<ReturnType<typeof ghProblem>, "not_found">, string> = {
   gh_missing: "The GitHub CLI isn't installed.",
   gh_signed_out: "The GitHub CLI isn't signed in.",
-  not_found: "Your GitHub account can't see this repository.",
   rate_limited: "GitHub's hourly limit is reached. Try again later.",
   failed: "GitHub didn't answer.",
 };

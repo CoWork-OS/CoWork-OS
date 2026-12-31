@@ -7,7 +7,7 @@ import {
 import type { AgentDaemon } from "../agent/daemon";
 import type { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import type { MergedCheckouts } from "../git/merged-checkouts";
-import { runGh, type PullRequestStatusReader } from "../git/pull-request-status";
+import { activeAccount, runGh, type PullRequestStatusReader } from "../git/pull-request-status";
 import { PullRequestWatchService } from "../git/pull-request-watch-service";
 import { askWatchedSession, watchedSession } from "../git/pull-request-watch-session";
 import type { TaskPullRequestIndex } from "../git/task-pull-requests";
@@ -23,6 +23,7 @@ const pullRequestSchema = z
   .strict();
 const mergeSchema = pullRequestSchema.extend({
   headSha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
+  account: z.string().max(100),
 });
 
 const removeCheckoutSchema = pullRequestSchema.extend({
@@ -94,10 +95,15 @@ export function setupPullRequestWatchHandlers(deps: {
     await deps.authorizeTask(event, taskId, "manage");
     return service.unwatch(url);
   });
+  handle(C.ACCOUNT, async () => {
+    const { account } = await activeAccount(runGh);
+    if (!account) throw new Error("Couldn't read which GitHub account is active. Try again.");
+    return account;
+  });
   handle(C.MERGE, async (event, raw) => {
-    const { taskId, url, headSha } = validateInput(mergeSchema, raw, "pull request merge");
+    const { taskId, url, headSha, account } = validateInput(mergeSchema, raw, "pull request merge");
     await deps.authorizeTask(event, taskId, "manage");
-    return service.merge(taskId, url, headSha);
+    return service.merge(taskId, url, headSha, account);
   });
   handle(C.REMOVE_CHECKOUT, async (event, raw) => {
     const { taskId, url, removal } = validateInput(removeCheckoutSchema, raw, "checkout removal");

@@ -3206,11 +3206,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.STOP, { taskId, url }) as Promise<
       PullRequestWatch[]
     >,
-  mergePullRequest: (taskId: string, url: string, headSha: string) =>
+  getGitHubAccount: () =>
+    ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.ACCOUNT) as Promise<string>,
+  mergePullRequest: (taskId: string, url: string, headSha: string, account: string) =>
     ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.MERGE, {
       taskId,
       url,
       headSha,
+      account,
     }) as Promise<PullRequestMergeResult>,
   removeMergedCheckout: (taskId: string, url: string, removal: string) =>
     ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.REMOVE_CHECKOUT, {
@@ -3229,16 +3232,27 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ...target,
       headSha,
     }) as Promise<PullRequestFilesResult>,
-  submitPullRequestReview: (target: PullRequestTarget, review: PullRequestReview) =>
+  submitPullRequestReview: (
+    target: PullRequestTarget,
+    review: PullRequestReview,
+    account: string,
+  ) =>
     ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.SUBMIT, {
       ...target,
       ...review,
+      account,
     }) as Promise<PullRequestSendResult>,
-  replyToPullRequestThread: (target: PullRequestTarget, threadId: string, body: string) =>
+  replyToPullRequestThread: (
+    target: PullRequestTarget,
+    threadId: string,
+    body: string,
+    account: string,
+  ) =>
     ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.REPLY, {
       ...target,
       threadId,
       body,
+      account,
     }) as Promise<PullRequestSendResult>,
   resolvePullRequestThread: (target: PullRequestTarget, threadId: string, resolved: boolean) =>
     ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.RESOLVE, {
@@ -3246,10 +3260,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
       threadId,
       resolved,
     }) as Promise<PullRequestSendResult>,
-  mergeReadPullRequest: (target: PullRequestTarget, headSha: string) =>
+  mergeReadPullRequest: (target: PullRequestTarget, headSha: string, account: string) =>
     ipcRenderer.invoke(PULL_REQUEST_REVIEW_CHANNELS.MERGE, {
       ...target,
       headSha,
+      account,
     }) as Promise<PullRequestMergeResult>,
   onPullRequestWatchesChanged: (callback: (watches: PullRequestWatch[]) => void) => {
     const listener = (_: unknown, watches: PullRequestWatch[]) => callback(watches);
@@ -7238,11 +7253,14 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   listPullRequestWatches: () => Promise<PullRequestWatch[]>;
   watchPullRequest: (taskId: string, url: string) => Promise<PullRequestWatch[]>;
   unwatchPullRequest: (taskId: string, url: string) => Promise<PullRequestWatch[]>;
-  /** Merges the commit the person was shown; refused when anything changed or stands in the way. */
+  /** The account `gh` acts as on GitHub now. */
+  getGitHubAccount: () => Promise<string>;
+  /** Merges the commit the person was shown, as the account they were shown; refused when anything changed or stands in the way. */
   mergePullRequest: (
     taskId: string,
     url: string,
     headSha: string,
+    account: string,
   ) => Promise<PullRequestMergeResult>;
   /** Removes a merged pull request's checkout, only as `removal` described it. */
   removeMergedCheckout: (
@@ -7261,15 +7279,17 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     target: PullRequestTarget,
     headSha: string,
   ) => Promise<PullRequestFilesResult>;
-  /** Sends one review of exactly this commit, in the person's name. */
+  /** Sends one review of exactly this commit, only as the account the person was shown. */
   submitPullRequestReview: (
     target: PullRequestTarget,
     review: PullRequestReview,
+    account: string,
   ) => Promise<PullRequestSendResult>;
   replyToPullRequestThread: (
     target: PullRequestTarget,
     threadId: string,
     body: string,
+    account: string,
   ) => Promise<PullRequestSendResult>;
   resolvePullRequestThread: (
     target: PullRequestTarget,
@@ -7280,6 +7300,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   mergeReadPullRequest: (
     target: PullRequestTarget,
     headSha: string,
+    account: string,
   ) => Promise<PullRequestMergeResult>;
   getCodeEditors: () => Promise<CodeEditorState>;
   chooseCodeEditor: (id: string | null) => Promise<CodeEditorState>;

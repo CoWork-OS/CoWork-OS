@@ -29,6 +29,7 @@ const taskId = randomUUID();
 const url = "https://github.com/acme/widgets/pull/42";
 const headSha = "a".repeat(40);
 const removal = "b".repeat(64);
+const account = "sam";
 const event = { sender: { id: 5 } };
 const send = (name: string, data?: unknown) => handlers.get(name)!(event, data);
 
@@ -53,9 +54,12 @@ describe("pull request watch IPC", () => {
   it("refuses everyone but the owner's own window", async () => {
     owner.mockReturnValue(false);
     await expect(send(names.LIST)).rejects.toThrow("desktop app");
+    await expect(send(names.ACCOUNT)).rejects.toThrow("desktop app");
     await expect(send(names.START, { taskId, url })).rejects.toThrow("desktop app");
     await expect(send(names.STOP, { taskId, url })).rejects.toThrow("desktop app");
-    await expect(send(names.MERGE, { taskId, url, headSha })).rejects.toThrow("desktop app");
+    await expect(send(names.MERGE, { taskId, url, headSha, account })).rejects.toThrow(
+      "desktop app",
+    );
     await expect(send(names.REMOVE_CHECKOUT, { taskId, url, removal })).rejects.toThrow(
       "desktop app",
     );
@@ -68,7 +72,7 @@ describe("pull request watch IPC", () => {
     access.mockRejectedValue(new Error("No access"));
     await expect(send(names.START, { taskId, url })).rejects.toThrow("No access");
     await expect(send(names.STOP, { taskId, url })).rejects.toThrow("No access");
-    await expect(send(names.MERGE, { taskId, url, headSha })).rejects.toThrow("No access");
+    await expect(send(names.MERGE, { taskId, url, headSha, account })).rejects.toThrow("No access");
     expect(access).toHaveBeenCalledWith(event, taskId, "manage");
     expect(service.watch).not.toHaveBeenCalled();
     expect(service.unwatch).not.toHaveBeenCalled();
@@ -79,14 +83,17 @@ describe("pull request watch IPC", () => {
     for (const input of [
       { headSha: undefined },
       { headSha: "main" },
+      { account: undefined },
       { taskId: "task" },
       { admin: true },
       { method: "rebase" },
     ])
-      await expect(send(names.MERGE, { taskId, url, headSha, ...input })).rejects.toThrow();
+      await expect(
+        send(names.MERGE, { taskId, url, headSha, account, ...input }),
+      ).rejects.toThrow();
     expect(service.merge).not.toHaveBeenCalled();
-    await send(names.MERGE, { taskId, url, headSha });
-    expect(service.merge).toHaveBeenCalledWith(taskId, url, headSha);
+    await send(names.MERGE, { taskId, url, headSha, account });
+    expect(service.merge).toHaveBeenCalledWith(taskId, url, headSha, account);
   });
 
   it("removes a checkout only for its manager, the files shown and the session's own merge", async () => {

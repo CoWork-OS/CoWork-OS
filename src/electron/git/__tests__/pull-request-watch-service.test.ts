@@ -53,6 +53,7 @@ const FAILING = {
     { __typename: "CheckRun", name: "unit", status: "COMPLETED", conclusion: "FAILURE" },
   ],
 };
+const SAM = { code: 0, stderr: "", stdout: '{"data":{"viewer":{"login":"sam"}}}' };
 const REPO = {
   code: 0,
   stderr: "",
@@ -81,7 +82,7 @@ function setup(overrides: Partial<PullRequestWatchDeps> = {}) {
     tell: vi.fn((_taskId: string, _notice: PullRequestWatchNotice) => undefined),
     changed: vi.fn(),
     runGh: vi.fn(async (args: string[]) =>
-      args[0] === "repo" ? REPO : { code: 0, stdout: "", stderr: "" },
+      args[0] === "repo" ? REPO : args[0] === "api" ? SAM : { code: 0, stdout: "", stderr: "" },
     ),
     ...overrides,
   };
@@ -225,7 +226,7 @@ describe("merging", () => {
     const merged = vi.fn();
     const t = setup({ merged });
     t.deps.read.mockResolvedValue(reading({ state: "MERGED" }));
-    expect(await t.service.merge("task-1", PR.url, HEAD)).toEqual({ merged: true });
+    expect(await t.service.merge("task-1", PR.url, HEAD, "sam")).toEqual({ merged: true });
     expect(merged).toHaveBeenCalledWith("task-1", expect.objectContaining({ state: "merged" }));
     expect(merges(t.deps.runGh)).toEqual([
       ["pr", "merge", PR.url, "--squash", "--match-head-commit", HEAD],
@@ -242,7 +243,7 @@ describe("merging", () => {
   ])("refuses with %s", async (_, body, message) => {
     const t = setup();
     t.github(body);
-    const result = await t.service.merge("task-1", PR.url, HEAD);
+    const result = await t.service.merge("task-1", PR.url, HEAD, "sam");
     expect(result).toMatchObject({ merged: false, message: expect.stringContaining(message) });
     expect(t.deps.runGh).not.toHaveBeenCalled();
   });
@@ -253,10 +254,12 @@ describe("merging", () => {
     await t.service.watch("task-1", PR.url);
     const newer = "b".repeat(40);
     t.github({ headRefOid: newer });
-    expect(await t.service.merge("task-1", PR.url, HEAD)).toMatchObject({ newerCommit: true });
+    expect(await t.service.merge("task-1", PR.url, HEAD, "sam")).toMatchObject({
+      newerCommit: true,
+    });
     expect(t.service.list()[0].status?.headSha).toBe(newer);
     t.deps.read.mockResolvedValue(reading({ state: "MERGED" }));
-    expect(await t.service.merge("task-1", PR.url, newer)).toEqual({ merged: true });
+    expect(await t.service.merge("task-1", PR.url, newer, "sam")).toEqual({ merged: true });
     expect(t.service.list()).toEqual([]);
     t.service.stop();
   });
@@ -265,16 +268,20 @@ describe("merging", () => {
     const merged = vi.fn();
     const t = setup({ merged });
     t.github({ headRefOid: "b".repeat(40) });
-    expect(await t.service.merge(null, PR.url, HEAD)).toMatchObject({ newerCommit: true });
+    expect(await t.service.merge(null, PR.url, HEAD, "sam")).toMatchObject({ newerCommit: true });
     t.github({ reviewDecision: "REVIEW_REQUIRED" });
-    expect(await t.service.merge(null, PR.url, HEAD)).toMatchObject({ merged: false });
+    expect(await t.service.merge(null, PR.url, HEAD, "sam")).toMatchObject({ merged: false });
     expect(t.deps.runGh).not.toHaveBeenCalled();
     t.github({});
     t.deps.runGh.mockImplementation(async (args: string[]) => {
       if (args[0] === "pr") t.github({ state: "MERGED" });
-      return args[0] === "repo" ? REPO : { code: 0, stdout: "", stderr: "" };
+      return args[0] === "repo"
+        ? REPO
+        : args[0] === "api"
+          ? SAM
+          : { code: 0, stdout: "", stderr: "" };
     });
-    expect(await t.service.merge(null, PR.url, HEAD)).toEqual({ merged: true });
+    expect(await t.service.merge(null, PR.url, HEAD, "sam")).toEqual({ merged: true });
     expect(merges(t.deps.runGh)).toEqual([
       ["pr", "merge", PR.url, "--squash", "--match-head-commit", HEAD],
     ]);
@@ -286,7 +293,7 @@ describe("merging", () => {
     const t = setup();
     await t.service.watch("task-1", PR.url);
     t.session({ state: "busy", canAsk: true });
-    expect(await t.service.merge(null, PR.url, HEAD)).toMatchObject({ merged: false });
+    expect(await t.service.merge(null, PR.url, HEAD, "sam")).toMatchObject({ merged: false });
     expect(t.deps.runGh).not.toHaveBeenCalled();
     t.service.stop();
   });
@@ -294,16 +301,30 @@ describe("merging", () => {
   it("refuses while the session works, and reports GitHub's refusal", async () => {
     const t = setup();
     t.session({ state: "busy", canAsk: true });
-    expect(await t.service.merge("task-1", PR.url, HEAD)).toMatchObject({ merged: false });
+    expect(await t.service.merge("task-1", PR.url, HEAD, "sam")).toMatchObject({ merged: false });
     expect(t.deps.runGh).not.toHaveBeenCalled();
     t.session({ state: "idle", canAsk: true });
     t.deps.runGh.mockImplementation(async (args: string[]) =>
-      args[0] === "repo" ? REPO : { code: 1, stdout: "", stderr: "protected branch" },
+      args[0] === "repo"
+        ? REPO
+        : args[0] === "api"
+          ? SAM
+          : { code: 1, stdout: "", stderr: "protected branch" },
     );
-    expect(await t.service.merge("task-1", PR.url, HEAD)).toMatchObject({
+    expect(await t.service.merge("task-1", PR.url, HEAD, "sam")).toMatchObject({
       merged: false,
-      message: expect.stringContaining("GitHub refused"),
+      message:
+        "GitHub refused the merge. The account sam may not be allowed to merge here, or a rule stopped it. Open it on GitHub to see.",
     });
+  });
+
+  it("merges nothing once another account is active than the one shown", async () => {
+    const t = setup();
+    expect(await t.service.merge("task-1", PR.url, HEAD, "sam-work")).toEqual({
+      merged: false,
+      message: "The active GitHub account is now sam, not sam-work. Nothing was merged.",
+    });
+    expect(merges(t.deps.runGh)).toEqual([]);
   });
 });
 

@@ -14,6 +14,7 @@ import {
   type PlacedDraft,
 } from "../../state/pull-request-draft-store";
 import { Sentence } from "./GitHubMarkdown";
+import { SendsAs } from "./SendsAs";
 import { textBoxKeys, useReview, useSend } from "./review-context";
 
 const CHOICES: ReadonlyArray<{ event: ReviewEvent; label: string; about: string }> = [
@@ -31,7 +32,7 @@ export function FinishReview({
   drafts,
   placed,
   newer,
-  onNewer,
+  onOutdated,
   onShowNewer,
   onShowDraft,
 }: {
@@ -41,8 +42,8 @@ export function FinishReview({
   drafts: readonly PlacedDraft[];
   placed: ReadonlyMap<string, number | undefined>;
   newer: boolean;
-  /** GitHub said that a newer commit is there. */
-  onNewer: () => void;
+  /** A newer commit is there, or another account is active, than the one shown. */
+  onOutdated: () => void;
   onShowNewer: () => void;
   onShowDraft: (draft: PlacedDraft) => void;
 }) {
@@ -102,10 +103,12 @@ export function FinishReview({
   const submit = async () => {
     if (problem || busy) return;
     const { comments: sending, review: body } = review();
-    const result = await send(() => window.electronAPI.submitPullRequestReview(target, body));
+    const result = await send(() =>
+      window.electronAPI.submitPullRequestReview(target, body, page.account),
+    );
     if (!result) return;
     if (!result.ok) {
-      if (result.reason === "newer_commit") onNewer();
+      if (result.reason === "newer_commit" || result.reason === "account_changed") onOutdated();
       return;
     }
     // Only what was sent goes. Anything typed meanwhile stays.
@@ -216,7 +219,7 @@ export function FinishReview({
                 type="button"
                 className="prr-button primary"
                 aria-disabled={!!problem || busy}
-                aria-describedby={problem ? "prr-finish-problem" : undefined}
+                aria-describedby={`prr-finish-account${problem ? " prr-finish-problem" : ""}`}
                 onClick={() => void submit()}
               >
                 {busy ? "Sending…" : reviewAction(event, page.headSha)}
@@ -225,6 +228,7 @@ export function FinishReview({
             <button type="button" className="prr-button" onClick={close}>
               Close
             </button>
+            {!newer && <SendsAs id="prr-finish-account" account={page.account} />}
             {newer && !message ? (
               <span className="prr-quiet">A newer commit is on GitHub. Look at it first.</span>
             ) : (

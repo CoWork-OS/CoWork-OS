@@ -405,7 +405,8 @@ When the person reviews a pull request, their own `gh` sign-in sends it. The win
 repository and a number, and only the owner's main window can ask. The main process accepts the
 repositories of the person's projects and pull requests a session opened, conversations it has just
 read, and lines that are in the changes. Text from GitHub is shown without raw HTML or pictures and
-never goes into a message to an agent. See
+never goes into a message to an agent. A review, a reply or a merge is refused when the active GitHub
+account is not the one the window showed. See
 [Reviewing a pull request](../pull-request-review.md#implementation).
 
 When the person opens a **phone screen**, they use the phone themselves, and agents get no access to

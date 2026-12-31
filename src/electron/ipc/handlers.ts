@@ -6969,7 +6969,8 @@ export async function setupIpcHandlers(
       (await taskPullRequests.list(taskId, { fresh: true })).some(
         (opened) => opened.url.toLowerCase() === pr.url.toLowerCase(),
       ),
-    merge: (openedBy, url, headSha) => pullRequestWatch.merge(openedBy, url, headSha),
+    merge: (openedBy, url, headSha, account) =>
+      pullRequestWatch.merge(openedBy, url, headSha, account),
     isOwner: checkoutReview.isOwner,
     authorizeTask: authorizeTaskForEvent,
   });

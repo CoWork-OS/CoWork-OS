@@ -129,9 +129,10 @@ export function PullRequestReviewPage({
   const showThread = (thread: PullRequestThread) =>
     show(thread.path, thread.id, thread.side === "RIGHT" ? thread.line : undefined);
   const showDraft = (draft: PlacedDraft) => show(draft.path, draft.id);
+  const account = page?.account ?? "";
   const context = useMemo(
-    () => ({ target, focusNext, reload: () => loadPullRequest(target) }),
-    [target],
+    () => ({ target, account, focusNext, reload: () => loadPullRequest(target) }),
+    [target, account],
   );
   const refresh = () =>
     void loadPullRequest(target).then(() => {
@@ -214,7 +215,10 @@ export function PullRequestReviewPage({
           {page && (
             <PullRequestMerge
               status={page.status}
-              onMerge={(headSha) => window.electronAPI.mergeReadPullRequest(target, headSha)}
+              account={account}
+              onMerge={(headSha) =>
+                window.electronAPI.mergeReadPullRequest(target, headSha, account)
+              }
               onChanged={refresh}
             />
           )}
@@ -300,7 +304,7 @@ export function PullRequestReviewPage({
               drafts={drafts}
               placed={placed}
               newer={newer}
-              onNewer={() => void loadPullRequest(target, { follow: false })}
+              onOutdated={() => void loadPullRequest(target, { follow: false })}
               onShowNewer={refresh}
               onShowDraft={showDraft}
             />

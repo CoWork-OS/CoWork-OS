@@ -177,7 +177,7 @@ const install = (app, start) =>
   app.evaluate(({ shell }, { pullRequest, files, listed }) => {
     const child = process.getBuiltinModule("child_process");
     const disk = process.getBuiltinModule("fs");
-    const qa = { pullRequest, files, sent: [], merges: [], opened: [], signedOut: false };
+    const qa = { pullRequest, files, sent: [], merges: [], opened: [], signedOut: false, account: "me" };
     globalThis.__reviewQa = qa;
     shell.openExternal = async (url) => void qa.opened.push(url);
     const isGh = (file) => /[\\/]gh(\.exe)?$/.test(String(file));
@@ -241,10 +241,12 @@ const install = (app, start) =>
       if (args[0] === "pr") return { ...pr, comments, reviews, statusCheckRollup: checks };
       const path = args.find((arg) => arg.startsWith("repos/"));
       if (path) return qa.files[pr.headRefOid];
+      const viewer = { login: qa.account };
+      if (args.includes("query={viewer{login}}")) return { data: { viewer } };
       if (input === undefined)
         return {
           data: {
-            viewer: { login: "me" },
+            viewer,
             repository: { pullRequests: list(listed), issues: list([]) },
             asked: { nodes: [] },
           },
@@ -259,6 +261,7 @@ const install = (app, start) =>
         return { data: { node: threads.find((one) => one.id === variables.id) } };
       return {
         data: {
+          viewer,
           repository: {
             pullRequest: {
               ...pr,
@@ -460,6 +463,16 @@ export default async function pullRequestReview({ model, relaunch, seeded, shot,
   const send = button("Request changes on commit bbbbbbb");
   await send.scrollIntoViewIfNeeded();
   await shot("7-finish");
+
+  // Another account than the one beside the button: nothing is sent, and the name follows.
+  const panel = page.locator(".prr-panel");
+  await panel.getByText("Sends as me", { exact: true }).waitFor();
+  await qa("qa.account = value", "me-at-work");
+  await send.click();
+  await panel.getByText("The active GitHub account is now me-at-work, not me.").waitFor();
+  await panel.getByText("Sends as me-at-work", { exact: true }).waitFor();
+  assert.deepEqual(await qa("return qa.sent"), []);
+  await shot("7-other-account");
   await send.dblclick();
   await bar().getByText("Your review is on GitHub · 1 unsent reply").waitFor();
   assert.equal(await focused(), "Finish your review");
@@ -485,6 +498,7 @@ export default async function pullRequestReview({ model, relaunch, seeded, shot,
   ]);
 
   // Reply and resolve.
+  await page.locator(".prr-box").getByText("Sends as me-at-work").waitFor();
   await page.getByRole("textbox", { name: "Reply on src/orders.js" }).press("ControlOrMeta+Enter");
   await until(async () => (await qa("return qa.sent.length")) === 2, "the reply");
   const conversation = page.locator('[data-thread-id="T1"]');
@@ -517,13 +531,19 @@ export default async function pullRequestReview({ model, relaunch, seeded, shot,
   });
   await button("Refresh from GitHub").click();
   await button("Merge…").click();
-  await page.getByText("Merge commit bbbbbbb into main?").waitFor();
+  await page.getByText("Merge commit bbbbbbb into main as me-at-work?").waitFor();
   await shot("8-merge");
   await qa("Object.assign(qa.pullRequest, value)", { headRefOid: sha("a"), changedFiles: 3 });
   await button("Merge").click();
   await page.locator(".prfu-merge").getByText(/newer commit/i).waitFor();
   assert.deepEqual(await qa("return qa.merges"), []);
   await button("Merge…").click();
+  await qa("qa.account = value", "me");
+  await button("Merge").click();
+  await page.locator(".prfu-merge").getByText(/Nothing was merged/).waitFor();
+  assert.deepEqual(await qa("return qa.merges"), []);
+  await button("Merge…").click();
+  await page.getByText("into main as me?").waitFor();
   await button("Merge").click();
   await page.locator(".prr-state", { hasText: "Merged" }).waitFor();
   assert.deepEqual(await qa("return qa.merges"), [sha("a")]);

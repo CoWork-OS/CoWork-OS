@@ -40,6 +40,12 @@ Your comments, the review text and unsent replies are kept on this computer unti
 - **A comment has lost its line**: it is shown at the top with the reason. Move it to the review text, or remove it. It is not sent by itself.
 - **GitHub didn't answer clearly**: CoWork looks whether your review arrived before it tells you to try again, so it isn't posted twice.
 
+## Which account sends it
+
+`gh` can hold several GitHub accounts and uses one at a time. **Sends as** beside the button names that account for a review and a reply, and **Merge…** names it in its question. If another account became active after the name was shown, nothing is sent or merged. The message names both accounts, and your text stays.
+
+When GitHub can't find a pull request or refuses a merge, the message names the account, because another one may have the access. CoWork never switches accounts: run `gh auth switch` in a terminal, then refresh.
+
 ## Merge it
 
 When every check has passed and nothing is in the way, **Merge…** is under the title. It asks once more, merges exactly the commit you see, and follows the repository's own rules. It refuses when a newer commit arrived, or while the session that opened the pull request is still working.
@@ -55,7 +61,7 @@ When every check has passed and nothing is in the way, **Merge…** is under the
 | What you wrote and haven't sent | `src/renderer/state/pull-request-draft-store.ts` |
 | The page | `src/renderer/components/PullRequestReview/` |
 
-The window names a repository and a number, never a folder, a command or GitHub's own id of the pull request. The main process accepts only the repositories above, a conversation it has just read, and lines that are in the changes. Comments go to `gh` through its input, not as arguments, and are not logged. What other people wrote is shown, never put into a message to an agent.
+The window names a repository and a number, never a folder, a command or GitHub's own id of the pull request. The main process accepts only the repositories above, a conversation it has just read, and lines that are in the changes. The window also passes on the account name it showed, which is only compared with the one GitHub reports for `gh`; no token is read. Comments go to `gh` through its input, not as arguments, and are not logged. What other people wrote is shown, never put into a message to an agent.
 
 ```bash
 npx vitest run src/shared/__tests__/pull-request-review.test.ts src/electron/git/__tests__/pull-request-review.test.ts \

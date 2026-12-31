@@ -46,6 +46,7 @@ import {
   findBlockedConnectorId,
   isConnectorBlockedError,
 } from "../connector-policy";
+import { awaitsFirstSignIn } from "../first-sign-in";
 
 const KNOWN_CONNECTORS = new Set(getKnownConnectorIds());
 const logger = createLogger("MCPClientManager");
@@ -158,7 +159,7 @@ export class MCPClientManager extends EventEmitter {
           continue;
         }
         // Stays on: signing in connects it.
-        if (this.awaitsFirstSignIn(server)) continue;
+        if (awaitsFirstSignIn(server)) continue;
 
         const connectorId = this.detectConnectorId(server);
         if (connectorId) {
@@ -1054,20 +1055,8 @@ export class MCPClientManager extends EventEmitter {
     }
   }
 
-  /**
-   * True for a server a person signs in to and nobody has yet. Connecting could only fail, and
-   * each start would then notify them about a sign-in they never made.
-   */
-  private awaitsFirstSignIn({ auth }: MCPServerConfig): boolean {
-    return (
-      auth?.oauth?.grant === "authorization_code" &&
-      !auth.token?.trim() &&
-      !auth.refreshToken?.trim()
-    );
-  }
-
   private shouldAutoConnect(server: MCPServerConfig): boolean {
-    if (this.awaitsFirstSignIn(server)) return false;
+    if (awaitsFirstSignIn(server)) return false;
 
     const connectorId = this.detectConnectorId(server);
     if (!connectorId) {

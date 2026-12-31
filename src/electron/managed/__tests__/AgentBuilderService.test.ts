@@ -182,6 +182,29 @@ describe("AgentBuilderService helpers", () => {
     expect(missingPlan.missingConnections.map((entry) => entry.id)).toContain("gmail");
   });
 
+  it("asks to connect a service that is on but was never signed in to", () => {
+    const planFor = (auth: Record<string, unknown>) => {
+      const service = {
+        ...baseInventory.mcpServers[1],
+        enabled: true,
+        auth: { type: "bearer", oauth: { grant: "authorization_code" }, ...auth },
+      };
+      return buildFallbackAgentPlan(
+        { prompt: "Summarize my gmail emails", workspaceId: "ws-1" },
+        { ...baseInventory, mcpServers: [service] as Any },
+        { now: () => 123, randomId: () => "plan-sign-in" },
+      );
+    };
+
+    const signedOut = planFor({});
+    expect(signedOut.selectedMcpServers).not.toContain("gmail");
+    expect(signedOut.missingConnections.map((entry) => entry.id)).toContain("gmail");
+
+    const signedIn = planFor({ token: "fixture" });
+    expect(signedIn.selectedMcpServers).toContain("gmail");
+    expect(signedIn.missingConnections.map((entry) => entry.id)).not.toContain("gmail");
+  });
+
   it("auto-selects one enabled generic email source but asks when multiple are available", () => {
     const oneEmailInventory: AgentBuilderInventory = {
       ...baseInventory,

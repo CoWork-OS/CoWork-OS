@@ -322,6 +322,7 @@ describe("MCPClientManager startup optimizations", () => {
         service("new", { oauth: signsIn }),
         service("registered", { clientId: "client", oauth: signsIn }),
         { ...service("signed-in", { token: "fixture", oauth: signsIn }), name: "Depot" },
+        { ...service("sign-in-lost", { oauth: signsIn }), name: "Mint", lastConnectedAt: 1 },
         { ...service("agent-key", { oauth: { grant: "jwt_bearer" } }), name: "Payroll" },
       ];
 
@@ -331,6 +332,8 @@ describe("MCPClientManager startup optimizations", () => {
         ["new", "disconnected"],
         ["registered", "disconnected"],
         ["signed-in", "connected"],
+        // Tried again: the real connection then reports that it needs a new sign-in.
+        ["sign-in-lost", "connected"],
         ["agent-key", "connected"],
       ]);
       expect(MCPSettingsManager.updateServer).not.toHaveBeenCalled();

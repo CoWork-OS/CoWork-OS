@@ -19,6 +19,7 @@ import type {
 import { LLMProviderFactory } from "../agent/llm";
 import type { LLMProvider } from "../agent/llm/types";
 import type { LoadedPlugin } from "../extensions/types";
+import { awaitsFirstSignIn } from "../mcp/first-sign-in";
 import type { MCPServerConfig } from "../mcp/types";
 import { BUILTIN_ACCESS_PROFILE_IDS } from "../../shared/access-profiles";
 
@@ -276,12 +277,17 @@ function serverMatchesAliases(server: MCPServerConfig, aliases: string[]): boole
   return aliases.some((alias) => haystack.includes(alias.toLowerCase()));
 }
 
+/** A service is on from its installation, but the agent can't use it before the first sign-in. */
+function isServerReady(server: MCPServerConfig): boolean {
+  return server.enabled && !awaitsFirstSignIn(server);
+}
+
 function findConnectedServers(
   inventory: AgentBuilderInventory,
   descriptor: IntegrationDescriptor,
 ): MCPServerConfig[] {
   return inventory.mcpServers.filter(
-    (server) => server.enabled && serverMatchesAliases(server, descriptor.serverAliases),
+    (server) => isServerReady(server) && serverMatchesAliases(server, descriptor.serverAliases),
   );
 }
 
@@ -658,7 +664,7 @@ export function buildFallbackAgentPlan(
     ...(template?.studio?.apps?.mcpServers || []),
     ...inferred.selectedMcpServers,
   ]).filter((serverId) =>
-    inventory.mcpServers.some((server) => server.id === serverId && server.enabled),
+    inventory.mcpServers.some((server) => server.id === serverId && isServerReady(server)),
   );
   const name = titleizeAgentName(prompt, template?.name || "Personal Agent");
   const description = prompt || template?.description || "A private CoWork OS agent.";
@@ -839,7 +845,7 @@ export function compressAgentBuilderInventory(
       id: server.id,
       name: server.name,
       description: server.description ? truncate(server.description, 180) : undefined,
-      enabled: server.enabled,
+      enabled: isServerReady(server),
       tools: (server.tools || []).map((tool) => tool.name).slice(0, 24),
     })),
     channels: inventory.channels.slice(0, 40).map((channel) => ({
@@ -1035,7 +1041,7 @@ function normalizePlanFromJson(
 ): AgentBuilderPlan {
   const record = readPlanObject(parsed);
   const enabledServers = new Set(
-    inventory.mcpServers.filter((server) => server.enabled).map((server) => server.id),
+    inventory.mcpServers.filter(isServerReady).map((server) => server.id),
   );
   const skillIds = new Set(
     inventory.skills.filter((skill) => skill.enabled !== false).map((skill) => skill.id),

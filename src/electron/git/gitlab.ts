@@ -250,13 +250,36 @@ async function addMergedCommit(run: RunHostCli, pr: PullRequestRef, mr: Data): P
   mr.mergeCommitSha = readOid(squashed) ?? readOid(sha);
 }
 
+/**
+ * The newest commit of the target branch, which a release review compares with its own. The merge
+ * request itself only says where its branch once left the target.
+ */
+async function branchHead(
+  run: RunHostCli,
+  pr: PullRequestRef,
+  branch: string,
+): Promise<string | undefined> {
+  const project = encodeURIComponent(`${pr.owner}/${pr.repo}`);
+  const { ok, data } = await call(run, [
+    "-X",
+    "GET",
+    `projects/${project}/repository/branches/${encodeURIComponent(branch)}`,
+  ]);
+  return ok ? readOid(record(record(data).commit).id) : undefined;
+}
+
 export async function readMergeRequestStatus(
   run: RunHostCli,
   pr: PullRequestRef,
   now: () => number,
 ): Promise<PullRequestStatusResult> {
   const read = await readMergeRequest(run, pr, now);
-  if (read.ok) return { ok: true, status: read.page.status };
+  if (read.ok) {
+    const { status } = read.page;
+    if (status.state === "open" || status.state === "draft")
+      status.baseSha = await branchHead(run, pr, status.baseBranch);
+    return { ok: true, status };
+  }
   const { reason, message } = read;
   return reason === "gh_missing" || reason === "gh_signed_out" || reason === "not_found"
     ? { ok: false, reason, message }

@@ -73,17 +73,15 @@ export function gitHubRepositoryOf(
     return toPullRequestRef(match[1], match[2], 1);
   };
   const chosen = [...remotes.values()].find((remote) => remote.resolved);
-  const candidates = [
-    chosen?.resolved && chosen.resolved !== "base" ? `github.com/${chosen.resolved}` : undefined,
-    ...[chosen, remotes.get("upstream"), remotes.get("origin")].map(
-      (remote) => remote?.url && describeRemote(remote.url),
-    ),
-  ];
-  for (const candidate of candidates) {
-    const found = parse(candidate);
-    if (found) return { ...onSameHost(found), owner: found.owner, repo: found.repo };
-  }
-  return null;
+  const at = (remote: { url?: string } | undefined) =>
+    remote?.url ? parse(describeRemote(remote.url)) : null;
+  const [upstream, origin] = [at(remotes.get("upstream")), at(remotes.get("origin"))];
+  // A fork is on the host of what it was forked from. An upstream elsewhere is only copied from.
+  const forkedFrom = origin && upstream?.host !== origin.host ? null : upstream;
+  const named =
+    chosen?.resolved && chosen.resolved !== "base" ? parse(`github.com/${chosen.resolved}`) : null;
+  const found = named ?? at(chosen) ?? forkedFrom ?? origin;
+  return found && { ...onSameHost(found), owner: found.owner, repo: found.repo };
 }
 
 interface Answer {

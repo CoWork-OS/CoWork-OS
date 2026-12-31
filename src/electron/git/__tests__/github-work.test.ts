@@ -24,6 +24,13 @@ describe("which repository a checkout belongs to", () => {
     expect(gitHubRepositoryOf(named)).toEqual({ owner: "other", repo: "repo" });
   });
 
+  it("stays with the origin when the upstream is on another host", () => {
+    const upstream = remote("upstream", "https://gitlab.com/big/widgets.git");
+    expect(gitHubRepositoryOf(ORIGIN + upstream)).toEqual(gitHubRepositoryOf(ORIGIN));
+    const elsewhere = remote("origin", "https://git.example.com/acme/widgets.git");
+    expect(gitHubRepositoryOf(elsewhere + upstream)?.host).toBe("gitlab");
+  });
+
   it("reads SSH addresses and aliases, and nothing outside github.com and gitlab.com", () => {
     const of = (url: string) => gitHubRepositoryOf(remote("origin", url));
     expect(of("ssh://git@github.com/acme/widgets")?.repo).toBe("widgets");

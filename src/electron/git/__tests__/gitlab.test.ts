@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { PullRequestRef } from "../../../shared/pull-request-follow-up";
+import type { ReleaseCriteria } from "../../../shared/release-review";
+import { assessRemote } from "../../release-review/remote";
 import { GitHubWorkReader } from "../github-work";
 import {
   acceptMergeRequest,
@@ -157,6 +159,43 @@ describe("reading a merge request", () => {
     expect(await reader.hasCommit(PR, HEAD)).toBe(true);
     expect(await reader.hasCommit(PR, "d".repeat(40))).toBe(false);
     expect(gh).not.toHaveBeenCalled();
+  });
+});
+
+describe("a merge request in a release review", () => {
+  const target = "b".repeat(40);
+  const checked = page({
+    targetBranch: "release/1.0",
+    headPipeline: {
+      sha: HEAD,
+      status: "SUCCESS",
+      jobs: { count: 1, pageInfo: {}, nodes: [{ name: "unit", status: "SUCCESS" }] },
+    },
+  });
+  const assess = async (branch: (at: string) => unknown) => {
+    const reader = new PullRequestStatusReader(vi.fn(), () => 1, glab([checked], branch));
+    const result = await reader.read(PR);
+    if (!result.ok) throw new Error(result.message);
+    const patch = { head: HEAD, branch: "widgets", target, baseBranch: "release/1.0" };
+    const criteria = { requiredChecks: ["unit"] } as ReleaseCriteria;
+    return assessRemote(
+      { at: 1, status: result.status },
+      patch,
+      ["acme/tools/widgets"],
+      criteria,
+      1,
+    );
+  };
+
+  it("counts its checks while the target branch is where the review saw it", async () => {
+    const at = "projects/acme%2Ftools%2Fwidgets/repository/branches/release%2F1.0";
+    const found = await assess((asked) => (asked === at ? { commit: { id: target } } : {}));
+    expect(found).toMatchObject({ checksPassed: true, summary: "Open · 1 named check passed" });
+  });
+
+  it("doesn't once the target moved or can't be read", async () => {
+    for (const answer of [{ commit: { id: "c".repeat(40) } }, {}])
+      expect((await assess(() => answer)).checksPassed).toBe(false);
   });
 });
 

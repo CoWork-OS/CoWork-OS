@@ -9,7 +9,7 @@ remain beneath the selected profile and may pause for approval.
 
 ## Use-Case Gallery
 
-On [Modern and Calm Home](core-desktop-experience.md), select **Browse examples**. On the Terminal welcome screen, select **See how people use CoWork OS**. Open [Finished work](finished-work-examples.md) to explore eight results, download the files or see how each request was written. Choose **Start a draft** to adapt one to your work. CoWork asks before replacing existing text and waits for you to send it.
+On [Modern and Calm Home](core-desktop-experience.md), open the message box's **…** menu and select **Browse examples**. Before your first session it is also below the message box. On the Terminal welcome screen, select **See how people use CoWork OS**. Open [Finished work](finished-work-examples.md) to explore eight results, download the files or see how each request was written. Choose **Start a draft** to adapt one to your work. CoWork asks before replacing existing text and waits for you to send it.
 
 The gallery is also available through **What’s new**. The Build and Bots creation forms open their own prompt tabs.
 

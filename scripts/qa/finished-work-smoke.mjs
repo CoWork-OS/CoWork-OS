@@ -227,7 +227,18 @@ export async function verifyFinishedWork({ app, page, base, capture, resize, pre
       return false;
     };
   });
-  await press(open);
+  // Home hides its ideas while there is a draft; the message box's menu still has the examples.
+  const more = page.locator(".welcome-view").getByRole("button", { name: "More options" });
+  if (revisedHome) {
+    await press(more);
+    await press(page.getByRole("menuitem", { name: "Browse examples" }));
+    await gallery.waitFor();
+    await page.keyboard.press("Escape");
+    await gallery.waitFor({ state: "hidden" });
+    assert(await focused(more), "Escape did not return to the menu button");
+    await press(more);
+    await press(page.getByRole("menuitem", { name: "Browse examples" }));
+  } else await press(open);
   await press(format("Email"), "Space");
   await press(button("Start a draft"));
   await page.waitForFunction(() => window.__replaceDraft.length === 1);

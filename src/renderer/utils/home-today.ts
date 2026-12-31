@@ -795,11 +795,6 @@ export function homeGreeting(now: Date, name?: string): string {
   return trimmed ? `Good ${part}, ${trimmed}` : `Good ${part}`;
 }
 
-/** "Monday, October 12". */
-export function formatHomeDate(now: Date): string {
-  return now.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" });
-}
-
 /**
  * The line under the greeting: how much needs the user, and whether the rest is handled.
  * Offers (a suggested hold, meeting prep) are shown but not counted.

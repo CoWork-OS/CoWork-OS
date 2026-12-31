@@ -255,12 +255,3 @@ html.visual-terminal .welcome-content.repository-start {
 .welcome-content.repository-start .model-label-text {
   max-width: min(168px, 26cqi);
 }
-
-@media (max-height: 730px) {
-  html:root .main-content.work-home .main-body.welcome-view:has(.repository-start) {
-    padding-top: 30px;
-  }
-  .welcome-content.repository-start .work-home-heading {
-    margin-bottom: 18px;
-  }
-}

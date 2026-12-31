@@ -2,7 +2,7 @@
 
 ## What this should solve
 
-A prompt tells you what you could ask for. A finished example lets you judge whether the answer would be worth using. On Home, open **Browse examples** and choose **Finished work**. Pick a format, inspect the result and use **Start a draft** to adapt the approach to your inputs.
+A prompt tells you what you could ask for. A finished example lets you judge whether the answer would be worth using. On Home, open the message box's **…** menu, select **Browse examples** and choose **Finished work**. Pick a format, inspect the result and use **Start a draft** to adapt the approach to your inputs.
 
 The examples are fictional. Nothing in the gallery reads a workspace, calls a model, sends a message or schedules work. The draft stays editable. Using an example carries over the method and quality criteria. The names, figures and conclusions stay in the example.
 

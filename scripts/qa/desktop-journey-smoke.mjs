@@ -316,7 +316,12 @@ async function verifyEntryPoints() {
     await page.locator(".sidebar-notice-card").first().waitFor({ state: "hidden" });
   }
   if (revisedHome) {
-    await press(page.getByRole("button", { name: "Browse examples" }));
+    if (ids.report) {
+      // With sessions to go back to, Home shows only the message box: examples are in its menu.
+      assert.equal(await page.locator(".work-home-starter").count(), 0);
+      await press(page.locator(".welcome-view").getByRole("button", { name: "More options" }));
+      await press(page.getByRole("menuitem", { name: "Browse examples" }));
+    } else await press(page.getByRole("button", { name: "Browse examples" }));
     await page.locator(".use-cases-dialog").waitFor();
     await page.locator(".use-cases-close").click();
     if (!ids.report) {
@@ -393,6 +398,16 @@ async function verifyEditProtection() {
   await page.locator(".artifact-refresh-notice").waitFor({ state: "hidden" });
 }
 
+/** Its project can be collapsed in the sidebar; a search shows the session either way. */
+async function openReport() {
+  const row = page.locator('[data-task-id="' + ids.report + '"]').first();
+  if (await row.isVisible()) return row.click();
+  const search = page.locator('input[aria-label="Search sessions"]');
+  await search.fill(reportTitle);
+  await row.click();
+  await search.fill("");
+}
+
 async function verifyProjectDraft() {
   const taskDraft = "Double-check the inventory before I send the figures.";
   await page.locator(".input-field.input-textarea").fill(taskDraft);
@@ -442,13 +457,7 @@ async function verifyProjectDraft() {
     await startInProject("Field notes");
     await page.locator(".welcome-input").filter({ hasText: otherDraft }).waitFor();
   }
-  // The inactive project is collapsed. Reopen its session directly from Home.
-  if (revisedHome) await press(page.locator(".work-home-row").filter({ hasText: reportTitle }));
-  else
-    await page
-      .locator('[data-task-id="' + ids.report + '"]')
-      .first()
-      .click();
+  await openReport();
   await page.locator(".input-field.input-textarea").filter({ hasText: taskDraft }).waitFor();
   if (visualTheme === "warm") {
     // Focus the waiting session as soon as Home mounts, before its deferred autofocus.
@@ -561,17 +570,9 @@ try {
   if (extended) await page.emulateMedia({ reducedMotion: "reduce" });
   await resize(1400, 880);
   await page.locator(".welcome-view").waitFor();
-  const recentWork = page.locator(".work-home-toggle");
-  if (ids.report && revisedHome) await recentWork.waitFor();
   if (!ids.report && revisedHome) await page.locator(".work-home-starter").first().waitFor();
   await page.evaluate(() => document.fonts.ready.then(() => {}));
   await capture(page, "home");
-  // Recent work starts folded and stays open once asked for, also in the next window.
-  if (ids.report && revisedHome) {
-    assert.equal(await recentWork.getAttribute("aria-expanded"), "false");
-    await press(recentWork);
-    await page.locator(".work-home-row").filter({ hasText: reportTitle }).waitFor();
-  }
   if (scenario === "edges") await verifyTextPreviews();
   if (scenario === "edges" && visualTheme === "calm") {
     const folderMenu = page.locator(".workspace-dropdown");
@@ -651,15 +652,6 @@ try {
         [],
       );
     }
-    if (ids.another && revisedHome) {
-      const longRow = page.locator(".work-home-row").filter({ hasText: longTitle });
-      assert(await longRow.evaluate((row) => row.scrollWidth <= row.clientWidth + 1));
-      assert(
-        await longRow
-          .locator(".work-home-title")
-          .evaluate((title) => title.scrollWidth > title.clientWidth),
-      );
-    }
     const box = await page.locator(".welcome-input").boundingBox();
     assert(box && box.y > 0 && box.y + box.height < 720);
     await verifyEntryPoints();
@@ -671,8 +663,7 @@ try {
         .locator('[data-task-id="' + id + '"]')
         .first()
         .click();
-    if (revisedHome) await press(page.locator(".work-home-row").filter({ hasText: reportTitle }));
-    else await select(ids.report);
+    await openReport();
     const outputs = page.locator(".turn-outputs-file");
     const disclosure = page.locator(".turn-outputs-more");
     await outputs.first().waitFor();
@@ -860,10 +851,7 @@ try {
       await page.locator(".spreadsheet-viewer-close").click();
       await verifyProjectDraft();
       // Project draft checks finish on Home. The fork action belongs to the report.
-      if (scenario === "edges") {
-        if (revisedHome) await press(page.locator(".work-home-row").filter({ hasText: reportTitle }));
-        else await select(ids.report);
-      }
+      if (scenario === "edges") await openReport();
     }
     if (scenario === "edges") {
       const link = page.getByRole("link", { name: "Sales report", exact: true }).first();

@@ -8918,6 +8918,29 @@ function MainContentComponent({
               </span>
             </button>
           </div>
+          {/* Terminal has a link for this below its message box. */}
+          {!isTerminal && (
+            <div className="overflow-menu-item" role="none">
+              <button
+                className="goal-mode-toggle menu-tooltip-target"
+                style={{ margin: 0 }}
+                onClick={() => {
+                  setOverflowSubmenu(null);
+                  setShowOverflowMenu(false);
+                  // The row goes with the menu, so closing the gallery returns here instead.
+                  overflowToggleBtnRef.current?.focus();
+                  setUseCasesOpen(true);
+                }}
+                data-tooltip="Finished work and prompts to start from"
+                role="menuitem"
+                data-overflow-menu-item
+              >
+                <span className="goal-mode-toggle-text">
+                  <span className="goal-mode-label">Browse examples</span>
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       )}
       {showOverflowMenu && renderWelcomeOverflowSubmenu()}
@@ -9025,9 +9048,7 @@ function MainContentComponent({
             {!isTerminal && (
               <HomeHeading
                 name={agentContext.userName}
-                returning={
-                  hasToday || homeSessions.recent.length > 0 || homeSessions.needsYou.length > 0
-                }
+                returning={hasToday || homeSessions.hasRecent || homeSessions.needsYou.length > 0}
               />
             )}
 

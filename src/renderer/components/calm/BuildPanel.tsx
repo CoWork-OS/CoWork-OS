@@ -67,6 +67,7 @@ import {
   stageBuildFiles,
   type BuildDraft,
 } from "./build-draft";
+import "../MainContent/work-home.css";
 
 /** Where a build runs: its checkout, and for Build Compare the shared commit and check. */
 export type BuildCheckoutOptions = Pick<
@@ -148,19 +149,19 @@ const BUILD_STARTERS = [
   {
     id: "dashboard",
     icon: LayoutDashboard,
-    title: "Dashboard from a spreadsheet",
+    title: "Dashboard",
     prompt: "Turn a spreadsheet I'll share into an interactive dashboard with filters and KPIs.",
   },
   {
     id: "tool",
     icon: AppWindow,
-    title: "Small internal tool",
+    title: "Internal tool",
     prompt: "Build a small internal tool for my team. I'll describe what it should do.",
   },
   {
     id: "tracker",
     icon: Gauge,
-    title: "Live status tracker",
+    title: "Status tracker",
     prompt: "Build a live status tracker that shows what is on track, at risk and blocked.",
   },
 ];
@@ -592,12 +593,12 @@ export function BuildPanel({
         }}
       />
       <div className="calm-view-inner calm-build-inner">
-        <h1 className="calm-greeting calm-build-title">What should we build?</h1>
-        <p className="calm-view-subtitle">
-          {programComparison
-            ? "Build the same app in two branches. Review each result before merging."
-            : "Describe a dashboard, tool or small app."}
-        </p>
+        <h1 className="work-home-heading">What should we build?</h1>
+        {programComparison && (
+          <p className="calm-view-subtitle">
+            Build the same app in two branches. Review each result before merging.
+          </p>
+        )}
 
         <form
           className="calm-build-composer"
@@ -832,24 +833,32 @@ export function BuildPanel({
             </p>
           </details>
         ) : null}
-        <div className="calm-build-starters">
-          {BUILD_STARTERS.map((starter) => {
-            const Icon = starter.icon;
-            return (
+        {/* One quiet line. The starters go once there is something to build or to go back to. */}
+        <div className="calm-build-ideas">
+          {!value.trim() &&
+            recentBuilds.length === 0 &&
+            BUILD_STARTERS.map(({ id, icon: Icon, title, prompt }) => (
               <button
-                key={starter.id}
+                key={id}
                 type="button"
-                className="calm-build-starter"
+                title={prompt}
                 onClick={() => {
-                  setValue(starter.prompt);
+                  setValue(prompt);
                   inputRef.current?.focus();
                 }}
               >
-                <Icon size={18} aria-hidden="true" />
-                <span>{starter.title}</span>
+                <Icon size={14} aria-hidden="true" />
+                {title}
               </button>
-            );
-          })}
+            ))}
+          <button type="button" onClick={() => setUseCasesOpen(true)}>
+            Browse examples
+          </button>
+          {onOpenPersonalApps && (
+            <button type="button" onClick={() => onOpenPersonalApps(value.trim())}>
+              Build a personal app
+            </button>
+          )}
         </div>
 
         {workspace && worktreeAvailable && (
@@ -887,25 +896,6 @@ export function BuildPanel({
             </ul>
           </section>
         )}
-
-        <div className="calm-build-links">
-          <button
-            type="button"
-            className="use-cases-link use-cases-welcome-link"
-            onClick={() => setUseCasesOpen(true)}
-          >
-            See what people build with CoWork OS
-          </button>
-          {onOpenPersonalApps && (
-            <button
-              type="button"
-              className="use-cases-link use-cases-welcome-link"
-              onClick={() => onOpenPersonalApps(value.trim())}
-            >
-              Build a personal app
-            </button>
-          )}
-        </div>
       </div>
     </main>
   );

@@ -3214,14 +3214,13 @@ export function App() {
   // Only the home screen lists sessions; keep the reference stable across task updates
   // that don't change what it shows, so the memoized workspace view doesn't re-render.
   const homeSessionsRef = useRef<HomeSessions>(EMPTY_HOME_SESSIONS);
-  const [homeWorkspaces, setHomeWorkspaces] = useState<ReadonlyMap<string, Workspace>>();
   const homeSessions = useMemo(() => {
     const next = selectedTask
       ? EMPTY_HOME_SESSIONS
-      : buildHomeSessions(tasks, Date.now(), attentionWaiting, homeWorkspaces);
+      : buildHomeSessions(tasks, Date.now(), attentionWaiting);
     if (!sameHomeSessions(homeSessionsRef.current, next)) homeSessionsRef.current = next;
     return homeSessionsRef.current;
-  }, [selectedTask, tasks, attentionWaiting, homeWorkspaces]);
+  }, [selectedTask, tasks, attentionWaiting]);
   // Everything running, waiting on the user or blocked, for the right panel's "In flight".
   const inFlight = useInFlight(tasks, attentionSnapshot.items);
   // Browser sessions only: the tab title and favicon show how many sessions wait on you.
@@ -9359,7 +9358,6 @@ export function App() {
             onSelectTask: handleSelectTaskFromShell,
             onNewSession: () => void handleNewSessionRef.current(),
             onNewProjectSession: handleNewProjectSession,
-            onKnownWorkspaces: setHomeWorkspaces,
             onProjectWorkspaceIdsChange: handleSidebarProjectWorkspaceIdsChange,
             onSessionOrderChange: handleSidebarSessionOrderChange,
           }
@@ -10834,7 +10832,6 @@ export function App() {
                 }}
                 onNewSession={handleNewSession}
                 onNewProjectSession={handleNewProjectSession}
-                onKnownWorkspaces={setHomeWorkspaces}
                 onOpenBotMemory={handleOpenBotMemory}
                 onTasksChanged={refreshTaskLists}
                 onLoadMoreTasks={loadMoreTasks}

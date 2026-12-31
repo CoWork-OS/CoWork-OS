@@ -6,11 +6,11 @@ A person opening CoWork should be able to start a task in the right folder, pick
 
 ## From Home to a result
 
-In this sample workspace, the supplier update is waiting for a decision. Select it to read the question, or open **Spring collection sales** to check the figures.
+In this sample workspace, the supplier update is waiting for a decision. Select it on Home to read the question, or open **Spring collection sales** in the sidebar to check the figures.
 
-From Home, choose **Browse examples** and open the [finished spreadsheet](finished-work-examples.md). It uses the same figures. Clear **Include linen** to see how one product line changes the conclusion.
+From Home, open the message box's **…** menu, choose **Browse examples** and open the [finished spreadsheet](finished-work-examples.md). It uses the same figures. Clear **Include linen** to see how one product line changes the conclusion.
 
-![Home with one paused supplier update above four recent sessions](../.github/screenshots/work-home.png)
+![Home with a centered message box above one paused supplier update](../.github/screenshots/work-home.png)
 
 Open **April sales.csv** beside the answer to compare the totals. The file row keeps **March/Notes.md** and **April/Notes.md** distinct. Select **+2 more** to see the rest of the turn.
 
@@ -26,7 +26,7 @@ We considered three starting points.
 
 - A blank composer maximizes space for a new thought. It leaves returning users hunting through history.
 - A dashboard of everything in the workspace exposes more information. It competes with the current task and adds new loading states.
-- **A composer followed by a short list of real work** keeps the next action predictable. A new user gets editable examples. A returning user gets outstanding decisions, live work and sessions they can reopen. Larger lists remain available through search. We chose this approach for Modern and Calm. Terminal keeps its quick starts.
+- **A composer followed only by what waits for the user** keeps the next action predictable. A new user gets one line of editable examples. A returning user gets outstanding decisions. The sidebar already lists live and recent work, so Home does not repeat it. We chose this approach for Modern and Calm. Terminal keeps its quick starts.
 
 ## Implementation order
 
@@ -49,7 +49,7 @@ We considered three starting points.
 
 | Moment | Behavior to preserve |
 | --- | --- |
-| Open Home | Modern shows up to two waiting sessions before expansion and four recent sessions, with live work first. Calm keeps its decision cards. Opening a session never answers a question or resumes a run. |
+| Open Home | One heading and the message box sit near the middle of the window and stay there when a draft grows or something appears below. Modern shows up to two waiting sessions before expansion. Calm keeps its decision cards. Opening a session never answers a question or resumes a run. |
 | Start work | Choose **Add folder**, or use the plus beside a project. An unsent project draft belongs to that folder. Each existing conversation keeps its own draft. Selecting an example from the gallery asks before replacing text. |
 | Find work | **Search CoWork** opens global search. **Filter sessions** narrows the sidebar. **What’s new** keeps announcements available below the work. |
 | Reply | An ordinary pause with an explanation in the conversation puts **Stop task** next to **Paused**. Requests for access, decisions and recovery keep their specific controls. A draft can be written while the host is settling a run. |

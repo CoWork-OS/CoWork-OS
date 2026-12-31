@@ -100,7 +100,7 @@ describe("connector idempotent writes", () => {
     expect(creates).toBe(1);
     expect(retry.structuredContent).toMatchObject({ status: "already_exists" });
     expect(body(retry).data).toEqual({ id: "10001", key: "OPS-1" });
-    const search = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/search"));
+    const search = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/search/jql"));
     expect(JSON.parse(String(search![1].body)).jql).toBe(
       'project = "OPS" AND summary ~ "\\"Rotate keys\\"" AND created >= -1d ORDER BY created DESC',
     );

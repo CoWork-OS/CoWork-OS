@@ -227,7 +227,8 @@ class FinanceDataClient {
   }
 
   private async request(tool: string, params: Record<string, any>): Promise<any> {
-    const url = new URL(this.endpoint(tool), this.baseUrl);
+    // new URL(path, base) would drop a path in the base address.
+    const url = new URL(`${this.baseUrl}${this.endpoint(tool)}`);
     for (const [key, value] of Object.entries(params)) {
       if (value === undefined || value === null || value === "") continue;
       if (typeof value === "object") {

@@ -5,6 +5,7 @@ import { DEFAULT_TYPOGRAPHY } from "../../../shared/typography";
 import { AppearanceSettings } from "../../components/AppearanceSettings";
 import { GeneralSettings } from "../../components/GeneralSettings";
 import { TraySettings } from "../../components/TraySettings";
+import { WorktreeSettings } from "../../components/WorktreeSettings";
 import { showLanguage } from "../language";
 
 const noop = () => {};
@@ -51,6 +52,7 @@ const SCREENS = {
   appearance: () => <AppearanceSettings {...appearanceProps} />,
   notifications: () => <TraySettings section="notifications" />,
   shortcuts: () => <TraySettings section="shortcuts" />,
+  worktree: () => <WorktreeSettings />,
 };
 
 /** Names and code, which stay as they are in every language. */
@@ -79,6 +81,8 @@ const NOT_TRANSLATED = new Set([
   "Sosumi",
   "Submarine",
   "Tink",
+  "cowork/",
+  "[cowork] ",
 ]);
 
 /** Everything a person can read on the screen or hear from a screen reader. */

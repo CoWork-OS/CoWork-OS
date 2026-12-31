@@ -38,7 +38,6 @@ const INTERCEPTABLE_SHORTCUTS = [
 export class ShortcutGuard {
   private registeredAccelerators: string[] = [];
   private _active = false;
-  private escapeRegistered = false;
   private onEscapePress: (() => void) | null = null;
 
   get isActive(): boolean {
@@ -76,7 +75,6 @@ export class ShortcutGuard {
           this.onEscapePress?.();
         });
         if (ok) {
-          this.escapeRegistered = true;
           this.registeredAccelerators.push("Escape");
         }
       } catch {
@@ -92,7 +90,6 @@ export class ShortcutGuard {
     if (!this._active) return;
     this._active = false;
     this.onEscapePress = null;
-    this.escapeRegistered = false;
     const globalShortcut = getGlobalShortcut();
     if (!globalShortcut) {
       this.registeredAccelerators = [];

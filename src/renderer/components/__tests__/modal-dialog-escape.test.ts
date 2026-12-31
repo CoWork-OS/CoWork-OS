@@ -42,7 +42,7 @@ class FakeElement {
   isConnected = true;
   constructor(
     private readonly items: FakeElement[] = [],
-    private readonly disclosure = false,
+    readonly disclosure = false,
   ) {}
   focus() {
     fakeDocument.activeElement = this;

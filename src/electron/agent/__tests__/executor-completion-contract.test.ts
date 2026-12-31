@@ -176,7 +176,6 @@ function createExecuteHarness(options: HarnessOptions) {
   executor.sandboxRunner = { cleanup: vi.fn() };
   executor.killShellProcess = vi.fn().mockReturnValue(true);
   executor.maybeHandleScheduleSlashCommand = vi.fn(async () => false);
-  executor.isCompanionPrompt = vi.fn().mockReturnValue(false);
   executor.analyzeTask = vi.fn(async () => ({}));
   executor.dispatchMentionedAgentsAfterPlanning = vi.fn(async () => undefined);
   executor.verifySuccessCriteria = vi.fn(async () => ({ success: true, message: "ok" }));
@@ -3238,7 +3237,6 @@ Recommendation: update docs/automation.md because scheduled task docs are stale.
     executor.pendingLoopStrategySwitchMessage = "";
     executor.appendConversationHistory = vi.fn();
     executor.executePlan = vi.fn(async () => undefined);
-    executor.maybeCompactBeforeContinuation = vi.fn(async () => undefined);
     executor.assessContinuationWindow = vi.fn(() => ({
       progressScore: 0.6,
       loopRiskIndex: 0.2,

@@ -427,22 +427,6 @@ export const MAILBOX_STATEMENTS = {
              AND t.local_inbox_hidden = 0
            ORDER BY t.cleanup_candidate DESC, t.last_message_at DESC
            LIMIT 4`,
-  searchMailboxRows_1: `SELECT thread_id, attachment_id, snippet(mailbox_search_records_fts, 7, '[', ']', ' … ', 16) AS snippet,
-                    subject, sender, body, attachment_filename, attachment_text, bm25(mailbox_search_records_fts) AS fts_score
-             FROM mailbox_search_records_fts
-             WHERE mailbox_search_records_fts MATCH ?
-             ORDER BY fts_score ASC
-             LIMIT ?`,
-  searchMailboxRows_2: `SELECT DISTINCT t.id AS thread_id, ma.id AS attachment_id,
-                COALESCE(ma.filename, t.snippet) AS snippet,
-                0 AS score
-         FROM mailbox_threads t
-         LEFT JOIN mailbox_messages m ON m.thread_id = t.id
-         LEFT JOIN mailbox_attachments ma ON ma.thread_id = t.id
-         LEFT JOIN mailbox_attachment_text mat ON mat.attachment_id = ma.id
-         WHERE LOWER(t.subject || ' ' || t.snippet || ' ' || COALESCE(m.body_text, '') || ' ' || COALESCE(ma.filename, '') || ' ' || COALESCE(mat.text_content, '')) LIKE ?
-         ORDER BY t.last_message_at DESC
-         LIMIT ?`,
   createSentFollowupDrafts_1: `SELECT
            t.id,
            t.account_id,

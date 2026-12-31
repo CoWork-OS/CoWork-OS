@@ -718,30 +718,6 @@ export class FileTools {
     }
   }
 
-  private isInsideWorkspace(absolutePath: string): boolean {
-    const normalizedWorkspace = path.resolve(this.workspace.path);
-    const normalizedPath = path.resolve(absolutePath);
-    const relative = path.relative(normalizedWorkspace, normalizedPath);
-    return !relativePathEscapes(relative);
-  }
-
-  private isInsideWorkspaceRealpathAware(absolutePath: string): boolean {
-    if (this.isInsideWorkspace(absolutePath)) return true;
-
-    try {
-      const workspaceReal = fsSync.realpathSync.native
-        ? fsSync.realpathSync.native(this.workspace.path)
-        : fsSync.realpathSync(this.workspace.path);
-      const pathReal = fsSync.realpathSync.native
-        ? fsSync.realpathSync.native(absolutePath)
-        : fsSync.realpathSync(absolutePath);
-      const relative = path.relative(path.resolve(workspaceReal), path.resolve(pathReal));
-      return !relativePathEscapes(relative);
-    } catch {
-      return false;
-    }
-  }
-
   private assertResolvedPathAllowed(
     absolutePath: string,
     operation: AccessFilesystemOperation,

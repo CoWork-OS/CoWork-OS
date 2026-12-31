@@ -2788,8 +2788,6 @@ if (isMacSafeStorageMigrationWorker) {
           coreMemoryDistillRunRepo,
           coreMemoryScopeStateRepo,
           automationProfileRepo,
-          hostWorkspaceRepository,
-          coreMemoryScopeResolver,
         );
         coreFailureMiningService = new CoreFailureMiningService(
           coreTraceRepo,

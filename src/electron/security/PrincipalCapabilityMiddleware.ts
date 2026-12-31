@@ -26,7 +26,7 @@ export class PrincipalCapabilityMiddleware {
   private readonly artifacts: ArtifactRepository;
 
   constructor(
-    private readonly db: Database.Database,
+    db: Database.Database,
     private readonly memberships: SessionMembershipService = new SessionMembershipService(db),
   ) {
     this.approvals = new ApprovalRepository(db);

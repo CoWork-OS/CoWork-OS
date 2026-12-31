@@ -20,11 +20,7 @@ import { authorizationFingerprint } from "../security/authorization-identity";
  * Main entry point for multi-channel messaging support.
  * Manages channel adapters, routing, and sessions.
  */
-import {
-  ChannelRepository,
-  ChannelSessionRepository,
-  ChannelUserRepository,
-} from "../database/repository-facades";
+import { ChannelRepository, ChannelUserRepository } from "../database/repository-facades";
 import { ChannelMessageRepository } from "../database/repository-facades";
 import type { BrowserWindow } from "electron";
 import type Database from "better-sqlite3";
@@ -144,14 +140,12 @@ function withTimeout<T>(
  * Channel Gateway - Main class for managing multi-channel messaging
  */
 export class ChannelGateway {
-  private db: Database.Database;
   private router: MessageRouter;
   private securityManager: SecurityManager;
   private sessionManager: SessionManager;
   private channelRepo: ChannelRepository;
   private teamsReferenceRepo: InstanceType<typeof TeamsConversationReferenceRepository>;
   private userRepo: ChannelUserRepository;
-  private sessionRepo: ChannelSessionRepository;
   private messageRepo: ChannelMessageRepository;
   private config: GatewayConfig;
   private initialized = false;
@@ -167,7 +161,6 @@ export class ChannelGateway {
   }
 
   constructor(db: Database.Database, config: GatewayConfig = {}) {
-    this.db = db;
     this.config = { ...DEFAULT_CONFIG, ...config };
 
     // Initialize components
@@ -177,7 +170,6 @@ export class ChannelGateway {
     this.channelRepo = new ChannelRepository(db);
     this.teamsReferenceRepo = new TeamsConversationReferenceRepository(db);
     this.userRepo = new ChannelUserRepository(db);
-    this.sessionRepo = new ChannelSessionRepository(db);
     this.messageRepo = new ChannelMessageRepository(db);
 
     // Listen for agent daemon events to send responses back to channels

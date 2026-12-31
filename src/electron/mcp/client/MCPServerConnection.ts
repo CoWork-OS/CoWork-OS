@@ -1038,12 +1038,26 @@ export class MCPServerConnection extends EventEmitter {
     if (!this.transport || this.status !== "connected") return;
 
     try {
-      const result = await this.transport!.sendRequest(MCP_METHODS.TOOLS_LIST);
-      this.setTools(result.tools || []);
-      this.emit("tools_changed", this.exposedTools);
+      await this.requestTools();
     } catch (error) {
       logger.warn("Failed to refresh tools:", error);
     }
+  }
+
+  /** Whether the server still answers, asked with something it said it offers. Throws if not. */
+  async checkAnswers(): Promise<void> {
+    if (!this.transport || this.status !== "connected") throw new Error("Not connected");
+    const offers = this.serverInfo?.capabilities;
+    if (offers?.tools) await this.requestTools();
+    else if (offers?.resources) await this.transport.sendRequest(MCP_METHODS.RESOURCES_LIST);
+    else if (offers?.prompts) await this.transport.sendRequest(MCP_METHODS.PROMPTS_LIST);
+  }
+
+  private async requestTools(): Promise<void> {
+    if (!this.transport) throw new Error("Not connected");
+    const result = await this.transport.sendRequest(MCP_METHODS.TOOLS_LIST);
+    this.setTools(result.tools || []);
+    this.emit("tools_changed", this.exposedTools);
   }
 
   /**

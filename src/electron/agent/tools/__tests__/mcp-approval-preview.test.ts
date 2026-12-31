@@ -26,8 +26,38 @@ describe("buildMcpApprovalPresentation", () => {
     );
     expect(presentation.approvalPreview).toEqual({
       label: "Arguments",
-      text: JSON.stringify(NAME_CHANGE, null, 2),
+      text: `{
+  "workersId": "693618e08cc11000cb2ec622bc370001",
+  "proposedName": {
+    "firstName": "Logan Test",
+    "lastName": "McNeil",
+    "country": { "id": "bc33aa3152ec42d4995f4791a106ed09" }
+  }
+}`,
     });
+    expect(JSON.parse(presentation.approvalPreview!.text)).toEqual(NAME_CHANGE);
+  });
+
+  it("shows a nested title within the lines the card shows before it folds", () => {
+    const page = (content: string) => ({
+      creation_mode: "draft",
+      allow_async: false,
+      pages: [{ properties: { title: "Plan" }, content }],
+    });
+    const shown = (input: unknown) =>
+      buildMcpApprovalPresentation("mcp_create_pages", "Notes", input).approvalPreview!.text;
+    expect(shown(page("Short.")).split("\n")).toHaveLength(5);
+    const long = shown(page("A long text. ".repeat(20)));
+    expect(long.split("\n").slice(0, 6).join("\n")).toContain('"title": "Plan"');
+    const odd = {
+      a: [],
+      b: {},
+      c: null,
+      d: [1, "x\ny", { e: false }],
+      "k y": "\u202e",
+      f: undefined,
+    };
+    expect(JSON.parse(shown(odd))).toEqual(JSON.parse(JSON.stringify(odd)));
   });
 
   it("says so when the call has no arguments", () => {

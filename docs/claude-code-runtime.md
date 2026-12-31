@@ -93,7 +93,7 @@ Turn on **Let Claude Code use my connectors and skills** in its settings to let 
 
 | Tool | What it does |
 | --- | --- |
-| `connector_tools` | Lists the connected services, or finds their tools |
+| `connector_tools` | Lists the connected services, or finds their tools: the best matches in full, others by name |
 | `connector_call` | Calls one tool of a connector |
 | `skill_find`, `skill_read` | Finds a skill and reads its instructions |
 

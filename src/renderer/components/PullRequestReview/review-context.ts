@@ -5,6 +5,8 @@ import { ipcErrorMessage } from "../../utils/ipc-error-message";
 /** What the parts of one pull request's page share. */
 export interface ReviewContextValue {
   target: PullRequestTarget;
+  /** The GitHub account that what is sent goes out as. */
+  account: string;
   /** Reads the pull request again, after something was sent. */
   reload: () => Promise<void>;
   /** The comment box that was just opened takes the focus once. */

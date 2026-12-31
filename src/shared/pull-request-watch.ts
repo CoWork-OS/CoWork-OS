@@ -24,6 +24,7 @@ export const PULL_REQUEST_WATCH_CHANNELS = {
   LIST: "pull-request-watch:list",
   START: "pull-request-watch:start",
   STOP: "pull-request-watch:stop",
+  ACCOUNT: "pull-request-watch:account",
   MERGE: "pull-request-watch:merge",
   REMOVE_CHECKOUT: "pull-request-watch:remove-checkout",
   CHANGED: "pull-request-watch:changed",

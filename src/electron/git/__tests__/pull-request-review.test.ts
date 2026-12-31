@@ -14,6 +14,7 @@ const PR = {
 };
 const HEAD = "a".repeat(40);
 const NEWER = "b".repeat(40);
+const ME = "sam-work";
 const SECRET = "Our plan nobody else knows";
 
 type Json = Record<string, unknown>;
@@ -68,6 +69,7 @@ function github() {
     fileHead: HEAD,
     patch: "@@ -1,2 +1,2 @@\n one\n-two\n+2",
     down: false,
+    account: ME,
     sent: [] as Array<{ query: string; input: Json }>,
     send: (_input: Json, apply: () => Answer): Answer => apply(),
   };
@@ -105,6 +107,8 @@ function github() {
   };
   const run = vi.fn<RunGh>(async (args, options) => {
     if (server.down) return DOWN;
+    const data = { viewer: { login: server.account } };
+    if (args.includes("query={viewer{login}}")) return ok({ data });
     if (!options?.input)
       return ok([
         {
@@ -123,7 +127,7 @@ function github() {
       return server.send(input, () => apply(query, input));
     }
     if (query.includes("node(id")) return ok({ data: { node: server.pr.reviewThreads.nodes[0] } });
-    return ok({ data: { repository: { pullRequest: server.pr } } });
+    return ok({ data: { ...data, repository: { pullRequest: server.pr } } });
   });
   const service = new PullRequestReviewService({ run, wait: async () => undefined });
   const open = async () => {
@@ -177,7 +181,7 @@ describe("sending a review", () => {
   it("sends everything in one request on standard input, and logs none of it", async () => {
     const { server, run, service, open } = github();
     await open();
-    expect(await service.submit(PR, review())).toEqual({ ok: true });
+    expect(await service.submit(PR, review(), ME)).toEqual({ ok: true });
     expect(server.sent.map(({ input }) => input)).toEqual([
       {
         pullRequestId: "PR_1",
@@ -189,7 +193,7 @@ describe("sending a review", () => {
     ]);
     expect(JSON.stringify(run.mock.calls.map(([args]) => args))).not.toContain(SECRET);
     server.send = () => refused("Something new");
-    await service.submit(PR, review());
+    await service.submit(PR, review(), ME);
     expect(JSON.stringify(Object.values(log).flatMap((one) => one.mock.calls))).toMatch(
       /acme\/widgets#7/,
     );
@@ -200,13 +204,13 @@ describe("sending a review", () => {
 
   it("sends nothing about a commit nobody read", async () => {
     const { server, service, open } = github();
-    expect(await service.submit(PR, review())).toMatchObject({ reason: "refused" });
+    expect(await service.submit(PR, review(), ME)).toMatchObject({ reason: "refused" });
     await open();
-    expect(await service.submit(PR, review({ headSha: NEWER }))).toMatchObject({
+    expect(await service.submit(PR, review({ headSha: NEWER }), ME)).toMatchObject({
       reason: "newer_commit",
     });
     server.pr.headRefOid = NEWER;
-    expect(await service.submit(PR, review())).toMatchObject({ reason: "newer_commit" });
+    expect(await service.submit(PR, review(), ME)).toMatchObject({ reason: "newer_commit" });
     expect(server.sent).toEqual([]);
   });
 
@@ -218,12 +222,12 @@ describe("sending a review", () => {
     const { server, service, open } = github();
     await open();
     const [comment] = review().comments;
-    expect(await service.submit(PR, review({ comments: [{ ...comment, ...more }] }))).toMatchObject(
-      {
-        reason: "refused",
-        message: expect.stringContaining("isn't in the changes"),
-      },
-    );
+    expect(
+      await service.submit(PR, review({ comments: [{ ...comment, ...more }] }), ME),
+    ).toMatchObject({
+      reason: "refused",
+      message: expect.stringContaining("isn't in the changes"),
+    });
     expect(server.sent).toEqual([]);
   });
 
@@ -231,19 +235,19 @@ describe("sending a review", () => {
     const { server, service, open } = github();
     await open();
     server.pr.state = "MERGED";
-    expect(await service.submit(PR, review({ event: "APPROVE" }))).toMatchObject({
+    expect(await service.submit(PR, review({ event: "APPROVE" }), ME)).toMatchObject({
       reason: "refused",
       message: expect.stringContaining("merged"),
     });
     server.pr.state = "OPEN";
     server.pr.unfinished.totalCount = 1;
-    expect(await service.submit(PR, review())).toMatchObject({
+    expect(await service.submit(PR, review(), ME)).toMatchObject({
       message: expect.stringContaining("unfinished review"),
     });
     server.pr.unfinished.totalCount = 0;
     server.pr.viewerDidAuthor = true;
     await service.read(PR);
-    expect(await service.submit(PR, review({ event: "APPROVE" }))).toMatchObject({
+    expect(await service.submit(PR, review({ event: "APPROVE" }), ME)).toMatchObject({
       message: expect.stringContaining("You opened"),
     });
     expect(server.sent).toEqual([]);
@@ -253,8 +257,8 @@ describe("sending a review", () => {
     const { server, service, open } = github();
     await open();
     const [first, second] = await Promise.all([
-      service.submit(PR, review()),
-      service.submit(PR, review()),
+      service.submit(PR, review(), ME),
+      service.submit(PR, review(), ME),
     ]);
     expect(first).toEqual({ ok: true });
     expect(second).toMatchObject({ reason: "refused" });
@@ -268,9 +272,9 @@ describe("sending a review", () => {
       apply();
       return DOWN;
     };
-    expect(await service.submit(PR, review())).toEqual({ ok: true });
+    expect(await service.submit(PR, review(), ME)).toEqual({ ok: true });
     server.send = () => DOWN;
-    expect(await service.submit(PR, review())).toMatchObject({
+    expect(await service.submit(PR, review(), ME)).toMatchObject({
       reason: "failed",
       message: expect.stringContaining("Nothing was sent"),
     });
@@ -284,9 +288,9 @@ describe("sending a review", () => {
       server.down = true;
       return DOWN;
     };
-    expect(await service.submit(PR, review())).toMatchObject({ reason: "unclear" });
+    expect(await service.submit(PR, review(), ME)).toMatchObject({ reason: "unclear" });
     server.down = false;
-    expect(await service.submit(PR, review())).toMatchObject({ ok: true });
+    expect(await service.submit(PR, review(), ME)).toMatchObject({ ok: true });
     expect(server.sent).toHaveLength(1);
   });
 
@@ -298,9 +302,9 @@ describe("sending a review", () => {
       late = () => void apply();
       return DOWN;
     };
-    expect(await service.submit(PR, review())).toMatchObject({ ok: false, reason: "failed" });
+    expect(await service.submit(PR, review(), ME)).toMatchObject({ ok: false, reason: "failed" });
     late();
-    expect(await service.submit(PR, review())).toMatchObject({
+    expect(await service.submit(PR, review(), ME)).toMatchObject({
       ok: true,
       note: expect.stringContaining("already"),
     });
@@ -312,7 +316,7 @@ describe("sending a review", () => {
     await open();
     server.send = () => DOWN;
     const only = review({ body: "" });
-    expect(await service.submit(PR, only)).toMatchObject({ ok: false, reason: "failed" });
+    expect(await service.submit(PR, only, ME)).toMatchObject({ ok: false, reason: "failed" });
     // What GitHub keeps for a reply: a review with one comment and no text.
     server.pr.reviews.nodes.push({
       id: "reply",
@@ -323,7 +327,7 @@ describe("sending a review", () => {
       comments: { totalCount: 1, nodes: [{ body: "Good point" }] },
     });
     server.send = (_input, apply) => apply();
-    expect(await service.submit(PR, only)).toEqual({ ok: true });
+    expect(await service.submit(PR, only, ME)).toEqual({ ok: true });
     expect(server.sent).toHaveLength(2);
   });
 
@@ -331,7 +335,7 @@ describe("sending a review", () => {
     const { server, service, open } = github();
     await open();
     server.send = () => refused("Comments are locked");
-    expect(await service.submit(PR, review())).toMatchObject({
+    expect(await service.submit(PR, review(), ME)).toMatchObject({
       reason: "refused",
       message: "GitHub refused it: Comments are locked",
     });
@@ -339,18 +343,62 @@ describe("sending a review", () => {
   });
 });
 
+describe("the account it goes out as", () => {
+  it("is the one the page was read with", async () => {
+    const { service } = github();
+    expect(await service.read(PR)).toMatchObject({ ok: true, page: { account: ME } });
+  });
+
+  it("sends nothing once another account is active, or none can be read", async () => {
+    const { server, service, open } = github();
+    await open();
+    for (const [account, message] of [
+      ["sam-home", "The active GitHub account is now sam-home, not sam-work. Nothing was sent."],
+      ["", "CoWork couldn't read which GitHub account is active. Nothing was sent."],
+    ]) {
+      server.account = account;
+      const refusal = { ok: false, reason: "account_changed", message };
+      expect(await service.submit(PR, review(), ME)).toEqual(refusal);
+      expect(await service.reply(PR, "T1", "Hi", ME)).toEqual(refusal);
+    }
+    // What counts is the name on screen, also when the page was read again since.
+    server.account = "sam-home";
+    await service.read(PR);
+    expect(await service.submit(PR, review(), ME)).toMatchObject({ reason: "account_changed" });
+    expect(server.sent).toEqual([]);
+    expect(await service.reply(PR, "T1", "Hi", "sam-home")).toEqual({ ok: true });
+  });
+
+  it("is named when GitHub shows it no such pull request", async () => {
+    const message = "Could not resolve to a Repository";
+    const run: RunGh = async () => ({
+      code: 1,
+      stderr: `gh: ${message}`,
+      stdout: JSON.stringify({
+        data: { viewer: { login: ME }, repository: null },
+        errors: [{ message }],
+      }),
+    });
+    expect(await new PullRequestReviewService({ run }).read(PR)).toEqual({
+      ok: false,
+      reason: "not_found",
+      message: "GitHub couldn't find this pull request, or the account sam-work can't see it.",
+    });
+  });
+});
+
 describe("line conversations", () => {
   it("replies and resolves only in those that were read and allow it", async () => {
     const { server, service } = github();
-    expect(await service.reply(PR, "T1", "Hi")).toMatchObject({ reason: "refused" });
+    expect(await service.reply(PR, "T1", "Hi", ME)).toMatchObject({ reason: "refused" });
     await service.read(PR);
     for (const id of ["T2", "T9"]) {
-      expect(await service.reply(PR, id, "Hi")).toMatchObject({ reason: "refused" });
+      expect(await service.reply(PR, id, "Hi", ME)).toMatchObject({ reason: "refused" });
       expect(await service.resolve(PR, id, true)).toMatchObject({ reason: "refused" });
     }
     expect(await service.resolve(PR, "T1", false)).toMatchObject({ reason: "refused" });
     expect(server.sent).toEqual([]);
-    expect(await service.reply(PR, "T1", "Hi")).toEqual({ ok: true });
+    expect(await service.reply(PR, "T1", "Hi", ME)).toEqual({ ok: true });
     expect(await service.resolve(PR, "T1", true)).toEqual({ ok: true });
     expect(server.sent.map(({ input }) => input)).toEqual([
       { pullRequestReviewThreadId: "T1", body: "Hi" },
@@ -366,10 +414,10 @@ describe("line conversations", () => {
       late = () => void apply();
       return DOWN;
     };
-    expect(await service.reply(PR, "T1", "Hi")).toMatchObject({ ok: false, reason: "failed" });
+    expect(await service.reply(PR, "T1", "Hi", ME)).toMatchObject({ ok: false, reason: "failed" });
     late();
     await service.read(PR);
-    expect(await service.reply(PR, "T1", "Hi")).toMatchObject({ ok: true });
+    expect(await service.reply(PR, "T1", "Hi", ME)).toMatchObject({ ok: true });
     expect(server.sent).toHaveLength(1);
   });
 
@@ -381,9 +429,9 @@ describe("line conversations", () => {
       server.down = true;
       return DOWN;
     };
-    expect(await service.reply(PR, "T1", "Hi")).toMatchObject({ reason: "unclear" });
+    expect(await service.reply(PR, "T1", "Hi", ME)).toMatchObject({ reason: "unclear" });
     server.down = false;
-    expect(await service.reply(PR, "T1", "Hi")).toMatchObject({ ok: true });
+    expect(await service.reply(PR, "T1", "Hi", ME)).toMatchObject({ ok: true });
     expect(server.sent).toHaveLength(1);
   });
 });

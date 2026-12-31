@@ -309,6 +309,17 @@ describe("GitHubWorkReader", () => {
     expect(work.projects[0].error).toBeUndefined();
   });
 
+  it("names the account that can't see a repository", async () => {
+    const { reader, run } = setup();
+    run.mockResolvedValue({
+      code: 1,
+      stdout: '{"data":{"viewer":{"login":"sam-home"},"repository":null}}',
+      stderr: "gh: Could not resolve to a Repository",
+    });
+    const [project] = (await reader.read()).projects;
+    expect(project.error).toBe("The GitHub account sam-home can't see this repository.");
+  });
+
   it("uses an answer that is only partly refused", async () => {
     const { reader, run } = setup();
     run.mockResolvedValue({ ...answer([pull(1)], true), code: 1, stderr: "search was refused" });

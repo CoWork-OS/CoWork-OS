@@ -22,8 +22,11 @@ const target = z
 const headSha = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/);
 const written = z.string().max(MAX_REVIEW_TEXT).regex(/\S/, "is empty");
 const threadId = z.string().regex(/^[\w=+/-]{1,200}$/);
+/** The account the window showed. It is only compared with the active one. */
+const account = z.string().max(100);
 const atCommit = target.extend({ headSha });
-const review = atCommit.extend({
+const merge = atCommit.extend({ account });
+const review = merge.extend({
   event: z.enum(["COMMENT", "APPROVE", "REQUEST_CHANGES"]),
   body: z.string().max(MAX_REVIEW_TEXT),
   comments: z
@@ -39,7 +42,7 @@ const review = atCommit.extend({
     )
     .max(MAX_REVIEW_COMMENTS),
 });
-const reply = target.extend({ threadId, body: written });
+const reply = target.extend({ threadId, body: written, account });
 const resolve = target.extend({ threadId, resolved: z.boolean() });
 
 /**
@@ -52,7 +55,12 @@ export function setupPullRequestReviewHandlers(deps: {
   opened(taskId: string, pr: PullRequestRef): Promise<boolean>;
   /** Sessions that may have opened it. */
   sessionsOn(pr: PullRequestRef, branch?: string): Promise<string[]>;
-  merge(openedBy: string | null, url: string, headSha: string): Promise<PullRequestMergeResult>;
+  merge(
+    openedBy: string | null,
+    url: string,
+    headSha: string,
+    account: string,
+  ): Promise<PullRequestMergeResult>;
   isOwner(event: IpcMainInvokeEvent): boolean;
   authorizeTask(
     event: IpcMainInvokeEvent,
@@ -105,12 +113,14 @@ export function setupPullRequestReviewHandlers(deps: {
 
   handle(C.READ, target, (pr) => service.read(pr));
   handle(C.FILES, atCommit, (pr, input) => service.files(pr, input.headSha));
-  handle(C.SUBMIT, review, (pr, { headSha, event, body, comments }) =>
-    service.submit(pr, { headSha, event, body, comments }),
+  handle(C.SUBMIT, review, (pr, { headSha, event, body, comments, account }) =>
+    service.submit(pr, { headSha, event, body, comments }, account),
   );
-  handle(C.REPLY, reply, (pr, input) => service.reply(pr, input.threadId, input.body));
+  handle(C.REPLY, reply, (pr, input) =>
+    service.reply(pr, input.threadId, input.body, input.account),
+  );
   handle(C.RESOLVE, resolve, (pr, input) => service.resolve(pr, input.threadId, input.resolved));
-  handle(C.MERGE, atCommit, async (pr, input) =>
-    deps.merge(await openerOf(pr, input.taskId), pr.url, input.headSha),
+  handle(C.MERGE, merge, async (pr, input) =>
+    deps.merge(await openerOf(pr, input.taskId), pr.url, input.headSha, input.account),
   );
 }

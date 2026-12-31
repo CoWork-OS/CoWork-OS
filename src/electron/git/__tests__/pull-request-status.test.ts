@@ -102,6 +102,18 @@ describe("PullRequestStatusReader", () => {
     });
   });
 
+  it("names the account that can't see the pull request", async () => {
+    const reader = new PullRequestStatusReader(async (args) =>
+      args[0] === "api"
+        ? { code: 0, stdout: '{"data":{"viewer":{"login":"sam-home"}}}', stderr: "" }
+        : { code: 1, stdout: "", stderr: "GraphQL: Could not resolve to a Repository" },
+    );
+    expect(await reader.read(PR)).toMatchObject({
+      reason: "not_found",
+      message: "GitHub couldn't find this pull request, or the account sam-home can't see it.",
+    });
+  });
+
   it("knows which commits a pull request has, and says no when it can't tell", async () => {
     const answers = [
       { ...ok(), stdout: JSON.stringify({ commits: [{ oid: "a" }, null, { oid: "b" }] }) },

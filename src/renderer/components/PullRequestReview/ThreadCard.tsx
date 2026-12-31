@@ -11,6 +11,7 @@ import { pullRequestDrafts, useDraft } from "../../state/pull-request-draft-stor
 import { formatHomeSessionTime } from "../../utils/home-sessions";
 import { PatchLines } from "../BranchReview/CandidatePatch";
 import { GitHubMarkdown, Sentence } from "./GitHubMarkdown";
+import { SendsAs } from "./SendsAs";
 import { textBoxKeys, useReview, useSend } from "./review-context";
 
 export const TOO_LONG = `At most ${MAX_REVIEW_TEXT.toLocaleString("en-US")} characters fit in one comment.`;
@@ -64,7 +65,7 @@ export function NoteBody({ note }: { note: PullRequestNote }) {
 
 /** The reply button or box; `children` are the thread's other actions, kept in the same row. */
 function Reply({ thread, children }: { thread: PullRequestThread; children?: ReactNode }) {
-  const { target, reload } = useReview();
+  const { target, account, reload } = useReview();
   const text = useDraft(target.url, (draft) => draft.replies[thread.id] ?? "");
   const [open, setOpen] = useState(text !== "");
   const { busy, message, send } = useSend();
@@ -78,8 +79,10 @@ function Reply({ thread, children }: { thread: PullRequestThread; children?: Rea
   const reply = async () => {
     if (!text.trim() || problem) return;
     const result = await send(() =>
-      window.electronAPI.replyToPullRequestThread(target, thread.id, text),
+      window.electronAPI.replyToPullRequestThread(target, thread.id, text, account),
     );
+    // The name beside the button is out of date then.
+    if (result && !result.ok && result.reason === "account_changed") await reload();
     if (!result?.ok) return;
     if ((pullRequestDrafts.get(target.url).replies[thread.id] ?? "") === text) {
       pullRequestDrafts.setReply(target.url, thread.id, "");
@@ -143,6 +146,7 @@ function Reply({ thread, children }: { thread: PullRequestThread; children?: Rea
           Cancel
         </button>
         {children}
+        <SendsAs account={account} />
       </div>
     </div>
   );

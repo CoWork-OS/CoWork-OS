@@ -8,6 +8,7 @@ import {
   type PullRequestRef,
   type PullRequestStatusResult,
 } from "../../shared/pull-request-follow-up";
+import { accountIn, cannotSee } from "../../shared/pull-request-review";
 import { secretCliEnv } from "../security/secret-references/secret-cli";
 
 /** A status younger than this is reused instead of asking GitHub again. */
@@ -114,7 +115,29 @@ export function ghProblem(
   return /rate limit/.test(text) ? "rate_limited" : "failed";
 }
 
-function failure(stderr: string): PullRequestStatusResult {
+/**
+ * The account `gh` acts as on github.com now, or "". GitHub says who it is, so a token from the
+ * environment counts too, and no token is read here.
+ */
+export async function activeAccount(
+  run: RunGh,
+): Promise<{ account: string; out: Awaited<ReturnType<RunGh>> }> {
+  const out = await run([
+    "api",
+    "graphql",
+    "--hostname",
+    "github.com",
+    "-f",
+    "query={viewer{login}}",
+  ]);
+  try {
+    return { account: accountIn(JSON.parse(out.stdout)), out };
+  } catch {
+    return { account: "", out };
+  }
+}
+
+async function failure(stderr: string, run: RunGh): Promise<PullRequestStatusResult> {
   const reason = ghProblem({ stderr });
   if (reason === "gh_signed_out")
     return {
@@ -126,7 +149,7 @@ function failure(stderr: string): PullRequestStatusResult {
     return {
       ok: false,
       reason: "not_found",
-      message: "GitHub couldn't find this pull request, or your account can't see it.",
+      message: cannotSee((await activeAccount(run)).account),
     };
   return { ok: false, reason: "failed", message: "Couldn't read this pull request's status." };
 }
@@ -181,7 +204,7 @@ export class PullRequestStatusReader {
         message: "Install the GitHub CLI (`gh`) and sign in to see this pull request's status.",
       };
     } else if (out.code !== 0) {
-      result = failure(out.stderr);
+      result = await failure(out.stderr, this.run);
     } else {
       let parsed: unknown;
       try {

@@ -50,7 +50,8 @@ const deps = {
 };
 const send = (name: string, data?: unknown) => handlers.get(name)!({ sender: { id: 5 } }, data);
 const comment = { path: "a.ts", line: 1, side: "RIGHT", body: "Hm" };
-const review = { url, headSha, event: "COMMENT", body: "", comments: [comment] };
+const account = "sam";
+const review = { url, headSha, account, event: "COMMENT", body: "", comments: [comment] };
 const touched = () => Object.values(service).some((method) => method.mock.calls.length > 0);
 
 describe("pull request review IPC", () => {
@@ -98,30 +99,38 @@ describe("pull request review IPC", () => {
       [C.SUBMIT, { ...review, comments: [{ ...comment, side: "BOTH" }] }],
       [C.SUBMIT, { ...review, comments: [{ ...comment, line: 0 }] }],
       [C.SUBMIT, { ...review, comments: [{ ...comment, body: " \n" }] }],
-      [C.REPLY, { url, threadId: "T1", body: " " }],
-      [C.REPLY, { url, threadId: "T1 --flag", body: "Hi" }],
+      [C.REPLY, { url, threadId: "T1", body: " ", account }],
+      [C.REPLY, { url, threadId: "T1 --flag", body: "Hi", account }],
       [C.RESOLVE, { url, threadId: "T1", resolved: "yes" }],
-      [C.MERGE, { url, headSha, method: "admin" }],
+      [C.MERGE, { url, headSha, account, method: "admin" }],
+      // Without the account the window showed, nothing says who sends it.
+      [C.SUBMIT, { ...review, account: undefined }],
+      [C.REPLY, { url, threadId: "T1", body: "Hi" }],
+      [C.MERGE, { url, headSha }],
     ];
     for (const [name, input] of wrong) await expect(send(name, input)).rejects.toThrow();
     expect(touched()).toBe(false);
     expect(deps.merge).not.toHaveBeenCalled();
     await send(C.SUBMIT, review);
-    expect(service.submit).toHaveBeenCalledWith(expect.objectContaining({ number: 7 }), {
-      headSha,
-      event: "COMMENT",
-      body: "",
-      comments: [comment],
-    });
+    expect(service.submit).toHaveBeenCalledWith(
+      expect.objectContaining({ number: 7 }),
+      {
+        headSha,
+        event: "COMMENT",
+        body: "",
+        comments: [comment],
+      },
+      account,
+    );
   });
 
   it("merges with the session that opened it, whoever asks", async () => {
-    await send(C.MERGE, { url, headSha });
-    expect(deps.merge).toHaveBeenLastCalledWith(null, url, headSha);
+    await send(C.MERGE, { url, headSha, account });
+    expect(deps.merge).toHaveBeenLastCalledWith(null, url, headSha, account);
     deps.sessionsOn.mockResolvedValue(["unrelated", opener]);
     deps.opened.mockImplementation(async (id) => id === opener);
-    await send(C.MERGE, { url, headSha, taskId });
-    expect(deps.merge).toHaveBeenLastCalledWith(opener, url, headSha);
+    await send(C.MERGE, { url, headSha, taskId, account });
+    expect(deps.merge).toHaveBeenLastCalledWith(opener, url, headSha, account);
     expect(deps.sessionsOn).toHaveBeenLastCalledWith(expect.anything(), "widgets");
   });
 });

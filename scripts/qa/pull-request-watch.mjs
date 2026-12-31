@@ -47,6 +47,7 @@ const install = (app, pullRequest) =>
       qa.calls.push(args);
       let out = qa.pullRequest;
       if (args[0] === "repo") out = { squashMergeAllowed: true, viewerDefaultMergeMethod: "SQUASH" };
+      if (args[0] === "api") out = { data: { viewer: { login: "local-fixture" } } };
       if (args[1] === "merge") {
         const same = args[args.indexOf("--match-head-commit") + 1] === qa.pullRequest.headRefOid;
         if (same) qa.pullRequest = { ...qa.pullRequest, state: "MERGED" };
@@ -203,7 +204,7 @@ export default async function pullRequestWatch(context) {
 
   // The row has moved on to the new commit, so the next press merges that one.
   await page.getByRole("button", { name: "Merge…" }).click();
-  await page.getByText("Merge commit ccccccc into main?").waitFor();
+  await page.getByText("Merge commit ccccccc into main as local-fixture?").waitFor();
   await shot("6-confirm");
   await page.getByRole("button", { name: "Merge", exact: true }).click();
   await until(async () => (await watches()).length === 0, "the watch to end after the merge");

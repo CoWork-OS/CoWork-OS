@@ -14,6 +14,9 @@ import {
   PULL_REQUEST_THREAD_QUERY,
   REOPEN_THREAD,
   RESOLVE_THREAD,
+  accountIn,
+  accountProblem,
+  cannotSee,
   nodes,
   pullRequestIn,
   quoteOf,
@@ -35,7 +38,7 @@ import {
 } from "../../shared/pull-request-review";
 import { visibleText, type PullRequestRef } from "../../shared/pull-request-follow-up";
 import { createLogger } from "../utils/logger";
-import { ghProblem, type RunGh } from "./pull-request-status";
+import { activeAccount, ghProblem, type RunGh } from "./pull-request-status";
 
 const logger = createLogger("PullRequestReview");
 
@@ -78,10 +81,9 @@ interface SentReply {
 
 const STATES = { COMMENT: "COMMENTED", APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED" };
 
-const PROBLEMS: Record<ReturnType<typeof ghProblem>, string> = {
+const PROBLEMS: Record<Exclude<ReturnType<typeof ghProblem>, "not_found">, string> = {
   gh_missing: "Install the GitHub CLI (`gh`), then run `gh auth login` in a terminal.",
   gh_signed_out: "Run `gh auth login` in a terminal, then try again.",
-  not_found: "GitHub couldn't find this pull request, or your account can't see it.",
   rate_limited: "GitHub's hourly limit is reached. Try again later.",
   failed: "GitHub didn't answer. Try again.",
 };
@@ -176,8 +178,15 @@ export class PullRequestReviewService {
     return fail("newer_commit", "This pull request is changing right now. Refresh in a moment.");
   }
 
-  /** Sends one review, at most once, for exactly the commit the person read. */
-  async submit(pr: PullRequestRef, review: PullRequestReview): Promise<PullRequestSendResult> {
+  /**
+   * Sends one review, at most once, for exactly the commit the person read, and only as the
+   * account they were shown.
+   */
+  async submit(
+    pr: PullRequestRef,
+    review: PullRequestReview,
+    account: string,
+  ): Promise<PullRequestSendResult> {
     const key = keyOf(pr);
     return this.oneAtATime(`${key} review`, async () => {
       const shown = this.last.get(key);
@@ -193,7 +202,7 @@ export class PullRequestReviewService {
       if (misplaced)
         return fail("refused", "A comment is on a line that isn't in the changes. Refresh first.");
 
-      const now = await this.state(pr);
+      const now = await this.state(pr, account);
       if (!now.ok) return { ...now, message: `${now.message} Nothing was sent.` };
       const earlier = this.unclearReviews.get(key);
       if (earlier) {
@@ -237,7 +246,7 @@ export class PullRequestReviewService {
           }),
         taken: (data) => record(record(data.addPullRequestReview).pullRequestReview).id,
         arrived: async () => {
-          const after = await this.state(pr);
+          const after = await this.state(pr, account);
           return after.ok ? after.reviews.some((one) => arrivedAs(one, sent)) : undefined;
         },
       });
@@ -246,7 +255,13 @@ export class PullRequestReviewService {
     });
   }
 
-  async reply(pr: PullRequestRef, threadId: string, body: string): Promise<PullRequestSendResult> {
+  /** Sends one reply, only as the account the person was shown. */
+  async reply(
+    pr: PullRequestRef,
+    threadId: string,
+    body: string,
+    account: string,
+  ): Promise<PullRequestSendResult> {
     return this.oneAtATime(`${keyOf(pr)} ${threadId}`, async () => {
       const thread = this.last.get(keyOf(pr))?.threads.get(threadId);
       if (!thread) return REFRESH_FIRST;
@@ -254,6 +269,14 @@ export class PullRequestReviewService {
       if (!body.trim() || body.length > MAX_REVIEW_TEXT)
         return fail("refused", "Write a reply first, of at most 60,000 characters.");
       const earlier = this.unclearReplies.get(threadId);
+      const active = await activeAccount(this.deps.run);
+      if (active.out.code !== 0) {
+        if (earlier?.body === body) return unclear("reply");
+        const problem = this.problem(pr, "read the account for", active);
+        return { ...problem, message: `${problem.message} Nothing was sent.` };
+      }
+      const changed = accountProblem(account, active.account);
+      if (changed) return fail("account_changed", `${changed} Nothing was sent.`);
       // The page may have been read again since, and then shows a reply that arrived late.
       const known =
         earlier?.body === body ? earlier.known : new Set(thread.notes.map((note) => note.id));
@@ -375,10 +398,16 @@ export class PullRequestReviewService {
     return node ? record(node) : undefined;
   }
 
-  /** What of a pull request can have changed since it was read. */
-  private async state(pr: PullRequestRef) {
+  /** What of a pull request can have changed since it was read, also who `shownAs` is now. */
+  private async state(pr: PullRequestRef, shownAs?: string) {
     const asked = await this.ask(PULL_REQUEST_STATE_QUERY, numbered(pr));
+    // Before anything else: another account may not even see the pull request.
+    const active = accountIn(asked.answer);
     const found = pullRequestIn(asked.answer);
+    if (shownAs !== undefined && (active || found)) {
+      const changed = accountProblem(shownAs, active);
+      if (changed) return fail("account_changed", changed);
+    }
     const headSha = readOid(found?.headRefOid);
     if (!found || !headSha) return this.problem(pr, "read", asked);
     return {
@@ -419,7 +448,7 @@ export class PullRequestReviewService {
     const read = readPullRequestFiles(answers.map((answer) => answer.page));
     if (read) return { ok: true, ...read };
     const failed = answers.find((answer) => !Array.isArray(answer.page))!;
-    return this.problem(pr, "read the files of", { out: failed.out });
+    return this.problem(pr, "read the files of", { out: failed.out }, page.account);
   }
 
   /** Adds the checks after the first hundred, so a failing one can't hide there. */
@@ -453,10 +482,15 @@ export class PullRequestReviewService {
     return { answer, errors, out };
   }
 
-  private problem(pr: PullRequestRef, what: string, { out }: Pick<Asked, "out">) {
+  private problem(
+    pr: PullRequestRef,
+    what: string,
+    { out, answer }: Pick<Asked, "out"> & Partial<Asked>,
+    account = accountIn(answer),
+  ) {
     const reason = ghProblem(out);
     logger.warn(`Couldn't ${what} ${nameOf(pr)} (exit ${out.code}).`);
-    return fail(reason, PROBLEMS[reason]);
+    return fail(reason, reason === "not_found" ? cannotSee(account) : PROBLEMS[reason]);
   }
 }
 

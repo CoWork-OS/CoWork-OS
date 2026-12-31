@@ -91,6 +91,8 @@ export interface PullRequestPage {
   body: string;
   author: string;
   bot?: boolean;
+  /** The GitHub account that read it, and that anything sent from here goes out as. */
+  account: string;
   /** The person opened it. GitHub then takes only comments from them. */
   mine: boolean;
   createdAt: number;
@@ -137,6 +139,8 @@ export type PullRequestProblem =
   | "failed"
   /** It has a newer commit than the one shown. */
   | "newer_commit"
+  /** Another GitHub account is active than the one shown. */
+  | "account_changed"
   /** GitHub or a rule here said no. Nothing was sent, or nothing was taken. */
   | "refused"
   /** Nobody knows yet whether GitHub took it. */
@@ -172,7 +176,8 @@ const CHECK_FIELDS = `totalCount pageInfo{hasNextPage endCursor} nodes{__typenam
   ...on CheckRun{name status conclusion detailsUrl url checkSuite{workflowRun{workflow{name}}}}
   ...on StatusContext{context state targetUrl}}`;
 const VARIABLES = "$owner:String!,$name:String!,$number:Int!";
-const PULL_REQUEST = "repository(owner:$owner,name:$name){pullRequest(number:$number)";
+const PULL_REQUEST =
+  "viewer{login} repository(owner:$owner,name:$name){pullRequest(number:$number)";
 const AUTHOR = "author{login __typename}";
 
 export const PULL_REQUEST_PAGE_QUERY = `query(${VARIABLES}){${PULL_REQUEST}{
@@ -359,6 +364,19 @@ export const pullRequestIn = (answer: unknown): Data | null => {
   return found ? record(found) : null;
 };
 
+/** The account that asked, in an answer to a query with `viewer{login}`; "" when it isn't there. */
+export const accountIn = (answer: unknown): string =>
+  visibleText(record(record(record(answer).data).viewer).login, 100);
+
+/** Why nothing may be sent as `shown`, the account the person saw, now that `active` is used. */
+export function accountProblem(shown: string, active: string): string | undefined {
+  if (!shown || !active) return "CoWork couldn't read which GitHub account is active.";
+  return shown === active ? undefined : `The active GitHub account is now ${active}, not ${shown}.`;
+}
+
+export const cannotSee = (account: string): string =>
+  `GitHub couldn't find this pull request, or ${account ? `the account ${account}` : "your account"} can't see it.`;
+
 /**
  * Reads GitHub's answer to {@link PULL_REQUEST_PAGE_QUERY}, or null when it isn't the pull request
  * that was asked for. The id stays in the main process.
@@ -414,6 +432,7 @@ export function readPullRequestPage(
       body: text(pr.body),
       author: visibleText(author.login, 100) || "ghost",
       ...(author.__typename === "Bot" ? { bot: true } : {}),
+      account: accountIn(answer),
       mine: pr.viewerDidAuthor === true,
       createdAt: time(pr.createdAt),
       ...(headOwner ? { headOwner } : {}),

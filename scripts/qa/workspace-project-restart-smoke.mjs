@@ -20,6 +20,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { _electron } from "playwright";
 import { closeDisposableDesktop, launchCoworkDesktop } from "./electron-launch.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);

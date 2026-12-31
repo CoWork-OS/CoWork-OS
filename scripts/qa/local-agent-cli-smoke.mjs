@@ -18,12 +18,15 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { useQaTemp } from "./qa-temp.mjs";
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const compiled = path.join(repo, "dist/electron/electron/agent/claude-code");
 assert(fs.existsSync(path.join(compiled, "runner.js")), "Run npm run build:electron first");
 const longWait = process.argv.includes("--long-wait");
 
+// The program writes and runs shell scripts, which antivirus software stops at in the usual place.
+useQaTemp();
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cowork-local-agent-")));
 const home = path.join(base, "home");
 const config = path.join(base, "config");

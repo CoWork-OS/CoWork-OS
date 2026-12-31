@@ -9,6 +9,9 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { spawn, spawnSync, execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);

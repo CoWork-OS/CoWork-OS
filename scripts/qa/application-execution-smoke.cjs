@@ -4,6 +4,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+
+require("./qa-temp.mjs").useQaTemp();
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-application-smoke-"));
 process.env.COWORK_USER_DATA_DIR = path.join(root, "profile");
 process.env.COWORK_HEADLESS = "1";

@@ -5,6 +5,9 @@ import path from "node:path";
 import crypto from "node:crypto";
 import os from "node:os";
 import assert from "node:assert/strict";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 async function verify(root) {
   process.env.COWORK_USER_DATA_DIR = root;

@@ -5,6 +5,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { Worker } from "node:worker_threads";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const compiled = (name) => path.join(root, "dist/daemon/electron", name);

@@ -10,6 +10,9 @@ import { resolve, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { chromium } from "playwright";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const decisionOnly = process.argv.includes("--decision-only");
 const fixture = await mkdtemp(join(await realpath(tmpdir()), "cowork-inbox-smoke-"));

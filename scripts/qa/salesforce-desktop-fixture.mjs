@@ -10,6 +10,9 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);

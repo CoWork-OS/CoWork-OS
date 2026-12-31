@@ -6,6 +6,8 @@ const path = require("node:path");
 const http = require("node:http");
 const dns = require("node:dns").promises;
 const { app, BrowserWindow, session } = require("electron");
+
+require("./qa-temp.mjs").useQaTemp();
 const temporary = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-canvas-security-"));
 process.env.COWORK_USER_DATA_DIR = temporary;
 app.setPath("userData", temporary);

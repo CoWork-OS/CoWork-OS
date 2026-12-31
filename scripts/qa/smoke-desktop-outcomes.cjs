@@ -9,6 +9,8 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { _electron } = require("playwright");
 const { closeDisposableDesktop } = require("./electron-launch.mjs");
 
+require("./qa-temp.mjs").useQaTemp();
+
 const root = path.resolve(__dirname, "../..");
 const packagedExecutable = process.env.COWORK_QA_DESKTOP_EXECUTABLE;
 if (packagedExecutable)

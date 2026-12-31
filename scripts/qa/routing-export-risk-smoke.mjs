@@ -9,6 +9,9 @@ import { pathToFileURL } from "node:url";
 import { _electron } from "playwright";
 import { createServer } from "vite";
 import { launchCoworkDesktop } from "./electron-launch.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = process.cwd();
 const require = createRequire(import.meta.url);

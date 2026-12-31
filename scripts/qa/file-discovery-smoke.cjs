@@ -8,6 +8,8 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { performance } = require("node:perf_hooks");
 const assert = require("node:assert/strict");
+
+require("./qa-temp.mjs").useQaTemp();
 const repo = path.resolve(__dirname, "../..");
 const flag = (name, fallback) => {
   const index = process.argv.indexOf(name);

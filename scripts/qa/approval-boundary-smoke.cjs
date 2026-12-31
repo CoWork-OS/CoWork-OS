@@ -7,6 +7,8 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
+require("./qa-temp.mjs").useQaTemp();
+
 const repo = path.resolve(__dirname, "../..");
 const root = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-approval-smoke-"));
 process.env.COWORK_USER_DATA_DIR = path.join(root, "profile");

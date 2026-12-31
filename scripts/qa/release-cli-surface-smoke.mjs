@@ -6,6 +6,9 @@ import path from "node:path";
 import http from "node:http";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const pkg = path.resolve(process.argv[2] || process.cwd());
 assert.ok(fs.existsSync(path.join(pkg, "bin/cowork-cli.js")), "Expected an installed package");

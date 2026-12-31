@@ -8,6 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { waitForFirstWindow } from "./qa/desktop-smoke-readiness.mjs";
+import { useQaTemp } from "./qa/qa-temp.mjs";
+
+useQaTemp();
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const DEFAULT_RELEASE_DIR = path.join(ROOT, "release");

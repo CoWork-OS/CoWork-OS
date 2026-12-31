@@ -10,6 +10,9 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);

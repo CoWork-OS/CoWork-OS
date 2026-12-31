@@ -17,6 +17,8 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 
+require("./qa-temp.mjs").useQaTemp();
+
 const root = path.resolve(__dirname, "../..");
 const daemonEntry = path.join(root, "dist/daemon/daemon/main.js");
 assert.ok(fs.existsSync(daemonEntry), "Run npm run build:daemon first.");

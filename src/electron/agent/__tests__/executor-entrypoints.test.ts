@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { TaskExecutor } from "../executor";
+import { LLMProviderFactory } from "../llm/provider-factory";
 import { testToolAttemptStore } from "./helpers/tool-attempt-store";
 import { describeArrivedEvent } from "../event-wait";
 import { composerFollowUpProvenance } from "../follow-up-provenance";
@@ -116,7 +117,7 @@ describe("TaskExecutor entrypoint guards", () => {
     executor.applyRuntimeTaskProjectionToTask = () => ({});
     executor.daemon = followUpCompletionHost();
     executor.emitEvent = vi.fn();
-    executor.buildFollowUpResultSummary = () => "Updated and verified the budget.";
+    executor.turnReplies = ["Updated and verified the budget."];
     await executor.finalizeFollowUpCompletion("Completed");
     expect(executor.task.terminalStatus).toBe("partial_success");
     expect(executor.task.resultSummary).toContain("expected 135.00");
@@ -249,6 +250,55 @@ describe("TaskExecutor entrypoint guards", () => {
     expect(executor.applyIntentFilter(tools).map((tool: Any) => tool.name)).toEqual(["read_file"]);
   });
 
+  it("keeps the Studio tools of a film agent through a narrow task-intent filter", () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = { id: "camera-task", agentConfig: { taskIntent: "advice" } };
+    executor.getEffectiveTaskDomain = () => "auto";
+    executor.getToolPolicyContext = () => ({});
+    executor.hasMessagingChannelIntent = () => false;
+    executor.capToolCount = (tools: Any[]) => tools;
+    const tools = [
+      { name: "read_file" },
+      { name: "studio_job_start" },
+      { name: "studio_wait" },
+      { name: "canvas_create" },
+    ];
+
+    expect(executor.applyIntentFilter(tools).map((tool: Any) => tool.name)).toEqual([
+      "read_file",
+      "studio_job_start",
+      "studio_wait",
+    ]);
+  });
+
+  it.each([
+    ["other agents only", "", "Render shot 3", "required_decision_followup"],
+    ["the person too", "Take the second one", "USER UPDATE:\nTake the second one", null],
+    ["no crew message", null, "USER UPDATE:\nWhole message", null],
+  ])("settles an open question with the person's words: %s", (_label, words, prompt, reason) => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = { id: "camera-task", prompt: "Render shot 3" };
+    executor.daemon = { updateTask: vi.fn() };
+    executor.lastAwaitingUserInputReasonCode = "required_decision_followup";
+    executor.lastRequiredDecisionPrompt = "Which light do you want?";
+    executor.takeUserAnswer("Whole message", words);
+    expect(executor.task.prompt.endsWith(prompt)).toBe(true);
+    expect(executor.lastAwaitingUserInputReasonCode).toBe(reason);
+    expect(executor.hasUserAddressedRequiredDecision("Which light do you want?")).toBe(!reason);
+  });
+
+  it("keeps workspace preflight open until the director replies", () => {
+    const executor = Object.create(TaskExecutor.prototype) as Any;
+    executor.task = { id: "camera-task", prompt: "Render shot 3" };
+    executor.lastPauseReason = "workspace_unavailable";
+    executor.workspacePreflightAcknowledged = false;
+    executor.takeUserAnswer("A report from the crew", "");
+    expect(executor.workspacePreflightAcknowledged).toBe(false);
+    executor.takeUserAnswer("A report and a reply", "Use this workspace");
+    expect(executor.workspacePreflightAcknowledged).toBe(true);
+    expect(executor.task.prompt).toBe("Render shot 3\n\nUSER UPDATE:\nUse this workspace");
+  });
+
   it("keeps verified bot messaging available for an inbound handoff without delegation keywords", () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = {
@@ -367,7 +417,7 @@ describe("TaskExecutor entrypoint guards", () => {
     });
   });
 
-  describe("admin tools after a follow-up", () => {
+  describe("follow-up admission and admin tools", () => {
     const tools = [{ name: "read_file" }, { name: "add_behavioral_rule" }];
     const RULE_REQUEST = "Add a behavioral rule: always answer in French.";
     const createExecutor = (task: Any) => {
@@ -399,6 +449,151 @@ describe("TaskExecutor entrypoint guards", () => {
       );
     const exposed = (executor: Any) =>
       executor.applyAdaptiveToolAvailabilityFilter(tools).map((tool: Any) => tool.name);
+
+    describe("Studio provider turns", () => {
+      const pin = { providerType: "openai", modelKey: "gpt-6-astra", modelPinned: true } as const;
+      const api = { ...pin, openai: { authMethod: "api_key", apiKey: "fixture" } } as const;
+      const plan = { ...pin, openai: { authMethod: "oauth", accessToken: "fixture" } } as const;
+      const other = {
+        providerType: "openai-compatible",
+        modelKey: "scripted-model",
+        openaiCompatible: { baseUrl: "http://127.0.0.1:8080/v1", model: "scripted-model" },
+      } as const;
+      const prepare = (modelKey: string = pin.modelKey) => {
+        const executor = createExecutor({
+          id: "studio",
+          title: "Check",
+          prompt: "Check the output",
+          agentConfig: { ...pin, modelKey, studioInitialTurn: "automatic" },
+        });
+        executor.restoreLostTemporaryFolder = vi.fn();
+        executor.appendTaskContextNote = vi.fn();
+        executor.executeUnlocked = vi.fn();
+        executor.abortController = new AbortController();
+        executor.modelId = modelKey;
+        const createMessage = vi.fn(async () => ({
+          content: [{ type: "text", text: "Done" }],
+          stopReason: "end_turn",
+          usage: { inputTokens: 2, outputTokens: 1 },
+        }));
+        executor.provider = { type: "openai", createMessage };
+        const request = () =>
+          executor.createMessageWithTimeout(
+            {
+              model: modelKey,
+              messages: [{ role: "user", content: "Check" }],
+              outputTokenCap: 64,
+              maxTokens: 64,
+            },
+            1000,
+            "test",
+          );
+        return { executor, createMessage, request };
+      };
+
+      it.each([
+        { reason: "a switch to ChatGPT", changed: plan, error: "Only you can start" },
+        { reason: "removal of the API key", changed: other, error: "Reconnect its provider" },
+      ])("stops a queued first wake after $reason before execution", async ({ changed, error }) => {
+        const settings = vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(api);
+        try {
+          const { executor, createMessage, request } = prepare();
+          executor.executeUnlocked.mockImplementation(request);
+          settings.mockReturnValue(changed);
+          await expect(executor.execute()).rejects.toThrow(error);
+          expect(executor.executeUnlocked).not.toHaveBeenCalled();
+          expect(createMessage).not.toHaveBeenCalled();
+        } finally {
+          settings.mockRestore();
+        }
+      });
+
+      it("rechecks a wake between calls and lets the person explicitly continue on the plan", async () => {
+        const settings = vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(api);
+        try {
+          const { executor, createMessage, request } = prepare();
+          executor.executeUnlocked.mockImplementation(request);
+          await executor.execute();
+          expect(createMessage).toHaveBeenCalledOnce();
+          executor.daemon.waitForTimelineCapacity = async () => settings.mockReturnValue(plan);
+          await expect(request()).rejects.toThrow("Only you can start");
+          expect(createMessage).toHaveBeenCalledOnce();
+          await sendFollowUp(executor, "Please continue", { messageSource: "user" });
+          await request();
+          expect(createMessage).toHaveBeenCalledTimes(2);
+
+          settings.mockReturnValue(api);
+          await sendFollowUp(executor, "Another automatic turn", {
+            messageSource: "agent",
+            notificationKind: "studio",
+          });
+          settings.mockReturnValue(other);
+          executor.daemon.waitForTimelineCapacity = undefined;
+          await expect(request()).rejects.toThrow("Reconnect its provider");
+          expect(createMessage).toHaveBeenCalledTimes(2);
+        } finally {
+          settings.mockRestore();
+        }
+      });
+
+      it("rejects a plan default silently replacing an API-only model on handover", async () => {
+        const settings = vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue(plan);
+        try {
+          const { executor, createMessage } = prepare("gpt-4-turbo");
+          const handover = () => sendFollowUp(executor, "Go", { messageSource: "user" });
+          await expect(handover()).rejects.toThrow("choose a model in its session");
+          expect(executor.refreshProviderIfSettingsChanged).not.toHaveBeenCalled();
+          expect(createMessage).not.toHaveBeenCalled();
+          settings.mockReturnValue(api);
+          await handover();
+          expect(executor.refreshProviderIfSettingsChanged).toHaveBeenCalledOnce();
+        } finally {
+          settings.mockRestore();
+        }
+      });
+    });
+
+    it("rechecks a queued Studio message against the saved task and the live provider selection", async () => {
+      // The desktop scenario's local provider. Resolve the real selection without sending a request.
+      const local = { providerType: "openai-compatible", modelKey: "scripted-model" } as const;
+      const settings = vi.spyOn(LLMProviderFactory, "loadSettings").mockReturnValue({
+        ...local,
+        openaiCompatible: { baseUrl: "http://127.0.0.1:8080/v1", model: local.modelKey },
+        fallbackProviders: [{ providerType: "github-copilot" }],
+        moa: {
+          presets: {
+            film: { id: "film", name: "Film", referenceModels: [local], aggregator: local },
+          },
+        },
+      });
+      try {
+        const executor = createExecutor({
+          id: "studio",
+          title: "Light",
+          prompt: "Check the light.",
+          agentConfig: { ...local, modelPinned: true },
+        });
+        const followUp = (providerType: string, modelKey: string) => {
+          executor.daemon.getTask = () => ({
+            ...executor.task,
+            agentConfig: { providerType, modelKey, modelPinned: true },
+          });
+          return sendFollowUp(executor, "Check the last frame", {
+            messageSource: "agent",
+            notificationKind: "studio",
+          });
+        };
+        // The global provider is available, but this thread's selected provider lost its key.
+        await expect(followUp("gemini", "gemini-pro")).rejects.toThrow("Reconnect its provider");
+        await expect(followUp("moa", "film")).rejects.toThrow("Only you can start");
+        expect(executor.refreshProviderIfSettingsChanged).not.toHaveBeenCalled();
+
+        await followUp(local.providerType, local.modelKey);
+        expect(executor.refreshProviderIfSettingsChanged).toHaveBeenCalledOnce();
+      } finally {
+        settings.mockRestore();
+      }
+    });
 
     it("keeps add_behavioral_rule hidden when an injected follow-up asks for a rule", async () => {
       // Automation, heartbeat, trigger and webhook follow-ups carry no provenance.
@@ -942,7 +1137,7 @@ describe("TaskExecutor entrypoint guards", () => {
     executor.cancelled = true;
     executor.task = { id: "cancelled-follow-up", status: "cancelled" };
     executor.applyRuntimeTaskProjectionToTask = vi.fn();
-    executor.buildFollowUpResultSummary = vi.fn(() => "I will run the command");
+    executor.turnReplies = ["I will run the command"];
     executor.daemon = { updateTask: vi.fn() };
     executor.emitEvent = vi.fn();
     executor.finalizeFollowUpCompletion("Follow-up completed (2 tool calls)");
@@ -963,7 +1158,7 @@ describe("TaskExecutor entrypoint guards", () => {
       };
       executor.task = { ...savedTask, agentConfig: {} }; // The binding was allocated after the turn began.
       executor.applyRuntimeTaskProjectionToTask = () => ({});
-      executor.buildFollowUpResultSummary = () => "Guest work finished";
+      executor.turnReplies = ["Guest work finished"];
       executor.applyGoalTerminalState = () => undefined;
       executor.getCompletionProjectionFields = () => ({});
       let settle!: (value: boolean) => void;
@@ -1014,7 +1209,7 @@ describe("TaskExecutor entrypoint guards", () => {
     } satisfies TaskBestKnownOutcome;
     executor.buildResultSummary = vi.fn(() => freshSummary);
     executor.getContentFallback = vi.fn(() => "");
-    executor.lastAssistantText = freshSummary;
+    executor.turnReplies = [freshSummary];
     executor.daemon = followUpCompletionHost();
     executor.emitEvent = vi.fn();
 
@@ -1079,8 +1274,9 @@ describe("TaskExecutor entrypoint guards", () => {
   it("ends an approval-blocked follow-up as action needed and blocks its in-progress checklist item", async () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = { id: "task-follow-up-denied", status: "executing" };
-    executor.lastAssistantText =
-      "Approval for the shell command was denied, so it was not executed. The workbook is unchanged.";
+    executor.turnReplies = [
+      "Approval for the shell command was denied, so it was not executed. The workbook is unchanged.",
+    ];
     executor.getContentFallback = vi.fn(() => "");
     executor.daemon = followUpCompletionHost();
     executor.emitEvent = vi.fn();
@@ -1118,7 +1314,7 @@ describe("TaskExecutor entrypoint guards", () => {
       status: "executing",
       agentConfig: { botConversation: true },
     };
-    executor.lastAssistantText = "Partial teammate work";
+    executor.turnReplies = ["Partial teammate work"];
     executor.getContentFallback = vi.fn(() => "");
     executor.daemon = {
       reconcileBotHandoffBeforeFollowUpCompletion: vi.fn(() => ({

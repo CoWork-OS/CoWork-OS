@@ -140,6 +140,11 @@ export const MANAGED_UNITS = {
       readonly: true,
     },
   ),
+  managedSessionEvent_listHandoffReceipts: storeUnit(
+    (db: Database.Database) => new ManagedSessionEventStore(db),
+    "listHandoffReceipts",
+    { readonly: true },
+  ),
   managedSessionEvent_hasSourceTaskEvent: storeUnit(
     (db: Database.Database) => new ManagedSessionEventStore(db),
     "hasSourceTaskEvent",

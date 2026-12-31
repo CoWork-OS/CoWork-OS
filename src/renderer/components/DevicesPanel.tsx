@@ -59,10 +59,13 @@ import {
 } from "../../shared/access-profiles";
 import { isActiveSessionStatus, isAwaitingSessionStatus } from "./Sidebar";
 import { getPlatformVisualIcon } from "./DeviceIcons";
+import { DeviceRuns } from "./device-runs/DeviceRuns";
+import { TeamRooms } from "./device-runs/TeamRooms";
 import { RemoteFilePicker } from "./RemoteFilePicker";
 import { RemoteDeviceControlVisual } from "./RemoteDeviceControlVisual";
 import { AlwaysOnDeviceBrowser } from "./AlwaysOnDeviceBrowser";
 import { hasHostMethod, isBrowserHost } from "../host/browser-capabilities";
+import { SessionHandoffReceive } from "./session-handoff/SessionHandoffReceive";
 import { scrollBehavior } from "../utils/motion";
 import { deviceMetricLabel } from "../utils/device-metrics";
 import { remoteGatewayUrlProblem } from "../utils/remote-gateway-url";
@@ -528,12 +531,17 @@ export function DevicesPanel({
   useEffect(() => {
     void loadDevices();
 
+    // A single agent turn streams many events. Coalesce them so concurrent
+    // device runs don't request every host's entire summary for each token.
+    let scheduled: number | undefined;
     const unsubscribe = window.electronAPI?.onRemoteGatewayEvent?.((event) => {
-      if (
-        event.type === "stateChange" ||
-        event.type === "event" ||
-        event.type === "sshTunnelStateChange"
-      ) {
+      if (event.type === "event") {
+        if (scheduled !== undefined) return;
+        scheduled = window.setTimeout(() => {
+          scheduled = undefined;
+          void loadDevices();
+        }, 1000);
+      } else {
         void loadDevices();
       }
     });
@@ -544,6 +552,7 @@ export function DevicesPanel({
 
     return () => {
       unsubscribe?.();
+      window.clearTimeout(scheduled);
       window.clearInterval(interval);
     };
   }, [loadDevices]);
@@ -932,7 +941,7 @@ export function DevicesPanel({
   if (loading) {
     return (
       <div className="devices-panel">
-        <div className="devices-loading">Loading devices...</div>
+        <div className="devices-loading loading-note">Loading devices...</div>
       </div>
     );
   }
@@ -941,6 +950,7 @@ export function DevicesPanel({
     <div className="devices-panel">
       <div className="dp-header">
         <h1 className="dp-title">Devices</h1>
+        <SessionHandoffReceive onOpenTask={onOpenTask} />
       </div>
 
       <div
@@ -1374,6 +1384,9 @@ export function DevicesPanel({
           }}
         />
       )}
+
+      {!isBrowserHost() && <DeviceRuns devices={devices} onOpenTask={onOpenTask} />}
+      {!isBrowserHost() && <TeamRooms devices={devices} onOpenTask={onOpenTask} />}
 
       <div ref={tasksRef} className="dp-section">
         <div className="dp-section-header">
@@ -1817,7 +1830,7 @@ export function DevicesPanel({
           <span className="dp-section-label">Dispatch</span>
         </div>
         {dispatchLoading ? (
-          <div className="dispatch-loading">Loading…</div>
+          <div className="dispatch-loading loading-note">Loading…</div>
         ) : (
           (() => {
             const connectedChannels = dispatchChannels.filter((c) => c.status === "connected");
@@ -1878,7 +1891,7 @@ export function DevicesPanel({
                         <button
                           type="button"
                           className="dispatch-link"
-                          onClick={() => onOpenSettings?.("system")}
+                          onClick={() => onOpenSettings?.("general")}
                         >
                           Learn more
                         </button>

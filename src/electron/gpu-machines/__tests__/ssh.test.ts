@@ -1,7 +1,28 @@
-import { describe, expect, it } from "vitest";
-import { buildSshArguments, explainSshFailure, remoteScript, shellQuote } from "../ssh";
+import { describe, expect, it, vi } from "vitest";
+import { buildSshArguments, explainSshFailure, remoteScript, runRemote, shellQuote } from "../ssh";
+
+const launch = vi.hoisted(() =>
+  vi.fn(() => {
+    throw new Error("An abandoned reading must never launch a process.");
+  }),
+);
+vi.mock("child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("child_process")>()),
+  spawn: launch,
+}));
 
 const machine = { id: "m1", name: "Lambda A10", host: "203.0.113.5" };
+
+it("releases a connection cancelled as a project opens and closes, before starting SSH", async () => {
+  // Repeat past the connection limit so a leak cannot hide behind an unused slot.
+  for (let i = 0; i < 8; i++) {
+    const stop = new AbortController();
+    const reading = runRemote(machine, "true", { timeoutMs: 1000, signal: stop.signal });
+    stop.abort();
+    await expect(reading).rejects.toThrow("Cancelled.");
+  }
+  expect(launch).not.toHaveBeenCalled();
+});
 
 describe("ssh arguments", () => {
   it("never prompt, never accept a new key and give the machine no way back", () => {

@@ -12,6 +12,7 @@ import type { Workspace } from "../../shared/types";
 import type { WorkspaceScope } from "../../shared/workspace-scope";
 import { resolveConnectorLucideIcon } from "../utils/connector-icon";
 import { recordRendererRender } from "../utils/renderer-perf";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import type { ToolUsage } from "../utils/task-event-derived";
 import { toolDisplayName } from "../utils/timeline-tool-labels";
 import { ClickableFilePath } from "./RightPanelFileLink";
@@ -20,6 +21,9 @@ import { RightPanelSectionHeader } from "./RightPanelSectionHeader";
 function openConnectorSettings(): void {
   window.dispatchEvent(new CustomEvent("open-settings", { detail: { tab: "connectors" } }));
 }
+
+/** The opened list names the newest files; the count covers all of them. */
+const MAX_LISTED_FILES = 20;
 
 /** One line of the section: what it is, a short value, and its details when opened. */
 function ContextRow({
@@ -137,7 +141,7 @@ export const RightPanelContextSection = memo(
               <button
                 type="button"
                 className="context-row context-folder"
-                title={`${folder.path}\n\nShow in Finder`}
+                title={`${folder.path}\n\n${showInFileManagerLabel()}`}
                 onClick={() => void window.electronAPI?.showInFinder?.(folder.path, folder.path)}
               >
                 <FolderOpen
@@ -251,7 +255,7 @@ export const RightPanelContextSection = memo(
             )}
             {referencedFiles.length > 0 && (
               <ContextRow icon={FileText} label="Files read" value={String(referencedFiles.length)}>
-                {referencedFiles.map((file) => (
+                {referencedFiles.slice(0, MAX_LISTED_FILES).map((file) => (
                   <div key={file} className="context-detail">
                     <ClickableFilePath
                       path={file}
@@ -261,6 +265,12 @@ export const RightPanelContextSection = memo(
                     />
                   </div>
                 ))}
+                {referencedFiles.length > MAX_LISTED_FILES && (
+                  <div className="context-detail">
+                    {referencedFiles.length - MAX_LISTED_FILES} earlier{" "}
+                    {referencedFiles.length - MAX_LISTED_FILES === 1 ? "file" : "files"}
+                  </div>
+                )}
               </ContextRow>
             )}
           </div>

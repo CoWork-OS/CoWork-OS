@@ -480,3 +480,56 @@ describe("calendar action cards", () => {
     expect(request.questions[0].actionCard).toBeUndefined();
   });
 });
+
+describe("app cards", () => {
+  const card = (details: Record<string, unknown>) =>
+    buildAssistantApprovalRequest("computer_use", "Open TextEdit on this computer?", details)
+      .questions[0];
+  const workspaceRule = {
+    scope: { kind: "tool", toolName: "open_application" },
+    suggestedActions: [{ action: "allow_workspace", label: "Always allow" }],
+  };
+
+  it("says that Always allow on opening an app covers every app", () => {
+    const question = card({
+      appAccess: { name: "TextEdit", level: "open", purpose: "Show the letter." },
+      permissionPrompt: workspaceRule,
+    });
+    expect(question.options.map((option) => option.label)).toEqual([
+      "Deny",
+      "Always allow",
+      "Allow once",
+    ]);
+    expect(question.appCard).toEqual({
+      name: "TextEdit",
+      level: "open",
+      purpose: "Show the letter.",
+      alwaysCovers: "Always allow covers opening any app in this workspace.",
+    });
+  });
+
+  it("names the one app when Always allow covers only that", () => {
+    const question = card({
+      appAccess: { name: "TextEdit", bundleId: "com.apple.TextEdit", level: "background" },
+      alwaysAllowApp: { bundleId: "com.apple.TextEdit", name: "TextEdit" },
+      taskConsentScope: "clicking and typing",
+    });
+    expect(question.appCard?.alwaysCovers).toBe(
+      "Always allow covers controlling TextEdit in every session you start.",
+    );
+  });
+
+  it("promises nothing about Always allow when the card does not offer it", () => {
+    expect(
+      card({ appAccess: { name: "TextEdit", level: "open" } }).appCard?.alwaysCovers,
+    ).toBeUndefined();
+  });
+
+  it("introduces the card with one short line", () => {
+    expect(
+      buildAssistantApprovalMessage("computer_use", "Open it?", {
+        appAccess: { name: "TextEdit", level: "open" },
+      }),
+    ).toBe("Asking to open TextEdit");
+  });
+});

@@ -68,9 +68,15 @@ terminal tabs (`read_terminal`, once per tab for the task; see
 per machine for the task; see [Cloud GPU machines](cloud-gpu.md#use-it-in-a-task)).
 Full access is not a promise that every native operation will be allowed.
 
+A shell command that deletes files asks for consent, with one exception. In Full access, a session
+that runs in Claude Code uses `rm` for everyday work without asking. It still asks when a delete
+reaches far, for example the home folder, a whole project or a Git repository; see
+[Deletes in Full access](claude-code-runtime.md#deletes-in-full-access). Tests:
+`ordinary-deletes.test.ts`.
+
 Connected MCP tools are available to the agent without mentioning MCP, a server
 name, or an exact tool name. Their approval policy is independent of blanket
-external-service consent. In **Settings → Integrations → MCP → Configure**,
+external-service consent. In **Settings → Tools & Integrations → MCP Servers → Configure**,
 **Tool approvals** supports the same policy choices as Codex:
 
 - **Automatic** (`auto`, the default): annotated read-only calls run silently;
@@ -144,7 +150,7 @@ silently adopt a broader profile later.
 
 ### Defaults and custom profiles
 
-Open **Settings → System & Security → Permissions** to:
+Open **Settings → Security → Permissions** to:
 
 - choose the default profile for newly created tasks;
 - create, edit, validate, or remove custom profiles;

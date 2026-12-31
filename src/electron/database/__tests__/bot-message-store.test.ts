@@ -128,4 +128,39 @@ describeWithSqlite("BotMessageStore", () => {
     expect(page.messages.map((message) => message.text)).toEqual(["Ship one fix."]);
     expect(page.hasMore).toBe(false);
   });
+
+  it("keeps the same answer once for each question", () => {
+    const ask = (timestamp: number, message: string, startedAt = timestamp) =>
+      addEvent("old", timestamp, "user_message", { message, messageId: message, startedAt });
+    const answer = (timestamp: number) => {
+      addEvent("old", timestamp, "assistant_message", { message: "Nothing new." });
+      addEvent("old", timestamp + 20, "task_completed", { resultSummary: "Nothing new." });
+    };
+    addConversation("old", 100);
+    ask(1_000, "Venue?");
+    answer(1_200);
+    ask(5_000, "Catering?");
+    // Only the completion carries this answer.
+    addEvent("old", 5_200, "task_completed", { resultSummary: "Nothing new." });
+    ask(9_000, "Speaker?");
+    ask(10_000, "Printer?", 11_300);
+    answer(11_200);
+    answer(11_500);
+    // A coordinator repeats its text around a teammate's message.
+    addEvent("old", 12_000, "user_message", { message: "Done.", messageSource: "agent" });
+    answer(12_200);
+
+    const page = store.findPage({ workspaceId: "ws", agentRoleId: "atlas" });
+    expect(page.messages.map((message) => message.text)).toEqual([
+      "Venue?",
+      "Nothing new.",
+      "Catering?",
+      "Nothing new.",
+      "Speaker?",
+      "Printer?",
+      "Nothing new.",
+      "Done.",
+      "Nothing new.",
+    ]);
+  });
 });

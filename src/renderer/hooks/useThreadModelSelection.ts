@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { BOT_PROFILE_UPDATED_EVENT } from "../components/BotProfileDialog";
+import type { DraftModel } from "../../shared/draft-model";
 import type {
   LLMModelInfo,
   LLMProviderInfo,
@@ -14,7 +15,7 @@ export interface ThreadModelSelection {
   /** True when the open conversation has its own model picked in the thread picker. */
   pinned: boolean;
   /** Where the model comes from: this conversation, its bot, or the global default. */
-  source: "thread" | "bot" | "global";
+  source: "draft" | "thread" | "bot" | "global";
 }
 
 /** A bot's own model (`AgentRole.modelKey` / `providerType`); empty means the default. */
@@ -94,6 +95,7 @@ function useBotModel(roleId: string | undefined): BotModelChoice | null {
  */
 export function useThreadModelSelection(options: {
   task: Pick<Task, "id" | "agentConfig" | "assignedAgentRoleId"> | undefined;
+  draft?: DraftModel;
   globalModel: string;
   globalProvider: LLMProviderType;
   globalModels: LLMModelInfo[];
@@ -105,7 +107,13 @@ export function useThreadModelSelection(options: {
   const botModel = useBotModel(
     task?.agentConfig?.modelPinned ? undefined : task?.assignedAgentRoleId,
   );
-  const selection = resolveThreadModelSelection(task, globalModel, globalProvider, botModel);
+  const draft = task ? undefined : options.draft;
+  const selection: ThreadModelSelection = draft
+    ? { modelKey: draft.modelKey, providerType: draft.providerType, pinned: true, source: "draft" }
+    : resolveThreadModelSelection(task, globalModel, globalProvider, botModel);
+  const effort =
+    draft?.reasoningEffort ??
+    (selection.pinned ? task?.agentConfig?.modelOptions?.reasoningEffort : undefined);
   const otherProvider = selection.providerType !== globalProvider ? selection.providerType : null;
   const [loaded, setLoaded] = useState<{ provider: LLMProviderType; models: LLMModelInfo[] }>();
 
@@ -126,14 +134,15 @@ export function useThreadModelSelection(options: {
   }, [otherProvider, loaded?.provider]);
 
   if (!otherProvider) {
-    return { ...selection, models: globalModels, reasoningEffort: globalReasoningEffort };
+    return { ...selection, models: globalModels, reasoningEffort: effort ?? globalReasoningEffort };
   }
   return {
     ...selection,
     models: loaded?.provider === otherProvider ? loaded.models : [],
     // The global effort belongs to the global provider; a pinned provider shows its own
     // saved effort (the one task:setModel writes), else its default.
-    reasoningEffort: options.globalProviders?.find((provider) => provider.type === otherProvider)
-      ?.reasoningEffort,
+    reasoningEffort:
+      effort ??
+      options.globalProviders?.find((provider) => provider.type === otherProvider)?.reasoningEffort,
   };
 }

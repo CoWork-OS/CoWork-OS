@@ -18,7 +18,7 @@ export function useMenuKeyboard(
 
 export function bindMenuKeyboard(
   menu: HTMLElement,
-  trigger: HTMLButtonElement | null,
+  trigger: HTMLElement | null,
   onClose: () => void,
   portalled = false,
 ): () => void {

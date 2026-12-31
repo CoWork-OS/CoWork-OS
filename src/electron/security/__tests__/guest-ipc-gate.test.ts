@@ -66,6 +66,7 @@ describe("guest IPC gate", () => {
     IPC_CHANNELS.MANAGED_SESSION_RESUME_IPC,
     IPC_CHANNELS.MANAGED_SESSION_CANCEL_IPC,
     IPC_CHANNELS.SESSION_HANDOFF_EXPORT_IPC,
+    IPC_CHANNELS.SESSION_HANDOFF_CHECKOUT_PREVIEW,
     "a-channel-nobody-reviewed",
   ])("refuses a guest on %s and lets the owner through", async (channel) => {
     ipcMain.handle(channel, handler);

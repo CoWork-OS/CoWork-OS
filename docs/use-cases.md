@@ -332,7 +332,7 @@ After creation, show the linked handoff record and the issue id.
 Prompt:
 
 ```
-Open Settings > Integrations > Identity.
+Open Settings > Channels > Identity.
 Search for a contact by name, email, phone, handle, or CRM id.
 Show the best candidate matches, then let me manually link the correct handle to the correct contact identity.
 Do not auto-link ambiguous matches.
@@ -745,7 +745,7 @@ Finish and verify Phase 1 before starting Phase 2, and keep PROGRESS.md up to da
 
 ### 24) 3D Models, Game Assets and 3D Prints (Meshy)
 
-Needs the Meshy connector (Settings → Connectors → Meshy) and a Meshy API key. Every call that spends credits shows its cost on the approval card first.
+Needs the Meshy connector (Settings → Tools & Integrations → Connectors → Meshy) and a Meshy API key. Every call that spends credits shows its cost on the approval card first.
 
 Prompt (game prop):
 

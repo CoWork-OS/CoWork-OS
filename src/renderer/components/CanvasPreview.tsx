@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import type { CanvasSession } from "../../shared/types";
 import { useAgentContext } from "../hooks/useAgentContext";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import { ResizableDividerHandle } from "./ResizableDividerHandle";
 
 interface CanvasPreviewProps {
@@ -679,7 +680,7 @@ export function CanvasPreview({
     setBrowserUrl("");
   }, [browserUrl, onOpenBrowser]);
 
-  // Open session folder in Finder
+  // Open the session folder in the file manager
   const handleOpenFolder = useCallback(async () => {
     setShowMoreMenu(false);
     try {
@@ -1074,7 +1075,7 @@ export function CanvasPreview({
                   </button>
                   <button className="canvas-menu-item" role="menuitem" onClick={handleOpenFolder}>
                     <FolderOpen size={14} strokeWidth={1.75} />
-                    <span className="canvas-menu-label">Show in Finder</span>
+                    <span className="canvas-menu-label">{showInFileManagerLabel()}</span>
                   </button>
                   <div className="canvas-menu-separator" role="separator" />
                   <button

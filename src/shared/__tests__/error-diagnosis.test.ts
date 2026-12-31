@@ -212,6 +212,15 @@ describe("diagnoseError", () => {
     expect(diagnoseError({ message: "weird" }).category).toBe("unknown");
   });
 
+  it("tells a used-up plan from a request that came too fast", () => {
+    const limit = diagnoseError({ providerReason: "usage_limit", providerStatus: 429 });
+    expect(limit.category).toBe("usage_limit");
+    expect(limit.steps[0]).toBe("switch_model");
+    expect(
+      diagnoseError({ message: "You have hit your ChatGPT usage limit (plus plan)." }).category,
+    ).toBe("usage_limit");
+  });
+
   it("offers the status page only for a provider that has one", () => {
     const withPage = diagnoseError({ providerReason: "server_error", providerType: "openai" });
     expect(withPage.statusUrl).toBe("https://status.openai.com");

@@ -2293,7 +2293,7 @@ describe("AgentDaemon.completeTask", () => {
       expect.objectContaining({ id: "task-1" }),
       "done",
       verificationEvidenceBundle,
-      120_000,
+      undefined,
       expect.objectContaining({ explicit: true }),
     );
   });

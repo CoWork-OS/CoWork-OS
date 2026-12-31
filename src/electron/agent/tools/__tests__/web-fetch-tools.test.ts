@@ -12,6 +12,11 @@ vi.mock("electron", () => ({
   },
 }));
 
+const roomCredential = vi.hoisted(() => vi.fn());
+vi.mock("../../../control-plane/room-bridge", () => ({
+  rooms: () => ({ credential: roomCredential }),
+}));
+
 // Mock global fetch
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
@@ -932,6 +937,33 @@ describe("WebFetchTools", () => {
             }),
           }),
         );
+      });
+
+      it("uses a room grant only on its bound task and redacts before truncating a response", async () => {
+        const marker = crypto.randomUUID();
+        const credentialId = "room:" + crypto.randomUUID();
+        const url = "https://api.example.com/items";
+        roomCredential.mockReturnValueOnce(marker);
+        mockFetch.mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          statusText: "OK",
+          headers: new Map([["content-type", "text/plain"]]),
+          text: async () => marker + " response that exceeds the window",
+        });
+        const result = await webFetchTools.httpRequest({ url, credentialId, maxLength: 16 });
+        expect(roomCredential).toHaveBeenCalledWith("test-task-id", credentialId, url);
+        expect(mockFetch).toHaveBeenCalledWith(
+          url,
+          expect.objectContaining({
+            headers: expect.objectContaining({ Authorization: "Bearer " + marker }),
+          }),
+        );
+        expect(result.body).toContain("[REDACTED]");
+        expect(result.body).not.toContain(marker.slice(0, 12));
+        await webFetchTools.httpRequest({ url, credentialId, credentialHeader: "X-Custom" });
+        expect(roomCredential).toHaveBeenCalledOnce();
+        expect(mockFetch).toHaveBeenCalledOnce();
       });
 
       it("resolves protected credentials in the main process and redacts echoed secrets", async () => {

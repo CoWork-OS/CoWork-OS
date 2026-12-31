@@ -14,7 +14,7 @@ CoWork OS is an AI-powered task automation tool that can execute actions on your
 All of these capabilities are governed by the active [access profile](access-profiles.md),
 consent rules, and hard guardrails, and are sandboxed where possible.
 
-CoWork OS can also expose **Chronicle**, an opt-in desktop recent-screen context feature. Chronicle keeps a short local passive screen buffer to resolve vague on-screen references, but it does not send those passive screenshots to external providers by itself. Chronicle is configured from **Settings > Tools > Chronicle**, with pause/resume controls and explicit consent gating. See [Chronicle](chronicle.md).
+CoWork OS can also expose **Chronicle**, an opt-in desktop recent-screen context feature. Chronicle keeps a short local passive screen buffer to resolve vague on-screen references, but it does not send those passive screenshots to external providers by itself. Chronicle is configured from **Settings > Tools & Integrations > Built-in Tools > Chronicle**, with pause/resume controls and explicit consent gating. See [Chronicle](chronicle.md).
 
 ---
 
@@ -111,7 +111,7 @@ See [setup, supported fields, and fixture-validation limits](browser-workbench.m
 
 CoWork can add a Numbat-backed agent-security decision before the ordinary permission and approval layers. The integration is disabled by default and receives a bounded projection of the pending tool call rather than the full task transcript. In **Monitor** mode it records findings without blocking; in **Enforce** mode a Numbat denial can block the action, but an allow result cannot grant permission, suppress an approval, or weaken sandbox and network controls.
 
-Configure the runtime under **Settings > System & Security > Agent Security** or through `runtime.agentSecurity` in the admin policy. Keep enforcement off until binary provenance, health, and rules have been checked. See [Agent Security with Numbat](agent-security-numbat.md) for defaults, failure policy, rule sources, CLI operations, retention, and incident case bundles.
+Configure the runtime under **Settings > Security > Organization > Agent Security** or through `runtime.agentSecurity` in the admin policy. Keep enforcement off until binary provenance, health, and rules have been checked. See [Agent Security with Numbat](agent-security-numbat.md) for defaults, failure policy, rule sources, CLI operations, retention, and incident case bundles.
 
 ### Automation Studio Approvals
 
@@ -130,7 +130,7 @@ See [Automation Studio](automation-studio.md#approval-policy) for the policy mat
 
 ### Workspace Rule Management
 
-Workspace-local permission rules are visible in **Settings > System & Security** for the active
+Workspace-local permission rules are visible in **Settings > Security** for the active
 workspace. From there you can:
 
 - browse workspace-local rules
@@ -143,7 +143,7 @@ result.
 
 ### Configurable Guardrails
 
-CoWork OS includes configurable guardrails in **Settings > System & Security > Safety Limits** to limit what the agent can do:
+CoWork OS includes configurable guardrails in **Settings > Security > Safety Limits** to limit what the agent can do:
 
 | Guardrail              | Description                                                                                                                                                                     | Default             |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
@@ -342,7 +342,8 @@ guardrails, approval, and the selected access profile. Restricted profiles use t
 available; if no OS sandbox is available (Windows, or Linux without Docker), execution fails closed. The one
 exception is per-command approval: unless admin policy sets `requireSandboxForShell` or turns off
 `allowUnsandboxedShell` (on by default), CoWork asks you to approve each such command explicitly before it runs with your full
-user permissions. That prompt cannot be auto-approved or answered by a "never ask" profile. Scoped filesystem rules are
+user permissions. That prompt cannot be auto-approved or answered by a "never ask" profile. **Settings > Security > Permissions** says so on a computer
+without a sandbox. With Docker running, it says that the container refuses folders the session can change, and **Check again** looks for Docker again after you stop it. Scoped filesystem rules are
 canonicalized before execution so symlinks and path traversal cannot escape the approved roots.
 Domain-scoped network rules are enforced for built-in network tools; arbitrary shell networking is
 denied when the active sandbox cannot enforce those domains.
@@ -1335,7 +1336,7 @@ See [Codex Security Scans](codex-security-scans.md) for scan modes and artifact 
 ### Running Security Tests
 
 ```bash
-npm run test                # Full suite (26,000+ automated tests, including security)
+npm run test                # Full suite (29,000+ automated tests, including security)
 npx vitest run tests/security   # Security-focused tests only
 npm run test:coverage       # With coverage report
 ```

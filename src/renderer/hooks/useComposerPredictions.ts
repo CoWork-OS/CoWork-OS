@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { ComposerPrediction } from "../../shared/composer-predictions";
 
+import { listenForHandoff } from "../components/AgentHandoff/open-handoff";
+import { listenForBranchReview } from "../components/BranchReview/open-review";
+import { navigationModalOpen } from "./usePaneNavigation";
+
 const KEY = "composer-predictions-enabled";
 const CHANGED = "composer-predictions-changed";
 const AVAILABLE_KEY = "composer-predictions-available";
@@ -41,13 +45,19 @@ export function useComposerPredictionAvailable() {
   return available;
 }
 
+/** A missing, malformed or unreadable preference is never a request to spend tokens. */
+export function composerPredictionsEnabled(): boolean {
+  try {
+    return localStorage.getItem(KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
 export function useComposerPredictionsEnabled() {
-  const [enabled, setEnabled] = useState(
-    () => typeof localStorage === "undefined" || localStorage.getItem(KEY) !== "false",
-  );
+  const [enabled, setEnabled] = useState(composerPredictionsEnabled);
   useEffect(() => {
-    const update = () =>
-      setEnabled(typeof localStorage === "undefined" || localStorage.getItem(KEY) !== "false");
+    const update = () => setEnabled(composerPredictionsEnabled());
     window.addEventListener(CHANGED, update);
     window.addEventListener("storage", update);
     return () => {
@@ -88,7 +98,7 @@ export function useComposerPrediction(
     )
       return;
     const requestId = crypto.randomUUID();
-    return scheduleComposerPrediction(
+    return scheduleSessionPrediction(
       () => window.electronAPI.getComposerPrediction!({ taskId, revision, requestId }),
       (result) => {
         if (result?.revision === revision && !dismissed.current.has(key)) {
@@ -114,6 +124,34 @@ export function useComposerPrediction(
       dismissed.current.add(key);
       setPrediction(null);
     },
+  };
+}
+
+/** A transfer or review can begin while the idle timer is waiting or an IPC
+ * request is queued. Cancel on the start of the preview, including lazy dialogs. */
+export function scheduleSessionPrediction(
+  request: () => Promise<ComposerPrediction | null>,
+  onResult: (result: ComposerPrediction | null) => void,
+  cancelRequest: () => void,
+) {
+  const cancel = scheduleComposerPrediction(
+    () =>
+      !composerPredictionsEnabled() || navigationModalOpen() ? Promise.resolve(null) : request(),
+    onResult,
+    cancelRequest,
+  );
+  const leaveHandoff = listenForHandoff(cancel);
+  const leaveReview = listenForBranchReview(cancel);
+  const checkDialog = (event: FocusEvent) => {
+    if (event.target instanceof Element && event.target.closest('dialog[open], [role="dialog"]'))
+      cancel();
+  };
+  window.addEventListener("focusin", checkDialog, true);
+  return () => {
+    leaveHandoff();
+    leaveReview();
+    window.removeEventListener("focusin", checkDialog, true);
+    cancel();
   };
 }
 

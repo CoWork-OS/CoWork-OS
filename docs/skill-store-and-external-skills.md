@@ -44,7 +44,7 @@ Supported ClawHub flows:
   - all-time installs
 - Install directly from a search result card.
 - Install by pasting a ClawHub page URL such as `https://clawhub.ai/owner/skill`.
-- Import using a `clawhub:slug`-style identifier internally.
+- Import with an identifier such as `@owner/skill` or `clawhub:owner/skill`. A plain slug works while only one author uses it.
 
 How ClawHub installs work:
 
@@ -53,6 +53,8 @@ How ClawHub installs work:
 - It downloads the skill ZIP bundle from ClawHub.
 - It extracts `SKILL.md` and bundled support files such as `references/` and `scripts/`.
 - It stages the bundle, scans it, and either installs it into CoWork’s managed skills directory or quarantines it with a stored report.
+
+Several authors can publish a skill under one slug. An install keeps to the author on the card or in the page URL: CoWork names that author in the metadata, version and download requests, and installs nothing when ClawHub answers with someone else's skill. A plain slug that several authors use is refused with the list of authors. Skills are stored by slug, so to switch to another author's skill of the same name, uninstall the first one.
 
 ClawHub installs are treated as managed skills after import, not as a separate runtime type.
 
@@ -121,7 +123,7 @@ This capability is intentionally available in the desktop GUI, not only through 
 
 Go to:
 
-- **Settings → Skills → Skill Store**
+- **Settings → Tools & Integrations → Skill Store**
 
 From there, users can:
 
@@ -146,6 +148,7 @@ Each managed import keeps a sidecar security report so CoWork can:
 - show warning badges in the Skills UI
 - keep a review trail for imported bundles
 - detect if a managed import changes after install and re-quarantine it on the next load
+- scan an edit you make to an installed skill in CoWork again, and save it only if it passes; the installed copy stays as it was when it doesn't. Switching a skill on or off adds no content, so it needs no new scan
 
 ## Optional External Skill Directories
 
@@ -158,7 +161,7 @@ Use this when:
 
 How it works:
 
-- add one or more absolute directory paths in **Settings → Skills**
+- add one or more absolute directory paths in **Settings → Tools & Integrations → Skills**
 - CoWork loads matching skill manifests from those folders as **external** skills
 - external skills are **read-only** in the app
 - managed installs still go into CoWork’s managed skills directory
@@ -174,7 +177,7 @@ This means a local workspace override or a managed install can replace a shared 
 
 Workspace skills apply per task: a task loads the `skills/` folder of its own workspace on top of the shared skills, and tasks in other workspaces never see them. A skill saved into that folder (for example an approved skill proposal) applies to the task's next skill lookup without a restart. `{baseDir}` in a workspace skill points at `<workspace>/skills/<skill-id>/` when that folder exists.
 
-One exception keeps bundled updates reaching users: a managed skill that is an unmodified copy of a bundled skill version CoWork shipped earlier (older app versions saved such copies when creating sample skills, saving edits or toggles, or installing a bundled ID from SkillHub) does not hide the bundled skill. The current bundled skill is used, the copy's off switch is kept, and the set-aside copy is listed in **Settings → Skills → Status**. A managed skill with any change of its own, or with its own companion folder, keeps overriding the bundled one and is marked "Overrides built-in". The shipped versions are recorded in `src/electron/agent/bundled-skill-lineage.json`; run `npm run skills:lineage` after changing a bundled or registry skill manifest (`npm run skills:check` fails until the current version is recorded).
+One exception keeps bundled updates reaching users: a managed skill that is an unmodified copy of a bundled skill version CoWork shipped earlier (older app versions saved such copies when creating sample skills, saving edits or toggles, or installing a bundled ID from SkillHub) does not hide the bundled skill. The current bundled skill is used, the copy's off switch is kept, and the set-aside copy is listed in **Settings → Tools & Integrations → Skills → Status**. A managed skill with any change of its own, or with its own companion folder, keeps overriding the bundled one and is marked "Overrides built-in". The shipped versions are recorded in `src/electron/agent/bundled-skill-lineage.json`; run `npm run skills:lineage` after changing a bundled or registry skill manifest (`npm run skills:check` fails until the current version is recorded).
 
 Default locations:
 
@@ -193,7 +196,9 @@ CoWork preserves external skill identity carefully so installed skills can be re
 For ClawHub specifically:
 
 - the installed skill is tracked using the ClawHub page slug
-- older ClawHub installs can also be recognized via their stored `homepage` or `repository` URL metadata
+- whether a skill came from ClawHub is read from the source CoWork records in the skill's security report at install, never from what the skill says about itself; a Git, URL or local import that names a ClawHub page or author in its manifest is not taken for that author's skill
+- the page slug and author then come from the `homepage` and `repository` links that the ClawHub install wrote
+- skills installed before CoWork kept security reports (April 2026) have no recorded source, and are recognized when both links are the same ClawHub address
 
 This matters because many external ecosystems have different internal names, display names, and bundle-level IDs. CoWork normalizes those enough to make the GUI install state reliable.
 
@@ -209,7 +214,7 @@ They can then be:
 - surfaced to the runtime the same way as other managed skills
 - shown with a **Security Warning** badge when the scan allowed install but flagged higher-risk capabilities or scan-service unavailability
 
-ClawHub-originated skills are also labeled as **ClawHub** in the relevant UI surfaces.
+Skills installed from ClawHub are also labeled as **ClawHub** in the relevant UI surfaces. The label goes by the recorded source, not by the category in the skill's manifest.
 
 If CoWork blocks an imported skill, it now appears in a **Quarantined Imports** section instead of the active installed list. From there, users can:
 
@@ -247,6 +252,7 @@ Important safeguards and behaviors:
 - package references discovered in imported content can be checked against live package-malware intelligence
 - temporary intelligence outages fail open with a visible warning rather than silently downgrading trust
 - managed imports are rechecked by digest on load so post-install tampering can be quarantined automatically
+- an edit made in CoWork first checks the installed copy, so it can't approve a change something else made to the skill's files
 - optional external skill directories remain loadable, but warning-only findings are surfaced in the status UI because CoWork does not take ownership of those files
 
 This does **not** mean every third-party skill is safe by default.

@@ -22,6 +22,21 @@ function provider(text = '{"text":"Show me the tradeoffs."}', stopReason = "end_
 }
 
 describe("composer predictions", () => {
+  it.each([
+    { externalRuntime: { kind: "agent", agentId: "fixture" } },
+    { externalRuntime: { kind: "acpx", agent: "codex" } },
+    { externalRuntime: { kind: "acpx", agent: "claude" } },
+    { agentHandoff: { sourceId: "parent", ready: false } },
+    { agentHandoff: { sourceId: "parent", ready: true } },
+    { secondOpinion: { eventId: "a", replyId: "a", patch: { paths: ["review.ts"] } } },
+    { secondOpinion: { eventId: "a", replyId: "a" } },
+  ])("excludes scoped conversation %j even if its status is complete", async (config) => {
+    const llm = provider();
+    const restricted = { ...task, agentConfig: config as Task["agentConfig"] };
+    expect(await generateComposerPrediction(restricted, events, "c", llm, "model")).toBeNull();
+    expect(llm.createMessage).not.toHaveBeenCalled();
+  });
+
   it("uses only bounded conversation context and never enables tools", async () => {
     const llm = provider();
     const long = [

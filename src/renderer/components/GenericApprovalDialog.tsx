@@ -18,6 +18,7 @@ import type {
 import { buildApprovalCommandPreview } from "../../shared/approval-command-preview";
 import { sanitizeHistoryUrl } from "../../shared/browser-profile";
 import type { MemoryHubSource } from "../../shared/memory-hub-types";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import { SOURCE_LABELS } from "./memory/memory-knowledge-model";
 
 type ScopeKey = "once" | "session" | "workspace" | "recurring" | "profile";
@@ -114,7 +115,7 @@ function titleForApproval(type: ApprovalType, toolName?: string | null): string 
     case "open_path":
       return "Open path";
     case "show_in_folder":
-      return "Show in Finder";
+      return showInFileManagerLabel();
     default:
       return titleForType(type);
   }
@@ -454,7 +455,8 @@ export function GenericApprovalDialog({
     });
   }
 
-  if (reviewedEffect.version === 1 && reviewedEffect.provider === "gmail") {
+  const isInboxDraft = reviewedEffect.provider === "mailbox";
+  if (reviewedEffect.version === 1 && (reviewedEffect.provider === "gmail" || isInboxDraft)) {
     const operation = readString(reviewedEffect, "operation");
     const emailOperation = [
       "send_draft",
@@ -466,7 +468,7 @@ export function GenericApprovalDialog({
       "update_draft",
     ].includes(operation ?? "");
     const effectLabels: Record<string, string> = {
-      send_draft: "Send this existing Gmail draft",
+      send_draft: isInboxDraft ? "Send this inbox draft" : "Send this existing Gmail draft",
       send_email: "Send this Gmail message",
       send_message: "Send this Gmail message",
       reply_to_thread: "Reply to this Gmail thread",
@@ -507,6 +509,9 @@ export function GenericApprovalDialog({
             </div>
           ),
         });
+      }
+      if (Array.isArray(reviewedMessage.notes) && reviewedMessage.notes.length > 0) {
+        rows.push({ label: "Note", value: reviewedMessage.notes.join(" ") });
       }
       const attachments = reviewedMessage.attachments;
       if (Array.isArray(attachments) && attachments.length > 0) {

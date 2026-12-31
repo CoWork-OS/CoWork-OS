@@ -16,6 +16,7 @@ import {
 } from "../MainContent/turn-outputs";
 import { FileChecks, TurnOutputsRow, describeTurnOutputs } from "../MainContent/TurnOutputsRow";
 import { renderEventTitle } from "../MainContent/timeline-event-rendering";
+import { TaskFilePrefixContext } from "../../utils/task-file-path";
 import { buildMarkdownComponents } from "../markdown-components";
 
 function makeEvent(
@@ -25,6 +26,27 @@ function makeEvent(
 ): TaskEvent {
   return { id, taskId: "task-1", timestamp: 0, type, payload } as TaskEvent;
 }
+
+describe("shell outputs in an isolated task", () => {
+  it("adds a committed export to the file row once, without trusting arbitrary paths or replacing a write", () => {
+    const events = [
+      makeEvent("first", "user_message"),
+      makeEvent("edit", "file_created", { path: "export.mjs", existed: true }),
+      makeEvent("ignore", "assistant_message", { committedPaths: ["invented.csv"] }),
+      makeEvent("commit", "worktree_committed", {
+        committedPaths: ["customer.csv", "export.mjs", "../x", "/a", ".cowork/internal.md", null],
+      }),
+    ];
+    const turns = collectTurnOutputSummaries(events, {
+      isTaskWorking: false,
+      workspacePath: "/work",
+    });
+    expect(turns[0].files).toEqual([
+      { path: "export.mjs", action: "updated" },
+      { path: "customer.csv", action: "updated" },
+    ]);
+  });
+});
 
 describe("saved revision disclosures", () => {
   const review = {
@@ -533,7 +555,66 @@ describe("TurnOutputsRow", () => {
     expect(markup).not.toContain("d.md");
     expect(markup).toContain("+1 more");
     expect(markup).toContain('class="turn-outputs-more" aria-expanded="false"');
-    expect(markup).toContain("Session files");
+    // The session list is under "…", so the line stays about this turn's files.
+    expect(markup).toContain('aria-label="More file actions"');
+    expect(markup).not.toContain("Session files");
+  });
+
+  // Live 2026-12-28: a one-file turn in a worktree said "Review 1 file" and "Undo 1 file" and hid
+  // its line counts, because the journal's path names the checkout and the event's does not.
+  it("counts a worktree session's file as recorded, whichever way its path is written", () => {
+    const render = (prefix: string, displayPath: string) =>
+      renderToStaticMarkup(
+        React.createElement(
+          TaskFilePrefixContext.Provider,
+          { value: prefix },
+          React.createElement(TurnOutputsRow, {
+            files: [{ path: "proposal.md", action: "created" as const }],
+            workspacePath: "/work",
+            onOpenFile: () => undefined,
+            onUndo: async () => ({ ok: true }) as never,
+            changeSet: {
+              turnKey: "turn-1",
+              canUndo: true,
+              files: [
+                {
+                  path: `/work/${displayPath}`,
+                  displayPath,
+                  kind: "created",
+                  added: 12,
+                  removed: 0,
+                },
+              ],
+            } as never,
+          }),
+        ),
+      );
+    const covered = render(".cowork-worktrees/t1/", ".cowork-worktrees/t1/proposal.md");
+    expect(covered).toContain("+12");
+    expect(covered).not.toContain("Undo 1 file");
+    const other = render(".cowork-worktrees/t1/", ".cowork-worktrees/t1/other.md");
+    expect(other).not.toContain("+12");
+    expect(other).toContain("Undo 1 file");
+  });
+
+  it("keeps a check that found something in view and a clean one under the menu", () => {
+    const render = (review: Record<string, unknown>) =>
+      renderToStaticMarkup(
+        React.createElement(TurnOutputsRow, {
+          files: [
+            {
+              path: "a.csv",
+              action: "created" as const,
+              review: { path: "a.csv", scope: "Checked", findings: [], ...review } as never,
+            },
+          ],
+          workspacePath: "/work",
+          onOpenFile: () => undefined,
+        }),
+      );
+    expect(render({})).not.toContain("turn-check-toggle");
+    expect(render({})).toContain('aria-label="More file actions"');
+    expect(render({ limit: "size" })).toContain("turn-check-toggle");
   });
 
   it("distinguishes a visible file from a same-name output behind the disclosure", () => {

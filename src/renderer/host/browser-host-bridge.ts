@@ -1,3 +1,4 @@
+import { normalizeTypography } from "../../shared/typography";
 import type { ElectronAPI } from "../../electron/preload";
 import type {
   AppNotification,
@@ -1766,6 +1767,8 @@ export function installBrowserHostBridge(
     // Home reads personalApps.list when a real workspace opens. A generic method
     // stub would masquerade as this desktop-only namespace and crash startup.
     "personalApps",
+    // The Studio subscribes to changes and reads its films as one nested object, too.
+    "studio",
     // Local server management is optional in ElectronAPI and currently has no
     // browser-host service. The settings UI checks the method manifest and
     // disables these controls with an explanation.
@@ -2461,6 +2464,7 @@ function sanitizeBrowserAppearance(value: Record<string, unknown>): Partial<Appe
   if (value.timelineVerbosity === "summary" || value.timelineVerbosity === "verbose") {
     result.timelineVerbosity = value.timelineVerbosity;
   }
+  if (value.typography !== undefined) result.typography = normalizeTypography(value.typography);
   if (value.commandOutputStyle === "terminal" || value.commandOutputStyle === "minimal") {
     result.commandOutputStyle = value.commandOutputStyle;
   }

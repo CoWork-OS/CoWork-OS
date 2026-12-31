@@ -14,6 +14,7 @@
   display: flex;
   width: 100%;
   align-items: center;
+  justify-content: flex-start;
   gap: 8px;
   padding: 6px 10px;
   border: 0;
@@ -25,10 +26,32 @@
   text-align: left;
 }
 
-.file-action-menu button:hover,
-.file-action-menu button:focus-visible {
+/* The menu focuses its first row when it opens. The row's background shows that; the role keeps
+   this ahead of the Calm focus ring, whichever stylesheet loads last. */
+.file-action-menu button[role="menuitem"]:hover,
+.file-action-menu button[role="menuitem"]:focus-visible {
   background: var(--color-bg-hover);
   outline: none;
+}
+
+/* Only the row under the pointer is lit. */
+.file-action-menu:has(button:hover) button[role="menuitem"]:not(:hover) {
+  background: transparent;
+}
+
+.file-action-menu button:disabled {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.file-action-menu button small {
+  display: block;
+  max-width: 240px;
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .file-action-menu button svg {

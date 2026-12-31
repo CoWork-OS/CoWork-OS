@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
+import type { Task, Workspace } from "../../../shared/types";
 
 import {
   taskSurfaceFailureStormEvents,
   taskSurfaceFailureStormTask,
 } from "../../perf-fixtures/task-surface-failure-storm.fixture";
 import {
+  deriveReferencedFiles,
   deriveToolUsage,
   scopeEventsToTask,
   deriveSharedTaskEventUiState,
@@ -28,7 +30,57 @@ function makeEvent(
   };
 }
 
+describe("rows and the events they came from", () => {
+  it("gives rows their place in the list it returns, so commands can be put between them", () => {
+    const shared = deriveSharedTaskEventUiState({
+      task: { id: "task-1", status: "executing" } as Any,
+      workspace: null,
+      verboseSteps: true,
+      rawEvents: [
+        makeEvent("u1", 1, "user_message", { message: "Compare the venues" }),
+        makeEvent("p1", 2, "progress_update", { message: "Thinking" }),
+        makeEvent("t1", 3, "tool_call", { tool: "read_file", input: { path: "a.md" } }),
+        makeEvent("e1", 4, "error", { message: "No connection" }),
+        makeEvent("e2", 5, "error", { message: "No connection" }),
+        makeEvent("a1", 6, "assistant_message", { message: "Compared." }),
+      ],
+    });
+    const items = shared.baseTimelineItems.filter((item) => item.kind === "event");
+    expect(items.length).toBeGreaterThan(1);
+    for (const item of items) expect(shared.filteredEvents[item.eventIndex]).toBe(item.event);
+  });
+});
+
+describe("deriveReferencedFiles", () => {
+  it("counts every file that was read, the newest first and each once", () => {
+    const read = (file: number, at: number) =>
+      makeEvent(`r${at}`, at, "tool_call", { tool: "read_file", input: { path: `${file}.md` } });
+    const events = Array.from({ length: 14 }, (_, index) => read(index, index));
+    const files = deriveReferencedFiles([...events, read(3, 20)]);
+    expect(files).toHaveLength(14);
+    expect(files.slice(0, 2)).toEqual(["3.md", "13.md"]);
+  });
+});
+
 describe("deriveToolUsage", () => {
+  it("includes files created by commands and keeps internal task reports in the detailed timeline", () => {
+    const report = "/workspace/.cowork/cowork-report-12ea3456.md";
+    const shared = deriveSharedTaskEventUiState({
+      task: { id: "task-1", status: "completed" } as Task,
+      workspace: { path: "/workspace" } as Workspace,
+      verboseSteps: false,
+      rawEvents: [
+        makeEvent("first", 1, "user_message", { message: "Export" }),
+        makeEvent("edit", 2, "file_created", { path: "export.mjs" }),
+        makeEvent("report", 3, "artifact_created", { path: report, type: "report" }),
+        makeEvent("commit", 4, "worktree_committed", {
+          committedPaths: ["customer.csv", "export.mjs"],
+        }),
+      ],
+    });
+    expect(shared.files.map((f) => f.path)).toEqual(["customer.csv", "export.mjs"]);
+    expect(shared.inspectOnlyEvents.some((event) => event.id === "report")).toBe(true);
+  });
   it("drops files Review put back from the Files list, even when the completion summary names them", () => {
     const shared = deriveSharedTaskEventUiState({
       task: { id: "task-1", status: "completed" } as Any,
@@ -579,6 +631,54 @@ describe("deriveSharedTaskEventUiState action blocks", () => {
       item.kind === "event" ? [item.event.id] : [],
     );
     expect(ids).toEqual(["other", "second", "later"]);
+  });
+
+  describe("the same answer in more than one turn", () => {
+    const shownIds = (rawEvents: Any[]) =>
+      deriveSharedTaskEventUiState({
+        rawEvents,
+        task: { id: "task-1", status: "completed" } as Any,
+        workspace: null,
+        verboseSteps: false,
+      }).baseTimelineItems.flatMap((item) => (item.kind === "event" ? [item.event.id] : []));
+    const ask = (id: string, at: number) => makeEvent(id, at, "user_message", { message: id });
+    const say = (id: string, at: number) =>
+      makeEvent(id, at, "assistant_message", { message: "Three tickets are open." });
+    const finish = (id: string, at: number) =>
+      makeEvent(id, at, "task_completed", { resultSummary: "Three tickets are open." });
+
+    it("keeps one answer for each turn", () => {
+      expect(
+        shownIds([
+          ask("q1", 1),
+          say("a1", 2),
+          finish("c1", 3),
+          ask("q2", 4),
+          say("a2", 5),
+          finish("c2", 6),
+        ]),
+      ).toEqual(["q1", "c1", "q2", "c2"]);
+    });
+
+    it("keeps the answer of a turn that ended without a completion", () => {
+      expect(
+        shownIds([ask("q1", 1), say("a1", 2), ask("q2", 3), say("a2", 4), finish("c2", 5)]),
+      ).toEqual(["q1", "a1", "q2", "c2"]);
+    });
+
+    it("shows an answer once when the next message came before its completion", () => {
+      expect(shownIds([ask("q1", 1), say("a1", 2), ask("q2", 3), finish("c1", 4)])).toEqual([
+        "q1",
+        "q2",
+        "c1",
+      ]);
+    });
+
+    it("shows one completion when the run stored it twice after the next message", () => {
+      expect(
+        shownIds([ask("q1", 1), say("a1", 2), ask("q2", 3), finish("c1", 4), finish("c1b", 5)]),
+      ).toEqual(["q1", "q2", "c1b"]);
+    });
   });
 
   it("coalesces duplicate follow-up and terminal completion records", () => {

@@ -8,6 +8,7 @@ export type MessageAppShortcutName =
   | "multitask"
   | "compact"
   | "side"
+  | "second-opinion"
   | "doctor"
   | "undo"
   | "review";
@@ -18,6 +19,7 @@ export type MessageAppShortcutAction =
   | "plan"
   | "cost"
   | "side"
+  | "second-opinion"
   | "diagnostic"
   | "safe-workflow"
   | "review";
@@ -77,6 +79,12 @@ export const MESSAGE_APP_SHORTCUTS: MessageAppShortcut[] = [
     description: "Ask a question in a side conversation without steering this task.",
     icon: "☉",
     action: "side",
+  },
+  {
+    name: "second-opinion",
+    description: "Ask another model what it thinks of the last reply.",
+    icon: "⚖",
+    action: "second-opinion",
   },
   {
     name: "doctor",

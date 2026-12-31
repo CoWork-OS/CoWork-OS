@@ -1,7 +1,12 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import {
+  CONNECTED_AGENT_PROGRAMS,
+  type ConnectedAgentKind,
+} from "../../../shared/connected-agents";
 import { LLM_PROVIDER_TYPES } from "../../../shared/types";
+import { AgentIcon } from "../AgentIcon";
 import { LLMProviderIcon } from "../llm-provider-icons";
 import { ModelDropdown } from "../MainContent/ModelDropdown";
 
@@ -24,6 +29,18 @@ describe("LLM provider icons", () => {
       expect(markup, provider).toMatch(/<svg|<img[^>]* src="[^"]+"/);
       expect(markup, provider).toContain('aria-hidden="true"');
     }
+  });
+
+  it("shows a logo of its own for every agent CoWork knows, and a neutral icon for others", () => {
+    const agent = (program: ConnectedAgentKind) =>
+      renderToStaticMarkup(createElement(AgentIcon, { program }));
+    const logos = CONNECTED_AGENT_PROGRAMS.map(agent);
+    for (const [index, markup] of logos.entries()) {
+      expect(isNeutral(markup), CONNECTED_AGENT_PROGRAMS[index]).toBe(false);
+      expect(markup).toMatch(/<svg|<img[^>]* src="data:image/);
+    }
+    expect(new Set(logos).size).toBe(logos.length);
+    expect(isNeutral(agent("registry"))).toBe(true);
   });
 
   it("does not give an unknown provider another company's logo", () => {

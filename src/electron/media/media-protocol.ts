@@ -13,9 +13,26 @@ const ALLOWED_MIME_TYPES = new Set([
   "audio/mpeg",
   "audio/mp3",
   "audio/wav",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/flac",
+  "audio/x-flac",
+  "audio/aac",
   "image/png",
 ]);
-const ALLOWED_EXTENSIONS = new Set([".mp4", ".webm", ".mp3", ".wav", ".png"]);
+const ALLOWED_EXTENSIONS = new Set([
+  ".mp4",
+  ".mov",
+  ".m4v",
+  ".webm",
+  ".mp3",
+  ".wav",
+  ".ogg",
+  ".m4a",
+  ".flac",
+  ".aac",
+  ".png",
+]);
 
 type MediaTokenRecord = {
   resolvedPath: string;

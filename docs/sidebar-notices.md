@@ -11,6 +11,10 @@ Open **What’s new** to browse the deck. Closing it keeps the notices available
 An unseen service change can open the deck automatically. Opening the deck marks notices
 as seen. Dismissing a notice with its close button hides that notice permanently.
 
+The request to star the project on GitHub is not a notice. It is a toast that appears once per
+profile, after 10 finished tasks and 30 seconds without input
+(`src/renderer/hooks/useStarRequest.ts`). Don't add a second request here.
+
 ## Adding a notice
 
 Append an entry to `SIDEBAR_NOTICES`:
@@ -59,7 +63,7 @@ Append an entry to `SIDEBAR_NOTICES`:
 | id | What it does |
 | --- | --- |
 | `google-search-ended-v1` | Shows after web search was moved off the removed Google provider (`retiredProviderSwitch` in the search config status, via `useRetiredSearchSwitch`, which re-checks after Search settings are saved). Its card says Google shut the API down and search now uses another provider or DuckDuckGo; **Open settings** opens Settings → AI Models → Web Search. Tracked in #914. |
-| `file-deletion-disabled-v1` | Shows on non-browser hosts when the selected workspace has a stored `delete: false` permission (via `useFileDeletionDisabledWorkspace`, which re-checks when the selection changes or after File deletion settings are saved). Its card explains why commands like `rm` are refused; **Open settings** opens Settings → System & Security. Follow-up to #609 / #1174. |
-| `meshy-3d-v1` | Announces 3D models with Meshy. Its card explains the feature and where to add the key; **Set up** opens Meshy's setup in Settings → Connectors. See [3D Models with Meshy](meshy-3d.md). |
+| `file-deletion-disabled-v1` | Shows on non-browser hosts when the selected workspace has a stored `delete: false` permission (via `useFileDeletionDisabledWorkspace`, which re-checks when the selection changes or after File deletion settings are saved). Its card explains why commands like `rm` are refused; **Open settings** opens Settings → Security. Follow-up to #609 / #1174. |
+| `meshy-3d-v1` | Announces 3D models with Meshy. Its card explains the feature and where to add the key; **Set up** opens Meshy's setup in Settings → Tools & Integrations → Connectors. See [3D Models with Meshy](meshy-3d.md). |
 | `use-cases-gallery-v1` | Opens the "See how people use CoWork OS" gallery (`UseCasesGallery.tsx`) centered over the visible composer: the welcome screen or Build. Anywhere else it opens over the whole window. |
 | `composer-predictions-v1` | Appears after the first usable composer prediction. Its card explains Tab acceptance and the on/off setting; **Open settings** opens Appearance settings. Hidden on hosts without the prediction API. |

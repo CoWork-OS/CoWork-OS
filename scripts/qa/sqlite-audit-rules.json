@@ -51,6 +51,13 @@
       "owner": "database platform"
     },
     {
+      "pattern": "^src/electron/database/github-sessions-sql\\.ts$",
+      "domain": "shared SQL",
+      "access": "GitHub list in Work: one read of the sessions that name a pull request or issue or have a branch of their own, so a row can lead to its session. Called only from TaskStore.findGitHubSessions, which runs as a storage-domain read unit behind the async TaskRepository facade; nothing calls it on the host outside a unit.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
       "pattern": "^src/electron/database/message-search-sql\\.ts$",
       "domain": "shared SQL",
       "access": "Message search: titles of the tasks a conversation search matched, and the cursor that centres a timeline page on a selected message. Called only from TaskStore.findTitlesByIds and TaskEventRepository.findTimelinePage, which run as storage-domain read units behind the async TaskRepository and TaskEventRepository facades in repository-facades.ts; nothing calls it on the host outside a unit.",
@@ -267,7 +274,7 @@
     {
       "pattern": "^src/electron/database/workspace-removal-sql\\.ts$",
       "domain": "shared SQL",
-      "access": "Removing a workspace from CoWork: the workspace_removeWithHistory store unit (WorkspaceStore.removeWithHistory) checks what still binds the workspace and deletes its history rows and record in one transaction.",
+      "access": "Removing a workspace from CoWork: the workspace_removalBlockers store unit (WorkspaceStore.removalBlockers) reads what binds the workspace before its sessions are deleted, and workspace_removeWithHistory (WorkspaceStore.removeWithHistory) checks what still binds the workspace and deletes its history rows and record in one transaction.",
       "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
       "owner": "database platform"
     },
@@ -275,6 +282,20 @@
       "pattern": "^src/electron/task-proposals/task-proposal-sql\\.ts$",
       "domain": "shared SQL",
       "access": "Tasks an agent proposed (suggested tasks): services-domain units behind the static TaskProposalStore, which creates the schema on the host first, plus the delete that runs inside the task-delete transaction.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
+      "pattern": "^src/electron/connector-screens/screen-sql\\.ts$",
+      "domain": "shared SQL",
+      "access": "Interactive screens connectors showed in a conversation: services-domain units behind the static ConnectorScreenStore, which creates the schema on the host first, plus the delete that runs inside the task-delete transaction.",
+      "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
+      "owner": "database platform"
+    },
+    {
+      "pattern": "^src/electron/studio/store/studio-(sql|schema)\\.ts$",
+      "domain": "shared SQL",
+      "access": "Films made with code and their shots, crew, messages, claims, render jobs, server turns, cuts, rentals and sign-ins: services-domain units behind createStudioStore, plus the statements that run inside the task-delete and workspace-removal transactions.",
       "plan": "worker by default (DB7); the host backend stays as the rollback path (COWORK_DB_WORKER=0 or a domain flag set to 0)",
       "owner": "database platform"
     },
@@ -406,7 +427,7 @@
       "owner": "database platform"
     },
     {
-      "pattern": "^src/electron/(agents/AgentTeamOrchestrator|chronicle/ChronicleObservationRepository|hooks/agent-ingress|tray/TrayManager|youtube/YouTubeTranscriptStore|answer-surfaces/AnswerSurfaceStateStore|answer-surfaces/AnswerToolDataStore|task-proposals/TaskProposalStore|agent/decisions/decision-usage-telemetry|agent/llm/usage-telemetry|agent/tools/(mention-tools|registry|system-tools)|ipc/handlers|control-plane/handlers|main)\\.ts$|^src/daemon/(main|control-plane-methods)\\.ts$",
+      "pattern": "^src/electron/(agents/AgentTeamOrchestrator|chronicle/ChronicleObservationRepository|hooks/agent-ingress|tray/TrayManager|youtube/YouTubeTranscriptStore|answer-surfaces/AnswerSurfaceStateStore|answer-surfaces/AnswerToolDataStore|connector-screens/ConnectorScreenStore|task-proposals/TaskProposalStore|agent/decisions/decision-usage-telemetry|agent/llm/usage-telemetry|agent/tools/(mention-tools|registry|system-tools)|ipc/handlers|control-plane/handlers|main)\\.ts$|^src/daemon/(main|control-plane-methods)\\.ts$",
       "domain": "runtime wiring",
       "access": "Connection handles passed to worker-backed facades and statement ports, which key their routing by connection. No SQL runs here.",
       "plan": "stays: handles only; the host backend behind them is the rollback path",

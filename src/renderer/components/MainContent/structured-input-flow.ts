@@ -258,3 +258,23 @@ export function enterConfirmsDecision(focused: Element | null, selectedOption: n
   const row = focused?.closest('[role="radio"][data-option-index]');
   return row?.getAttribute("data-option-index") === String(selectedOption);
 }
+
+/**
+ * The keys an app card shows on its buttons: Esc denies, ⌘Enter (Ctrl+Enter elsewhere) allows.
+ * ⌘Enter also sends the message box, so it stays with a field that has text in it.
+ */
+export function appCardKeyDecision(
+  event: Pick<
+    KeyboardEvent,
+    "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "repeat" | "isComposing"
+  >,
+  focused: Element | null,
+): "allow" | "deny" | null {
+  if (event.repeat || event.isComposing || event.shiftKey || event.altKey) return null;
+  if (event.key === "Escape") return event.metaKey || event.ctrlKey ? null : "deny";
+  if (event.key !== "Enter" || event.metaKey === event.ctrlKey) return null;
+  if (!isTypingTarget(focused)) return "allow";
+  const field = focused as HTMLInputElement | HTMLElement;
+  const text = "value" in field ? field.value : field.textContent;
+  return text?.trim() ? null : "allow";
+}

@@ -24,7 +24,6 @@ import {
   globalShortcut,
 } from "electron";
 import * as path from "path";
-import * as os from "os";
 import * as fs from "fs";
 import { randomUUID } from "node:crypto";
 import { ChannelGateway } from "../gateway";
@@ -63,7 +62,6 @@ import type { LiveShortcutStatus } from "../../shared/live-session-ipc";
 import { getUpdatePrompt } from "../updater";
 import {
   TEMP_WORKSPACE_NAME,
-  TEMP_WORKSPACE_ROOT_DIR_NAME,
   IPC_CHANNELS,
   Workspace,
   isTempWorkspaceId,
@@ -79,7 +77,9 @@ import { getUserDataDir } from "../utils/user-data-dir";
 import { createLogger } from "../utils/logger";
 import {
   createUniqueScopedTempWorkspaceDirectorySync,
-  ensureTempWorkspaceDirectoryPathSync,
+  ensureSavedTempWorkspaceDirectorySync,
+  getLegacyTempWorkspaceRoot,
+  getTempWorkspaceRoot,
   pruneTempWorkspaces,
 } from "../utils/temp-workspace";
 import { isTempWorkspaceInScope } from "../utils/temp-workspace-scope";
@@ -95,6 +95,7 @@ import {
 import { showDesktopNotification } from "../notifications/desktop-delivery";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
 import { taskAgentConfigForCreation } from "../../shared/security/task-entrypoint";
+import { titleFromRequest } from "../../shared/session-title";
 import { USER_SPOKEN_TASK_PROMPT, USER_TYPED_TASK_PROMPT } from "../agent/task-prompt-provenance";
 import { getTrayIconImage } from "../branding";
 
@@ -272,6 +273,8 @@ export class TrayManager {
   private liveSessionHostReady: LiveSessionHost | null = null;
   private connectedChannels: number = 0;
   private contextMenuSequence = 0;
+  /** The menu the tray holds now, as text, or null for none. */
+  private shownContextMenu: string | null = null;
   private activeTaskCount: number = 0;
   private quickInputWindow: QuickInputWindow | null = null;
   private currentQuickTaskId: string | null = null;
@@ -556,11 +559,7 @@ export class TrayManager {
       workspacePath: string,
       existing?: Workspace,
     ): Promise<Workspace> => {
-      const tempWorkspaceRoot = path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME);
-      const safeWorkspacePath = ensureTempWorkspaceDirectoryPathSync(
-        tempWorkspaceRoot,
-        workspacePath,
-      );
+      const safeWorkspacePath = ensureSavedTempWorkspaceDirectorySync(workspacePath);
 
       const createdAt = existing?.createdAt ?? Date.now();
       const lastUsedAt = Date.now();
@@ -601,17 +600,15 @@ export class TrayManager {
     if (existing) {
       workspace = await ensureTempWorkspace(existing.id, existing.path, existing);
     } else {
-      const created = createUniqueScopedTempWorkspaceDirectorySync(
-        path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME),
-        "tray",
-      );
+      const created = createUniqueScopedTempWorkspaceDirectorySync(getTempWorkspaceRoot(), "tray");
       workspace = await ensureTempWorkspace(created.workspaceId, created.path);
     }
 
     try {
       await pruneTempWorkspaces({
         db,
-        tempWorkspaceRoot: path.join(os.tmpdir(), TEMP_WORKSPACE_ROOT_DIR_NAME),
+        tempWorkspaceRoot: getTempWorkspaceRoot(),
+        legacyTempWorkspaceRoot: getLegacyTempWorkspaceRoot(),
         currentWorkspaceId: workspace.id,
         protectedWorkspaceIds: getActiveTempWorkspaceLeases(),
       });
@@ -645,7 +642,7 @@ export class TrayManager {
 
       // Create task
       const task = await this.taskRepo.create({
-        title: prompt.slice(0, 50) + (prompt.length > 50 ? "..." : ""),
+        title: titleFromRequest(prompt),
         prompt,
         workspaceId: wsId,
         status: "queued",
@@ -1034,14 +1031,16 @@ export class TrayManager {
 
     try {
       this.tray = new Tray(getTrayIconImage());
+      this.shownContextMenu = null;
       this.tray.setToolTip("CoWork OS");
 
       // Build and set context menu
       this.updateContextMenu();
 
-      // Handle click events - always show context menu on click
+      // Linux desktops open the menu themselves and leave the click to the app.
       this.tray.on("click", () => {
-        this.tray?.popUpContextMenu();
+        if (process.platform === "linux") this.showMainWindow();
+        else this.tray?.popUpContextMenu();
       });
     } catch (error) {
       console.error("[TrayManager] Failed to create tray:", error);
@@ -1159,6 +1158,10 @@ export class TrayManager {
       },
     ];
 
+    // Linux desktops close an open menu when it is replaced, and this runs every few seconds.
+    const shown = JSON.stringify([menuTemplate, workspaces.map((workspace) => workspace.id)]);
+    if (process.platform === "linux" && shown === this.shownContextMenu) return;
+    this.shownContextMenu = shown;
     const contextMenu = Menu.buildFromTemplate(menuTemplate);
     this.tray.setContextMenu(contextMenu);
   }

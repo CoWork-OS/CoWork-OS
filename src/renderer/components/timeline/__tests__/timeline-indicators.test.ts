@@ -65,6 +65,17 @@ describe("timeline indicators", () => {
     expect(resolveTimelineIndicator(started, { isPast: true, isStepDone: true }).icon).toBe(Check);
   });
 
+  it.each(["agent_follow_up_scheduled", "agent_follow_up_started"])(
+    "shows %s as a note, not as work that goes on",
+    (legacyType) => {
+      const indicator = resolveTimelineIndicator(
+        makeEvent("timeline_step_updated", { legacyType, message: "How much time is left?" }),
+      );
+      expect(indicator.icon).not.toBe(Loader2);
+      expect(indicator.spin).toBeUndefined();
+    },
+  );
+
   it("uses sub-stage groupLabel for FIX stage when present", () => {
     const indicator = resolveTimelineIndicator(
       makeEvent("timeline_group_started", { stage: "FIX", groupLabel: "Preparing workspace" }),

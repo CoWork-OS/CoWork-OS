@@ -438,7 +438,9 @@ describe("Linked remote sources", () => {
     const off = view({ initialAddKind: "notion", notionConnected: false });
     expect(off).toContain('data-testid="linked-memory-notion-form"');
     expect(off).toContain("Searches send your query to Notion.");
-    expect(off).toContain("Connect it in Settings &gt; Integrations &gt; Notion");
+    expect(off).toContain(
+      "Connect it in Settings &gt; Tools &amp; Integrations &gt; Connectors &gt; Notion",
+    );
     expect(off).toMatch(/disabled=""[^>]*>Link Notion/);
     expect(off).not.toContain(">Add…</button>");
     const on = view({ initialAddKind: "notion", notionConnected: true });

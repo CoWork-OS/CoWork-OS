@@ -1,6 +1,6 @@
 name: Installers
 
-# Builds the macOS and Windows installers. This takes 10 to 15 minutes, so it is separate from
+# Builds the macOS, Windows and Linux installers. This takes 10 to 15 minutes, so it is separate from
 # CI, which should finish in under 5. To check a branch before it merges (a dependency or
 # packaging change, say), start this workflow by hand on that branch.
 on:
@@ -28,7 +28,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # 24.04, not latest: native modules built on a newer Ubuntu don't load on older systems.
+        os: [macos-latest, windows-latest, ubuntu-24.04]
 
     steps:
       - name: Checkout code
@@ -42,6 +43,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Install rpmbuild
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
 
       - name: Prepare package.json for electron-builder
         shell: bash
@@ -73,4 +80,6 @@ jobs:
             release/*.dmg
             release/*.zip
             release/*.exe
+            release/*.deb
+            release/*.rpm
           if-no-files-found: warn

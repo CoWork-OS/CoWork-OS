@@ -82,10 +82,13 @@ describe("task kickoff summary", () => {
     );
   });
 
-  it("falls back to the first tool category when no plan is available", () => {
-    expect(buildTaskKickoffSummary({ firstToolName: "web_search" })).toContain(
-      "gathering the relevant evidence",
-    );
+  it("says nothing without a step to name", () => {
+    expect(buildTaskKickoffSummary({})).toBeNull();
+    expect(
+      buildTaskKickoffSummary({
+        planSteps: [planStep("verify", "Verify the rendered result", "verification")],
+      }),
+    ).toBeNull();
   });
 
   it("recognizes model responses that already contain assistant prose", () => {

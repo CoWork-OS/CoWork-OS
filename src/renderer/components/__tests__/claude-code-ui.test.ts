@@ -14,11 +14,15 @@ import {
   describeClaudeCodeDraftProblem,
   describeClaudeCodeOffer,
 } from "../../claude-code/composer";
-import { formatLimitTime, summarizeClaudeCodeLimits } from "../../claude-code/limits-text";
+import {
+  formatLimitAge,
+  formatLimitTime,
+  summarizeClaudeCodeLimits,
+} from "../../claude-code/limits-text";
 import { saveClaudeCodeNewSession } from "../../claude-code/use-claude-code";
 import { ClaudeCodeOption, ClaudeCodeOptionsPicker } from "../ClaudeCodeComposer";
 import { ClaudeCodeSessionDropdown } from "../ClaudeCodeSessionDropdown";
-import { ClaudeCodeLimitRing, ClaudeCodeLimitsView } from "../ClaudeCodeLimits";
+import { ClaudeCodeLimitRing, ClaudeCodeLimitsView, keepLimitsCurrent } from "../ClaudeCodeLimits";
 import { ClaudeCodeSource } from "../MainContent/ClaudeCodeSource";
 import { ClaudeCodeQuickPanel } from "../MainContent/ModelDropdown";
 import {
@@ -107,17 +111,45 @@ describe("Claude Code account help", () => {
 describe("Claude Code plan limits", () => {
   const view = (limits: ClaudeCodeLimits) =>
     renderToStaticMarkup(
-      createElement(ClaudeCodeLimitsView, { limits, busy: false, onRefresh: () => {} }),
+      createElement(ClaudeCodeLimitsView, { limits, busy: false, now: NOW, onRefresh: () => {} }),
     );
 
-  it("shows every reported window, where the figures come from and that they may lag", () => {
-    const markup = view({ ...available, extraUsage: { enabled: true, percent: 25 } });
+  it("shows every reported window, where the figures come from and how old they are", () => {
+    const markup = view({
+      ...available,
+      checkedAt: NOW - 4 * 60_000,
+      extraUsage: { enabled: true, percent: 25 },
+    });
     expect(markup).toContain("5-hour limit");
     expect(markup).toContain("42% used");
     expect(markup).toContain("Weekly limit (Opus)");
     expect(markup).toContain("Extra usage is on");
     expect(markup).toContain("25% of this month");
-    expect(markup).toContain("also outside CoWork, and may lag");
+    expect(markup).toContain("4 minutes ago, at ");
+    expect(markup).toContain("Your use since then is not included");
+    expect(markup).toContain("also outside CoWork");
+  });
+
+  it("shows no old percentage for a limit that has reset since", () => {
+    const [first, ...others] = available.windows;
+    const markup = view({ ...available, windows: [{ ...first, resetsAt: NOW - 1 }, ...others] });
+    expect(markup).toContain("no new figure yet");
+    expect(markup).not.toContain("42%");
+    expect(markup).toContain("Weekly limit (Opus)");
+  });
+
+  it("says when a limit could not be read, also at the ring", () => {
+    const limits = { ...available, unreadable: 1 };
+    expect(view(limits)).toContain("reported 1 more limit that CoWork can");
+    expect(summarizeClaudeCodeLimits(limits, NOW)?.text).toContain(
+      "another limit could not be read",
+    );
+  });
+
+  it("turns Refresh off, and says why, when asking would cost a model call", () => {
+    const markup = view({ state: "unavailable", windows: [], stopped: true, failedAt: NOW });
+    expect(markup).toContain("would use a model call");
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Refresh/);
   });
 
   it.each<[string, ClaudeCodeLimits, string]>([
@@ -131,9 +163,10 @@ describe("Claude Code plan limits", () => {
   });
 
   it("keeps older figures after a failed refresh and says so", () => {
-    const markup = view({ ...available, refreshFailed: true });
+    const markup = view({ ...available, failedAt: NOW - 60_000, retryAt: NOW + 60_000 });
     expect(markup).toContain("42% used");
-    expect(markup).toContain("the last refresh failed");
+    expect(markup).toMatch(/The last refresh, at [^<]*, failed/);
+    expect(markup).toContain("CoWork tries again after");
   });
 
   it("warns when a limit is reached or extra usage is billed", () => {
@@ -160,6 +193,45 @@ describe("Claude Code plan limits", () => {
     expect(summarizeClaudeCodeLimits({ state: "not_applicable", windows: [] }, NOW)).toBeNull();
     const reset = { ...available, windows: [{ ...available.windows[0], resetsAt: NOW - 1 }] };
     expect(summarizeClaudeCodeLimits(reset, NOW)).toBeNull();
+  });
+
+  it("asks at once, and again when the figures are old or a limit has reset, until stopped", () => {
+    const getClaudeCodeLimits = vi.fn().mockRejectedValue(new Error("busy"));
+    vi.stubGlobal("window", { electronAPI: { getClaudeCodeLimits }, setInterval, clearInterval });
+
+    let limits: ClaudeCodeLimits = { ...available, checkedAt: Date.now() };
+    const stop = keepLimitsCurrent(() => limits);
+    expect(getClaudeCodeLimits).toHaveBeenCalledExactlyOnceWith({ refresh: false });
+    vi.advanceTimersByTime(4 * 60_000);
+    expect(getClaudeCodeLimits).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(60_000);
+    expect(getClaudeCodeLimits).toHaveBeenCalledTimes(2);
+    const reset = { ...available.windows[0], resetsAt: Date.now() + 1 };
+    limits = { ...available, checkedAt: Date.now(), windows: [reset] };
+    vi.advanceTimersByTime(60_000);
+    expect(getClaudeCodeLimits).toHaveBeenCalledTimes(3);
+    // After a failure it waits as long as the main process asks, however old the figures are.
+    limits = { ...limits, failedAt: Date.now(), retryAt: Date.now() + 10 * 60_000 };
+    vi.advanceTimersByTime(9 * 60_000);
+    expect(getClaudeCodeLimits).toHaveBeenCalledTimes(3);
+    vi.advanceTimersByTime(60_000);
+    expect(getClaudeCodeLimits).toHaveBeenCalledTimes(4);
+    stop();
+    vi.advanceTimersByTime(HOUR);
+    expect(getClaudeCodeLimits).toHaveBeenCalledTimes(4);
+  });
+
+  it("writes how long ago the figures were read", () => {
+    const ages = [30_000, 60_000, 59 * 60_000, 3 * HOUR, 50 * HOUR];
+    expect(ages.map((age) => formatLimitAge(NOW - age, NOW))).toEqual([
+      "less than a minute ago",
+      "1 minute ago",
+      "59 minutes ago",
+      "3 hours ago",
+      "2 days ago",
+    ]);
+    const old = { ...available, checkedAt: NOW - 20 * 60_000 };
+    expect(summarizeClaudeCodeLimits(old, NOW)?.text).toContain("read 20 minutes ago");
   });
 
   it("writes reset times in local time, with the day when it isn't today", () => {
@@ -338,6 +410,7 @@ describe("Claude Code in the composer", () => {
     const panel = (session?: { error: string }) =>
       renderToStaticMarkup(
         createElement(ClaudeCodeQuickPanel, {
+          favorites: createElement("button", null, "Use favorite Gateway"),
           claudeCode: {
             chosen: true,
             problem: null,
@@ -352,6 +425,8 @@ describe("Claude Code in the composer", () => {
         }),
       );
     expect(panel()).toContain("Use Model A instead of Claude Code");
+    expect(panel()).toContain("Use favorite Gateway");
+    expect(panel({ error: "" })).toContain("Use favorite Gateway");
     expect(panel({ error: "" })).not.toContain("Model A");
   });
 

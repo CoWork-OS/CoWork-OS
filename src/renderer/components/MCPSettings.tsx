@@ -23,6 +23,7 @@ import { WorkdayAgentSetupModal } from "./WorkdayAgentSetupModal";
 import type { WorkdayAdminDisplay } from "./workday-agent-setup-model";
 import { McpServerToolsList, nextDisabledTools } from "./McpServerTools/McpServerToolsList";
 import { ConnectorRulesField } from "./McpServerTools/ConnectorRulesField";
+import { ConnectorScreensToggle } from "./McpServerTools/ConnectorScreensToggle";
 
 // Types (matching preload types)
 type MCPTransportType = "stdio" | "sse" | "websocket" | "streamable-http";
@@ -77,6 +78,8 @@ interface MCPServerConfig {
   disabledTools?: string[];
   /** The person's own rules for this connector. */
   rules?: string;
+  /** False when the person turned its interactive screens off. */
+  showScreens?: boolean;
 }
 
 interface MCPTool {
@@ -87,6 +90,7 @@ interface MCPTool {
     properties?: Record<string, Any>;
     required?: string[];
   };
+  _meta?: Record<string, unknown>;
 }
 
 interface MCPServerStatus {
@@ -670,6 +674,29 @@ export function MCPSettings({
       setToolsNotice(mcpErrorMessage(error, "Could not change that tool."));
     } finally {
       setToolToggleBusy(null);
+    }
+  };
+
+  const [screensBusy, setScreensBusy] = useState(false);
+  const handleShowScreens = async (serverId: string, showScreens: boolean) => {
+    setToolsNotice(null);
+    setScreensBusy(true);
+    try {
+      await invokeMcpApi("updateMCPServer", serverId, { showScreens });
+      setSettings((current) =>
+        current
+          ? {
+              ...current,
+              servers: current.servers.map((server) =>
+                server.id === serverId ? { ...server, showScreens } : server,
+              ),
+            }
+          : current,
+      );
+    } catch (error) {
+      setToolsNotice(mcpErrorMessage(error, "Could not change that."));
+    } finally {
+      setScreensBusy(false);
     }
   };
 
@@ -2035,6 +2062,18 @@ export function MCPSettings({
                 }
                 onSave={(rules) => void handleSaveRules(toolsDialog.server.id, rules)}
               />
+              {toolsDialog.status === "ready" && (
+                <ConnectorScreensToggle
+                  serverName={toolsDialog.server.name}
+                  tools={toolsDialog.tools}
+                  on={
+                    settings?.servers.find((server) => server.id === toolsDialog.server.id)
+                      ?.showScreens !== false
+                  }
+                  busy={screensBusy}
+                  onChange={(on) => void handleShowScreens(toolsDialog.server.id, on)}
+                />
+              )}
               {toolsDialog.status === "loading" ? (
                 <p className="mcp-no-tools" role="status">
                   Loading tools…
@@ -2101,7 +2140,11 @@ export function MCPSettings({
           >
             <div className="mcp-modal-header">
               <h3>Configure Server</h3>
-              <button className="mcp-modal-close" onClick={() => setEditingServer(null)}>
+              <button
+                className="mcp-modal-close"
+                aria-label="Close"
+                onClick={() => setEditingServer(null)}
+              >
                 <svg
                   width="20"
                   height="20"

@@ -47,6 +47,82 @@ describe("the files a turn made", () => {
     expect(events).toEqual([["file_created", { path: "final.mp4", type: "video" }]]);
   });
 
+  describe("next to a download", () => {
+    const run = (commandId: string, command: string, during: () => void) => {
+      files.command({ commandId, command, type: "start" });
+      during();
+      files.command({ commandId, command, type: "end" });
+    };
+    const download = 'get(){ curl -sL -o "$2" "$1"; }\nget https://example.com/a real.webm & wait';
+
+    it("does not show what was only downloaded", async () => {
+      run("1", `${download}; ffprobe -v error real.webm`, () => write("ref/real.webm"));
+      await files.finish("I compared both and found four differences.");
+      expect(events).toEqual([]);
+    });
+
+    it("shows a download that the answer names", async () => {
+      run("1", download, () => write("real.webm"));
+      await files.finish("I saved it as real.webm.");
+      expect(events).toEqual([["file_created", { path: "real.webm", type: "video" }]]);
+    });
+
+    it.each([
+      ["a command beside the download", download, "npm run render"],
+      [
+        "a command that only asks this computer",
+        "curl -s http://localhost:3000/ok; npm run x",
+        "true",
+      ],
+    ])("shows the unnamed result of %s", async (_name, first, second) => {
+      files.command({ commandId: "1", command: first, type: "start" });
+      run("2", second, () => write("film.mp4"));
+      files.command({ commandId: "1", command: first, type: "end" });
+      await files.finish("The film is ready.");
+      expect(events).toEqual([["file_created", { path: "film.mp4", type: "video" }]]);
+    });
+
+    it.each([
+      ["another command", "true", "ffmpeg -i real.webm film.mp4"],
+      ["the same command", `${download}; ffmpeg -y -i real.webm film.mp4`, "true"],
+      ["a script in it", `${download}\npython3 - <<'E'\nsave('film.mp4')\nE`, "true"],
+    ])("shows what %s made of it", async (_name, first, second) => {
+      run("1", download, () => write("real.webm", 1));
+      files.command({ commandId: "2", command: first, type: "start" });
+      run("3", second, () => write("film.mp4"));
+      files.command({ commandId: "2", command: first, type: "end" });
+      await files.finish("Done!");
+      expect(events).toEqual([["file_created", { path: "film.mp4", type: "video" }]]);
+    });
+  });
+
+  it("plays an earlier video again when a later answer points at it", async () => {
+    write("old/film.mp4", 90_000);
+    write("out/film.mp4", 60_000);
+    write("other.mp4", 60_000);
+    write("notes.txt", 60_000);
+    const player = (file: string) => [
+      "assistant_message",
+      {
+        message: `::video{path="${file}" title="film.mp4"}`,
+        internal: true,
+        generatedBy: "media_preview",
+      },
+    ];
+    // It is not a file that this turn made.
+    expect(await files.finish("It's finished: `cp /tmp/x/film.mp4 ~/Movies`")).toEqual([]);
+    expect(events).toEqual([player("out/film.mp4")]);
+    events.length = 0;
+    await files.finish("The first cut is old/film.mp4");
+    expect(events).toEqual([player("old/film.mp4")]);
+    events.length = 0;
+    await files.finish("Nothing is running. See notes.txt");
+    expect(events).toEqual([]);
+    write("new.mp4");
+    await files.finish("new.mp4 replaces film.mp4");
+    expect(events).toEqual([["file_created", { path: "new.mp4", type: "video" }]]);
+  });
+
   it("shows a few pictures, but not the frames of something or one it only looked at", async () => {
     write("chart.png");
     write("check.png");

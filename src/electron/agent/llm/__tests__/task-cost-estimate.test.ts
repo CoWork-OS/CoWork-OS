@@ -7,6 +7,7 @@ vi.mock("../../../database/schema", () => ({
 vi.mock("../../../reports/UsageInsightsProjector", () => ({ UsageInsightsProjector: class {} }));
 
 import Database from "better-sqlite3";
+import { serviceStatements } from "../../../database/service-statements";
 import { estimateTaskCost, estimateTaskDuration } from "../usage-telemetry";
 import { UsageTelemetryStore } from "../usage-telemetry-sql";
 
@@ -14,7 +15,7 @@ function setup(rows: Array<[string, string, number]>) {
   const db = new Database(":memory:");
   db.exec(`CREATE TABLE llm_call_events (
     id TEXT, timestamp INTEGER, task_id TEXT, model_key TEXT, model_id TEXT,
-    cost REAL, success INTEGER DEFAULT 1
+    cost REAL, success INTEGER DEFAULT 1, provider_type TEXT
   )`);
   const insert = db.prepare(
     "INSERT INTO llm_call_events (id, timestamp, task_id, model_key, model_id, cost) VALUES (?, ?, ?, ?, ?, ?)",
@@ -33,6 +34,19 @@ function setup(rows: Array<[string, string, number]>) {
 }
 
 describe("recent usage samples", () => {
+  it("reports usage only for the assigned task through the services port", async () => {
+    const db = new Database(":memory:");
+    try {
+      db.exec(`CREATE TABLE llm_call_events (task_id TEXT, input_tokens INTEGER, output_tokens INTEGER, cost REAL);
+        INSERT INTO llm_call_events VALUES ('room-job',10,5,0.25),('other',300,50,5),('room-job',8,7,0.5)`);
+      const usage = (id: string) => serviceStatements(db).unit("usageTelemetry_taskUsage", [id]);
+      expect(await usage("room-job")).toEqual({ tokens: 30, cost: 0.75 });
+      expect(await usage("unused")).toEqual({ tokens: 0, cost: 0 });
+    } finally {
+      db.close();
+    }
+  });
+
   it("counts older calls for recent tasks and filters incomplete durations after the limit", () => {
     const rows: Array<[string, string, number]> = [["t30", "model", 100]];
     for (let i = 0; i < 1100; i++) rows.push(["other", "unrelated", 1]);
@@ -65,6 +79,26 @@ describe("recent usage samples", () => {
 });
 
 describe("estimateTaskCost", () => {
+  it("keeps local and gateway estimates separate when model keys collide", async () => {
+    setup([
+      ["a", "shared", 1],
+      ["b", "shared", 2],
+      ["c", "shared", 3],
+      ["a", "shared", 100],
+      ["d", "shared", 100],
+      ["e", "shared", 0],
+    ]);
+    const db = state.db as Database.Database;
+    db.exec(
+      "UPDATE llm_call_events SET provider_type = CASE WHEN timestamp < 3 THEN 'openai-compatible' ELSE 'ollama' END",
+    );
+    expect(await estimateTaskCost("shared", 3, "openai-compatible")).toMatchObject({
+      medianCost: 2,
+      sampleSize: 3,
+    });
+    expect(await estimateTaskCost("shared", 3, "ollama")).toBeNull();
+    expect(await estimateTaskCost("shared", 3, "other")).toBeNull();
+  });
   it("summarizes per-task totals from local history", async () => {
     setup([
       ["t1", "claude-sonnet-4-6", 0.1],

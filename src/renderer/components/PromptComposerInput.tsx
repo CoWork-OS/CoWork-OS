@@ -13,6 +13,12 @@ import type {
 } from "react";
 import type { ComposerDraftMentionSpan } from "../../shared/composer-drafts";
 import {
+  mayRestoreFocus,
+  navigationModalOpen,
+  rememberPosition,
+  type PaneNavigation,
+} from "../hooks/usePaneNavigation";
+import {
   IntegrationMentionIcon,
   renderIntegrationMentionIconContent,
 } from "./IntegrationMentionIcon";
@@ -27,6 +33,9 @@ export type PromptComposerInputHandle = {
 };
 
 type PromptComposerInputProps = {
+  paneNavigation?: PaneNavigation;
+  taskId?: string;
+  draftRevision?: number;
   prediction?: string;
   onDismissPrediction?: () => void;
   value: string;
@@ -128,6 +137,26 @@ export function formatPastedWebLinkAsMarkdown(text: string): string | null {
   const url = parseWebUrl(trimmed);
   if (!url) return null;
   return `[${formatComposerLinkLabel(url)}](${url.toString()})`;
+}
+
+const endsWithLinkPattern = new RegExp(`(?:${markdownLinkPattern.source})$`, "i");
+
+/**
+ * Text as it goes in after `before`. A word right after a link gets a space: the chip's padding
+ * hides that it is missing here, but the sent message shows it.
+ */
+export function composerTextToInsert(text: string, before: string): string {
+  if (/^[\p{L}\p{N}]/u.test(text) && endsWithLinkPattern.test(before)) return ` ${text}`;
+  return text;
+}
+
+/** Pasted text for the message: a web address becomes a link, set apart from the words around it. */
+export function composerTextForPaste(text: string, before: string, after: string): string {
+  const link = formatPastedWebLinkAsMarkdown(text);
+  if (!link) return composerTextToInsert(text, before);
+  const lead = /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}.,:;!?%)\]}’”]$/u.test(before) ? " " : "";
+  const trail = /^[\p{L}\p{N}[@]/u.test(after) ? " " : "";
+  return `${lead}${link}${trail}`;
 }
 
 export function getPastedText(clipboardData: Pick<DataTransfer, "getData">): string {
@@ -614,6 +643,9 @@ function renderComposerDom(root: HTMLElement, parts: RenderPart[]): void {
       } else {
         const favicon = document.createElement("img");
         favicon.className = "composer-link-favicon";
+        favicon.onerror = () => {
+          favicon.hidden = true;
+        };
         favicon.src = getFaviconUrl(part.span.domain);
         favicon.alt = "";
         favicon.draggable = false;
@@ -652,6 +684,9 @@ function renderComposerDom(root: HTMLElement, parts: RenderPart[]): void {
 export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptComposerInputProps>(
   function PromptComposerInput(
     {
+      paneNavigation,
+      taskId,
+      draftRevision = 0,
       value,
       prediction,
       onDismissPrediction,
@@ -783,6 +818,83 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
       editStateRef.current = { value, mentions: validMentions, selection: null };
     });
 
+    // The conversation editor is keyed by task and tab. Wait for its own draft
+    // to hydrate before mapping the saved offsets back through mentions and links.
+    const pendingReturn = useRef(taskId ? paneNavigation?.positions.get(taskId) : undefined);
+    const returningFromModal = useRef(false);
+    useLayoutEffect(() => {
+      const root = rootRef.current;
+      if (!root || !taskId || !paneNavigation) return;
+      const restore = (position: typeof pendingReturn.current) => {
+        if (
+          !position ||
+          compositionRef.current ||
+          !root.isConnected ||
+          position.revision !== draftRevision ||
+          position.length !== value.length
+        )
+          return;
+        const anchor = findDomPosition(root, position.anchor, mentionsById);
+        const focus = findDomPosition(root, position.focus, mentionsById);
+        root.focus({ preventScroll: true });
+        window
+          .getSelection()
+          ?.setBaseAndExtent(anchor.node, anchor.offset, focus.node, focus.offset);
+      };
+      if (pendingReturn.current && (value.length || !pendingReturn.current.length)) {
+        const saved = pendingReturn.current;
+        pendingReturn.current = undefined;
+        if (mayRestoreFocus()) restore(saved);
+      }
+      const remember = () => {
+        const selection = window.getSelection();
+        if (
+          !selection ||
+          compositionRef.current ||
+          document.activeElement !== root ||
+          !root.contains(selection.anchorNode) ||
+          !root.contains(selection.focusNode)
+        )
+          return;
+        rememberPosition(paneNavigation, taskId, {
+          revision: draftRevision,
+          length: value.length,
+          anchor: getIndexForDomPosition(
+            root,
+            selection.anchorNode,
+            selection.anchorOffset,
+            mentionsById,
+          ),
+          focus: getIndexForDomPosition(
+            root,
+            selection.focusNode,
+            selection.focusOffset,
+            mentionsById,
+          ),
+        });
+      };
+      const blur = () => {
+        returningFromModal.current = navigationModalOpen();
+      };
+      const focus = () => {
+        pendingReturn.current = undefined;
+        if (!returningFromModal.current) return;
+        returningFromModal.current = false;
+        const saved = paneNavigation.positions.get(taskId);
+        queueMicrotask(() => {
+          if (document.activeElement === root && !navigationModalOpen()) restore(saved);
+        });
+      };
+      root.addEventListener("blur", blur);
+      root.addEventListener("focus", focus);
+      document.addEventListener("selectionchange", remember);
+      return () => {
+        root.removeEventListener("blur", blur);
+        root.removeEventListener("focus", focus);
+        document.removeEventListener("selectionchange", remember);
+      };
+    }, [taskId, paneNavigation, draftRevision, value.length, mentionsById]);
+
     const recordUnrenderedEdit = useCallback((next: ComposerEditState) => {
       editStateRef.current = next;
       // A parent that keeps its state unchanged does not re-render, so the
@@ -901,6 +1013,28 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
       return { start: Math.min(anchor, focus), end: Math.max(anchor, focus) };
     }, [mentionsById]);
 
+    const applyPastedText = useCallback(
+      (text: string) => {
+        const { start, end } = getSelectionRange();
+        const { value } = editStateRef.current;
+        applyTextReplacement(
+          start,
+          end,
+          composerTextForPaste(text, value.slice(0, start), value.slice(end)),
+        );
+      },
+      [applyTextReplacement, getSelectionRange],
+    );
+
+    const applyTypedText = useCallback(
+      (text: string) => {
+        const { start, end } = getSelectionRange();
+        const before = editStateRef.current.value.slice(0, start);
+        applyTextReplacement(start, end, composerTextToInsert(text, before));
+      },
+      [applyTextReplacement, getSelectionRange],
+    );
+
     const deleteSelectionRange = useCallback(
       (direction: "backward" | "forward") => {
         const selection = getSelectionRange();
@@ -959,8 +1093,7 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
           if (typeof text !== "string" || !text) return;
 
           nativeEvent.preventDefault();
-          const range = getSelectionRange();
-          applyTextReplacement(range.start, range.end, formatPastedWebLinkAsMarkdown(text) || text);
+          applyPastedText(text);
           markPasteHandled();
           return;
         }
@@ -969,8 +1102,7 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
           const text = nativeEvent.data;
           if (typeof text !== "string") return;
           nativeEvent.preventDefault();
-          const range = getSelectionRange();
-          applyTextReplacement(range.start, range.end, text);
+          applyTypedText(text);
           return;
         }
 
@@ -992,7 +1124,14 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
           deleteSelectionRange("forward");
         }
       },
-      [applyTextReplacement, deleteSelectionRange, getSelectionRange, markPasteHandled],
+      [
+        applyPastedText,
+        applyTextReplacement,
+        applyTypedText,
+        deleteSelectionRange,
+        getSelectionRange,
+        markPasteHandled,
+      ],
     );
 
     useLayoutEffect(() => {
@@ -1067,8 +1206,7 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
 
       event.preventDefault();
       markKeyboardEditHandled(event.key);
-      const range = getSelectionRange();
-      applyTextReplacement(range.start, range.end, event.key);
+      applyTypedText(event.key);
     };
 
     const handlePaste = (event: ReactClipboardEvent<HTMLDivElement>) => {
@@ -1085,8 +1223,7 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
       const text = getPastedText(event.clipboardData);
       if (!text) return;
       event.preventDefault();
-      const range = getSelectionRange();
-      applyTextReplacement(range.start, range.end, formatPastedWebLinkAsMarkdown(text) || text);
+      applyPastedText(text);
       markPasteHandled();
     };
 
@@ -1192,6 +1329,12 @@ export const PromptComposerInput = forwardRef<PromptComposerInputHandle, PromptC
                   <img
                     className="composer-link-favicon"
                     src={getFaviconUrl(part.span.domain)}
+                    onError={(event) => {
+                      event.currentTarget.hidden = true;
+                    }}
+                    onLoad={(event) => {
+                      event.currentTarget.hidden = false;
+                    }}
                     alt=""
                     draggable={false}
                   />

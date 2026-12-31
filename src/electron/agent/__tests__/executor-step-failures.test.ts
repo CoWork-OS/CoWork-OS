@@ -1724,6 +1724,54 @@ describe("TaskExecutor executeStep failure handling", () => {
     expect((executor as Any).resolveVerificationModeForStep(step)).toBe("artifact_file");
   });
 
+  it.each([
+    [
+      "the PATH variable",
+      "Verify: a new shell resolves sqlite3 on its PATH, sqlite3 executes a SQL query successfully, and running it produces gcov coverage data for the instrumented build.",
+    ],
+    [
+      "JSON in a response",
+      "Verify: confirm the saved model files exist and send objective valid and invalid POST requests to `http://127.0.0.1:5000/sentiment`, checking for the required JSON keys, numeric confidence values, and a 400 error response for invalid input.",
+    ],
+  ])("does not ask for a file when a check only mentions %s", async (_what, description) => {
+    const runner = createExecutorWithStubs(
+      [toolUseResponse("run_command", { command: "./check.sh" }), textResponse("OK")],
+      { run_command: { success: true, stdout: "passed\n", stderr: "", exitCode: 0 } },
+    ) as Any;
+    const step: Any = { id: "verify", kind: "verification", description, status: "pending" };
+    runner.plan = { description: "Check the result", steps: [step] };
+
+    await runner.executeStep(step);
+
+    expect(step.status, String(step.error || "")).toBe("completed");
+  });
+
+  it.each([
+    "Verify: confirm the file path printed by the script is correct.",
+    "Verify: confirm the results JSON was saved and has the required JSON keys.",
+    "Verify: confirm the report file exists and the tool is on PATH.",
+    "Verify: the JSON fields are present.",
+    "Verify: confirm results.json fields match the API response.",
+    "Verify: the exported JSON payload from the API exists.",
+  ])("still asks for the file in: %s", (description) => {
+    const runner = createExecutorWithStubs([], {}) as Any;
+    const step = { id: "verify", kind: "verification", description, status: "pending" };
+    expect(runner.resolveVerificationModeForStep(step)).toBe("artifact_file");
+  });
+
+  it("asks for the file when the plan saves the JSON that a response returned", () => {
+    const runner = createExecutorWithStubs([], {}) as Any;
+    const step = {
+      id: "verify",
+      kind: "verification",
+      description: "Verify: the saved API response has the required JSON fields.",
+      status: "pending",
+    };
+    const save = { id: "save", description: "Save it", outputs: ["out.json"], status: "completed" };
+    runner.plan = { description: "Save the response", steps: [save, step] };
+    expect(runner.resolveVerificationModeForStep(step)).toBe("artifact_file");
+  });
+
   it("verifies inline CRM sections without interpreting the verb report as a file", async () => {
     const runner = createExecutorWithStubs([textResponse("OK")], {}) as Any;
     runner.task.prompt = runner.task.rawPrompt =
@@ -2773,6 +2821,49 @@ describe("TaskExecutor executeStep failure handling", () => {
 
     it("fails a check of a program that was never built", async () => {
       const step = await verifyProgram(["build/README"]);
+
+      expect(step.status).toBe("failed");
+      expect(String(step.error || "")).toContain("expected artifact file evidence");
+    });
+
+    const verifyCalendar = (files: string[]) =>
+      runVerification({
+        createdFiles: [],
+        files,
+        description: `Verify: ${workspaceDir}/meeting.ics starts with BEGIN:VCALENDAR and does not change any input calendar file.`,
+        calls: [["run_command", { command: "head -1 meeting.ics" }]],
+        results: () => ({ success: true, stdout: "BEGIN:VCALENDAR\n", stderr: "", exitCode: 0 }),
+      });
+
+    it("accepts a check of a file whose type is not a listed document type", async () => {
+      const step = await verifyCalendar(["meeting.ics"]);
+
+      expect(String(step.error || "")).toBe("");
+      expect(step.status).toBe("completed");
+    });
+
+    it("does not take an existing input as proof of another file", () => {
+      fs.writeFileSync(path.join(workspaceDir, "meeting.ics"), "BEGIN:VCALENDAR");
+      executor = createExecutorWithStubs([], {});
+      (executor as Any).workspace.path = workspaceDir;
+      const provesFile = (description: string) =>
+        (executor as Any).stepReferencesExistingUnlistedFile({ description });
+
+      expect(provesFile(`Verify: ${workspaceDir}/meeting.ics is valid.`)).toBe(true);
+      expect(provesFile(`Verify: agenda.pdf matches ${workspaceDir}/meeting.ics.`)).toBe(false);
+      expect(provesFile(`Verify: the report file covers ${workspaceDir}/meeting.ics.`)).toBe(false);
+    });
+
+    it("accepts a program when the check also says that another file is gone", () => {
+      fs.writeFileSync(path.join(workspaceDir, "server"), "program");
+      executor = createExecutorWithStubs([], {});
+      (executor as Any).workspace.path = workspaceDir;
+      const description = `Verify: ${workspaceDir}/server exists and ${workspaceDir}/server.lock is gone.`;
+      expect((executor as Any).stepReferencesExistingUnlistedFile({ description })).toBe(true);
+    });
+
+    it("fails that check when the file was never written", async () => {
+      const step = await verifyCalendar(["other.ics"]);
 
       expect(step.status).toBe("failed");
       expect(String(step.error || "")).toContain("expected artifact file evidence");
@@ -4865,6 +4956,283 @@ relationship_memory:
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+
+  describe("steps that run a script", () => {
+    const invoicePrompt =
+      "Turn the invoices in this folder into a spreadsheet with a total per vendor, " +
+      "then run the check script.";
+    const checkCommand = "python3 check_totals.py vendor-totals.xlsx";
+    let workspaceDir: string;
+
+    beforeEach(() => {
+      workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-script-step-"));
+      fs.mkdirSync(path.join(workspaceDir, "scripts"));
+      for (const file of ["check_totals.py", "scripts/build.sh", "vendor-totals.xlsx"]) {
+        fs.writeFileSync(path.join(workspaceDir, file), "content");
+        ageFile(file, 60_000);
+      }
+    });
+
+    afterEach(() => {
+      fs.rmSync(workspaceDir, { recursive: true, force: true });
+    });
+
+    const ageFile = (file: string, ageMs: number) => {
+      // An odd number: a whole second is how a drive without finer times stamps a file.
+      const time = new Date(Math.floor((Date.now() - ageMs) / 2) * 2 + 1);
+      fs.utimesSync(path.join(workspaceDir, file), time, time);
+    };
+
+    /** The last step of a plan whose earlier step made the spreadsheet. */
+    const prepareStep = (description: string, responses: LLMResponse[] = []) => {
+      executor = createExecutorWithStubs([...responses, textResponse("All totals match.")], {});
+      const run = executor as Any;
+      run.workspace.path = workspaceDir;
+      run.task.prompt = invoicePrompt;
+      const step: Any = { id: "3", description, kind: "primary", status: "pending" };
+      run.plan = {
+        description: "Plan",
+        steps: [
+          {
+            id: "2",
+            description: "Create vendor-totals.xlsx with a total per vendor",
+            kind: "primary",
+            status: "completed",
+          },
+          step,
+        ],
+      };
+      return { run, step };
+    };
+
+    /** Runs the step; its one command does what `onCommand` does. */
+    const runStep = async (description: string, onCommand: () => void = () => {}) => {
+      const { run, step } = prepareStep(description, [
+        toolUseResponse("run_command", { command: checkCommand }),
+      ]);
+      run.toolRegistry.executeTool = vi.fn(async () => {
+        onCommand();
+        return { success: true, stdout: "All 4 vendor totals match.\n", stderr: "", exitCode: 0 };
+      });
+      await run.executeStep(step);
+      return { run, step };
+    };
+
+    /** What an earlier step leaves behind when it writes a file with a file tool. */
+    const recordEarlierWrite = (run: Any, file: string) => {
+      const stats = fs.statSync(path.join(workspaceDir, file));
+      run.currentStepId = "2";
+      const evidence = run.collectMutationEvidence({
+        toolName: "create_spreadsheet",
+        input: { filename: file },
+        result: { success: true, path: file },
+        stepStartedAt: stats.mtimeMs - 10,
+      });
+      run.recordArtifactMutationLedgerEntry(evidence.reported_path, {
+        stepId: "2",
+        tool: "create_spreadsheet",
+        evidence,
+      });
+      run.currentStepId = "3";
+    };
+
+    it.each([
+      "Run check_totals.py on the spreadsheet",
+      "Run check_totals.py on vendor-totals.xlsx",
+      "Run the validation script on vendor-totals.xlsx",
+      "Run `python3 check_totals.py vendor-totals.xlsx`",
+      "Execute scripts/build.sh",
+      "Verify the totals with check_totals.py",
+      "Run check_totals.py on the spreadsheet created in step 2 and make sure the totals match",
+    ])("does not require a file change: %s", (description) => {
+      const { run, step } = prepareStep(description);
+      const contract = run.resolveStepExecutionContract(step);
+      expect(contract.requiresMutation).toBe(false);
+      expect(contract.requiresArtifactEvidence).toBe(false);
+      expect(Array.from(contract.requiredTools)).toEqual(["run_command"]);
+    });
+
+    it.each([
+      "Run check_totals.py and save the result to result.txt",
+      "Run check_totals.py > result.txt",
+      "Run check_totals.py, with the result in result.txt",
+      "Run check_totals.py, then add a grand total to vendor-totals.xlsx",
+      "Write scripts/report.py and run it",
+      "Fix check_totals.py and run it on vendor-totals.xlsx",
+      "Run check_totals.py and correct vendor-totals.xlsx",
+      "Run check_totals.py and highlight mismatches in vendor-totals.xlsx",
+      "Run check_totals.py to fill in the totals in vendor-totals.xlsx",
+    ])("still requires the file change a step asks for: %s", (description) => {
+      const { run, step } = prepareStep(description);
+      expect(run.resolveStepExecutionContract(step).mode).toBe("mutation_required");
+    });
+
+    it("does not complete a step that only said it corrected the file", async () => {
+      const { step } = await runStep("Run check_totals.py and correct vendor-totals.xlsx");
+      expect(step.status).toBe("failed");
+      expect(String(step.error)).toContain("contract_unmet_write_required");
+    });
+
+    it.each([
+      "Run check_totals.py on the spreadsheet",
+      "Run check_totals.py on vendor-totals.xlsx",
+      "Verify the totals with the check script",
+    ])("does not complete without running the script: %s", async (description) => {
+      const { run, step } = prepareStep(description, [textResponse("All totals match.")]);
+      await run.executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(String(step.error)).toContain("Missing successful calls for: run_command");
+    });
+
+    it("reminds the model once to run the script", async () => {
+      const { run, step } = prepareStep("Run check_totals.py on the spreadsheet", [
+        textResponse("All totals match."),
+        toolUseResponse("run_command", { command: checkCommand }),
+      ]);
+      run.toolRegistry.executeTool = vi.fn(async () => ({
+        success: true,
+        stdout: "All 4 vendor totals match.\n",
+        stderr: "",
+        exitCode: 0,
+      }));
+      await run.executeStep(step);
+      expect(String(step.error || "")).toBe("");
+      expect(step.status).toBe("completed");
+      expect(run.toolRegistry.executeTool).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not ask for a command the task can't run", async () => {
+      const description = "Run check_totals.py on the spreadsheet";
+      const noShell = prepareStep(description);
+      noShell.run.toolRegistry.getTools = () => [{ name: "read_file" }];
+      const restricted = prepareStep(description);
+      restricted.run.task.agentConfig = { toolRestrictions: ["run_command"] };
+      for (const { run, step } of [noShell, restricted]) {
+        const contract = run.resolveStepExecutionContract(step);
+        expect(contract.requiresMutation).toBe(false);
+        expect(Array.from(contract.requiredTools)).toEqual([]);
+      }
+    });
+
+    it("leaves the tools to a plan that declared its outputs or tools", () => {
+      const { run, step } = prepareStep("Run check_totals.py on the spreadsheet");
+      const requiredTools = (fields: Any) =>
+        Array.from(run.resolveStepExecutionContract({ ...step, ...fields }).requiredTools);
+      expect(requiredTools({ outputs: [] })).toEqual([]);
+      expect(requiredTools({ requiredTools: ["read_file"] })).toEqual(["read_file"]);
+    });
+
+    it("counts a script that ran before the step paused for an event", async () => {
+      const { run, step } = prepareStep("Run check_totals.py on the spreadsheet");
+      run.getStepWorkBeforeWait = () => ({
+        startedAt: Date.now() - 5_000,
+        tools: ["run_command"],
+      });
+      await run.executeStep(step);
+      expect(String(step.error || "")).toBe("");
+      expect(step.status).toBe("completed");
+    });
+
+    it("completes once the script ran, without asking for a write", async () => {
+      const { run, step } = await runStep("Run check_totals.py on the spreadsheet");
+      expect(String(step.error || "")).toBe("");
+      expect(step.status).toBe("completed");
+      expect(run.toolRegistry.executeTool).toHaveBeenCalledTimes(1);
+      const events = run.daemon.logEvent.mock.calls.map((call: Any[]) => call[1]);
+      expect(events).not.toContain("step_contract_escalated");
+    });
+
+    it("lets the script a check step runs write its own files", async () => {
+      const { step } = await runStep("Run the check script on vendor-totals.xlsx", () =>
+        fs.writeFileSync(path.join(workspaceDir, "vendor-totals.xlsx"), "recalculated"),
+      );
+      expect(String(step.error || "")).toBe("");
+      expect(step.status).toBe("completed");
+    });
+
+    it("still fails a check step that edits the script it should run", async () => {
+      const { run, step } = prepareStep("Verify the totals with the check script", [
+        toolUseResponse("edit_file", { file_path: "check_totals.py", old: "a", new: "b" }),
+      ]);
+      run.toolRegistry.executeTool = vi.fn(async () => {
+        fs.writeFileSync(path.join(workspaceDir, "check_totals.py"), "always passes");
+        return { success: true, path: "check_totals.py" };
+      });
+      await run.executeStep(step);
+      expect(step.status).toBe("failed");
+      expect(String(step.error)).toContain("performed a workspace mutation");
+    });
+
+    it("still fails a check step that edits the script through the shell", async () => {
+      const { run, step } = prepareStep("Verify the totals with the check script", [
+        toolUseResponse("run_command", { command: "sed -i '' 's/a/b/' check_totals.py" }),
+      ]);
+      run.toolRegistry.executeTool = vi.fn(async () => {
+        fs.writeFileSync(path.join(workspaceDir, "check_totals.py"), "always passes");
+        return { success: true, stdout: "", stderr: "", exitCode: 0 };
+      });
+      await run.executeStep(step);
+      expect(String(step.error)).toContain("performed a workspace mutation");
+    });
+
+    it("requires a script that does not exist yet, but finds one in a subfolder", () => {
+      const missing = prepareStep("Run split_vendors.py on vendor-totals.xlsx");
+      expect(missing.run.resolveStepExecutionContract(missing.step).mode).toBe("mutation_required");
+      const nested = prepareStep("Run build.sh on vendor-totals.xlsx");
+      expect(nested.run.resolveStepExecutionContract(nested.step).requiresMutation).toBe(false);
+    });
+
+    it("does not blame a check for a file the step before it just wrote", async () => {
+      ageFile("vendor-totals.xlsx", 400);
+      const { step } = await runStep("Check that the totals in vendor-totals.xlsx are right");
+      expect(String(step.error || "")).toBe("");
+      expect(step.status).toBe("completed");
+    });
+
+    it("does not credit a step with a file the step before it just wrote", () => {
+      ageFile("vendor-totals.xlsx", 400);
+      const { run, step } = prepareStep("Update vendor-totals.xlsx with a grand total");
+      const stepContract = run.resolveStepExecutionContract(step);
+      expect(stepContract.mode).toBe("mutation_required");
+      run.daemon.getTaskEvents = vi.fn().mockReturnValue([
+        {
+          id: "evt-1",
+          taskId: "task-1",
+          type: "file_created",
+          timestamp: Date.now() - 390,
+          payload: { path: "vendor-totals.xlsx" },
+        },
+      ]);
+      const collect = () =>
+        run.collectMutationEvidence({
+          toolName: "run_command",
+          input: { command: checkCommand },
+          result: { success: true, exitCode: 0 },
+          stepStartedAt: Date.now(),
+          stepContract,
+        });
+      expect(collect()).toBeNull();
+    });
+
+    it("tells its own write from an earlier one however close together they are", () => {
+      const { run, step } = prepareStep("Update vendor-totals.xlsx with a grand total");
+      const stepContract = run.resolveStepExecutionContract(step);
+      ageFile("vendor-totals.xlsx", 0);
+      recordEarlierWrite(run, "vendor-totals.xlsx");
+      const collect = () =>
+        run.collectMutationEvidence({
+          toolName: "run_command",
+          input: { command: checkCommand },
+          result: { success: true, exitCode: 0 },
+          stepStartedAt: Date.now(),
+          stepContract,
+        });
+      expect(collect()).toBeNull();
+
+      fs.writeFileSync(path.join(workspaceDir, "vendor-totals.xlsx"), "with a grand total");
+      expect(collect()?.reported_path).toBe(path.join(workspaceDir, "vendor-totals.xlsx"));
+    });
   });
 
   it("does not treat run_command path mentions without a real file write as mutation evidence", () => {
@@ -9194,8 +9562,8 @@ describe("TaskExecutor step loop control", () => {
             const target = path.join(executor.workspace.path, filename);
             fs.writeFileSync(target, "42");
             if (kind === "stale") {
-              // Older than the tool call however long the step took to reach it.
-              const stale = new Date(beforeStep - 150);
+              // Stay stale even if the timestamp lands on a whole second.
+              const stale = new Date(beforeStep - 2_000);
               fs.utimesSync(target, stale, stale);
             }
             if (kind === "coarse clock") {
@@ -10586,6 +10954,124 @@ describe("TaskExecutor step loop control", () => {
       expect(executor.resumeAfterPause).not.toHaveBeenCalled();
       expect(executor.finalizeSuccessfulFollowUp).not.toHaveBeenCalled();
       expect(executor.waitingForUserInput).toBe(true);
+    });
+
+    describe("the answer a follow-up is stored with", () => {
+      const EARLIER = "Three tickets are open. The oldest is the badge printer.";
+
+      /** A session whose first turn answered EARLIER. Its follow-ups end as in the app. */
+      function createAnsweredExecutor(
+        responses: LLMResponse[],
+        handlers: Record<string, (input: Any) => Any> = {},
+      ) {
+        const executor = createFollowUpExecutor(responses, handlers);
+        delete executor.finalizeSuccessfulFollowUp;
+        executor.conversationHistory = [
+          { role: "user", content: [{ type: "text", text: "Which tickets are open?" }] },
+          { role: "assistant", content: [{ type: "text", text: EARLIER }] },
+        ];
+        executor.lastAssistantText = EARLIER;
+        executor.lastAssistantOutput = EARLIER;
+        executor.lastNonVerificationOutput = EARLIER;
+        executor.task.runId = "run-1";
+        let runs = 1;
+        executor.daemon.beginFollowUpRun = vi.fn(() => ({
+          ...executor.task,
+          status: "executing",
+          resultSummary: undefined,
+          runId: `run-${++runs}`,
+        }));
+        executor.daemon.completeTask = vi.fn(async (_id: string, resultSummary?: string) => ({
+          ...executor.task,
+          status: "completed",
+          resultSummary,
+        }));
+        return executor;
+      }
+      const storedAnswers = (executor: Any) =>
+        executor.daemon.completeTask.mock.calls.map(([, summary]: Any[]) => summary);
+
+      it.each(["Close T-2 first.", "Paris.", "42", "Done.", "OK"])(
+        "is its own, however short: %s",
+        async (answer) => {
+          const executor = createAnsweredExecutor([textResponse(answer)]);
+          await sendFollowUp(executor, "Which one first? Answer briefly.");
+          expect(storedAnswers(executor)).toEqual([answer]);
+        },
+      );
+
+      it("changes with every follow-up", async () => {
+        const executor = createAnsweredExecutor([
+          textResponse("Berlin is the capital of Germany."),
+          textResponse("Paris."),
+          textResponse("Rome."),
+        ]);
+        for (const country of ["Germany", "France", "Italy"])
+          await sendFollowUp(executor, `And the capital of ${country}?`);
+        expect(storedAnswers(executor)).toEqual([
+          "Berlin is the capital of Germany.",
+          "Paris.",
+          "Rome.",
+        ]);
+      });
+
+      it.each([
+        ["a stray OK does not replace it", "login() reads user.name without a null check.", "OK"],
+        ["a closing Done does not replace it", "It reads user.name.", "Done."],
+        ["words about the next action are not it", "Let me check the file first.", "Yes."],
+      ])("in one turn, %s", async (_rule, first, last) => {
+        const executor = createAnsweredExecutor([
+          multiToolUseResponse([{ name: "read_file", input: { path: "src/auth/login.ts" } }]),
+          textResponse(last),
+        ]);
+        const withTool = executor.callLLMWithRetry;
+        let calls = 0;
+        executor.callLLMWithRetry = vi.fn(async (...args: Any[]) => {
+          const response = await withTool(...args);
+          return calls++ === 0
+            ? { ...response, content: [{ type: "text", text: first }, ...response.content] }
+            : response;
+        });
+        await sendFollowUp(executor, "Is there a null check problem in login?");
+        expect(storedAnswers(executor)).toEqual([last === "Yes." ? last : first]);
+      });
+
+      it("is not one from before a finish check had the work changed", async () => {
+        const executor = createAnsweredExecutor([
+          textResponse("sum.ts now returns 3 for every input."),
+          textResponse("Done."),
+        ]);
+        executor.checkFinishHooks = vi
+          .fn()
+          .mockResolvedValueOnce("`npm test` failed: expected 2, received 3.")
+          .mockResolvedValue(undefined);
+        await sendFollowUp(executor, "Fix the sum in sum.ts.");
+        expect(executor.checkFinishHooks).toHaveBeenCalledTimes(2);
+        expect(storedAnswers(executor)).toEqual(["Done."]);
+      });
+
+      it("is never the earlier one when the turn itself says nothing", async () => {
+        const executor = createAnsweredExecutor([]);
+        executor.turnReplies = [];
+        await executor.finalizeFollowUpCompletion("Follow-up completed (status safety net)");
+        expect(storedAnswers(executor)).toEqual([undefined]);
+      });
+
+      it("does not bring back an earlier turn's picture", async () => {
+        const executor = createAnsweredExecutor([textResponse("Paris.")]);
+        executor.simpleImageGenerationCompleted = true;
+        executor.createdImageAnswer = "Here is the poster: ![poster](poster.png)";
+        await sendFollowUp(executor, "And the capital of France?");
+        expect(executor.buildResultSummary()).toBeUndefined();
+      });
+
+      it("forgets the earlier run's answer when a new run starts", () => {
+        const executor = createAnsweredExecutor([]);
+        executor.acceptFollowUpRun({ ...executor.task, runId: "run-2" });
+        expect(executor.buildResultSummary()).toBeUndefined();
+        expect(executor.getContentFallback()).toBeUndefined();
+        expect(executor.getBestFinalResponseCandidate()).toBe("");
+      });
     });
 
     it.each(["User denied command execution", "Approval request timed out"])(

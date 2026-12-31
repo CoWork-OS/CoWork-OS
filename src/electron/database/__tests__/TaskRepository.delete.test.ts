@@ -77,6 +77,69 @@ describeWithSqlite("TaskRepository.delete", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it("finds sessions on GitHub work, without sub-agents, side chats and archived ones", async () => {
+    const { TaskRepository } = await import("../repository-facades");
+    const { TaskSessionMetadataStore } = await import("../repositories");
+    const workspaceId = insertWorkspace().id;
+    const url = "https://github.com/acme/widgets/issues/7";
+    const create = (title: string, body: Record<string, unknown> = {}) =>
+      taskRepo.create({ workspaceId, status: "pending", title, prompt: "Plan", ...body });
+    const asked = create("Asked", { prompt: `Work on ${url}` });
+    const reported = create("Reported");
+    taskRepo.update(reported.id, { resultSummary: `Opened ${url}` });
+    const branch = create("Branch");
+    taskRepo.update(branch.id, { worktreeBranch: "cowork/fix" });
+    create("Unrelated");
+    create("Sub-agent", { prompt: url, parentTaskId: asked.id });
+    create("Side chat", { prompt: url, source: "side_chat" });
+    const archived = create("Archived", { prompt: url });
+    new TaskSessionMetadataStore(db).archiveMany([archived.sessionId || archived.id]);
+
+    const found = await new TaskRepository(db).findGitHubSessions();
+    expect(found.map((session) => session.title).sort()).toEqual(["Asked", "Branch", "Reported"]);
+    expect(found.find((session) => session.id === asked.id)?.prompt).toContain(url);
+    expect(found.find((session) => session.id === reported.id)?.result).toContain(url);
+    expect(found.find((session) => session.id === branch.id)?.branch).toBe("cowork/fix");
+    expect(await new TaskRepository(db).findGitHubSessions(1)).toHaveLength(1);
+  });
+
+  it("finds handoffs by origin and removes only the deleted task's reviews and backups", async () => {
+    const { ensureSecureSettingsSchema } = await import("../secure-settings-sql");
+    const { TaskRepository } = await import("../repository-facades");
+    ensureSecureSettingsSchema(db);
+    const workspaceId = insertWorkspace().id;
+    const create = (title: string) =>
+      taskRepo.create({ workspaceId, status: "pending", title, prompt: title });
+    const original = create("First export");
+    const handoff = create("Check totals");
+    const other = create("Keep this");
+    taskRepo.update(handoff.id, { branchFromTaskId: original.id, branchLabel: "handoff" });
+    taskRepo.update(other.id, { branchFromTaskId: original.id, branchLabel: "fork" });
+    const repository = new TaskRepository(db);
+    expect((await repository.findHandoffs(original.id)).map((task) => task.id)).toEqual([
+      handoff.id,
+    ]);
+    expect(await repository.findHandoffs(other.id)).toEqual([]);
+    const keep = [`release-review:${other.id}`, "release-review-recipes"];
+    const remove = ["visual-checks", "related-branches", "release-review"].map(
+      (kind) => `${kind}:${original.id}`,
+    );
+    for (const category of [...keep, ...remove]) {
+      db.prepare(
+        "INSERT INTO secure_settings (id,category,encrypted_data,checksum,created_at,updated_at) VALUES (?,?,'fixture','fixture',0,0)",
+      ).run(randomUUID(), category);
+      db.prepare(
+        "INSERT INTO secure_settings_unreadable_backup (id,category,encrypted_data,checksum,status,created_at,updated_at,backed_up_at) VALUES (?,?,'fixture','fixture','unreadable',0,0,0)",
+      ).run(randomUUID(), category);
+    }
+    await repository.delete(original.id);
+    for (const table of ["secure_settings", "secure_settings_unreadable_backup"]) {
+      const read = db.prepare(`SELECT 1 FROM ${table} WHERE category = ?`);
+      for (const category of remove) expect(read.get(category)).toBeUndefined();
+      for (const category of keep) expect(read.get(category)).toBeDefined();
+    }
+  });
+
   it("removes task rows while nulling newer task-linked history tables", () => {
     const now = Date.now();
     const workspace = insertWorkspace();

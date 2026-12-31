@@ -215,7 +215,7 @@ function BrowserEntry() {
         />
       ) : (
         <div className="web-entry-card">
-          <img className="web-entry-logo" src="./cowork-os-app-logo-light.png" alt="CoWork OS" />
+          <img className="web-entry-logo" src="./cowork-os-app-logo-dark.png" alt="CoWork OS" />
           {state.kind === "loading" && <p role="status">Connecting to your CoWork host…</p>}
           {state.kind === "error" && (
             <>
@@ -473,7 +473,7 @@ function BrowserWorkspace({
     <section className="web-dashboard" aria-label="CoWork workspace and tasks">
       <header className="web-header">
         <div className="web-brand">
-          <img className="web-brand-logo" src="./cowork-os-app-logo-light.png" alt="" />
+          <img className="web-brand-logo" src="./cowork-os-app-logo-dark.png" alt="" />
           <div>
             <p className="web-eyebrow">CoWork OS</p>
             <h1>Workspace</h1>

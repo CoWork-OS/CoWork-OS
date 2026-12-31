@@ -240,6 +240,7 @@ export function restoreInterruptedPlan(task: Task, plan: Plan | undefined, event
 /** A queued receipt is not permission to rerun an earlier refused or ambiguous operation. */
 export function blocksAutomaticResume(task: Task): boolean {
   return (
+    task.outcomeReason?.startsWith("device_run_moved:") === true ||
     task.outcomeReason === "cancelling" ||
     task.providerStop === "refusal" ||
     task.terminalStatus === "awaiting_verification" ||

@@ -38,7 +38,7 @@ We considered three starting points.
 
 ## Acceptance checks
 
-- The initial composer, folder, permissions and send action fit a 1200 × 800 window. The user can reach examples and global search without knowing a shortcut.
+- The initial composer, folder, permissions and send action fit the smallest window, 680 × 560. Below 900 px the sidebar is a drawer over the page, and the task panel closes when the conversation would have less than 390 px. Neither changes what the user chose for a wider window. The user can reach examples and global search without knowing a shortcut.
 - A waiting task opens from Home in one action. No task is resumed, approved or submitted by opening it. Closed approvals and paused tasks never appear as successes.
 - Starting from a project opens an unsent draft in that folder and leaves the prior session in its own folder. The composer is ready for typing. If the user immediately moves focus to a waiting session, Enter opens that session.
 - All five files in the sample turn are reachable without leaving the conversation. The two notes can be distinguished before opening. The filename with spaces works inside the answer.

@@ -1,0 +1,141 @@
+.message-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(100%, 620px);
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 18px;
+  background: var(--color-bg-primary);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  box-sizing: border-box;
+  /* Clear of the fade at the page's lower edge when it is scrolled into view. */
+  scroll-margin: 12px 0 48px;
+}
+
+.message-editor:focus-within {
+  border-color: var(--color-accent);
+}
+
+.message-editor-text {
+  field-sizing: content;
+  width: 100%;
+  min-height: 48px;
+  /* The note and the buttons stay in view in a small window. */
+  max-height: min(320px, 36vh);
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  resize: none;
+}
+
+.message-editor-note p {
+  margin: 0;
+  color: var(--color-text-muted);
+  line-height: 1.5;
+}
+
+.message-editor-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.message-editor-files label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+/* The page sets no color scheme, so an unticked box was bright white on a dark one. */
+.message-editor-files input {
+  accent-color: var(--color-accent);
+  color-scheme: dark;
+}
+
+.theme-light .message-editor-files input {
+  color-scheme: light;
+}
+
+.message-editor-files .turn-undo-files {
+  flex: 1 0 100%;
+  max-height: 120px;
+  margin: 2px 0 0;
+}
+
+.message-editor-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.message-editor-link:hover {
+  color: var(--color-text);
+}
+
+.message-editor-error {
+  margin: 0;
+  color: var(--color-error, #cb2431);
+}
+
+.message-editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.message-editor-cancel,
+.message-editor-run {
+  padding: 5px 12px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.message-editor-cancel:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+.message-editor-run {
+  border-color: transparent;
+  background: var(--color-text);
+  color: var(--color-bg-primary);
+}
+
+.message-editor-cancel:disabled,
+.message-editor-run:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.message-versions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 4px;
+}
+
+.message-versions-count {
+  min-width: 36px;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}

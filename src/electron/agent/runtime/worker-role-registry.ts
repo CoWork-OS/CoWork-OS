@@ -9,6 +9,7 @@ import type {
 import { GPU_CHANGE_TOOLS } from "../../../shared/gpu-machines";
 import { MEMORY_WRITE_TOOL_NAMES, TOOL_GROUPS } from "../../../shared/types";
 import { isVisualAnalysisTool } from "../../../shared/visual-consent";
+import { STUDIO_CHANGE_TOOLS } from "../tools/studio-tools";
 
 const VERIFIER_DENY_LIST = [
   "group:write",
@@ -55,6 +56,8 @@ const VERIFIER_DENY_LIST = [
   "pact_send_message",
   // Code on, and files to, a machine the user pays for; looking at it stays possible.
   ...GPU_CHANGE_TOOLS,
+  // A helper that only reads does not speak or act for a film's crew.
+  ...STUDIO_CHANGE_TOOLS,
   "generate_video",
   "cancel_video_generation_job",
   // Browser/QA actions can submit forms, upload data, or alter the browser
@@ -144,6 +147,7 @@ const RESEARCHER_DENY_LIST = [
   // Research never sends requests to a business on the user's behalf.
   "pact_send_message",
   ...GPU_CHANGE_TOOLS,
+  ...STUDIO_CHANGE_TOOLS,
   "spawn_agent",
   "orchestrate_agents",
   "send_agent_message",

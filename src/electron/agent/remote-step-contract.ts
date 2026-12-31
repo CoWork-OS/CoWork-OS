@@ -1,11 +1,12 @@
 /**
- * Plan steps whose work happens on a GPU machine over SSH. The files they make stay there, so a
+ * Plan steps whose work happens on a GPU machine over SSH, also as a render job of the Studio. The files they make stay there, so a
  * local write must not be required, but they are not read-only steps either: with the reason
  * "analysis_or_readonly_step" the model refused to create the files it was asked for.
  * This decides only how the step is described. Tool policy, approvals and role limits still apply.
  */
 import type { PlanStep } from "../../shared/types";
 import { isGpuToolName, type GpuToolName } from "../../shared/gpu-machines";
+import { isStudioToolName, type StudioToolName } from "../studio/tools";
 import {
   descriptionHasDiscoveryIntent,
   descriptionHasWriteIntent,
@@ -24,12 +25,16 @@ export const REMOTE_ACTION_CONTRACT_NOTE =
   `No local file is expected as proof, so do not write a local copy instead.`;
 
 /** The tools that change or run something on the machine. The others look, wait or fetch. */
-const REMOTE_ACTION_TOOLS: ReadonlySet<GpuToolName> = new Set<GpuToolName>([
+const REMOTE_ACTION_TOOLS: ReadonlySet<string> = new Set<GpuToolName | StudioToolName>([
   "gpu_run_command",
   "gpu_upload",
   "gpu_job_start",
   "gpu_job_stop",
+  "studio_job_start",
+  "studio_job_stop",
 ]);
+
+const isRemoteTool = (name: string) => isGpuToolName(name) || name.startsWith("studio_job_");
 
 // "List the frames", "Verify golet.cu exists": looking, even when a later word names a write.
 const LEADING_LOOK_REGEX =
@@ -59,8 +64,11 @@ export function isRemoteMachineActionStep(
   step: Pick<PlanStep, "description" | "outputs">,
   requiredTools: Iterable<string>,
 ): boolean {
-  const tools = Array.from(requiredTools);
-  const gpuTools = tools.filter(isGpuToolName);
+  // What an agent tells the rest of a film's crew makes no file here.
+  const tools = Array.from(requiredTools).filter(
+    (name) => isRemoteTool(name) || !isStudioToolName(name),
+  );
+  const gpuTools = tools.filter(isRemoteTool);
   const description = String(step.description || "");
   if (gpuTools.length === 0 || step.outputs?.length || onlyLooks(description)) return false;
   // A plan that does not say which local files the step makes may still want one.

@@ -26,6 +26,7 @@ export type TerminalBlockRunParams = {
   runId: string;
   workspaceId: string;
   workspacePath: string;
+  checkout?: ShellSessionInfo["checkout"];
   taskId: string;
   command: string;
   /** Who started the run (the sending window); only they can stop it. */
@@ -362,10 +363,19 @@ export class TerminalBlockRunner {
   }
 
   private pickTab(params: TerminalBlockRunParams): { tab: ShellSessionInfo; fresh: boolean } {
-    const key = `${params.workspaceId}/${params.taskId}`;
+    const key = JSON.stringify([
+      params.workspaceId,
+      params.taskId,
+      params.workspacePath,
+      params.checkout?.branch,
+    ]);
     const tabs = this.host.listTabs(params.workspaceId);
     const knownId = this.taskTabs.get(key);
-    const known = knownId ? tabs.find((tab) => tab.id === knownId) : undefined;
+    // A user can cd away in a code-block tab. Leave that shell alone and run
+    // the next answer in the task's verified checkout.
+    const known = knownId
+      ? tabs.find((tab) => tab.id === knownId && tab.cwd === params.workspacePath)
+      : undefined;
     if (known && known.status !== "ended" && !this.busyTabs.has(known.id)) {
       return { tab: known, fresh: false };
     }
@@ -373,6 +383,7 @@ export class TerminalBlockRunner {
     const tab = this.host.createTab({
       workspaceId: params.workspaceId,
       workspacePath: params.workspacePath,
+      checkout: params.checkout,
       title: "Code blocks",
       codeBlockTaskId: params.taskId,
     });

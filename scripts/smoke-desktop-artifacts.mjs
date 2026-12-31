@@ -13,7 +13,15 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 const DEFAULT_RELEASE_DIR = path.join(ROOT, "release");
 const MIN_DMG_BYTES = 50 * 1024 * 1024;
 const MIN_EXE_BYTES = 100 * 1024 * 1024;
+const MIN_LINUX_PACKAGE_BYTES = 100 * 1024 * 1024;
 const MAC_LAUNCH_MS = 60_000;
+const LINUX_LAUNCH_MS = 60_000;
+const LINUX_INSTALL_DIR = "/opt/CoWork OS";
+const LINUX_COMMAND = "/usr/bin/cowork-os";
+const LINUX_DESKTOP_ENTRY = "/usr/share/applications/cowork-os.desktop";
+// Ubuntu 22.04, the oldest system the packages support. Compiling a native module on a newer
+// one can raise what it needs.
+const LINUX_MAX_VERSIONS = { GLIBC: [2, 35], GLIBCXX: [3, 4, 30] };
 // No single tool call may outlive this; a hung one would otherwise run to the job timeout.
 const COMMAND_TIMEOUT_MS = 10 * 60_000;
 const WINDOWS_LAUNCH_MS = 20_000;
@@ -85,10 +93,12 @@ function usage() {
   console.log(`Usage: node scripts/smoke-desktop-artifacts.mjs [options]
 
 Options:
-  --platform=auto|mac|win       Artifact type to smoke test. Default: auto.
+  --platform=auto|mac|win|linux  Artifact type to smoke test. Default: auto. Linux installs the
+                                .deb where dpkg is present and the .rpm elsewhere, as root or
+                                with passwordless sudo, and needs xvfb-run.
   --release-dir=<path>          Release artifact directory. Default: ./release.
   --expected-version=<version>  Expected app/package version. Default: package.json version.
-  --skip-launch                 Windows only: install/uninstall without launch hold.
+  --skip-launch                 Windows and Linux: install/uninstall without launch hold.
   --allow-unsigned              macOS only: accept a valid ad hoc signed app bundle.
   --mock-keychain               macOS only: launch with --use-mock-keychain, for hosts where
                                 nobody can answer a Keychain access prompt (CI runners).
@@ -103,10 +113,12 @@ function normalizePlatform(value) {
   if (raw === "auto") {
     if (process.platform === "darwin") return "mac";
     if (process.platform === "win32") return "win";
-    throw new Error("Desktop artifact smoke tests only run on macOS or Windows.");
+    if (process.platform === "linux") return "linux";
+    throw new Error("Desktop artifact smoke tests only run on macOS, Windows or Linux.");
   }
   if (["mac", "macos", "darwin"].includes(raw)) return "mac";
   if (["win", "windows", "win32"].includes(raw)) return "win";
+  if (raw === "linux") return "linux";
   throw new Error(`Unsupported platform: ${value}`);
 }
 
@@ -201,6 +213,9 @@ function assertHostPlatform(platform) {
   }
   if (platform === "win" && process.platform !== "win32") {
     throw new Error("Windows installer smoke test must run on Windows.");
+  }
+  if (platform === "linux" && process.platform !== "linux") {
+    throw new Error("Linux package smoke test must run on Linux.");
   }
 }
 
@@ -440,10 +455,16 @@ function assertMacCodeSignature(appPath, allowUnsigned) {
 }
 
 async function smokeLaunchMac(executablePath, mockKeychain) {
-  const profile = await disposableProfile();
   // A fresh profile creates the secrets data key in the Keychain before the first window.
   // On a CI runner nobody can answer that access prompt, so the launch would wait forever.
-  const child = spawn(executablePath, mockKeychain ? ["--use-mock-keychain"] : [], {
+  const args = mockKeychain ? ["--use-mock-keychain"] : [];
+  await launchToFirstWindow(executablePath, args, MAC_LAUNCH_MS);
+}
+
+/** Start the installed app in a disposable profile, wait for its window, then stop it. */
+async function launchToFirstWindow(command, args, timeoutMs, whileRunning) {
+  const profile = await disposableProfile();
+  const child = spawn(command, args, {
     env: {
       ...process.env,
       COWORK_DESKTOP_SMOKE: "1",
@@ -463,8 +484,9 @@ async function smokeLaunchMac(executablePath, mockKeychain) {
   };
 
   try {
-    console.log(`[desktop-smoke] Launching ${executablePath}`);
-    await waitForFirstWindow(child, MAC_LAUNCH_MS);
+    console.log(`[desktop-smoke] Launching ${[command, ...args].join(" ")}`);
+    await waitForFirstWindow(child, timeoutMs);
+    await whileRunning?.();
     console.log("[desktop-smoke] First window loaded; stopping the app.");
   } finally {
     const waitForExit = (timeoutMs) =>
@@ -558,6 +580,11 @@ async function smokeMac({ releaseDir, expectedVersion, allowUnsigned, mockKeycha
         `Expected LSMinimumSystemVersion ${PLATFORM_SUPPORT.macos.minimumProductVersion}, found ${minimumSystemVersion}`,
       );
     }
+    // macOS reads the light and dark app icons from this catalog; without it every Mac shows one.
+    if (plistValue(plistPath, "CFBundleIconName") !== "AppIcon") {
+      throw new Error("Expected CFBundleIconName AppIcon in the packaged app");
+    }
+    await fs.access(path.join(appPath, "Contents", "Resources", "Assets.car"));
 
     const executablePath = path.join(appPath, "Contents", "MacOS", executableName);
     await fs.access(executablePath, fsConstants.X_OK);
@@ -797,6 +824,175 @@ Write-Output $item.VersionInfo.ProductVersion
   }
 }
 
+function runAsRoot(command, args) {
+  if (process.getuid() === 0) return run(command, args, { shell: false });
+  return run("sudo", ["-n", command, ...args], { shell: false });
+}
+
+async function exists(filePath) {
+  return fs.access(filePath).then(
+    () => true,
+    () => false,
+  );
+}
+
+/**
+ * The installed native files find every library they link to, in the package or in one it names,
+ * and ask for no newer C or C++ library than the oldest supported system has.
+ */
+async function assertLinuxLibraries(installDir) {
+  const tooNew = [];
+  const missing = [];
+  let checked = 0;
+  const entries = await fs.readdir(installDir, { recursive: true, withFileTypes: true });
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const filePath = path.join(entry.parentPath, entry.name);
+    const handle = await fs.open(filePath);
+    const magic = Buffer.alloc(4);
+    await handle.read(magic, 0, 4, 0);
+    await handle.close();
+    if (!magic.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))) continue;
+    // Builds for musl systems, such as Alpine, come along unused.
+    if (filePath.includes("musl")) continue;
+    checked += 1;
+    const linked = runStatus("ldd", [filePath], { shell: false });
+    for (const match of linked.stdout.matchAll(/^\s*(\S+) => not found/gm)) {
+      missing.push(`${filePath} needs ${match[1]}`);
+    }
+    const text = (await fs.readFile(filePath)).toString("latin1");
+    for (const [library, newest] of Object.entries(LINUX_MAX_VERSIONS)) {
+      for (const match of text.matchAll(new RegExp(`\\0${library}_(\\d+(?:\\.\\d+)+)(?=\\0)`, "g"))) {
+        const parts = match[1].split(".").map(Number);
+        const difference = newest
+          .map((part, index) => (parts[index] ?? 0) - part)
+          .find((value) => value !== 0);
+        if (difference > 0) tooNew.push(`${filePath} needs ${library} ${match[1]}`);
+      }
+    }
+  }
+  if (checked === 0) throw new Error(`No native files found in ${installDir}`);
+  if (missing.length > 0) {
+    throw new Error(`The package doesn't bring every library it needs:\n${missing.join("\n")}`);
+  }
+  if (tooNew.length > 0) {
+    throw new Error(`Too new for the oldest supported Linux:\n${[...new Set(tooNew)].join("\n")}`);
+  }
+  console.log(`[desktop-smoke] ${checked} native files run on the oldest supported Linux.`);
+}
+
+/** How many process namespaces a process is in, from /proc/<pid>/status. */
+function processNamespaces(status) {
+  return status.match(/^NSpid:\s*(.+)$/m)?.[1].trim().split(/\s+/).length ?? 0;
+}
+
+/**
+ * Chromium's own sandbox must work: web pages start from the zygote process, which the sandbox
+ * puts in a process namespace of its own. Only the app's own window opts out (`sandbox: false`
+ * for its preload in src/electron/main.ts), and Electron starts that one with --no-sandbox.
+ */
+async function assertChromiumSandbox() {
+  const own = processNamespaces(await fs.readFile("/proc/self/status", "utf8"));
+  const seen = [];
+  let sandboxed = 0;
+  for (const pid of (await fs.readdir("/proc")).filter((name) => /^\d+$/.test(name))) {
+    const command = await fs.readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "");
+    if (![LINUX_INSTALL_DIR, LINUX_COMMAND].some((prefix) => command.startsWith(prefix))) continue;
+    const type = command.match(/--type=([\w-]+)/)?.[1] ?? "main";
+    if (command.includes("--no-sandbox") && type !== "renderer") {
+      throw new Error(`The app's ${type} process started without a sandbox.`);
+    }
+    const status = await fs.readFile(`/proc/${pid}/status`, "utf8").catch(() => "");
+    const namespaces = processNamespaces(status);
+    seen.push(`${type}: ${namespaces}`);
+    if (type === "zygote" && namespaces > own) sandboxed += 1;
+  }
+  if (sandboxed === 0) {
+    throw new Error(
+      `Chromium's sandbox isn't on. Process namespaces (this script: ${own}):\n${seen.join("\n")}`,
+    );
+  }
+  console.log(`[desktop-smoke] Chromium's sandbox is on (${seen.join(", ")}).`);
+}
+
+async function smokeLinux({ releaseDir, expectedVersion, skipLaunch }) {
+  const debian = await exists("/usr/bin/dpkg");
+  const extension = debian ? ".deb" : ".rpm";
+  const linuxPackage = await findSingleVersionedFile(
+    releaseDir,
+    (file) => file.name.endsWith(extension),
+    `Linux ${extension} package`,
+    expectedVersion,
+  );
+  if (linuxPackage.size < MIN_LINUX_PACKAGE_BYTES) {
+    throw new Error(`Package is unexpectedly small: ${linuxPackage.size} (${linuxPackage.name})`);
+  }
+
+  validateUpdaterMetadata(releaseDir);
+  // The app updates itself with the kind of package it came from, so both must be listed.
+  const metadata = await fs.readFile(path.join(releaseDir, "latest-linux.yml"), "utf8");
+  for (const kind of [".deb", ".rpm"]) {
+    if (!new RegExp(`url: .*${escapeRegex(kind)}$`, "m").test(metadata)) {
+      throw new Error(`latest-linux.yml lists no ${kind} package:\n${metadata}`);
+    }
+  }
+  if (await exists(LINUX_INSTALL_DIR)) {
+    throw new Error(`${LINUX_INSTALL_DIR} already exists: remove the installed app first.`);
+  }
+
+  const manager = debian ? "apt-get" : "dnf";
+  try {
+    runAsRoot(manager, ["install", "-y", linuxPackage.fullPath]);
+
+    const version = debian
+      ? run("dpkg-query", ["-W", "-f=${Version}", "cowork-os"], { shell: false })
+      : run("rpm", ["-q", "--qf", "%{VERSION}", "cowork-os"], { shell: false });
+    if (String(version.stdout).trim() !== expectedVersion) {
+      throw new Error(`Expected version ${expectedVersion}, found ${version.stdout}`);
+    }
+    const desktopEntry = await fs.readFile(LINUX_DESKTOP_ENTRY, "utf8");
+    for (const line of [
+      "Name=CoWork OS",
+      `Exec="${LINUX_INSTALL_DIR}/cowork-os" %U`,
+      "StartupWMClass=cowork-os",
+      "MimeType=x-scheme-handler/cowork;",
+    ]) {
+      if (!desktopEntry.split("\n").includes(line)) {
+        throw new Error(`The desktop entry has no line "${line}":\n${desktopEntry}`);
+      }
+    }
+    // Icon themes don't list 1024 px, so that picture alone never shows in the app menu.
+    const icon = "/usr/share/icons/hicolor/256x256/apps/cowork-os.png";
+    if (!(await exists(icon))) throw new Error(`Missing icon ${icon}`);
+
+    const resources = path.join(LINUX_INSTALL_DIR, "resources");
+    const packageType = await fs.readFile(path.join(resources, "package-type"), "utf8");
+    if (`.${packageType.trim()}` !== extension) {
+      throw new Error(`Updates would install a ${packageType} package over a ${extension} one.`);
+    }
+    await validateNumbatRuntime(resources, `linux-${process.arch}`);
+    await validateDatabaseWorkerAssets(resources, `linux-${process.arch}`);
+    await assertNoRetiredHealthBridge(resources);
+    await assertLinuxLibraries(LINUX_INSTALL_DIR);
+
+    if (!skipLaunch) {
+      await launchToFirstWindow(
+        "xvfb-run",
+        ["-a", "-s", "-screen 0 1440x900x24", LINUX_COMMAND],
+        LINUX_LAUNCH_MS,
+        assertChromiumSandbox,
+      );
+    }
+  } finally {
+    // Not after a failed install: that error is the one to report.
+    if (await exists(LINUX_INSTALL_DIR)) runAsRoot(manager, ["remove", "-y", "cowork-os"]);
+  }
+  for (const leftover of [LINUX_INSTALL_DIR, LINUX_COMMAND, LINUX_DESKTOP_ENTRY]) {
+    if (await exists(leftover)) throw new Error(`Removing the package left ${leftover} behind.`);
+  }
+  console.log(`[desktop-smoke] Linux package passed: ${linuxPackage.name}`);
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
@@ -814,6 +1010,12 @@ async function main() {
       expectedVersion,
       allowUnsigned: args.allowUnsigned,
       mockKeychain: args.mockKeychain,
+    });
+  } else if (platform === "linux") {
+    await smokeLinux({
+      releaseDir: args.releaseDir,
+      expectedVersion,
+      skipLaunch: args.skipLaunch,
     });
   } else {
     await smokeWindows({

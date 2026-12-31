@@ -11,6 +11,8 @@
  * decision is made here once.
  */
 
+import { LONG_LIMIT_WAIT_MS, readLimitReset, saysUsageLimitReached } from "./usage-limit";
+
 export type ProviderErrorReason =
   | "cancelled"
   | "refusal"
@@ -19,6 +21,8 @@ export type ProviderErrorReason =
   | "explicit_retryable"
   | "explicit_non_retryable"
   | "quota_exhausted"
+  /** A plan's allowance is used up until it resets. Unlike a throttle, no retry sits it out. */
+  | "usage_limit"
   | "rate_limited"
   | "overloaded"
   | "server_error"
@@ -45,6 +49,8 @@ export interface ProviderErrorClassification {
   code?: string;
   /** Delay the provider asked for via `retry-after-ms` / `retry-after`. */
   retryAfterMs?: number;
+  /** For `usage_limit`: when it resets, if the provider said so. */
+  limitResetsAt?: number;
 }
 
 export interface ClassifyProviderErrorOptions {
@@ -427,7 +433,28 @@ export function classifyProviderError(
     };
   if (identifiers.has("model_malformed")) return classify(false, "malformed");
   if (identifiers.has("model_empty")) return classify(false, "empty");
-  if (isQuotaExhausted(status, identifiers, text)) {
+  const quotaExhausted = isQuotaExhausted(status, identifiers, text);
+  if (!options.legacyRetrySemantics) {
+    const limitResetsAt = readLimitReset(error);
+    const throttled =
+      quotaExhausted ||
+      status === 429 ||
+      hasAny(identifiers, RATE_LIMIT_IDENTIFIERS) ||
+      RATE_LIMIT_TEXT.test(text);
+    const longWait =
+      limitResetsAt !== undefined && limitResetsAt - Date.now() >= LONG_LIMIT_WAIT_MS;
+    // An unpaid bill can mention a usage limit too, but waiting doesn't pay it.
+    if (
+      quotaExhausted
+        ? longWait
+        : saysUsageLimitReached(identifiers, text) || (throttled && longWait)
+    )
+      return {
+        ...classify(false, "usage_limit", true),
+        ...(limitResetsAt !== undefined ? { limitResetsAt } : {}),
+      };
+  }
+  if (quotaExhausted) {
     return classify(false, "quota_exhausted", true);
   }
   if (top.retryable === true && !options.legacyRetrySemantics) {

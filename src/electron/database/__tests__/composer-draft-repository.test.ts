@@ -22,6 +22,41 @@ afterEach(() => {
 });
 
 describe("ComposerDraftStore", () => {
+  it("keeps Build and Home independent on the existing two-surface SQLite schema", () => {
+    db = new Database(":memory:");
+    db.exec(`
+      CREATE TABLE composer_drafts (
+        draft_key TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL,
+        task_id TEXT,
+        surface TEXT NOT NULL CHECK (surface IN ('main', 'side-chat')),
+        remote_device_id TEXT,
+        payload_json TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        expires_at INTEGER
+      )
+    `);
+    const repository = new ComposerDraftStore(db);
+    const owner = { scope: "local", workspaceId: "workspace-1" } as const;
+    const build = {
+      ...createEmptyComposerDraft({ ...owner, surface: "build" }),
+      text: "Build a dashboard",
+      model: { modelKey: "test-b", providerType: "openai" as const },
+    };
+    const home = { ...createEmptyComposerDraft(owner), text: "Write a memo" };
+    expect(repository.upsertIfNewer(home)).toBe(true);
+    expect(repository.upsertIfNewer(build)).toBe(true);
+    const reopened = new ComposerDraftStore(db);
+    expect(reopened.get(build.draftKey)).toMatchObject(build);
+    expect(reopened.get(home.draftKey)).toMatchObject(home);
+    expect(
+      reopened.get(build.draftKey, { ...owner, surface: "main", draftKey: build.draftKey }),
+    ).toBeNull();
+    expect(reopened.clear(build.draftKey, build.revision)).toBe(true);
+    expect(reopened.get(home.draftKey)).toMatchObject(home);
+  });
+
   it("keeps the newest revision and rejects stale writes", () => {
     db = new Database(":memory:");
     db.exec(`

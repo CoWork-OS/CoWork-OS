@@ -31,9 +31,9 @@ async function main() {
       return { count: (await api.listTasks()).length, fixtureId: fixture.id };
     }, { command: process.execPath, fixturePath });
     await page.reload();
-    await page.getByRole('heading', { name: 'What would you like to get done?', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Welcome to CoWork', exact: true }).waitFor();
     await page.screenshot({ animations: 'disabled', path: path.join(output, '01-first-task.png') });
-    await page.getByRole('button', { name: 'Create a project update', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Your first task', exact: true }).fill('Create a project update from my Linear issues. Summarize progress, blockers, and next steps, and save the update as project-update.md in this workspace. Do not change any issues.');
     if (requireSummarize) {
       const request = page.getByRole('textbox', { name: 'Your first task', exact: true });
       await request.fill(`${await request.inputValue()}\nApply the Summarize skill to the retrieved issue content. After applying the skill, use write_file to save the report and read_file to verify its contents.`);

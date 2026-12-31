@@ -18,7 +18,7 @@ type TransferWorkspace = Pick<Workspace, "path" | "permissions" | "isTemp">;
 
 // Files that hold keys or sign-ins, and folders that are about this computer. A rented machine
 // does not need them, so an upload of a whole folder leaves them out and says so.
-const NEVER_UPLOADED =
+export const NEVER_UPLOADED =
   /^(?:\.git|\.cowork|\.ssh|\.aws|\.azure|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.env(?:\..*)?|id_(?:rsa|dsa|ecdsa|ed25519)|.*\.(?:pem|p12|pfx|keychain|kdbx)|\.DS_Store)$/i;
 
 /** A path inside the task's folder on the machine: relative, and never above it. */
@@ -191,7 +191,7 @@ export async function uploadToMachine(
 }
 
 /** A path from the remote archive as a safe relative one, or null when it is not. */
-function safeEntryPath(entry: string): string | null {
+export function safeEntryPath(entry: string): string | null {
   const parts = entry.split("/").filter((part) => part && part !== ".");
   const unsafe = (part: string) => part === ".." || /[\p{Cc}\\:]/u.test(part);
   return parts.length === 0 || entry.startsWith("/") || parts.some(unsafe) ? null : parts.join("/");

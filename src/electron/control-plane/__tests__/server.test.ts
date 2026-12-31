@@ -201,6 +201,23 @@ describe("ControlPlaneServer security boundaries", () => {
     return { client, socket, sent };
   };
 
+  it("limits checkout review and acceptance to a directly connected local client", async () => {
+    const { ControlPlaneServer } = await import("../server");
+    const { client } = createClient();
+    const server = new ControlPlaneServer({ token: "local-fixture" });
+    const proxy = new ControlPlaneServer({ token: "local-fixture", trustProxy: true });
+    const address = { host: "127.0.0.1", port: 18789, wsUrl: "ws://127.0.0.1:18789" };
+    vi.spyOn(server, "getAddress").mockReturnValue(address);
+    vi.spyOn(proxy, "getAddress").mockReturnValue(address);
+    expect(server.isLocalCheckoutClient(client)).toBe(true);
+    expect(proxy.isLocalCheckoutClient(client)).toBe(false);
+    client.info.origin = "http://127.0.0.1:18789";
+    expect(server.isLocalCheckoutClient(client)).toBe(false);
+    client.info.origin = undefined;
+    client.info.remoteAddress = "192.0.2.7";
+    expect(server.isLocalCheckoutClient(client)).toBe(false);
+  });
+
   it("allows same-origin browser WebSocket connections", async () => {
     const { ControlPlaneServer } = await import("../server");
     const server = new ControlPlaneServer({ token: "operator-token" });

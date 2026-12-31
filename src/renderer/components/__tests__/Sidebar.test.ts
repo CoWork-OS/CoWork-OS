@@ -44,7 +44,7 @@ describe("Sidebar top-level destinations", () => {
     expect(markup).not.toContain('aria-label="Search sessions"');
   });
 
-  describe("Calm workspace switch", () => {
+  describe("Calm panel", () => {
     afterEach(() => {
       vi.unstubAllGlobals();
     });
@@ -66,16 +66,10 @@ describe("Sidebar top-level destinations", () => {
       );
     };
 
-    it("shows Home, Build, and Bots and marks the destination in view", () => {
+    it("leaves Home, Build and Bots to the rail", () => {
       const markup = renderCalm("build");
-      expect(markup).toContain("sidebar-panel-segments");
-      expect(markup).toMatch(/aria-selected="true" class="active">Build<\/button>/);
-      expect(markup).toMatch(/aria-selected="false" class="">Home<\/button>/);
-      expect(markup).toContain(">Bots</button>");
-    });
-
-    it("selects no segment for destinations outside the switch", () => {
-      expect(renderCalm("inbox")).not.toContain('aria-selected="true"');
+      expect(markup).not.toContain('role="tab"');
+      expect(markup).not.toMatch(/>(Home|Build|Bots)<\/button>/);
     });
 
     it("names the primary button after what the panel shows", () => {
@@ -101,6 +95,33 @@ describe("Sidebar top-level destinations", () => {
       expect(agents).toMatch(/data-action="bot"[\s\S]*>New bot<\/span>/);
       // The roster's own + would repeat it.
       expect(agents).not.toContain("sidebar-bot-add");
+    });
+
+    it("marks running sessions in the icon column and keeps specific activity labels", () => {
+      vi.stubGlobal("document", {
+        documentElement: { classList: { contains: (name: string) => name === "visual-calm" } },
+      });
+      const markup = renderToStaticMarkup(
+        React.createElement(Sidebar, {
+          workspace: null,
+          tasks: ["executing", "planning"].map((status) => ({
+            id: status,
+            title: "Work on the latest report",
+            prompt: "Work",
+            status,
+            workspaceId: "ws-1",
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+          })) as Any,
+          selectedTaskId: null,
+          onSelectTask: () => {},
+          onTasksChanged: () => {},
+        }),
+      );
+      expect(markup).toContain('role="img" aria-label="Running"');
+      expect(markup).toContain("calm-running-ring");
+      expect(markup).not.toContain('cli-task-activity beside-title running">Running</span>');
+      expect(markup).toContain(">Planning</span>");
     });
 
     it("keeps a short Recent list and hands every other session over to Work", () => {
@@ -179,6 +200,7 @@ describe("Sidebar top-level destinations", () => {
             createdAt: now - index * 60_000,
             updatedAt: now - index * 60_000,
           })) as Any,
+          onNewProjectSession: () => {},
           selectedTaskId: null,
           activeDestinationId: "home",
           onNavigate: () => {},
@@ -186,6 +208,9 @@ describe("Sidebar top-level destinations", () => {
           onTasksChanged: () => {},
         }),
       );
+      expect(markup).toContain('aria-label="Project actions for Project"');
+      expect(markup).not.toContain("sidebar-project-new");
+      expect(markup).toContain("calm-session-icon");
       expect(markup).toContain("Session number 5");
       expect(markup).not.toContain("Session number 6");
       expect(markup).toContain(">5 more sessions<");

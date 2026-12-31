@@ -17,6 +17,21 @@ setting its `localStorage` value to `false`. When renderer performance logging i
 open/close telemetry records categorical counters only. It never includes labels, paths, arguments,
 filenames, or task content.
 
+### What happens now
+
+A running task says each thing in one place. The plan names the step, and the conversation ends with
+what happens now, such as "Running a command" or "Thinking". `deriveTaskStatusStrip` gives both the
+conversation and the strip that text as `nowLabel`, so they never disagree. The strip shows it only
+while the reader is scrolled away from the end of the conversation.
+
+A tool is named only while it runs. After it ends, fails or is refused, the model has the turn and the
+line says "Thinking". The start of a plan step and the executor's own notes don't count as something
+that happens. A task that waits, is paused or has ended has no `nowLabel`. When no row at the end of
+the conversation can carry the text, `TaskConversationFlow` adds a line for it.
+
+Tools are named in plain words (`src/renderer/utils/timeline-tool-labels.ts`). Add a pair there for a
+tool whose name doesn't read as what it does.
+
 ### Notices
 
 Anything the app has to tell the person around a task is one kind of card, `TaskNotice` in
@@ -47,8 +62,8 @@ the finished files. **Retry verification**, when it is available, takes its plac
 `src/renderer/components/timeline/activity-icons.ts` holds the one icon set for activity rows and
 their line weight. Their size is `--cw-transcript-icon-size` in `main-content.css`, just under the text
 size all these rows share (`--cw-transcript-activity-size`), so an icon doesn't stand out above its
-words. A row's tools pick its icon; a plan step without tools is matched on its
-leading verb. Only the running row's icon moves, and it stays still in replay and with reduced motion.
+words. A row's tools pick its icon; a plan step without tools, and the row that says what happens now,
+are matched on their leading verb. Only the running row's icon moves, and it stays still in replay and with reduced motion.
 
 ## Spacing and repeated rows
 
@@ -91,9 +106,11 @@ list but is never the current one, because the task goes on after it. "Step N / 
 counts the same list. Step events of tool calls (`tool_lane:` step ids) and messages that arrive
 while a step runs, such as a sub-agent's report, don't change it.
 
-The reasoning card in the timeline appears only while the model's reasoning is streaming. It no
-longer falls back to a list of recent progress lines, because the status strip, the live plan, and
-the transcript already show them.
+While the model reasons, the timeline ends with a "Thinking" line. Its text shows when the line is
+opened, and the line leaves when the reasoning ends. The line sits in the empty space under the last
+row and takes no height, so the feed does not move when it comes and goes. An answer that is still being written looks like
+the finished message. Neither falls back to a list of recent progress lines, because the status
+strip, the live plan, and the transcript already show them.
 
 ## Trusted impact metrics
 

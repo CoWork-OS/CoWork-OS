@@ -1,0 +1,75 @@
+/* Compact, selectable prose for both the narrow channel and full-width Studio views. */
+html:root .film-studio .fs-markdown {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  user-select: text;
+  line-height: 1.5;
+}
+html:root .film-studio .fs-markdown > * {
+  margin: 0;
+}
+html:root .film-studio .fs-markdown > * + * {
+  margin-block-start: 0.6em;
+}
+html:root .film-studio .fs-markdown :is(strong, .fs-markdown-heading) {
+  color: var(--calm-text);
+  font-weight: 650;
+}
+html:root .film-studio .fs-markdown :is(ul, ol) {
+  padding-inline-start: 1.4em;
+  list-style: disc outside;
+}
+html:root .film-studio .fs-markdown ol {
+  list-style-type: decimal;
+}
+html:root .film-studio .fs-markdown li + li {
+  margin-block-start: 0.2em;
+}
+html:root .film-studio .fs-markdown li.task-list-item {
+  list-style: none;
+  margin-inline-start: -1.25em;
+}
+html:root .film-studio .fs-markdown blockquote {
+  border-inline-start: 2px solid var(--calm-border-strong);
+  padding-inline-start: 0.7em;
+  margin-inline: 0;
+  color: var(--calm-text-secondary);
+}
+html:root .film-studio .fs-markdown a {
+  color: var(--calm-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+html:root .film-studio .fs-markdown :is(code, pre) {
+  border-radius: 4px;
+  background: var(--calm-surface-hover);
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: var(--fs-text-s);
+}
+html:root .film-studio .fs-markdown code {
+  padding: 1px 4px;
+}
+html:root .film-studio .fs-markdown pre {
+  padding: var(--fs-2) 10px;
+  overflow-x: auto;
+  white-space: pre;
+}
+html:root .film-studio .fs-markdown pre code {
+  padding: 0;
+  background: none;
+}
+html:root .film-studio .fs-markdown .markdown-table-wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+}
+html:root .film-studio .fs-markdown table {
+  border-collapse: collapse;
+  font-size: inherit;
+}
+html:root .film-studio .fs-markdown :is(th, td) {
+  border: 1px solid var(--calm-border);
+  padding: 0.25em 0.5em;
+}

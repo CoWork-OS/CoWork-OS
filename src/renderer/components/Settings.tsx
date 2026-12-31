@@ -1,64 +1,48 @@
+import type { TypographyProps } from "./TypographySettings";
 import { ConnectorWritePause } from "./ConnectorWritePause";
 import type {
   BrowserProviderAuthApi,
   BrowserProviderSignIn,
 } from "../../shared/host-api/provider-sign-in";
 import { hasHostMethods } from "../host/browser-capabilities";
+import { KeptPanels } from "./SettingsNav/KeptPanels";
+import { UsageLimitSetting } from "./UsageLimit/UsageLimitSetting";
+import { SettingsPageHeader } from "./SettingsNav/SettingsPageHeader";
+import { SettingsSidebar } from "./SettingsNav/SettingsSidebar";
+import { revealSetting, type SettingsAnchor } from "./SettingsNav/reveal-setting";
 import {
-  AUTOMATION_SUBTAB_METHOD_REQUIREMENTS,
-  AutomationSubtabNavigation,
-  getInitialAutomationSubtab,
-  type AutomationSettingsSubTab,
-} from "./AutomationSubtabNavigation";
+  availableSettingsTarget,
+  isSettingsTargetAvailable,
+  unavailableTargetReason,
+} from "./SettingsNav/settings-host-availability";
+import {
+  findSettingsPage,
+  resolveSettingsTarget,
+  type SettingsPage,
+  type SettingsTarget,
+} from "./SettingsNav/settings-pages";
 import {
   useState,
   useEffect,
   useCallback,
   useMemo,
-  useDeferredValue,
   useRef,
-  lazy,
-  memo,
   Suspense,
   type ComponentType,
   type ReactNode,
   type SetStateAction,
 } from "react";
+import { prefetchWhenIdle } from "../utils/idle-prefetch";
+import { preloadableLazy } from "../utils/preloadable-lazy";
 import { recommendChatGPTModelForPlan } from "../../shared/chatgpt-plan";
 import type { AddToolsRoute, AddToolsSelection } from "./AddToolsPanel";
 import type { AutomationOwner } from "./automation-library";
 import type { MemorySettingsLinkTab } from "./memory/MemorySettingsTab";
 import {
-  Sparkles,
-  Sun,
-  User,
-  Mic,
-  Layers,
   Search,
-  MessageCircle,
-  Send,
-  Hash,
-  UsersRound,
-  MoreHorizontal,
   Shield,
-  Brain,
-  GitBranch,
-  Wrench,
-  Store,
-  LayoutGrid,
   Zap,
-  Monitor,
-  Puzzle,
-  BarChart3,
-  Lightbulb,
-  RefreshCw,
-  MessageSquare,
-  Image as ImageIcon,
-  Smile,
   ShieldCheck as ShieldCheckIcon,
-  MessagesSquare,
-  Mail,
-  Square,
   CircleDot,
   Cloud,
   Star,
@@ -66,11 +50,9 @@ import {
   Hexagon,
   ChevronDown,
   Building2,
-  HeartPulse,
-  Film,
-  Download,
-  HardDrive,
   KeyRound,
+  Monitor,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import {
@@ -128,11 +110,16 @@ import {
 } from "./settings-llm-helpers";
 import "./settings.css";
 
+// Every panel below, to load while Settings is open. A page that is opened then shows at once.
+const panelLoaders: Array<() => Promise<unknown>> = [];
+
 function lazySettingsPanel<T extends ComponentType<Any>>(
   loader: () => Promise<Any>,
   exportName: string,
 ) {
-  return lazy(async () => ({ default: (await loader())[exportName] as T }));
+  const panel = preloadableLazy(async () => (await loader())[exportName] as T);
+  panelLoaders.push(panel.preload);
+  return panel;
 }
 
 const TelegramSettings = lazySettingsPanel(() => import("./TelegramSettings"), "TelegramSettings");
@@ -181,6 +168,12 @@ const AppearanceSettings = lazySettingsPanel(
   () => import("./AppearanceSettings"),
   "AppearanceSettings",
 );
+const GeneralSettings = lazySettingsPanel(() => import("./GeneralSettings"), "GeneralSettings");
+/** Loads the page Settings opens on, so its first open shows it at once. */
+export function preloadFirstSettingsPage(): Promise<unknown> {
+  return GeneralSettings.preload();
+}
+const ShortcutSettings = lazySettingsPanel(() => import("./ShortcutSettings"), "ShortcutSettings");
 const QueueSettings = lazySettingsPanel(() => import("./QueueSettings"), "QueueSettings");
 const SkillsSettings = lazySettingsPanel(() => import("./SkillsSettings"), "SkillsSettings");
 const SkillHubBrowser = lazySettingsPanel(() => import("./SkillHubBrowser"), "SkillHubBrowser");
@@ -228,6 +221,10 @@ const WorktreeSettings = lazySettingsPanel(() => import("./WorktreeSettings"), "
 const GpuMachineSettings = lazySettingsPanel(
   () => import("./GpuMachineSettings"),
   "GpuMachineSettings",
+);
+const ConnectedAgentsSettings = lazySettingsPanel(
+  () => import("./ConnectedAgentsSettings"),
+  "ConnectedAgentsSettings",
 );
 const ClaudeCodeSettings = lazySettingsPanel(
   () => import("./ClaudeCodeSettings"),
@@ -311,7 +308,11 @@ const TaskTraceDebuggerPanel = lazySettingsPanel(
   "TaskTraceDebuggerPanel",
 );
 export type SettingsTab =
+  | "general"
   | "appearance"
+  | "notifications"
+  | "shortcuts"
+  | "profiles"
   | "personality"
   | "system"
   | "tray"
@@ -320,6 +321,7 @@ export type SettingsTab =
   | "voice"
   | "aimodels"
   | "claudecode"
+  | "agents"
   | "jev"
   | "llm"
   | "image"
@@ -362,63 +364,7 @@ export type SettingsTab =
   | "storage"
   | "secrets";
 
-// A missing browser service should produce an explanation, never an endless loading panel.
-const BROWSER_SETTINGS_METHODS: Partial<Record<SettingsTab, string[]>> = {
-  appearance: [],
-  browser: ["getBrowserSettings", "saveBrowserSettings"],
-  personality: ["getPersonalityConfigV2", "getRelationshipStats", "savePersonalityConfigV2"],
-  aimodels: ["getLLMSettings", "saveLLMSettings"],
-  jev: ["testJevProvider"],
-  automations: AUTOMATION_SUBTAB_METHOD_REQUIREMENTS.routines,
-  skills: [
-    "listSkills",
-    "getSkill",
-    "getSkillStatus",
-    "listQuarantinedImports",
-    "searchSkillRegistry",
-    "searchClawHubSkills",
-  ],
-  suggestions: ["listSuggestions", "dismissSuggestion"],
-  mcp: ["getMCPSettings", "saveMCPSettings"],
-  memory: ["getMemorySettings", "getMemoryFeaturesSettings", "getRecentMemories"],
-  import: ["detectAgentImports", "applyAgentImport", "listWorkspaces"],
-  storage: ["getStorageBreakdown"],
-  secrets: ["listProtectedCredentials", "addProtectedCredential"],
-  tools: ["getBuiltinToolsSettings", "saveBuiltinToolsSettings"],
-  integrations: ["getConnectorSettings"],
-  customize: ["listPluginPacks"],
-  addtools: [
-    "listPluginPacks",
-    "getMCPSettings",
-    "getSkillStatus",
-    "getMCPStatus",
-    "searchPackRegistry",
-    "searchSkillRegistry",
-    "searchClawHubSkills",
-    "fetchMCPRegistry",
-  ],
-  access: ["getControlPlaneSettings", "getWebAccessStatus"],
-  insights: ["getUsageInsights", "getUsageInsightsEarliest"],
-};
-
-// Secondary channels shown inside "More Channels" tab
-type SecondaryChannel =
-  | "teams"
-  | "discord"
-  | "imessage"
-  | "signal"
-  | "mattermost"
-  | "matrix"
-  | "line"
-  | "bluebubbles"
-  | "email"
-  | "googlechat"
-  | "feishu"
-  | "wecom"
-  | "whatsapp_cloud"
-  | "twilio_sms";
-
-interface SettingsProps {
+interface SettingsProps extends TypographyProps {
   onBack: () => void;
   onSettingsChanged?: () => void;
   themeMode: ThemeMode;
@@ -450,6 +396,10 @@ interface SettingsProps {
   runningSendMode: RunningSendMode;
   onRunningSendModeChange: (mode: RunningSendMode) => void;
   initialTab?: SettingsTab;
+  /** One setting to open instead of a whole tab, from the command menu. */
+  initialSetting?: { target: SettingsTarget; anchor?: SettingsAnchor };
+  /** Called once `initialSetting` is taken over, so the host doesn't ask for it again. */
+  onInitialSettingOpened?: () => void;
   /** A connector (registry id) to open on the Connectors tab, e.g. from a sidebar notice. */
   initialConnector?: string;
   /** Bumped to open the Memory tab's Review view (also when Settings is already open). */
@@ -803,224 +753,6 @@ function SearchableSelect({
   );
 }
 
-// Sidebar navigation items configuration
-const I = { size: 18, strokeWidth: 1.5 } as const;
-type SidebarItem = {
-  tab: SettingsTab;
-  label: string;
-  icon: ReactNode;
-  macOnly?: boolean;
-  group: string;
-};
-
-type SidebarSearchTarget = {
-  tab?: SettingsTab;
-  secondaryChannel?: SecondaryChannel;
-  aiModelsSubTab?: "llm" | "claude" | "image" | "video" | "search";
-  automationsSubTab?: "routines" | "queue" | "subconscious" | "scheduled" | "hooks" | "triggers";
-  skillsSubTab?: "custom" | "store";
-  integrationsSubTab?: "git" | "connectors" | "gpu" | "identity";
-  accessSubTab?: "controlplane" | "webaccess";
-};
-
-type SidebarSearchEntry = {
-  terms: string[];
-  target?: SidebarSearchTarget;
-};
-
-const sidebarItems: SidebarItem[] = [
-  {
-    tab: "addtools",
-    label: "Add tools",
-    group: "Skills & Tools",
-    icon: <Puzzle {...I} />,
-  },
-  {
-    tab: "appearance",
-    label: "Appearance",
-    group: "General",
-    icon: <Sun {...I} />,
-  },
-  {
-    tab: "personality",
-    label: "Personality",
-    group: "General",
-    icon: <User {...I} />,
-  },
-  {
-    tab: "system",
-    label: "System & Security",
-    group: "General",
-    icon: <Shield {...I} />,
-  },
-  { tab: "voice", label: "Voice Mode", group: "General", icon: <Mic {...I} /> },
-  {
-    tab: "import",
-    label: "Import",
-    group: "General",
-    icon: <Download {...I} />,
-  },
-  {
-    tab: "storage",
-    label: "Storage",
-    group: "General",
-    icon: <HardDrive {...I} />,
-  },
-  {
-    tab: "aimodels",
-    label: "AI & Models",
-    group: "AI & Models",
-    icon: <Layers {...I} />,
-  },
-  {
-    tab: "jev",
-    label: "Jev",
-    group: "AI & Models",
-    icon: <GitBranch {...I} />,
-  },
-  {
-    tab: "whatsapp",
-    label: "WhatsApp",
-    group: "Communication",
-    icon: <MessageCircle {...I} />,
-  },
-  {
-    tab: "telegram",
-    label: "Telegram",
-    group: "Communication",
-    icon: <Send {...I} />,
-  },
-  {
-    tab: "slack",
-    label: "Slack",
-    group: "Communication",
-    icon: <Hash {...I} />,
-  },
-  {
-    tab: "morechannels",
-    label: "More Channels",
-    group: "Communication",
-    icon: <MoreHorizontal {...I} />,
-  },
-  {
-    tab: "memory",
-    label: "Memory",
-    group: "AI & Models",
-    icon: <Brain {...I} />,
-  },
-  {
-    tab: "automations",
-    label: "Automations",
-    group: "Automations",
-    icon: <Zap {...I} />,
-  },
-  {
-    tab: "integrations",
-    label: "Integrations",
-    group: "Integrations",
-    icon: <LayoutGrid {...I} />,
-  },
-  {
-    tab: "customize",
-    label: "Feature Packs",
-    group: "Skills & Tools",
-    icon: <Sparkles {...I} />,
-  },
-  {
-    tab: "skills",
-    label: "Skills",
-    group: "Skills & Tools",
-    icon: <Wrench {...I} />,
-  },
-  {
-    tab: "mcp",
-    label: "MCP Servers",
-    group: "Skills & Tools",
-    icon: <Monitor {...I} />,
-  },
-  {
-    tab: "tools",
-    label: "Built-in Tools",
-    group: "Skills & Tools",
-    icon: <MessageSquare {...I} />,
-  },
-  {
-    tab: "briefing",
-    label: "Daily Briefing",
-    group: "Automations",
-    icon: <Sun {...I} />,
-  },
-  {
-    tab: "access",
-    label: "Access",
-    group: "Advanced",
-    icon: <Monitor {...I} />,
-  },
-  {
-    tab: "secrets",
-    label: "Secrets",
-    group: "Advanced",
-    icon: <KeyRound {...I} />,
-  },
-  {
-    tab: "browser",
-    label: "Browser",
-    group: "Advanced",
-    icon: <Globe {...I} />,
-  },
-  {
-    tab: "extensions",
-    label: "Extensions",
-    group: "Advanced",
-    icon: <Puzzle {...I} />,
-  },
-  {
-    tab: "insights",
-    label: "Usage Insights",
-    group: "Advanced",
-    icon: <BarChart3 {...I} />,
-  },
-  {
-    tab: "pulse",
-    label: "CoWork Pulse",
-    group: "Advanced",
-    icon: <HeartPulse {...I} />,
-  },
-  {
-    tab: "suggestions",
-    label: "Suggestions",
-    group: "Advanced",
-    icon: <Lightbulb {...I} />,
-  },
-  {
-    tab: "traces",
-    label: "Trace Debugger",
-    group: "Advanced",
-    icon: <MessagesSquare {...I} />,
-  },
-  {
-    tab: "updates",
-    label: "About & Updates",
-    group: "Advanced",
-    icon: <RefreshCw {...I} />,
-  },
-];
-
-/**
- * The sidebar prints each group's header once, so every item has to sit with the rest of
- * its group. Groups keep the order they first appear in; items keep their order inside one.
- */
-export function groupSettingsSidebarItems<T extends { group: string }>(items: readonly T[]): T[] {
-  const groupOrder = new Map<string, number>();
-  for (const item of items) {
-    if (!groupOrder.has(item.group)) groupOrder.set(item.group, groupOrder.size);
-  }
-  return [...items].sort((a, b) => (groupOrder.get(a.group) ?? 0) - (groupOrder.get(b.group) ?? 0));
-}
-
-export const settingsSidebarItems: readonly SidebarItem[] = groupSettingsSidebarItems(sidebarItems);
-
-// Secondary channel configuration for "More Channels" tab
 const S = { size: 16, strokeWidth: 1.5 } as const;
 
 type VideoProviderId = "openai-compatible" | "gemini" | "vertex" | "kling" | "local";
@@ -1034,551 +766,6 @@ const VIDEO_PROVIDER_IDS: readonly VideoProviderId[] = [
 function isVideoProviderId(value: unknown): value is VideoProviderId {
   return typeof value === "string" && (VIDEO_PROVIDER_IDS as readonly string[]).includes(value);
 }
-const secondaryChannelItems: Array<{
-  key: SecondaryChannel;
-  label: string;
-  icon: ReactNode;
-}> = [
-  { key: "teams", label: "Teams", icon: <UsersRound {...S} /> },
-  { key: "discord", label: "Discord", icon: <MessageSquare {...S} /> },
-  { key: "imessage", label: "iMessage", icon: <MessageCircle {...S} /> },
-  { key: "signal", label: "Signal", icon: <ShieldCheckIcon {...S} /> },
-  { key: "line", label: "LINE", icon: <MessagesSquare {...S} /> },
-  { key: "email", label: "Email", icon: <Mail {...S} /> },
-  { key: "googlechat", label: "Google Chat", icon: <MessagesSquare {...S} /> },
-  { key: "feishu", label: "Feishu / Lark", icon: <MessageCircle {...S} /> },
-  { key: "wecom", label: "WeCom", icon: <Building2 {...S} /> },
-  { key: "whatsapp_cloud", label: "WhatsApp Business", icon: <MessageCircle {...S} /> },
-  { key: "twilio_sms", label: "SMS (Twilio)", icon: <MessageSquare {...S} /> },
-  { key: "mattermost", label: "Mattermost", icon: <Square {...S} /> },
-  { key: "matrix", label: "Matrix", icon: <LayoutGrid {...S} /> },
-  { key: "bluebubbles", label: "BlueBubbles", icon: <Smile {...S} /> },
-];
-
-const secondaryChannelSearchTerms: Partial<Record<SecondaryChannel, string[]>> = {
-  teams: ["microsoft teams", "teams"],
-  discord: ["discord"],
-  imessage: ["imessage", "ios messages", "apple messages"],
-  signal: ["signal", "secure messaging"],
-  line: ["line", "line messenger"],
-  email: ["email", "mail"],
-  googlechat: ["google chat", "gchat"],
-  feishu: ["feishu", "lark"],
-  wecom: ["wecom", "wechat work", "enterprise wechat"],
-  whatsapp_cloud: ["whatsapp business", "whatsapp cloud", "meta cloud api"],
-  twilio_sms: ["twilio", "sms", "text message", "mms"],
-  mattermost: ["mattermost"],
-  matrix: ["matrix"],
-  bluebubbles: ["bluebubbles", "blue bubbles"],
-};
-
-export const sidebarSearchEntries: Partial<Record<SettingsTab, SidebarSearchEntry[]>> = {
-  addtools: [{ terms: ["add tools", "discover tools", "plugins", "connectors", "skills", "mcp"] }],
-  appearance: [
-    {
-      terms: [
-        "theme",
-        "light mode",
-        "dark mode",
-        "accent color",
-        "transparency effects",
-        "ui density",
-        "developer logging",
-        "onboarding",
-        "composer",
-        "predictions",
-        "next message",
-      ],
-    },
-  ],
-  personality: [{ terms: ["personality", "assistant behavior", "system prompt"] }],
-  system: [
-    {
-      terms: [
-        "profiles",
-        "security",
-        "permissions",
-        "recurring approvals",
-        "guardrails",
-        "admin policies",
-        "tray",
-        "menu bar",
-        "system settings",
-        "notifications",
-        "alerts",
-        "alert sound",
-        "keep awake",
-        "sleep",
-        "quit",
-      ],
-    },
-  ],
-  voice: [
-    {
-      terms: ["voice", "voice mode", "speech", "microphone", "audio", "live session", "realtime"],
-    },
-  ],
-  aimodels: [
-    {
-      terms: [
-        "ai model",
-        "llm",
-        "language model",
-        "model provider",
-        "provider routing",
-        "fallback provider",
-        "anthropic",
-        "claude",
-        "openai",
-        "gpt",
-        "azure",
-        "gemini",
-        "openrouter",
-        "ollama",
-        "groq",
-        "xai",
-        "grok",
-        "supergrok",
-        "grok oauth",
-        "kimi",
-        "nano-gpt",
-        "nanogpt",
-        "bedrock",
-        "pi",
-        "deepseek",
-        "mlx",
-        "omlx",
-        "rapid-mlx",
-        "rapid mlx",
-        "atomic chat",
-        "opencode",
-        "lm studio",
-        "lmstudio",
-        "openai-compatible",
-        "local model",
-        "api key",
-        "base url",
-      ],
-      target: { tab: "aimodels", aiModelsSubTab: "llm" },
-    },
-    {
-      terms: ["claude code", "claude subscription", "plan limits", "local claude"],
-      target: { tab: "aimodels", aiModelsSubTab: "claude" },
-    },
-    {
-      terms: [
-        "image model",
-        "image generation",
-        "text to image",
-        "text-to-image",
-        "openai",
-        "gpt-image",
-        "gpt image",
-        "nano-banana",
-        "nano banana",
-        "draw image",
-        "create image",
-      ],
-      target: { tab: "aimodels", aiModelsSubTab: "image" },
-    },
-    {
-      terms: [
-        "video",
-        "video model",
-        "openai-compatible video",
-        "kling",
-        "vertex video",
-        "video generation",
-      ],
-      target: { tab: "aimodels", aiModelsSubTab: "video" },
-    },
-    {
-      terms: [
-        "web search",
-        "search provider",
-        "search engine",
-        "tavily",
-        "exa",
-        "keenable",
-        "duckduckgo",
-      ],
-      target: { tab: "aimodels", aiModelsSubTab: "search" },
-    },
-  ],
-  jev: [
-    {
-      terms: ["jev", "jev decisions", "structured decisions", "typesafe", "typesafe ai"],
-    },
-  ],
-  morechannels: secondaryChannelItems.map((item) => ({
-    terms: [item.label, ...(secondaryChannelSearchTerms[item.key] ?? [])],
-    target: { tab: "morechannels", secondaryChannel: item.key },
-  })),
-  memory: [
-    {
-      terms: [
-        "memory",
-        "memories",
-        "memory hub",
-        "knowledge",
-        "workspace kit",
-        "kit files",
-        "game brief",
-        "game.md",
-        "design.md",
-      ],
-    },
-  ],
-  import: [
-    {
-      terms: [
-        "import",
-        "hermes",
-        "hermes agent",
-        "openclaw",
-        "claude code",
-        "cursor",
-        "migrate",
-        "migration",
-        "move from",
-      ],
-    },
-  ],
-  secrets: [
-    {
-      terms: [
-        "secrets",
-        "secret",
-        "api key",
-        "api keys",
-        "token",
-        "tokens",
-        "credentials",
-        "vault",
-      ],
-    },
-  ],
-  storage: [
-    {
-      terms: [
-        "storage",
-        "disk",
-        "disk space",
-        "space",
-        "cache",
-        "clear cache",
-        "database",
-        "backups",
-      ],
-    },
-  ],
-  automations: [
-    {
-      terms: ["routines", "routine", "automation routines"],
-      target: { tab: "automations", automationsSubTab: "routines" },
-    },
-    {
-      terms: [
-        "queue",
-        "task queue",
-        "queued tasks",
-        "watchdog",
-        "progress watchdog",
-        "stalled tasks",
-        "stuck tasks",
-      ],
-      target: { tab: "automations", automationsSubTab: "queue" },
-    },
-    {
-      terms: [
-        "workflow intelligence",
-        "continuity",
-        "reflection",
-        "workflow insights",
-        "background reflection",
-        "subconscious",
-      ],
-      target: { tab: "automations", automationsSubTab: "subconscious" },
-    },
-    {
-      terms: ["scheduled", "scheduled tasks", "cron", "recurring tasks"],
-      target: { tab: "automations", automationsSubTab: "scheduled" },
-    },
-    {
-      terms: ["hooks", "webhooks", "hook"],
-      target: { tab: "automations", automationsSubTab: "hooks" },
-    },
-    {
-      terms: ["triggers", "event triggers", "events", "event gate", "event policies"],
-      target: { tab: "automations", automationsSubTab: "triggers" },
-    },
-  ],
-  integrations: [
-    {
-      terms: ["git", "worktree", "repository"],
-      target: { tab: "integrations", integrationsSubTab: "git" },
-    },
-    {
-      terms: ["connectors", "integrations", "apps"],
-      target: { tab: "integrations", integrationsSubTab: "connectors" },
-    },
-    {
-      terms: ["gpu", "gpu machines", "ssh", "cuda", "lambda", "cloud gpu", "render"],
-      target: { tab: "integrations", integrationsSubTab: "gpu" },
-    },
-    {
-      terms: ["identity", "contacts", "crm", "contact identity"],
-      target: { tab: "integrations", integrationsSubTab: "identity" },
-    },
-  ],
-  customize: [
-    {
-      terms: [
-        "feature packs",
-        "plugin packs",
-        "plugins",
-        "packs",
-        "registry",
-        "customize",
-        "claude for legal",
-        "small business",
-        "smb",
-        "finance packs",
-      ],
-    },
-  ],
-  skills: [
-    {
-      terms: ["custom skills", "skills", "local skills"],
-      target: { tab: "skills", skillsSubTab: "custom" },
-    },
-    {
-      terms: ["skill store", "skill hub", "marketplace", "skillhub"],
-      target: { tab: "skills", skillsSubTab: "store" },
-    },
-  ],
-  mcp: [
-    {
-      terms: ["mcp", "mcp servers", "model context protocol", "server registry"],
-    },
-  ],
-  tools: [
-    {
-      terms: [
-        "built-in tools",
-        "tools",
-        "computer use",
-        "builtin tools",
-        "android",
-        "phone",
-        "phone-harness",
-        "adb",
-      ],
-    },
-  ],
-  briefing: [{ terms: ["daily briefing", "briefing", "morning summary", "digest"] }],
-  access: [
-    {
-      terms: ["remote access", "control plane", "controlplane"],
-      target: { tab: "access", accessSubTab: "controlplane" },
-    },
-    {
-      terms: ["web access", "browser access", "webaccess"],
-      target: { tab: "access", accessSubTab: "webaccess" },
-    },
-  ],
-  browser: [
-    {
-      terms: [
-        "browser",
-        "search engine",
-        "restore tabs",
-        "user agent",
-        "browser downloads",
-        "browser uploads",
-        "browser engine",
-        "browser profile",
-        "browsing history",
-        "site permissions",
-        "cookies",
-        "saved logins",
-        "import passwords",
-        "browsing data",
-        "cache and storage",
-        "camofox",
-        "firefox",
-        "fingerprint",
-        "proxy",
-        "cookies.txt",
-        "agent identity",
-      ],
-    },
-  ],
-  extensions: [{ terms: ["extensions", "browser extension", "extension"] }],
-  insights: [{ terms: ["usage insights", "analytics", "metrics"] }],
-  pulse: [
-    {
-      terms: [
-        "cowork pulse",
-        "pulse",
-        "anonymous telemetry",
-        "usage telemetry",
-        "privacy analytics",
-      ],
-    },
-  ],
-  suggestions: [{ terms: ["suggestions", "recommendations"] }],
-  traces: [{ terms: ["trace debugger", "traces", "sessions", "debugger"] }],
-  updates: [{ terms: ["updates", "update", "release notes"] }],
-};
-
-const getSidebarItemLabel = (item: SidebarItem): string => item.label;
-
-const normalizeSettingsSidebarSearchQuery = (value: string): string => value.trim().toLowerCase();
-
-const matchesSettingsSidebarSearchQuery = (haystack: string, query: string): boolean => {
-  const normalizedQuery = normalizeSettingsSidebarSearchQuery(query);
-  if (!normalizedQuery) return true;
-  const tokens = normalizedQuery.split(/\s+/).filter(Boolean);
-  return tokens.every((token) => haystack.includes(token));
-};
-
-export const findSettingsSidebarSearchEntry = (
-  entries: SidebarSearchEntry[],
-  query: string,
-  contextTerms: string[] = [],
-): SidebarSearchEntry | undefined =>
-  entries.find((entry) =>
-    matchesSettingsSidebarSearchQuery(
-      [...contextTerms, ...entry.terms].join(" ").toLowerCase(),
-      query,
-    ),
-  );
-
-interface SettingsSidebarProps {
-  activeTab: SettingsTab;
-  isMacPlatform: boolean;
-  onSelect: (item: SidebarItem, target?: SidebarSearchTarget) => void;
-}
-
-const SettingsSidebar = memo(function SettingsSidebar({
-  activeTab,
-  isMacPlatform,
-  onSelect,
-}: SettingsSidebarProps) {
-  const [sidebarSearch, setSidebarSearch] = useState("");
-  const sidebarSearchRef = useRef<HTMLInputElement>(null);
-  const deferredSidebarSearch = useDeferredValue(sidebarSearch);
-  const hasSidebarSearch = sidebarSearch.trim().length > 0;
-
-  const filteredSidebarItems = useMemo(() => {
-    return settingsSidebarItems
-      .filter((item) => !item.macOnly || isMacPlatform)
-      .map((item) => {
-        const entries: SidebarSearchEntry[] = [
-          {
-            terms: [getSidebarItemLabel(item), item.group],
-            target: { tab: item.tab },
-          },
-          ...(sidebarSearchEntries[item.tab] ?? []),
-        ];
-        const matchedEntry = findSettingsSidebarSearchEntry(entries, deferredSidebarSearch, [
-          getSidebarItemLabel(item),
-          item.group,
-        ]);
-        return {
-          item,
-          matchedTarget: matchedEntry?.target,
-          matches: Boolean(matchedEntry),
-        };
-      })
-      .filter((entry) => entry.matches);
-  }, [deferredSidebarSearch, isMacPlatform]);
-
-  return (
-    <div className="settings-sidebar">
-      {/* Leaving Settings is the navbar's back button. */}
-      <h1 className="settings-sidebar-title">Settings</h1>
-      <div className="settings-sidebar-search">
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <circle cx="11" cy="11" r="8" />
-          <path d="M21 21l-4.35-4.35" />
-        </svg>
-        <input
-          ref={sidebarSearchRef}
-          type="text"
-          aria-label="Search settings"
-          placeholder="Search settings..."
-          value={sidebarSearch}
-          onChange={(e) => setSidebarSearch(e.target.value)}
-        />
-        {hasSidebarSearch && (
-          <button
-            type="button"
-            className="settings-sidebar-search-clear"
-            onClick={() => {
-              setSidebarSearch("");
-              sidebarSearchRef.current?.focus();
-            }}
-            aria-label="Clear search"
-          >
-            <svg
-              width="12"
-              height="12"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-            >
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
-        )}
-      </div>
-      <div className="settings-nav-items">
-        {
-          filteredSidebarItems.reduce<{ seenGroups: Set<string>; elements: ReactNode[] }>(
-            (acc, { item, matchedTarget }) => {
-              if (!hasSidebarSearch && !acc.seenGroups.has(item.group)) {
-                acc.elements.push(
-                  <div key={`group-${item.group}`} className="settings-nav-group-header">
-                    {item.group}
-                  </div>,
-                );
-                acc.seenGroups.add(item.group);
-              }
-              acc.elements.push(
-                <button
-                  key={item.tab}
-                  className={`settings-nav-item ${activeTab === item.tab || (item.tab === "morechannels" && activeTab === "teams") ? "active" : ""}`}
-                  data-tab={item.tab}
-                  onClick={() => onSelect(item, matchedTarget)}
-                >
-                  {item.icon}
-                  {getSidebarItemLabel(item)}
-                </button>,
-              );
-              return acc;
-            },
-            { seenGroups: new Set<string>(), elements: [] },
-          ).elements
-        }
-        {hasSidebarSearch && filteredSidebarItems.length === 0 && (
-          <div className="settings-nav-no-results">No matching settings</div>
-        )}
-      </div>
-    </div>
-  );
-});
-
 const DEFAULT_DEEPSEEK_MODELS = [{ id: "deepseek-chat", name: "DeepSeek Chat" }];
 
 interface SystemSettingsSectionProps {
@@ -1623,6 +810,8 @@ export function Settings({
   onTransparencyEffectsEnabledChange,
   uiDensity,
   onUiDensityChange,
+  typography,
+  onTypographyChange,
   commandOutputStyle,
   onCommandOutputStyleChange,
   devRunLoggingEnabled,
@@ -1641,7 +830,9 @@ export function Settings({
   onAutoOpenTurnOutputChange,
   runningSendMode,
   onRunningSendModeChange,
-  initialTab = "appearance",
+  initialTab = "general",
+  initialSetting,
+  onInitialSettingOpened,
   initialConnector,
   memoryReviewRequest = 0,
   focusAutomation,
@@ -1651,36 +842,41 @@ export function Settings({
   onCreateTask,
   onOpenTask,
 }: SettingsProps) {
-  const normalizedInitialTab: SettingsTab =
-    initialTab === "tray" || initialTab === "guardrails" || initialTab === "policies"
-      ? "system"
-      : initialTab === "skillhub"
-        ? "skills"
-        : initialTab === "llm" ||
-            initialTab === "claudecode" ||
-            initialTab === "image" ||
-            initialTab === "search"
-          ? "aimodels"
-          : [
-                "automations",
-                "routines",
-                "queue",
-                "subconscious",
-                "scheduled",
-                "hooks",
-                "triggers",
-              ].includes(initialTab as string)
-            ? "automations"
-            : ["git", "connectors"].includes(initialTab as string)
-              ? "integrations"
-              : initialTab === "controlplane" || initialTab === "webaccess"
-                ? "access"
-                : (initialTab ?? "appearance");
-  const [activeTab, setActiveTab] = useState<SettingsTab>(normalizedInitialTab);
+  const [target, setTarget] = useState<SettingsTarget>(() =>
+    availableSettingsTarget(initialSetting?.target ?? resolveSettingsTarget(initialTab)),
+  );
+  const activeTab = target.tab;
+  const activePlace = findSettingsPage(target);
+  /** The tab each page was left on, so coming back to a page returns to it. */
+  const lastTargetByPage = useRef(new Map<string, SettingsTarget>());
+  if (activePlace) lastTargetByPage.current.set(activePlace.page.id, target);
+  const contentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => prefetchWhenIdle(panelLoaders), []);
+  const [reveal, setReveal] = useState(initialSetting?.anchor);
+  useEffect(() => {
+    onInitialSettingOpened?.();
+  }, [onInitialSettingOpened]);
+  const openTarget = useCallback((next: SettingsTarget, anchor?: SettingsAnchor) => {
+    setTarget(availableSettingsTarget(next));
+    // A copy, so that opening the same setting again scrolls to it again.
+    setReveal(anchor && { ...anchor });
+  }, []);
+  const openPage = useCallback(
+    (page: SettingsPage) =>
+      openTarget(lastTargetByPage.current.get(page.id) ?? page.tabs[0].target),
+    [openTarget],
+  );
+  // Each place starts at its top, unless one setting on it was asked for.
+  useEffect(() => {
+    const content = contentRef.current;
+    if (!content) return;
+    if (reveal) return revealSetting(content, reveal);
+    content.scrollTop = 0;
+  }, [target, reveal]);
   // A dream review notification opens the Memory tab even when Settings is already open.
   useEffect(() => {
-    if (memoryReviewRequest > 0) setActiveTab("memory");
-  }, [memoryReviewRequest]);
+    if (memoryReviewRequest > 0) openTarget({ tab: "memory" });
+  }, [memoryReviewRequest, openTarget]);
   const [addToolsSelection, setAddToolsSelection] = useState<AddToolsSelection | null>(() =>
     initialConnector
       ? {
@@ -1691,51 +887,6 @@ export function Settings({
           targetId: initialConnector,
         }
       : null,
-  );
-  const [activeSecondaryChannel, setActiveSecondaryChannel] = useState<SecondaryChannel>("teams");
-  const [activeSkillsSubTab, setActiveSkillsSubTab] = useState<"custom" | "store">(
-    initialTab === "skillhub" || !hasHostMethods("listCustomSkills", "getCustomSkillSettings")
-      ? "store"
-      : "custom",
-  );
-  const [activeAIModelsSubTab, setActiveAIModelsSubTab] = useState<
-    "llm" | "claude" | "image" | "video" | "search"
-  >(
-    initialTab === "search"
-      ? "search"
-      : initialTab === "image"
-        ? "image"
-        : initialTab === "claudecode"
-          ? "claude"
-          : "llm",
-  );
-  const requestedAutomationSubTab = [
-    "routines",
-    "queue",
-    "subconscious",
-    "scheduled",
-    "hooks",
-    "triggers",
-  ].includes(initialTab as string)
-    ? (initialTab as AutomationSettingsSubTab)
-    : "routines";
-  const [activeAutomationsSubTab, setActiveAutomationsSubTab] = useState<AutomationSettingsSubTab>(
-    () =>
-      getInitialAutomationSubtab(
-        requestedAutomationSubTab,
-        window.coworkBrowserHost === true,
-        hasHostMethods,
-      ),
-  );
-  const [activeIntegrationsSubTab, setActiveIntegrationsSubTab] = useState<
-    "git" | "connectors" | "gpu" | "identity"
-  >(
-    ["git", "connectors", "identity"].includes(initialTab as string)
-      ? (initialTab as "git" | "connectors" | "identity")
-      : "connectors",
-  );
-  const [activeAccessSubTab, setActiveAccessSubTab] = useState<"controlplane" | "webaccess">(
-    initialTab === "webaccess" ? "webaccess" : "controlplane",
   );
   const settingsRef = useRef<LLMSettingsData>({
     providerType: "anthropic",
@@ -1797,27 +948,6 @@ export function Settings({
     })();
   const isMacPlatform = platform === "darwin";
 
-  const handleSidebarItemSelect = useCallback((item: SidebarItem, target?: SidebarSearchTarget) => {
-    setActiveTab(target?.tab ?? item.tab);
-    if (target?.secondaryChannel) {
-      setActiveSecondaryChannel(target.secondaryChannel);
-    }
-    if (target?.aiModelsSubTab) {
-      setActiveAIModelsSubTab(target.aiModelsSubTab);
-    }
-    if (target?.automationsSubTab) {
-      setActiveAutomationsSubTab(target.automationsSubTab);
-    }
-    if (target?.skillsSubTab) {
-      setActiveSkillsSubTab(target.skillsSubTab);
-    }
-    if (target?.integrationsSubTab) {
-      setActiveIntegrationsSubTab(target.integrationsSubTab);
-    }
-    if (target?.accessSubTab) {
-      setActiveAccessSubTab(target.accessSubTab);
-    }
-  }, []);
   // Form state for credentials (not persisted directly)
   const [anthropicApiKey, setAnthropicApiKey] = useState("");
   const [anthropicSignInRemoved, setAnthropicSignInRemoved] = useState(false);
@@ -6339,7 +5469,7 @@ export function Settings({
       <div className="llm-provider-content">
         <p className="settings-description">
           API key fields also accept a password manager reference, such as{" "}
-          <code>op://Private/OpenAI/credential</code>. Set that up in System &amp; Security &gt;
+          <code>op://Private/OpenAI/credential</code>. Set that up in Security &gt; Secrets &gt;
           Password Managers.
         </p>
         {settings.providerType === "anthropic" && (
@@ -9257,6 +8387,8 @@ export function Settings({
           )}
         </div>
 
+        <UsageLimitSetting />
+
         <div className="settings-section">
           <h3>Provider Failover</h3>
           <p className="settings-description">
@@ -9537,566 +8669,413 @@ export function Settings({
       </div>
     </div>
   );
+  const isBrowserHost = window.coworkBrowserHost === true;
+  const missingMethods = isBrowserHost && !isSettingsTargetAvailable(target);
+  const aiModels = target.tab === "aimodels" ? target.sub : undefined;
+  const channel = target.tab === "morechannels" ? target.sub : undefined;
+  const automations = target.tab === "automations" ? target.sub : undefined;
+  const integrations = target.tab === "integrations" ? target.sub : undefined;
+
+  const renderPanel = (): ReactNode => {
+    if (missingMethods) {
+      return (
+        <section className="settings-section" role="status">
+          <h3>This setting is unavailable on this browser host</h3>
+          <p className="settings-description">
+            The host does not expose this settings service yet. Configure it in the desktop app.
+            Your saved host settings remain in effect.
+          </p>
+        </section>
+      );
+    }
+    switch (activeTab) {
+      case "general":
+        return (
+          <GeneralSettings
+            commandOutputStyle={commandOutputStyle}
+            onCommandOutputStyleChange={onCommandOutputStyleChange}
+            devRunLoggingEnabled={devRunLoggingEnabled}
+            onDevRunLoggingEnabledChange={onDevRunLoggingEnabledChange}
+            homeResearchVaultEnabled={homeResearchVaultEnabled}
+            homeNextActionsEnabled={homeNextActionsEnabled}
+            onHomeResearchVaultEnabledChange={onHomeResearchVaultEnabledChange}
+            onHomeNextActionsEnabledChange={onHomeNextActionsEnabledChange}
+            todayFeedEnabled={todayFeedEnabled}
+            onTodayFeedEnabledChange={onTodayFeedEnabledChange}
+            costReceiptEnabled={costReceiptEnabled}
+            onCostReceiptEnabledChange={onCostReceiptEnabledChange}
+            subAgentStatsEnabled={subAgentStatsEnabled}
+            onSubAgentStatsEnabledChange={onSubAgentStatsEnabledChange}
+            autoOpenTurnOutput={autoOpenTurnOutput}
+            onAutoOpenTurnOutputChange={onAutoOpenTurnOutputChange}
+            runningSendMode={runningSendMode}
+            onRunningSendModeChange={onRunningSendModeChange}
+            onShowOnboarding={onShowOnboarding}
+            onboardingCompletedAt={onboardingCompletedAt}
+          />
+        );
+      case "appearance":
+        return (
+          <AppearanceSettings
+            themeMode={themeMode}
+            visualTheme={visualTheme}
+            accentColor={accentColor}
+            transparencyEffectsEnabled={transparencyEffectsEnabled}
+            onThemeChange={onThemeChange}
+            onVisualThemeChange={onVisualThemeChange}
+            onAccentChange={onAccentChange}
+            onTransparencyEffectsEnabledChange={onTransparencyEffectsEnabledChange}
+            uiDensity={uiDensity}
+            onUiDensityChange={onUiDensityChange}
+            typography={typography}
+            onTypographyChange={onTypographyChange}
+          />
+        );
+      case "notifications":
+        return <TraySettings section="notifications" />;
+      case "shortcuts":
+        return (
+          <ShortcutSettings
+            globalShortcuts={
+              isMacPlatform && !isBrowserHost ? <TraySettings section="shortcuts" /> : undefined
+            }
+          />
+        );
+      case "personality":
+        return (
+          <PersonalitySettings
+            onSettingsChanged={onSettingsChanged}
+            onOpenMemoryHub={() => openTarget({ tab: "memory" })}
+          />
+        );
+      case "voice":
+        return <VoiceSettings />;
+      case "system":
+        return (
+          <div className="settings-combined-panel system-security-panel">
+            <SystemSettingsSection
+              className="system-security-section--permissions"
+              icon={<ShieldCheckIcon {...S} />}
+              title="Permissions"
+              description="Tune the default approval experience and manage profile or workspace-specific rules."
+            >
+              <PermissionSettingsPanel workspaceId={workspaceId} />
+            </SystemSettingsSection>
+            <SystemSettingsSection
+              icon={<Trash2 {...S} />}
+              title="File deletion"
+              description="Choose whether the agent may delete, move, and replace files in this workspace."
+            >
+              <WorkspaceFileDeletionSettings workspaceId={workspaceId} />
+            </SystemSettingsSection>
+            <SystemSettingsSection
+              icon={<ShieldCheckIcon {...S} />}
+              title="Lifecycle hooks"
+              description="Approve the commands a workspace runs before or after the agent's tools, after file edits, and when a session finishes."
+            >
+              <LifecycleHooksPanel />
+            </SystemSettingsSection>
+          </div>
+        );
+      case "guardrails":
+      case "policies":
+        // In securityForms below, which stay mounted.
+        return null;
+      case "secrets":
+        return (
+          <div className="settings-combined-panel system-security-panel">
+            <SecretsSettingsPanel />
+            {!isBrowserHost && (
+              <SystemSettingsSection
+                className="system-security-section--password-managers"
+                icon={<KeyRound {...S} />}
+                title="Password Managers"
+                description="Read provider keys and connector secrets from 1Password or Bitwarden instead of storing them in CoWork."
+              >
+                <PasswordManagersSettings />
+              </SystemSettingsSection>
+            )}
+          </div>
+        );
+      case "profiles":
+        return (
+          <div className="system-security-section--profiles">
+            <ProfileSettings />
+          </div>
+        );
+      case "telegram":
+        return <TelegramSettings />;
+      case "slack":
+        return <SlackSettings />;
+      case "whatsapp":
+        return <WhatsAppSettings />;
+      case "morechannels":
+        return (
+          <>
+            {channel === "teams" && <TeamsSettings />}
+            {channel === "discord" && <DiscordSettings />}
+            {channel === "imessage" && <ImessageSettings />}
+            {channel === "signal" && <SignalSettings />}
+            {channel === "mattermost" && <MattermostSettings />}
+            {channel === "matrix" && <MatrixSettings />}
+            {channel === "line" && <LineSettings />}
+            {channel === "bluebubbles" && <BlueBubblesSettings />}
+            {channel === "email" && <EmailSettings />}
+            {channel === "googlechat" && <GoogleChatSettings />}
+            {channel === "feishu" && <FeishuSettings />}
+            {channel === "wecom" && <WeComSettings />}
+            {channel === "whatsapp_cloud" && <WhatsAppCloudSettings />}
+            {channel === "twilio_sms" && <TwilioSmsSettings />}
+          </>
+        );
+      case "jev":
+        return (
+          <>
+            <p className="settings-description">
+              Use Jev for automatic agent-team selection in collaborative tasks. It does not replace
+              your chat model.
+            </p>
+            {renderJevSettingsSection()}
+          </>
+        );
+      case "aimodels":
+        return (
+          <>
+            {aiModels === "llm" && renderLLMPanel()}
+            {aiModels === "claude" && <ClaudeCodeSettings />}
+            {aiModels === "agents" && <ConnectedAgentsSettings />}
+            {aiModels === "image" && renderImagePanel()}
+            {aiModels === "video" && renderVideoPanel()}
+            {aiModels === "search" && <SearchSettings />}
+          </>
+        );
+      case "updates":
+        return <UpdateSettings />;
+      case "automations":
+        return (
+          <>
+            {automations === "routines" && (
+              <RoutineSettingsPanel
+                onOpenTask={onOpenTask}
+                focusRoutineId={
+                  focusAutomation?.owner === "routines" ? focusAutomation.id : undefined
+                }
+              />
+            )}
+            {automations === "queue" && <QueueSettings />}
+            {automations === "subconscious" && (
+              <SubconsciousSettingsPanel initialWorkspaceId={workspaceId} onOpenTask={onOpenTask} />
+            )}
+            {automations === "scheduled" && (
+              <ScheduledTasksSettings
+                onOpenTask={onOpenTask}
+                focusJobId={focusAutomation?.owner === "scheduled" ? focusAutomation.id : undefined}
+              />
+            )}
+            {automations === "hooks" && (
+              <HooksSettings
+                focusHookId={focusAutomation?.owner === "hooks" ? focusAutomation.id : undefined}
+              />
+            )}
+            {automations === "triggers" && (
+              <EventTriggersPanel
+                workspaceId={workspaceId}
+                focusTriggerId={
+                  focusAutomation?.owner === "triggers" ? focusAutomation.id : undefined
+                }
+              />
+            )}
+          </>
+        );
+      case "briefing":
+        return <BriefingPanel workspaceId={workspaceId} />;
+      case "suggestions":
+        return <SuggestionsPanel workspaceId={workspaceId} onCreateTask={onCreateTask} />;
+      case "addtools":
+        return (
+          <AddToolsPanel
+            onNavigate={(route: AddToolsRoute, selection?: AddToolsSelection) => {
+              setAddToolsSelection(selection ?? null);
+              openTarget(
+                route.tab === "skills"
+                  ? { tab: "skills", sub: "store" }
+                  : resolveSettingsTarget(route.tab, route.secondaryChannel),
+              );
+            }}
+          />
+        );
+      case "skills":
+        return target.sub === "store" ? (
+          <SkillHubBrowser
+            initialSelection={addToolsSelection?.kind === "skill" ? addToolsSelection : undefined}
+          />
+        ) : (
+          <SkillsSettings />
+        );
+      case "integrations":
+        return (
+          <>
+            {integrations === "git" && <WorktreeSettings />}
+            {integrations === "connectors" && (
+              <>
+                <ConnectorWritePause workspaceId={workspaceId} onOpenTask={onOpenTask} />
+                <ConnectorsSettings
+                  onCreateTask={workspaceId ? onCreateTask : undefined}
+                  initialSelection={
+                    addToolsSelection?.kind === "native" ? addToolsSelection : undefined
+                  }
+                />
+              </>
+            )}
+            {integrations === "gpu" && <GpuMachineSettings />}
+            {integrations === "identity" && <ContactIdentitySettings workspaceId={workspaceId} />}
+          </>
+        );
+      case "mcp":
+        return (
+          <>
+            <ConnectorWritePause workspaceId={workspaceId} onOpenTask={onOpenTask} />
+            <MCPSettings
+              initialSelection={addToolsSelection?.kind === "mcp" ? addToolsSelection : undefined}
+            />
+          </>
+        );
+      case "customize":
+        return (
+          <CustomizePanel
+            initialSelection={addToolsSelection?.kind === "pack" ? addToolsSelection : undefined}
+            onNavigateToConnectors={() => openTarget({ tab: "integrations", sub: "connectors" })}
+            onNavigateToSkills={() => openTarget({ tab: "skills", sub: "custom" })}
+            onCreateTask={onCreateTask}
+          />
+        );
+      case "tools":
+        return (
+          <div className="settings-tools-stack">
+            <BuiltinToolsSettings />
+            <ChronicleSettingsCard />
+            <ComputerUseSettings />
+          </div>
+        );
+      case "extensions":
+        return <ExtensionsSettings />;
+      case "browser":
+        return <BrowserSettingsPanel workspaceId={workspaceId} />;
+      case "access":
+        return target.sub === "webaccess" ? <WebAccessSettingsPanel /> : <ControlPlaneSettings />;
+      case "memory":
+        return (
+          <MemoryHubSettings
+            initialWorkspaceId={workspaceId}
+            openReviewRequest={memoryReviewRequest}
+            onSettingsChanged={onSettingsChanged}
+            onOpenTask={onOpenTask}
+            onOpenSettingsTab={(tab: MemorySettingsLinkTab) => openTarget({ tab })}
+          />
+        );
+      case "insights":
+        return <UsageInsightsPanel workspaceId={workspaceId} onOpenTask={onOpenTask} />;
+      case "traces":
+        return <TaskTraceDebuggerPanel workspaceId={workspaceId} onOpenTask={onOpenTask} />;
+      case "pulse":
+        return <PulseSettingsPanel />;
+      case "storage":
+        return <StorageSettingsPanel />;
+      case "import":
+        return <AgentImportPanel workspaceId={workspaceId} />;
+      default:
+        return null;
+    }
+  };
+
+  /** Panels with their own Save button: switching between Security tabs must not drop edits. */
+  const securityForms = {
+    guardrails: () => (
+      <div className="settings-combined-panel system-security-panel">
+        <SystemSettingsSection
+          className="system-security-section--safety"
+          icon={<Shield {...S} />}
+          title="Safety Limits"
+          description="Set budget, iteration, command, browser, and model guardrails for automated work."
+        >
+          <GuardrailSettings />
+        </SystemSettingsSection>
+        <SystemSettingsSection
+          icon={<Shield {...S} />}
+          title="SPACE sandbox"
+          description="Choose remote Linux execution and the files it may exchange for this workspace."
+        >
+          <SpaceSandboxSettings workspaceId={workspaceId} />
+        </SystemSettingsSection>
+      </div>
+    ),
+    policies: () => (
+      <div className="settings-combined-panel system-security-panel">
+        <SystemSettingsSection
+          className="system-security-section--admin"
+          icon={<Building2 {...S} />}
+          title="Admin Policies"
+          description="Apply organization-level limits for plugin packs, connectors, installation, agents, and security enforcement."
+        >
+          <AdminPoliciesPanel />
+        </SystemSettingsSection>
+        <SystemSettingsSection
+          className="system-security-section--agent-security"
+          icon={<ShieldCheckIcon {...S} />}
+          title="Agent Security"
+          description="Monitor Numbat runtime health, findings, rules, scans, and external-agent hooks."
+        >
+          <AgentSecurityPanel />
+        </SystemSettingsSection>
+      </div>
+    ),
+  };
+
+  const loadingPanel = (
+    <>
+      {activePlace?.page.ownHeader && (
+        <header className="settings-page-header">
+          <h2>{activePlace.page.label}</h2>
+        </header>
+      )}
+      <div className="settings-loading" role="status">
+        Loading settings...
+      </div>
+    </>
+  );
+
   return (
     <div className="settings-page">
       <div className="settings-page-layout">
         <SettingsSidebar
-          activeTab={activeTab}
+          activePageId={activePlace?.page.id}
           isMacPlatform={isMacPlatform}
-          onSelect={handleSidebarItemSelect}
+          onSelectPage={openPage}
+          onOpenResult={openTarget}
         />
 
         <div className="settings-content-card">
-          <div className="settings-content">
-            <Suspense fallback={<div className="settings-loading">Loading settings...</div>}>
-              {window.coworkBrowserHost === true &&
-              (!BROWSER_SETTINGS_METHODS[activeTab] ||
-                !hasHostMethods(...BROWSER_SETTINGS_METHODS[activeTab]!)) ? (
-                <section className="settings-section" role="status">
-                  <h2>This setting is unavailable on this browser host</h2>
-                  <p className="settings-description">
-                    The host does not expose this settings service yet. Configure it in the desktop
-                    app. Your saved host settings remain in effect.
-                  </p>
-                </section>
-              ) : activeTab === "appearance" ? (
-                <AppearanceSettings
-                  themeMode={themeMode}
-                  visualTheme={visualTheme}
-                  accentColor={accentColor}
-                  transparencyEffectsEnabled={transparencyEffectsEnabled}
-                  onThemeChange={onThemeChange}
-                  onVisualThemeChange={onVisualThemeChange}
-                  onAccentChange={onAccentChange}
-                  onTransparencyEffectsEnabledChange={onTransparencyEffectsEnabledChange}
-                  uiDensity={uiDensity}
-                  onUiDensityChange={onUiDensityChange}
-                  commandOutputStyle={commandOutputStyle}
-                  onCommandOutputStyleChange={onCommandOutputStyleChange}
-                  devRunLoggingEnabled={devRunLoggingEnabled}
-                  onDevRunLoggingEnabledChange={onDevRunLoggingEnabledChange}
-                  homeResearchVaultEnabled={homeResearchVaultEnabled}
-                  homeNextActionsEnabled={homeNextActionsEnabled}
-                  onHomeResearchVaultEnabledChange={onHomeResearchVaultEnabledChange}
-                  onHomeNextActionsEnabledChange={onHomeNextActionsEnabledChange}
-                  todayFeedEnabled={todayFeedEnabled}
-                  onTodayFeedEnabledChange={onTodayFeedEnabledChange}
-                  costReceiptEnabled={costReceiptEnabled}
-                  onCostReceiptEnabledChange={onCostReceiptEnabledChange}
-                  subAgentStatsEnabled={subAgentStatsEnabled}
-                  onSubAgentStatsEnabledChange={onSubAgentStatsEnabledChange}
-                  autoOpenTurnOutput={autoOpenTurnOutput}
-                  onAutoOpenTurnOutputChange={onAutoOpenTurnOutputChange}
-                  runningSendMode={runningSendMode}
-                  onRunningSendModeChange={onRunningSendModeChange}
-                  onShowOnboarding={onShowOnboarding}
-                  onboardingCompletedAt={onboardingCompletedAt}
-                />
-              ) : activeTab === "personality" ? (
-                <PersonalitySettings
-                  onSettingsChanged={onSettingsChanged}
-                  onOpenMemoryHub={() => setActiveTab("memory")}
-                />
-              ) : activeTab === "system" ? (
-                <div className="settings-combined-panel system-security-panel">
-                  <div className="system-security-panel-header">
-                    <h2>System &amp; Security</h2>
-                    <p className="settings-description">
-                      Manage local profiles, app presence, safety limits, permissions, and
-                      organization controls from one place.
-                    </p>
-                  </div>
-                  <SystemSettingsSection
-                    className="system-security-section--profiles"
-                    icon={<User {...S} />}
-                    title="Profiles"
-                    description="Keep user data isolated, switch profiles, and move profile bundles between machines."
-                  >
-                    <ProfileSettings />
-                  </SystemSettingsSection>
-                  <SystemSettingsSection
-                    className="system-security-section--tray"
-                    icon={<Monitor {...S} />}
-                    title={
-                      platform === "win32"
-                        ? "System Tray"
-                        : platform === "darwin"
-                          ? "Menu Bar"
-                          : "Tray"
-                    }
-                    description="Control how CoWork appears in the operating system and when it sends desktop alerts."
-                  >
-                    <TraySettings />
-                  </SystemSettingsSection>
-                  <SystemSettingsSection
-                    className="system-security-section--safety"
-                    icon={<Shield {...S} />}
-                    title="Safety Limits"
-                    description="Set budget, iteration, command, browser, and model guardrails for automated work."
-                  >
-                    <GuardrailSettings />
-                  </SystemSettingsSection>
-                  <SystemSettingsSection
-                    className="system-security-section--permissions"
-                    icon={<ShieldCheckIcon {...S} />}
-                    title="Permissions"
-                    description="Tune the default approval experience and manage profile or workspace-specific rules."
-                  >
-                    <PermissionSettingsPanel workspaceId={workspaceId} />
-                  </SystemSettingsSection>
-                  <SystemSettingsSection
-                    icon={<Trash2 {...S} />}
-                    title="File deletion"
-                    description="Choose whether the agent may delete, move, and replace files in this workspace."
-                  >
-                    <WorkspaceFileDeletionSettings workspaceId={workspaceId} />
-                  </SystemSettingsSection>
-                  <SystemSettingsSection
-                    className="system-security-section--password-managers"
-                    icon={<KeyRound {...S} />}
-                    title="Password Managers"
-                    description="Read provider keys and connector secrets from 1Password or Bitwarden instead of storing them in CoWork."
-                  >
-                    <PasswordManagersSettings />
-                  </SystemSettingsSection>
-                  <SystemSettingsSection
-                    icon={<Shield {...S} />}
-                    title="SPACE sandbox"
-                    description="Choose remote Linux execution and the files it may exchange for this workspace."
-                  >
-                    <SpaceSandboxSettings workspaceId={workspaceId} />
-                  </SystemSettingsSection>
-                  <SystemSettingsSection
-                    className="system-security-section--admin"
-                    icon={<Building2 {...S} />}
-                    title="Admin Policies"
-                    description="Apply organization-level limits for plugin packs, connectors, installation, agents, and security enforcement."
-                  >
-                    <AdminPoliciesPanel />
-                  </SystemSettingsSection>
-                  <SystemSettingsSection
-                    className="system-security-section--agent-security"
-                    icon={<ShieldCheckIcon {...S} />}
-                    title="Agent Security"
-                    description="Monitor Numbat runtime health, findings, rules, scans, and external-agent hooks."
-                  >
-                    <AgentSecurityPanel />
-                  </SystemSettingsSection>
-                  <SystemSettingsSection
-                    icon={<ShieldCheckIcon {...S} />}
-                    title="Lifecycle hooks"
-                    description="Approve the commands a workspace runs before or after the agent's tools, after file edits, and when a session finishes."
-                  >
-                    <LifecycleHooksPanel />
-                  </SystemSettingsSection>
-                </div>
-              ) : activeTab === "voice" ? (
-                <VoiceSettings />
-              ) : activeTab === "telegram" ? (
-                <TelegramSettings />
-              ) : activeTab === "slack" ? (
-                <SlackSettings />
-              ) : activeTab === "whatsapp" ? (
-                <WhatsAppSettings />
-              ) : activeTab === "morechannels" || activeTab === "teams" ? (
-                (() => {
-                  const effectiveSecondary =
-                    activeTab === "teams" ? activeTab : activeSecondaryChannel;
-                  return (
-                    <div className="more-channels-panel">
-                      <div className="more-channels-header">
-                        <h2>More Channels</h2>
-                        <p className="settings-description">
-                          Configure additional messaging platforms
-                        </p>
-                      </div>
-                      <div className="more-channels-tabs">
-                        {secondaryChannelItems.map((item) => (
-                          <button
-                            key={item.key}
-                            className={`more-channels-tab ${effectiveSecondary === item.key ? "active" : ""}`}
-                            onClick={() => {
-                              setActiveTab("morechannels");
-                              setActiveSecondaryChannel(item.key);
-                            }}
-                          >
-                            {item.icon}
-                            <span>{item.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                      <div className="more-channels-content">
-                        {effectiveSecondary === "teams" && <TeamsSettings />}
-                        {effectiveSecondary === "discord" && <DiscordSettings />}
-                        {effectiveSecondary === "imessage" && <ImessageSettings />}
-                        {effectiveSecondary === "signal" && <SignalSettings />}
-                        {effectiveSecondary === "mattermost" && <MattermostSettings />}
-                        {effectiveSecondary === "matrix" && <MatrixSettings />}
-                        {effectiveSecondary === "line" && <LineSettings />}
-                        {effectiveSecondary === "bluebubbles" && <BlueBubblesSettings />}
-                        {effectiveSecondary === "email" && <EmailSettings />}
-                        {effectiveSecondary === "googlechat" && <GoogleChatSettings />}
-                        {effectiveSecondary === "feishu" && <FeishuSettings />}
-                        {effectiveSecondary === "wecom" && <WeComSettings />}
-                        {effectiveSecondary === "whatsapp_cloud" && <WhatsAppCloudSettings />}
-                        {effectiveSecondary === "twilio_sms" && <TwilioSmsSettings />}
-                      </div>
-                    </div>
-                  );
-                })()
-              ) : activeTab === "jev" ? (
-                <div className="more-channels-panel">
-                  <div className="more-channels-header">
-                    <h2>Jev</h2>
-                    <p className="settings-description">
-                      Use Jev for automatic agent-team selection in collaborative tasks. It does not
-                      replace your chat model.
-                    </p>
-                  </div>
-                  <div className="more-channels-content">{renderJevSettingsSection()}</div>
-                </div>
-              ) : activeTab === "aimodels" ? (
-                <div className="more-channels-panel">
-                  <div className="more-channels-header">
-                    <h2>AI & Models</h2>
-                    <p className="settings-description">
-                      Configure AI model, image model, video model, and web search
-                    </p>
-                  </div>
-                  <div className="more-channels-tabs">
-                    <button
-                      className={`more-channels-tab ${activeAIModelsSubTab === "llm" ? "active" : ""}`}
-                      onClick={() => setActiveAIModelsSubTab("llm")}
-                    >
-                      <Layers {...S} />
-                      <span>AI Model</span>
-                    </button>
-                    <button
-                      className={`more-channels-tab ${activeAIModelsSubTab === "claude" ? "active" : ""}`}
-                      onClick={() => setActiveAIModelsSubTab("claude")}
-                    >
-                      <LLMProviderIcon provider="claude-code" />
-                      <span>Claude Code</span>
-                    </button>
-                    <button
-                      className={`more-channels-tab ${activeAIModelsSubTab === "image" ? "active" : ""}`}
-                      onClick={() => setActiveAIModelsSubTab("image")}
-                    >
-                      <ImageIcon {...S} />
-                      <span>Image Model</span>
-                    </button>
-                    <button
-                      className={`more-channels-tab ${activeAIModelsSubTab === "video" ? "active" : ""}`}
-                      onClick={() => setActiveAIModelsSubTab("video")}
-                    >
-                      <Film {...S} />
-                      <span>Video Model</span>
-                    </button>
-                    <button
-                      className={`more-channels-tab ${activeAIModelsSubTab === "search" ? "active" : ""}`}
-                      onClick={() => setActiveAIModelsSubTab("search")}
-                    >
-                      <Search {...S} />
-                      <span>Web Search</span>
-                    </button>
-                  </div>
-                  <div className="more-channels-content">
-                    {activeAIModelsSubTab === "llm" && renderLLMPanel()}
-                    {activeAIModelsSubTab === "claude" && <ClaudeCodeSettings />}
-                    {activeAIModelsSubTab === "image" &&
-                      (window.coworkBrowserHost &&
-                      !hasHostMethods("getImageSettings", "saveImageSettings") ? (
-                        <p role="status">
-                          Image provider configuration is unavailable on this browser host.
-                          Configure it in the desktop app.
-                        </p>
-                      ) : (
-                        renderImagePanel()
-                      ))}
-                    {activeAIModelsSubTab === "video" &&
-                      (window.coworkBrowserHost &&
-                      !hasHostMethods("getVideoSettings", "saveVideoSettings") ? (
-                        <p role="status">
-                          Video provider configuration is unavailable on this browser host.
-                          Configure it in the desktop app.
-                        </p>
-                      ) : (
-                        renderVideoPanel()
-                      ))}
-                    {activeAIModelsSubTab === "search" &&
-                      (window.coworkBrowserHost &&
-                      !hasHostMethods("getSearchSettings", "saveSearchSettings") ? (
-                        <p role="status">
-                          Search provider configuration is unavailable on this browser host.
-                          Configure it in the desktop app.
-                        </p>
-                      ) : (
-                        <SearchSettings />
-                      ))}
-                  </div>
-                </div>
-              ) : activeTab === "updates" ? (
-                <UpdateSettings />
-              ) : activeTab === "automations" ? (
-                <div className="more-channels-panel">
-                  <div className="more-channels-header">
-                    <h2>Automations</h2>
-                    <p className="settings-description">
-                      Routines first, then queueing, workflow intelligence, and the lower-level
-                      automation engines that routines compile into
-                    </p>
-                  </div>
-                  <AutomationSubtabNavigation
-                    activeTab={activeAutomationsSubTab}
-                    isBrowserHost={window.coworkBrowserHost === true}
-                    hasMethods={hasHostMethods}
-                    onSelect={setActiveAutomationsSubTab}
-                  />
-                  <div className="more-channels-content">
-                    {activeAutomationsSubTab === "routines" && (
-                      <RoutineSettingsPanel
-                        onOpenTask={onOpenTask}
-                        focusRoutineId={
-                          focusAutomation?.owner === "routines" ? focusAutomation.id : undefined
-                        }
-                      />
-                    )}
-                    {activeAutomationsSubTab === "queue" && <QueueSettings />}
-                    {activeAutomationsSubTab === "subconscious" && (
-                      <SubconsciousSettingsPanel
-                        initialWorkspaceId={workspaceId}
-                        onOpenTask={onOpenTask}
-                      />
-                    )}
-                    {activeAutomationsSubTab === "scheduled" && (
-                      <ScheduledTasksSettings
-                        onOpenTask={onOpenTask}
-                        focusJobId={
-                          focusAutomation?.owner === "scheduled" ? focusAutomation.id : undefined
-                        }
-                      />
-                    )}
-                    {activeAutomationsSubTab === "hooks" && (
-                      <HooksSettings
-                        focusHookId={
-                          focusAutomation?.owner === "hooks" ? focusAutomation.id : undefined
-                        }
-                      />
-                    )}
-                    {activeAutomationsSubTab === "triggers" && (
-                      <EventTriggersPanel
-                        workspaceId={workspaceId}
-                        focusTriggerId={
-                          focusAutomation?.owner === "triggers" ? focusAutomation.id : undefined
-                        }
-                      />
-                    )}
-                  </div>
-                </div>
-              ) : activeTab === "addtools" ? (
-                <AddToolsPanel
-                  onNavigate={(route: AddToolsRoute, selection?: AddToolsSelection) => {
-                    setAddToolsSelection(selection ?? null);
-                    setActiveTab(route.tab);
-                    if (route.tab === "skills") setActiveSkillsSubTab("store");
-                    if (route.tab === "integrations") setActiveIntegrationsSubTab("connectors");
-                    if (route.secondaryChannel) setActiveSecondaryChannel(route.secondaryChannel);
-                  }}
-                />
-              ) : activeTab === "skills" ? (
-                <div className="more-channels-panel">
-                  <div className="more-channels-header">
-                    <h2>Skills</h2>
-                    <p className="settings-description">
-                      Manage custom skills and browse the Skill Store
-                    </p>
-                  </div>
-                  <div className="more-channels-tabs">
-                    <button
-                      className={`more-channels-tab ${activeSkillsSubTab === "custom" ? "active" : ""}`}
-                      onClick={() => setActiveSkillsSubTab("custom")}
-                      disabled={!hasHostMethods("listCustomSkills", "getCustomSkillSettings")}
-                      title={
-                        !hasHostMethods("listCustomSkills", "getCustomSkillSettings")
-                          ? "Manage custom skill files in the desktop app"
-                          : undefined
-                      }
-                    >
-                      <Wrench {...S} />
-                      <span>Custom Skills</span>
-                    </button>
-                    <button
-                      className={`more-channels-tab ${activeSkillsSubTab === "store" ? "active" : ""}`}
-                      onClick={() => setActiveSkillsSubTab("store")}
-                    >
-                      <Store {...S} />
-                      <span>Skill Store</span>
-                    </button>
-                  </div>
-                  <div className="more-channels-content">
-                    {activeSkillsSubTab === "custom" &&
-                      (hasHostMethods("listCustomSkills", "getCustomSkillSettings") ? (
-                        <SkillsSettings />
-                      ) : (
-                        <p className="settings-description">
-                          Manage custom skill files in the desktop app. Browse installed skills and
-                          catalogs in Skill Store.
-                        </p>
-                      ))}
-                    {activeSkillsSubTab === "store" && (
-                      <SkillHubBrowser
-                        initialSelection={
-                          addToolsSelection?.kind === "skill" ? addToolsSelection : undefined
-                        }
-                      />
-                    )}
-                  </div>
-                </div>
-              ) : activeTab === "integrations" ? (
-                <div className="more-channels-panel">
-                  <div className="more-channels-header">
-                    <h2>Integrations</h2>
-                    <p className="settings-description">
-                      Git, connectors, GPU machines, and identity
-                    </p>
-                  </div>
-                  <div className="more-channels-tabs">
-                    <button
-                      className={`more-channels-tab ${activeIntegrationsSubTab === "git" ? "active" : ""}`}
-                      onClick={() => setActiveIntegrationsSubTab("git")}
-                    >
-                      <GitBranch {...S} />
-                      <span>Git</span>
-                    </button>
-                    <button
-                      className={`more-channels-tab ${activeIntegrationsSubTab === "connectors" ? "active" : ""}`}
-                      onClick={() => setActiveIntegrationsSubTab("connectors")}
-                    >
-                      <LayoutGrid {...S} />
-                      <span>Connectors</span>
-                    </button>
-                    <button
-                      className={`more-channels-tab ${activeIntegrationsSubTab === "gpu" ? "active" : ""}`}
-                      onClick={() => setActiveIntegrationsSubTab("gpu")}
-                    >
-                      <Monitor {...S} />
-                      <span>GPU Machines</span>
-                    </button>
-                    <button
-                      className={`more-channels-tab ${activeIntegrationsSubTab === "identity" ? "active" : ""}`}
-                      onClick={() => setActiveIntegrationsSubTab("identity")}
-                    >
-                      <UsersRound {...S} />
-                      <span>Identity</span>
-                    </button>
-                  </div>
-                  <div className="more-channels-content">
-                    {activeIntegrationsSubTab === "git" && <WorktreeSettings />}
-                    {activeIntegrationsSubTab === "connectors" && (
-                      <>
-                        <ConnectorWritePause workspaceId={workspaceId} onOpenTask={onOpenTask} />
-                        <ConnectorsSettings
-                          onCreateTask={workspaceId ? onCreateTask : undefined}
-                          initialSelection={
-                            addToolsSelection?.kind === "native" ? addToolsSelection : undefined
-                          }
-                        />
-                      </>
-                    )}
-                    {activeIntegrationsSubTab === "gpu" && <GpuMachineSettings />}
-                    {activeIntegrationsSubTab === "identity" && (
-                      <ContactIdentitySettings workspaceId={workspaceId} />
-                    )}
-                  </div>
-                </div>
-              ) : activeTab === "mcp" ? (
-                <>
-                  <ConnectorWritePause workspaceId={workspaceId} onOpenTask={onOpenTask} />
-                  <MCPSettings
-                    initialSelection={
-                      addToolsSelection?.kind === "mcp" ? addToolsSelection : undefined
-                    }
-                  />
-                </>
-              ) : activeTab === "tools" ? (
-                <div className="settings-tools-stack">
-                  <BuiltinToolsSettings />
-                  <ChronicleSettingsCard />
-                  <ComputerUseSettings />
-                </div>
-              ) : activeTab === "browser" ? (
-                <BrowserSettingsPanel workspaceId={workspaceId} />
-              ) : activeTab === "access" ? (
-                <div className="more-channels-panel">
-                  <div className="more-channels-header">
-                    <h2>Access</h2>
-                    <p className="settings-description">Remote access and web access</p>
-                  </div>
-                  <div className="more-channels-tabs">
-                    <button
-                      className={`more-channels-tab ${activeAccessSubTab === "controlplane" ? "active" : ""}`}
-                      onClick={() => setActiveAccessSubTab("controlplane")}
-                    >
-                      <Monitor {...S} />
-                      <span>Remote Access</span>
-                    </button>
-                    <button
-                      className={`more-channels-tab ${activeAccessSubTab === "webaccess" ? "active" : ""}`}
-                      onClick={() => setActiveAccessSubTab("webaccess")}
-                    >
-                      <Monitor {...S} />
-                      <span>Web Access</span>
-                    </button>
-                  </div>
-                  <div className="more-channels-content">
-                    {activeAccessSubTab === "controlplane" && <ControlPlaneSettings />}
-                    {activeAccessSubTab === "webaccess" && <WebAccessSettingsPanel />}
-                  </div>
-                </div>
-              ) : activeTab === "extensions" ? (
-                <ExtensionsSettings />
-              ) : activeTab === "memory" ? (
-                <MemoryHubSettings
-                  initialWorkspaceId={workspaceId}
-                  openReviewRequest={memoryReviewRequest}
-                  onSettingsChanged={onSettingsChanged}
-                  onOpenTask={onOpenTask}
-                  onOpenSettingsTab={(tab: MemorySettingsLinkTab) => setActiveTab(tab)}
-                />
-              ) : activeTab === "insights" ? (
-                <UsageInsightsPanel workspaceId={workspaceId} onOpenTask={onOpenTask} />
-              ) : activeTab === "storage" ? (
-                <StorageSettingsPanel />
-              ) : activeTab === "secrets" ? (
-                <SecretsSettingsPanel />
-              ) : activeTab === "import" ? (
-                <AgentImportPanel workspaceId={workspaceId} />
-              ) : activeTab === "pulse" ? (
-                <PulseSettingsPanel />
-              ) : activeTab === "suggestions" ? (
-                <SuggestionsPanel workspaceId={workspaceId} onCreateTask={onCreateTask} />
-              ) : activeTab === "traces" ? (
-                <TaskTraceDebuggerPanel workspaceId={workspaceId} onOpenTask={onOpenTask} />
-              ) : activeTab === "customize" ? (
-                <CustomizePanel
-                  initialSelection={
-                    addToolsSelection?.kind === "pack" ? addToolsSelection : undefined
-                  }
-                  onNavigateToConnectors={() => {
-                    setActiveTab("integrations");
-                    setActiveIntegrationsSubTab("connectors");
-                  }}
-                  onNavigateToSkills={() => setActiveTab("skills")}
-                  onCreateTask={onCreateTask}
-                />
-              ) : activeTab === "briefing" ? (
-                <BriefingPanel workspaceId={workspaceId} />
-              ) : loading ? (
-                <div className="settings-loading">Loading settings...</div>
-              ) : (
-                renderLLMPanel()
+          <div className="settings-content" ref={contentRef}>
+            {activePlace && (!activePlace.page.ownHeader || missingMethods) && (
+              <SettingsPageHeader
+                page={activePlace.page}
+                target={target}
+                onSelect={openTarget}
+                unavailableReason={unavailableTargetReason}
+              />
+            )}
+            <div
+              className={
+                activePlace?.page.ownHeader
+                  ? undefined
+                  : "settings-page-panel more-channels-content"
+              }
+            >
+              <Suspense fallback={loadingPanel}>{renderPanel()}</Suspense>
+              {activePlace?.page.id === "security" && !missingMethods && (
+                <KeptPanels active={activeTab} panels={securityForms} fallback={loadingPanel} />
               )}
-            </Suspense>
+            </div>
           </div>
         </div>
       </div>

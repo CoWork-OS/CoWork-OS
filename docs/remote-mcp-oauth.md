@@ -4,7 +4,7 @@ CoWork can connect to remote MCP servers that require an OAuth 2.1 sign-in, such
 
 ## Add a server
 
-**Settings > MCP Servers > + Add Server > Remote (OAuth)**
+**Settings > Tools & Integrations > MCP Servers > + Add Server > Remote (OAuth)**
 
 - **Workday Agent-Ready Tools:** enter the agent gateway region (for example `us` for `us.agent.workday.com`; Workday Developer Program tenants use `odp`) and your tenant name. CoWork derives:
   - MCP endpoint: `https://{region}.agent.workday.com/{tenant}/mcp`
@@ -44,7 +44,7 @@ While a sign-in waits for the browser, **Cancel** next to **Signing in...** stop
 When a session you started needs an MCP integration that is signed out (its credential expired, was revoked, or the server stopped on a sign-in error), the agent can ask you to sign in without leaving the task:
 
 - A **Connect** card appears above the message box: "Linear needs you to sign in again to continue."
-- For a server with OAuth sign-in, **Sign in** opens the server's own sign-in page in your browser. CoWork never sees your password. For other servers, **Open settings** goes to **Settings > MCP Servers** to reconnect it there.
+- For a server with OAuth sign-in, **Sign in** opens the server's own sign-in page in your browser. CoWork never sees your password. For other servers, **Open settings** goes to **Settings > Tools & Integrations > MCP Servers** to reconnect it there.
 - The card closes by itself as soon as the server connects, and the task continues: the agent retries the call that failed. There is no "continue" button, because only the server connecting counts as signed in.
 - **Not now** lets the task go on without the integration. The agent isn't offered that integration again in the same task.
 - Only integrations you already set up and enabled are offered, never new ones, and not one blocked by your administrator. The card appears only in top-level sessions you started in the app. Sub-agents, bots, scheduled and automated tasks, channel conversations and CLI runs keep failing with the error as before, because no one may be there to sign in.
@@ -56,8 +56,8 @@ For the agent this is the `connect_integration` tool. It is offered only while a
 
 The same card covers CoWork's built-in integrations: Google Workspace (Drive, Gmail and Calendar), Notion, Box, OneDrive, Dropbox and SharePoint.
 
-- **When it appears:** a call to one of them fails because it needs sign-in (an expired or revoked token, an unauthorized key), or the agent needs one that is turned on in **Settings > Integrations** but has no sign-in saved.
-- **Signing in:** **Open settings** opens that integration's own page in **Settings > Integrations**; sign in there as usual.
+- **When it appears:** a call to one of them fails because it needs sign-in (an expired or revoked token, an unauthorized key), or the agent needs one that is turned on in **Settings > Tools & Integrations > Connectors** but has no sign-in saved.
+- **Signing in:** **Open settings** opens that integration's own page in **Settings > Tools & Integrations > Connectors**; sign in there as usual.
 - **Closing:** the card closes by itself once a new sign-in is saved and the integration is on. CoWork checks every couple of seconds while the card is open. The task then retries the call.
 - **Not offered:** an integration you turned off is never offered; turning it off is your choice. When an MCP server has the same name, the agent sees the built-in one as, for example, "Notion (built-in)"; the card still says Notion.
 - **Where it appears, Not now, restarts:** the same as for MCP integrations above.

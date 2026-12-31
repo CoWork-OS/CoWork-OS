@@ -32,6 +32,8 @@ type ChronicleCaptureDeps = {
   now: () => number;
   userDataDir: () => string;
   isHeadless: () => boolean;
+  /** Linux only: the desktop asks the user before every screen capture. */
+  isWayland: () => boolean;
   getDesktopCapturer: () => Any;
   getScreen: () => Any;
   getScreenCaptureStatus: () => ChronicleCaptureStatus["screenCaptureStatus"];
@@ -55,6 +57,7 @@ function defaultDeps(): ChronicleCaptureDeps {
     now: () => Date.now(),
     userDataDir: () => getUserDataDir(),
     isHeadless: () => isHeadlessMode(),
+    isWayland: () => process.platform === "linux" && process.env.XDG_SESSION_TYPE === "wayland",
     getDesktopCapturer: () => {
       try {
         // oxlint-disable-next-line typescript-eslint/no-require-imports
@@ -184,7 +187,10 @@ export class ChronicleCaptureService {
     const ocrAvailable = await this.deps.isOcrAvailable().catch(() => false);
     const accessibilityTrusted = this.deps.isAccessibilityTrusted();
     let reason: string | undefined;
-    if (!supported) {
+    if (this.deps.isWayland()) {
+      reason =
+        "Chronicle can't run in a Wayland session, where the system asks you before every capture. Log in with an X11 (Xorg) session to use it.";
+    } else if (!supported) {
       reason = "Chronicle is desktop-only and unavailable in headless or channel runtimes.";
     } else if (consentRequired && this.settings.enabled) {
       reason = "Chronicle requires explicit consent before passive capture starts.";
@@ -543,7 +549,10 @@ export class ChronicleCaptureService {
 
   private isSupportedRuntime(): boolean {
     return Boolean(
-      !this.deps.isHeadless() && this.deps.getDesktopCapturer() && this.deps.getScreen(),
+      !this.deps.isHeadless() &&
+      !this.deps.isWayland() &&
+      this.deps.getDesktopCapturer() &&
+      this.deps.getScreen(),
     );
   }
 }

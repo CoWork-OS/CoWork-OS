@@ -8,8 +8,50 @@ import { SUB_AGENT_STILL_RUNNING_LABEL } from "../../shared/run-outcome-presenta
 
 const TRUNC = 72;
 
-/** GPU machine tools: while running, and once done. */
-const GPU_TOOL_LABELS: Record<string, readonly [running: string, done: string]> = {
+/** Tools whose name doesn't read as what they do: while running, and once done. */
+const TOOL_LABELS: Record<string, readonly [running: string, done: string]> = {
+  context_recall: ["Searching memory", "Searched memory"],
+  memory_recall: ["Searching memory", "Searched memory"],
+  memory_remember: ["Saving to memory", "Saved to memory"],
+  memory_forget: ["Removing from memory", "Removed from memory"],
+  memory_delete: ["Removing from memory", "Removed from memory"],
+  session_read: ["Reading an earlier session", "Read an earlier session"],
+  scratchpad_read: ["Reading its notes", "Read its notes"],
+  scratchpad_write: ["Taking notes", "Took notes"],
+  tool_search: ["Looking for a tool", "Looked for a tool"],
+  task_list_create: ["Making a checklist", "Made a checklist"],
+  task_list_update: ["Updating the checklist", "Updated the checklist"],
+  task_list_list: ["Reading the checklist", "Read the checklist"],
+  revise_plan: ["Changing the plan", "Changed the plan"],
+  request_user_input: ["Asking you a question", "Asked you a question"],
+  spawn_agent: ["Starting a subagent", "Started a subagent"],
+  orchestrate_agents: ["Starting subagents", "Started subagents"],
+  wait_for_agent: ["Waiting for a subagent", "Heard back from a subagent"],
+  list_directory: ["Listing a folder", "Listed a folder"],
+  list_directory_with_sizes: ["Listing a folder", "Listed a folder"],
+  create_directory: ["Creating a folder", "Created a folder"],
+  copy_file: ["Copying a file", "Copied a file"],
+  rename_file: ["Renaming a file", "Renamed a file"],
+  delete_file: ["Deleting a file", "Deleted a file"],
+  get_file_info: ["Looking at a file", "Looked at a file"],
+  parse_document: ["Reading a document", "Read a document"],
+  read_pdf_visual: ["Reading a PDF", "Read a PDF"],
+  create_document: ["Creating a document", "Created a document"],
+  generate_document: ["Creating a document", "Created a document"],
+  edit_document: ["Editing a document", "Edited a document"],
+  create_spreadsheet: ["Creating a spreadsheet", "Created a spreadsheet"],
+  generate_spreadsheet: ["Creating a spreadsheet", "Created a spreadsheet"],
+  create_presentation: ["Creating a presentation", "Created a presentation"],
+  generate_presentation: ["Creating a presentation", "Created a presentation"],
+  generate_image: ["Generating an image", "Generated an image"],
+  analyze_image: ["Looking at an image", "Looked at an image"],
+  generate_video: ["Generating a video", "Generated a video"],
+  execute_code: ["Running code", "Ran code"],
+  process_output: ["Reading a command's output", "Read a command's output"],
+  stop_process: ["Stopping a command", "Stopped a command"],
+  git_status: ["Checking for changes", "Checked for changes"],
+  git_diff: ["Looking at the changes", "Looked at the changes"],
+  git_commit: ["Committing the changes", "Committed the changes"],
   gpu_machines: ["Looking at GPU machines", "Looked at GPU machines"],
   gpu_run_command: ["Running a command on a GPU machine", "Ran a command on a GPU machine"],
   gpu_upload: ["Sending files to a GPU machine", "Sent files to a GPU machine"],
@@ -19,6 +61,18 @@ const GPU_TOOL_LABELS: Record<string, readonly [running: string, done: string]> 
   gpu_job_status: ["Checking a GPU job", "Checked a GPU job"],
   gpu_job_wait: ["Waiting for a GPU job", "Waited for a GPU job"],
   gpu_job_stop: ["Stopping a GPU job", "Stopped a GPU job"],
+  studio_status: ["Looking at the project", "Looked at the project"],
+  studio_inbox: ["Reading messages from the crew", "Read messages from the crew"],
+  studio_send: ["Writing to the crew", "Wrote to the crew"],
+  studio_wait: ["Waiting for a message from the crew", "Waited for a message from the crew"],
+  studio_claim: ["Reserving work in the Studio", "Reserved work in the Studio"],
+  studio_release: ["Giving back a reservation", "Gave back a reservation"],
+  studio_item_update: ["Updating project work", "Updated project work"],
+  studio_shot_update: ["Updating the shot list", "Updated the shot list"],
+  studio_submit: ["Sending work for review", "Sent work for review"],
+  studio_job_start: ["Starting a Studio job", "Started a Studio job"],
+  studio_job_status: ["Checking a Studio job", "Checked a Studio job"],
+  studio_job_stop: ["Stopping a Studio job", "Stopped a Studio job"],
 };
 
 export function truncateLabel(s: string, max = TRUNC): string {
@@ -202,9 +256,13 @@ function friendlyBrowserCompletedLabel(toolName: string): string {
   return browserToolDisplayName(toolName);
 }
 
+function toolWords(toolName: string): string {
+  return toolName.replace(/[-_]+/g, " ").trim();
+}
+
 /** A tool's name in plain words, for a list of tools: `run_command` is "Run command". */
 export function toolDisplayName(toolName: string): string {
-  const words = toolName.replace(/[-_]+/g, " ").trim();
+  const words = toolWords(toolName);
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : toolName;
 }
 
@@ -214,7 +272,7 @@ export function friendlyToolRunningLabel(toolName: string | undefined): string {
   if (!t) return "Running tool";
   if (isBrowserToolName(t)) return friendlyBrowserRunningLabel(t);
   if (isSkillToolName(t)) return "Reading a skill";
-  if (GPU_TOOL_LABELS[t]) return GPU_TOOL_LABELS[t][0];
+  if (Object.hasOwn(TOOL_LABELS, t)) return TOOL_LABELS[t][0];
   if (/(?:^|_)send_draft$/.test(t)) return "Saving an email draft";
   if (/(?:^|_)send_(?:email|mail)$/.test(t)) return "Sending an email";
   if (/(?:^|_)send_(?:message|dm)$/.test(t)) return "Sending a message";
@@ -230,8 +288,6 @@ export function friendlyToolRunningLabel(toolName: string | undefined): string {
     case "read_file":
     case "read_files":
       return "Reading a file";
-    case "list_directory":
-      return "Listing a folder";
     case "glob":
       return "Finding files";
     case "grep":
@@ -251,7 +307,7 @@ export function friendlyToolRunningLabel(toolName: string | undefined): string {
     case "tool_result_read":
       return "Reading more of a result";
     default:
-      return `Using ${t.replace(/_/g, " ")}`;
+      return `Using ${toolWords(t)}`;
   }
 }
 
@@ -473,7 +529,7 @@ export function friendlyToolLaneCompletedLabel(
       case "run_skill":
         return "Skill read failed";
       default:
-        return `${friendlyToolRunningLabel(t)} failed`;
+        return `${friendlyToolRunningLabel(t).replace(/^Using (\S)/, (_, first: string) => first.toUpperCase())} failed`;
     }
   }
   if (isSkillToolName(t)) return "Read skill";
@@ -495,7 +551,7 @@ export function friendlyToolLaneCompletedLabel(
 function friendlyPastVerb(tool: string): string {
   if (isBrowserToolName(tool)) return friendlyBrowserCompletedLabel(tool);
   if (isSkillToolName(tool)) return "Read skill";
-  if (GPU_TOOL_LABELS[tool]) return GPU_TOOL_LABELS[tool][1];
+  if (Object.hasOwn(TOOL_LABELS, tool)) return TOOL_LABELS[tool][1];
   if (/(?:^|_)send_draft$/.test(tool)) return "Saved email draft";
   if (/(?:^|_)send_(?:email|mail)$/.test(tool)) return "Sent email";
   if (/(?:^|_)send_(?:message|dm)$/.test(tool)) return "Sent message";
@@ -531,7 +587,7 @@ function friendlyPastVerb(tool: string): string {
     case "tool_result_read":
       return "Read more of a result";
     default:
-      return `${tool.replace(/_/g, " ")} done`;
+      return `Used ${toolWords(tool)}`;
   }
 }
 

@@ -2,6 +2,7 @@
 // writes what it was started with to FAKE_LOG. It never contacts anything but the approval and hook URLs.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import readline from "node:readline";
 
 const args = process.argv.slice(2);
 if (args[0] === "--version") {
@@ -12,7 +13,16 @@ if (args[0] === "--version") {
 const value = (flag) => args[args.indexOf(flag) + 1];
 const configPath = value("--mcp-config");
 const config = JSON.parse(fs.readFileSync(configPath, "utf8")).mcpServers.cowork;
-const stdin = JSON.parse(fs.readFileSync(0, "utf8"));
+const input = readline.createInterface({ input: process.stdin });
+const closed = new Promise((resolve) => input.once("close", resolve));
+const lines = input[Symbol.asyncIterator]();
+const nextMessage = async () => {
+  const { value: line } = await lines.next();
+  return line === undefined ? undefined : JSON.parse(line);
+};
+const stdin = await nextMessage();
+let added;
+let begun = false;
 fs.appendFileSync(
   process.env.FAKE_LOG,
   `${JSON.stringify({
@@ -39,19 +49,25 @@ const init = {
 };
 const print = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
-async function approve(request) {
+async function ask(method, params) {
   const response = await fetch(config.url, {
     method: "POST",
     headers: { ...config.headers, "content-type": "application/json" },
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
-      method: "tools/call",
-      params: { name: "approve", arguments: request },
+      method,
+      params,
     }),
   });
-  const data = (await response.text()).split("\n").find((line) => line.startsWith("data: "));
-  return JSON.parse(JSON.parse(data.slice(6)).result.content[0].text);
+  const reply = await response.text();
+  const data = reply.split("\n").find((line) => line.startsWith("data: "));
+  return JSON.parse(data ? data.slice(6) : reply).result;
+}
+
+async function approve(request) {
+  const { content } = await ask("tools/call", { name: "approve", arguments: request });
+  return JSON.parse(content[0].text);
 }
 
 const resumed = args.includes("--resume");
@@ -59,9 +75,24 @@ const steps = JSON.parse(process.env.FAKE_STEPS);
 for (const step of resumed && process.env.FAKE_RESUME_STEPS
   ? JSON.parse(process.env.FAKE_RESUME_STEPS)
   : steps) {
-  if (step.init) print({ ...init, ...step.init });
+  // A command that a restart cut off gets a short turn of its own, before the message is read.
+  if (step.leftover) {
+    print(init);
+    print({ type: "result", subtype: "success", is_error: false, result: "" });
+  }
+  if (step.init) {
+    print({ ...init, ...step.init });
+    if (!begun) print({ type: "user", isReplay: true, uuid: stdin.uuid, message: stdin.message });
+    begun = true;
+  }
   if (step.raw) process.stdout.write(step.raw);
   if (step.print) print(step.print);
+  // A message added during the turn: "read" says so, as the program does with every message.
+  if (step.message) {
+    added = await nextMessage();
+    fs.appendFileSync(`${process.env.FAKE_LOG}.added`, `${JSON.stringify(added)}\n`);
+  }
+  if (step.read) print({ type: "user", isReplay: true, uuid: added.uuid, message: added.message });
   if (step.stderr) process.stderr.write(step.stderr);
   if (step.approve) {
     const { tool_use_id: id, tool_name: name, input } = step.approve;
@@ -82,6 +113,20 @@ for (const step of resumed && process.env.FAKE_RESUME_STEPS
       },
     });
   }
+  // A call of a tool of the connection itself, after what "tools/list" says about it.
+  if (step.connected) {
+    const { name, input } = step.connected;
+    const { tools } = await ask("tools/list", {});
+    const id = `connected-${name}`;
+    const tool = { type: "tool_use", id, name: `mcp__cowork__${name}`, input };
+    print({ type: "assistant", message: { content: [tool] } });
+    const answer = await ask("tools/call", { name, arguments: input });
+    const entry = { listed: tools.map((offered) => offered.name), answer };
+    fs.appendFileSync(`${process.env.FAKE_LOG}.connected`, `${JSON.stringify(entry)}\n`);
+    const { content, isError } = answer;
+    const block = { type: "tool_result", tool_use_id: id, is_error: isError === true, content };
+    print({ type: "user", message: { content: [block] } });
+  }
   if (step.hook) {
     const { hooks } = JSON.parse(fs.readFileSync(value("--settings"), "utf8"));
     const [{ url, headers }] = hooks[step.hook.hook_event_name][0].hooks;
@@ -101,3 +146,6 @@ for (const step of resumed && process.env.FAKE_RESUME_STEPS
   if (step.hang) await new Promise((resolve) => setTimeout(resolve, 60_000));
   if (step.exit !== undefined) process.exit(step.exit);
 }
+// Like the program, it stays until its input is closed, unless it gave no answer at all.
+if (steps.some((step) => step.print?.type === "result")) await closed;
+process.exit(0);

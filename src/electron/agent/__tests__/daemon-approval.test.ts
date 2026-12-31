@@ -1900,6 +1900,29 @@ describe("inline approval card routing (legacy approval queue off)", () => {
     expect(daemon.requestAssistantApproval).toHaveBeenCalledTimes(1);
   });
 
+  it("lets only its caller say that everyday deletes need no question", async () => {
+    useInlineCardRuntime();
+    const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });
+    const evaluate = vi.fn((daemon as Any).evaluatePermissionRequest);
+    (daemon as Any).evaluatePermissionRequest = evaluate;
+    const seen = async (opts: object, details: object) => {
+      await AgentDaemon.prototype.requestApproval.call(
+        daemon,
+        "task-inline",
+        "run_command",
+        "Run a command?",
+        { tool: "run_command", command: "npm test", ...details },
+        { askInFullAccess: true, ...opts },
+      );
+      return (evaluate.mock.lastCall as Any[])[2].allowOrdinaryDeletes;
+    };
+    expect(await seen({}, { allowOrdinaryDeletes: true })).toBeUndefined();
+    expect(await seen({ allowOrdinaryDeletes: true }, {})).toBe(true);
+    // A tool can't shorten the wait either.
+    await seen({}, { answerWithinMs: 1 });
+    expect((evaluate.mock.lastCall as Any[])[2].answerWithinMs).toBeUndefined();
+  });
+
   it("offers no Always allow where a kept answer would never be used", async () => {
     useInlineCardRuntime();
     const daemon = buildDaemon({ agentConfig: { accessProfileId: "full_access" } });

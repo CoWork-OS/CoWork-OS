@@ -16,6 +16,7 @@ import typescript from "highlight.js/lib/languages/typescript";
 import xml from "highlight.js/lib/languages/xml";
 import yaml from "highlight.js/lib/languages/yaml";
 import { FileViewerResult } from "../../electron/preload";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import {
   addFilePreviewHeadingFragments,
   buildFileViewerMarkdownComponents,
@@ -103,6 +104,11 @@ const EXT_LANG_MAP: Record<string, string> = {
   css: "css",
   scss: "css",
   diff: "diff",
+  patch: "diff",
+  mjs: "javascript",
+  cjs: "javascript",
+  mts: "typescript",
+  cts: "typescript",
   tex: "plaintext",
 };
 
@@ -196,8 +202,8 @@ const formatDuration = (seconds: number): string => {
   return `${m}:${s.toString().padStart(2, "0")}`;
 };
 
-const IMAGE_PATH_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif|heic|tiff?)$/i;
-const VIDEO_PATH_RE = /\.(mp4|webm)$/i;
+const IMAGE_PATH_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif|hei[cf]|tiff?)$/i;
+const VIDEO_PATH_RE = /\.(mp4|mov|m4v|webm|mkv|avi|mpe?g)$/i;
 
 interface JsonNodeProps {
   value: unknown;
@@ -1051,7 +1057,7 @@ export function FileViewer({
               className="file-viewer-action-btn"
               onClick={handleShowInFinder}
               disabled={!actionPath}
-              title="Show in Finder"
+              title={showInFileManagerLabel()}
             >
               <FolderIcon size={16} />
             </button>
@@ -1104,7 +1110,7 @@ export function FileViewer({
                     onClick={handleShowInFinder}
                     className="file-viewer-open-btn file-viewer-open-btn-secondary"
                   >
-                    Show in Finder
+                    {showInFileManagerLabel()}
                   </button>
                   <button onClick={handleOpenExternal} className="file-viewer-open-btn">
                     Open with Default App

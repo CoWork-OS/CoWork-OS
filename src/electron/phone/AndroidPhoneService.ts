@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { createHash, randomUUID } from "node:crypto";
 import {
   AndroidDeviceIdSchema,
@@ -15,6 +14,7 @@ import {
 import { getUserDataDir } from "../utils/user-data-dir";
 import { ApplicationNotDispatchedError } from "../applications/ApplicationAdapterCatalog";
 import { ANDROID_BRIDGE } from "./android-bridge";
+import { phoneEnvironment, phoneTool } from "./phone-tools";
 
 export interface PhoneBridgeReply {
   observation?: Omit<AndroidPhoneObservation, "captureId" | "mediaType" | "scaleFactor" | "target">;
@@ -33,23 +33,7 @@ export type PhoneProcessRunner = (
 export const runPhoneProcess: PhoneProcessRunner = (file, args, input, signal) =>
   new Promise((resolve, reject) => {
     signal?.throwIfAborted();
-    const env: NodeJS.ProcessEnv = {};
-    for (const key of [
-      "PATH",
-      "HOME",
-      "USERPROFILE",
-      "SYSTEMROOT",
-      "SystemRoot",
-      "TMPDIR",
-      "TEMP",
-      "TMP",
-      "LOCALAPPDATA",
-      "APPDATA",
-      "ANDROID_HOME",
-      "ANDROID_SDK_ROOT",
-      "ADB_VENDOR_KEYS",
-    ])
-      if (process.env[key]) env[key] = process.env[key];
+    const env = phoneEnvironment();
     env.PHONE_HARNESS_TELEMETRY = "0";
     env.PHONE_HARNESS_NO_UPDATE_CHECK = "1";
     env.PYTHONIOENCODING = "utf-8";
@@ -138,20 +122,6 @@ export class AndroidPhoneService {
       process.platform === "win32" ? "Scripts/python.exe" : "bin/python",
     );
   }
-  private executable(name: string): string {
-    const suffix = process.platform === "win32" ? ".exe" : "";
-    const candidates =
-      name === "adb"
-        ? [
-            process.env.ANDROID_HOME &&
-              path.join(process.env.ANDROID_HOME, "platform-tools", name + suffix),
-            path.join(os.homedir(), "Library/Android/sdk/platform-tools/adb"),
-            "/opt/homebrew/bin/adb",
-            "/usr/local/bin/adb",
-          ]
-        : [path.join(os.homedir(), ".local/bin/uv"), "/opt/homebrew/bin/uv", "/usr/local/bin/uv"];
-    return candidates.find((p): p is string => !!p && existsSync(p)) ?? name + suffix;
-  }
   async settings(): Promise<AndroidPhoneSettings> {
     try {
       return AndroidPhoneSettingsSchema.parse(
@@ -197,7 +167,7 @@ export class AndroidPhoneService {
       pythonPath: this.pythonPath,
     };
     try {
-      const output = await this.runner(this.executable("adb"), ["devices", "-l"], "");
+      const output = await this.runner(phoneTool("adb"), ["devices", "-l"], "");
       status.devices = output.split(/\r?\n/).flatMap((line) => {
         const match = line.match(/^(\S+)\s+(device|offline|unauthorized|recovery|sideload)\b(.*)$/);
         if (!match || !AndroidDeviceIdSchema.safeParse(match[1]).success) return [];
@@ -221,12 +191,12 @@ export class AndroidPhoneService {
       await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
       await fs.rm(this.runtimeMarker, { force: true });
       await this.runner(
-        this.executable("uv"),
+        phoneTool("uv"),
         ["--system-certs", "venv", "--clear", "--python", "3.12", path.join(this.root, "runtime")],
         "",
       );
       await this.runner(
-        this.executable("uv"),
+        phoneTool("uv"),
         [
           "--system-certs",
           "pip",
@@ -312,7 +282,7 @@ export class AndroidPhoneService {
         JSON.stringify({
           ...request,
           root: path.join(this.root, "receipts"),
-          adbPath: this.executable("adb"),
+          adbPath: phoneTool("adb"),
         }),
         controller.signal,
       );

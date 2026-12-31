@@ -29,6 +29,7 @@ import { createLogger } from "../utils/logger";
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { isDeepStrictEqual } from "util";
 import { ChannelStore } from "../database/repositories";
 
 import { LLMProviderFactory } from "../agent/llm/provider-factory";
@@ -36,6 +37,7 @@ import { recordLlmCallError, recordLlmCallSuccess } from "../agent/llm/usage-tel
 import type { LLMMessage, LLMProviderType } from "../agent/llm/types";
 import { GoogleWorkspaceSettingsManager } from "../settings/google-workspace-manager";
 import { AgentMailSettingsManager } from "../settings/agentmail-manager";
+import { toHeaderValue } from "../utils/email-header";
 import { gmailRequest } from "../utils/gmail-api";
 import { googleCalendarRequest } from "../utils/google-calendar-api";
 import { EmailClient, type EmailAttachment } from "../gateway/channels/email-client";
@@ -1750,6 +1752,50 @@ function guessMimeType(filename: string): string {
     return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
   return "application/octet-stream";
 }
+
+/** The exact email that sending a stored draft produces. */
+export interface MailboxDraftEmail {
+  threadId: string;
+  draftId: string;
+  provider: MailboxProvider;
+  to: string[];
+  subject: string;
+  body: string;
+  /** AgentMail answers everyone on this message, so it has the last word on the recipients. */
+  replyAll?: { inboxId: string; providerMessageId: string };
+}
+
+/** The exact calendar event that `schedule_event` creates for a thread. */
+export interface MailboxCalendarEvent {
+  threadId: string;
+  calendarId: string;
+  event: {
+    summary: string;
+    description: string;
+    start: { dateTime: string };
+    end: { dateTime: string };
+    attendees: Array<{ email: string }>;
+  };
+}
+
+/** What an inbox change such as archiving is about. The texts are as stored, not cleaned. */
+export interface MailboxInboxChange {
+  threadId: string;
+  /** The thread's subject, or the draft's when a draft is discarded. */
+  subject: string;
+  /** Set only when a draft is discarded. */
+  draftId?: string;
+  /** Set only when a label is added: its name when the mailbox knows it, else what was asked for. */
+  labelName?: string;
+  /** Set when the label is one that Gmail answers by moving the thread there. */
+  movesTo?: "trash" | "spam";
+}
+
+/** Gmail's own labels that move a thread out of the inbox when they are added. */
+const GMAIL_MOVING_LABELS = new Map<string, "trash" | "spam">([
+  ["TRASH", "trash"],
+  ["SPAM", "spam"],
+]);
 
 export class MailboxService {
   private static backgroundServices = new Set<MailboxService>();
@@ -6009,8 +6055,76 @@ export class MailboxService {
     return result;
   }
 
+  /** The email that `applyAction` would send for a draft, so a person can approve that email. */
+  async previewDraftSend(
+    input: Pick<MailboxApplyActionInput, "proposalId" | "threadId" | "draftId">,
+  ): Promise<MailboxDraftEmail> {
+    const thread = await this.getActionThread(input);
+    return (await this.composeDraftEmail(thread, input.draftId)).email;
+  }
+
+  /** The event that `applyAction` would create, so a person can approve that event. */
+  async previewScheduleEvent(
+    input: Pick<MailboxApplyActionInput, "proposalId" | "threadId">,
+  ): Promise<MailboxCalendarEvent> {
+    const thread = await this.getActionThread(input);
+    try {
+      return await this.composeScheduleEvent(thread, input.proposalId);
+    } catch (error) {
+      void notifyDetectedIntegrationAuthIssue(error);
+      throw toMailboxActionError("schedule_event", thread.provider, error);
+    }
+  }
+
+  /** The thread or draft that `applyAction` would change, so a person can approve that change. */
+  async previewInboxChange(
+    input: Pick<MailboxApplyActionInput, "type" | "proposalId" | "threadId" | "draftId" | "label">,
+  ): Promise<MailboxInboxChange> {
+    const thread = await this.getActionThread(input);
+    if (input.type === "discard_draft") {
+      const draft = await this.findDraft(thread.id, input.draftId);
+      return { threadId: thread.id, draftId: draft.id, subject: draft.subject };
+    }
+    if (input.type !== "label") return { threadId: thread.id, subject: thread.subject };
+    if (!input.label) throw new Error("Missing label for label action");
+    const gmail = thread.provider === "gmail";
+    const movesTo = gmail ? GMAIL_MOVING_LABELS.get(input.label) : undefined;
+    return {
+      threadId: thread.id,
+      subject: thread.subject,
+      labelName:
+        (gmail && (await this.gmailLabelName(thread.accountId, input.label))) || input.label,
+      ...(movesTo ? { movesTo } : {}),
+    };
+  }
+
+  /** The name of a Gmail label id. A label named like a folder ("Presentations") is stored as one. */
+  private async gmailLabelName(accountId: string, labelId: string): Promise<string | undefined> {
+    const labels = (await this.listMailboxLabels()).filter(
+      (label) => label.accountId === accountId && label.providerLabelId === labelId,
+    );
+    const folders = (await this.listMailboxFolders()).filter(
+      (folder) => folder.accountId === accountId && folder.providerFolderId === labelId,
+    );
+    // A renamed label can be in both; the last sync has its current name.
+    return [...labels, ...folders].sort((a, b) => b.updatedAt - a.updatedAt)[0]?.name;
+  }
+
+  private async getActionThread(input: Pick<MailboxApplyActionInput, "proposalId" | "threadId">) {
+    const threadId = input.threadId || (await this.threadIdFromProposal(input.proposalId));
+    if (!threadId) throw new Error("Missing threadId or proposalId for mailbox action");
+    const thread = await this.getThreadCore(threadId);
+    if (!thread) throw new Error("Mailbox thread not found");
+    return thread;
+  }
+
+  /**
+   * With `approved`, a draft is sent or an event created only while it is still exactly the
+   * email or event that the person was shown.
+   */
   async applyAction(
     input: MailboxApplyActionInput,
+    approved?: MailboxDraftEmail | MailboxCalendarEvent,
   ): Promise<{ success: boolean; action: string; threadId?: string }> {
     if (input.type === "dismiss_proposal" && input.proposalId) {
       await this.updateProposalStatus(input.proposalId, "dismissed");
@@ -6021,15 +6135,8 @@ export class MailboxService {
       return { success: true, action: input.type };
     }
 
-    const threadId = input.threadId || (await this.threadIdFromProposal(input.proposalId));
-    if (!threadId) {
-      throw new Error("Missing threadId or proposalId for mailbox action");
-    }
-
-    const thread = await this.getThreadCore(threadId);
-    if (!thread) {
-      throw new Error("Mailbox thread not found");
-    }
+    const thread = await this.getActionThread(input);
+    const threadId = thread.id;
     const primaryContact = thread.participants[0];
 
     try {
@@ -6115,16 +6222,18 @@ export class MailboxService {
           });
           break;
         case "send_draft":
-          await this.applySendDraft(thread, input.draftId, {
-            subject: input.draftSubject,
-            body: input.draftBody,
-          });
+          await this.applySendDraft(
+            thread,
+            input.draftId,
+            { subject: input.draftSubject, body: input.draftBody },
+            approved,
+          );
           break;
         case "discard_draft":
           await this.applyDiscardDraft(thread, input.draftId);
           break;
         case "schedule_event":
-          await this.applyScheduleEvent(thread, input.proposalId);
+          await this.applyScheduleEvent(thread, input.proposalId, approved);
           break;
         default:
           throw new Error(`Unsupported mailbox action: ${input.type}`);
@@ -9503,20 +9612,65 @@ export class MailboxService {
     await this.sql.run("applyAction_1", [Date.now(), thread.id]);
   }
 
-  private async applySendDraft(
+  /** The named draft of a thread, or its latest one. */
+  private async findDraft(threadId: string, draftId?: string): Promise<MailboxDraftSuggestion> {
+    const drafts = await this.getDraftsForThread(threadId);
+    const draft = draftId ? drafts.find((entry) => entry.id === draftId) : drafts[0];
+    if (!draft) throw new Error("Draft not found");
+    return draft;
+  }
+
+  private async composeDraftEmail(
     thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
     draftId?: string,
     override?: { subject?: string; body?: string },
-  ): Promise<void> {
-    const drafts = await this.getDraftsForThread(thread.id);
-    const draft = draftId ? drafts.find((entry) => entry.id === draftId) : drafts[0];
-    if (!draft) throw new Error("Draft not found");
+  ): Promise<{ draft: MailboxDraftSuggestion; email: MailboxDraftEmail }> {
+    const draft = await this.findDraft(thread.id, draftId);
 
     const recipient = thread.participants[0]?.email;
     if (!recipient) throw new Error("No recipient found for draft");
 
-    const subject = override?.subject?.trim() || draft.subject;
-    const body = override?.body ?? draft.body;
+    const email: MailboxDraftEmail = {
+      threadId: thread.id,
+      draftId: draft.id,
+      provider: thread.provider,
+      to: [recipient],
+      subject: override?.subject?.trim() || draft.subject,
+      body: override?.body ?? draft.body,
+    };
+    if (thread.provider !== "agentmail") return { draft, email };
+
+    const account = this.parseAgentMailAccountId(thread.accountId);
+    const latestInbound = [...thread.messages]
+      .filter((message) => message.direction === "incoming")
+      .sort((a, b) => b.receivedAt - a.receivedAt)[0];
+    if (!account || !latestInbound) {
+      throw new Error("Unable to resolve AgentMail reply target.");
+    }
+    const { from, to, cc, providerMessageId } = latestInbound;
+    return {
+      draft,
+      email: {
+        ...email,
+        to: [...(from ? [from] : []), ...to, ...cc].map((participant) => participant.email),
+        replyAll: { inboxId: account.inboxId, providerMessageId },
+      },
+    };
+  }
+
+  private async applySendDraft(
+    thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
+    draftId?: string,
+    override?: { subject?: string; body?: string },
+    approved?: MailboxDraftEmail | MailboxCalendarEvent,
+  ): Promise<void> {
+    const { draft, email } = await this.composeDraftEmail(thread, draftId, override);
+    if (approved && !isDeepStrictEqual(email, approved)) {
+      throw new Error(
+        "The draft or its recipients changed after approval. Ask for approval again.",
+      );
+    }
+    const { subject, body, replyAll } = email;
 
     if (subject !== draft.subject || body !== draft.body) {
       await this.sql.run("applySendDraft_1", [subject, body, Date.now(), draft.id]);
@@ -9524,11 +9678,10 @@ export class MailboxService {
 
     if (thread.provider === "gmail") {
       const settings = GoogleWorkspaceSettingsManager.loadSettings();
-      const stripCRLF = (v: string) => v.replace(/[\r\n]/g, "");
       const raw = Buffer.from(
         [
-          `To: ${stripCRLF(recipient)}`,
-          `Subject: ${stripCRLF(subject)}`,
+          `To: ${toHeaderValue(email.to[0])}`,
+          `Subject: ${toHeaderValue(subject)}`,
           "MIME-Version: 1.0",
           'Content-Type: text/plain; charset="UTF-8"',
           "",
@@ -9547,17 +9700,10 @@ export class MailboxService {
           threadId: thread.providerThreadId,
         },
       });
-    } else if (thread.provider === "agentmail") {
-      const account = this.parseAgentMailAccountId(thread.accountId);
-      const latestInbound = [...thread.messages]
-        .filter((message) => message.direction === "incoming")
-        .sort((a, b) => b.receivedAt - a.receivedAt)[0];
-      if (!account || !latestInbound) {
-        throw new Error("Unable to resolve AgentMail reply target.");
-      }
+    } else if (replyAll) {
       await this.getAgentMailClient().replyAllMessage(
-        account.inboxId,
-        latestInbound.providerMessageId,
+        replyAll.inboxId,
+        replyAll.providerMessageId,
         {
           text: body,
           subject,
@@ -9570,7 +9716,7 @@ export class MailboxService {
       const client = this.createStandardEmailClient(channel.id, cfg);
       await dispatchExternal(() =>
         client.sendEmail({
-          to: recipient,
+          to: email.to[0],
           subject,
           text: body,
         }),
@@ -9608,12 +9754,11 @@ export class MailboxService {
 
     if (thread.provider === "gmail") {
       const settings = GoogleWorkspaceSettingsManager.loadSettings();
-      const stripCRLF = (value: string) => value.replace(/[\r\n]/g, "");
       const headers = [
-        `To: ${to.map(stripCRLF).join(", ")}`,
-        cc.length ? `Cc: ${cc.map(stripCRLF).join(", ")}` : null,
-        bcc.length ? `Bcc: ${bcc.map(stripCRLF).join(", ")}` : null,
-        `Subject: ${stripCRLF(subject)}`,
+        `To: ${to.map(toHeaderValue).join(", ")}`,
+        cc.length ? `Cc: ${cc.map(toHeaderValue).join(", ")}` : null,
+        bcc.length ? `Bcc: ${bcc.map(toHeaderValue).join(", ")}` : null,
+        `Subject: ${toHeaderValue(subject)}`,
         "MIME-Version: 1.0",
         'Content-Type: text/plain; charset="UTF-8"',
       ].filter((entry): entry is string => Boolean(entry));
@@ -9675,19 +9820,17 @@ export class MailboxService {
     thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
     draftId?: string,
   ): Promise<void> {
-    const drafts = await this.getDraftsForThread(thread.id);
-    const draft = draftId ? drafts.find((entry) => entry.id === draftId) : drafts[0];
-    if (!draft) throw new Error("Draft not found");
+    const draft = await this.findDraft(thread.id, draftId);
 
     await this.sql.run("applySendDraft_2", [draft.id]);
 
     await this.updateProposalStatusByThreadAndType(thread.id, "reply", "dismissed");
   }
 
-  private async applyScheduleEvent(
+  private async composeScheduleEvent(
     thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
     proposalId?: string,
-  ): Promise<void> {
+  ): Promise<MailboxCalendarEvent> {
     if (!GoogleWorkspaceSettingsManager.loadSettings().enabled) {
       throw new Error("Google Calendar must be connected before creating schedule events.");
     }
@@ -9711,10 +9854,10 @@ export class MailboxService {
       throw new Error("No schedule slot is available");
     }
 
-    await googleCalendarRequest(GoogleWorkspaceSettingsManager.loadSettings(), {
-      method: "POST",
-      path: "/calendars/primary/events",
-      body: {
+    return {
+      threadId: thread.id,
+      calendarId: "primary",
+      event: {
         summary: thread.subject,
         description: `Scheduled from Inbox Agent. Suggested slot: ${selectedOption.label}`,
         start: { dateTime: selectedOption.start },
@@ -9723,6 +9866,25 @@ export class MailboxService {
           .slice(0, 1)
           .map((participant) => ({ email: participant.email })),
       },
+    };
+  }
+
+  private async applyScheduleEvent(
+    thread: MailboxThreadDetail | (MailboxThreadListItem & { messages: MailboxMessage[] }),
+    proposalId?: string,
+    approved?: MailboxDraftEmail | MailboxCalendarEvent,
+  ): Promise<void> {
+    const scheduled = await this.composeScheduleEvent(thread, proposalId);
+    if (approved && !isDeepStrictEqual(scheduled, approved)) {
+      throw new Error(
+        "The event, its time or its guest changed after approval. Ask for approval again.",
+      );
+    }
+
+    await googleCalendarRequest(GoogleWorkspaceSettingsManager.loadSettings(), {
+      method: "POST",
+      path: `/calendars/${encodeURIComponent(scheduled.calendarId)}/events`,
+      body: scheduled.event,
     });
 
     await this.updateProposalStatusByThreadAndType(thread.id, "schedule", "applied");
@@ -10579,19 +10741,18 @@ export class MailboxService {
   }
 
   private buildRawMimeMessage(draft: MailboxComposeDraft, attachments: EmailAttachment[]): string {
-    const strip = (value: string) => value.replace(/[\r\n]/g, "");
     const boundary = `cowork-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const headers = [
       draft.to.length
-        ? `To: ${draft.to.map((recipient) => strip(recipient.email)).join(", ")}`
+        ? `To: ${draft.to.map((recipient) => toHeaderValue(recipient.email)).join(", ")}`
         : null,
       draft.cc.length
-        ? `Cc: ${draft.cc.map((recipient) => strip(recipient.email)).join(", ")}`
+        ? `Cc: ${draft.cc.map((recipient) => toHeaderValue(recipient.email)).join(", ")}`
         : null,
       draft.bcc.length
-        ? `Bcc: ${draft.bcc.map((recipient) => strip(recipient.email)).join(", ")}`
+        ? `Bcc: ${draft.bcc.map((recipient) => toHeaderValue(recipient.email)).join(", ")}`
         : null,
-      `Subject: ${strip(draft.subject)}`,
+      `Subject: ${toHeaderValue(draft.subject)}`,
       "MIME-Version: 1.0",
       attachments.length
         ? `Content-Type: multipart/mixed; boundary="${boundary}"`
@@ -10606,9 +10767,9 @@ export class MailboxService {
           draft.bodyText,
           ...attachments.flatMap((attachment) => [
             `--${boundary}`,
-            `Content-Type: ${strip(attachment.contentType || "application/octet-stream")}; name="${strip(attachment.filename)}"`,
+            `Content-Type: ${toHeaderValue(attachment.contentType || "application/octet-stream")}; name="${toHeaderValue(attachment.filename)}"`,
             "Content-Transfer-Encoding: base64",
-            `Content-Disposition: attachment; filename="${strip(attachment.filename)}"`,
+            `Content-Disposition: attachment; filename="${toHeaderValue(attachment.filename)}"`,
             "",
             (attachment.content || Buffer.alloc(0))
               .toString("base64")

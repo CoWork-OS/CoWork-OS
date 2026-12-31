@@ -28,6 +28,7 @@ import {
   SkillStatusReport,
   SkillsConfig,
 } from "../../shared/types";
+import { installedClawHubRef } from "../../shared/clawhub-skill-ref";
 import { SkillEligibilityChecker, getSkillEligibilityChecker } from "./skill-eligibility";
 import { getSkillRegistry as _getSkillRegistry } from "./skill-registry";
 import { InputSanitizer } from "./security";
@@ -174,6 +175,8 @@ export class CustomSkillLoader {
   // Debounce state for reloadSkills
   private reloadDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private reloadPromise: Promise<CustomSkill[]> | null = null;
+  /** Edits run one after another, because an installed skill's edit waits for a security scan. */
+  private lastSkillUpdate: Promise<unknown> = Promise.resolve();
   private lastLoadStats: {
     bundled: number;
     external: number;
@@ -1169,11 +1172,8 @@ export class CustomSkillLoader {
    */
   async getSkillStatus(): Promise<SkillStatusReport> {
     const skills = this.listSkills();
-    const statusEntries = (await this.eligibilityChecker.buildStatusEntries(skills)).map(
-      (entry) => ({
-        ...entry,
-        securityReport: this.securityReports.get(entry.id),
-      }),
+    const statusEntries = (await this.eligibilityChecker.buildStatusEntries(skills)).map((entry) =>
+      this.withRecordedOrigin(entry),
     );
 
     const summary = {
@@ -1203,10 +1203,18 @@ export class CustomSkillLoader {
     const skill = this.getSkill(skillId);
     if (!skill) return null;
 
-    const entry = await this.eligibilityChecker.buildStatusEntry(skill);
+    return this.withRecordedOrigin(await this.eligibilityChecker.buildStatusEntry(skill));
+  }
+
+  /** Always sets both fields, so a manifest that brings its own can't pass them off as CoWork's. */
+  private withRecordedOrigin(entry: SkillStatusEntry): SkillStatusEntry {
+    const securityReport = this.securityReports.get(entry.id);
     return {
       ...entry,
-      securityReport: this.securityReports.get(skillId),
+      securityReport,
+      clawHub:
+        (entry.source === "managed" && installedClawHubRef(entry, securityReport?.source)) ||
+        undefined,
     };
   }
 
@@ -1300,8 +1308,20 @@ export class CustomSkillLoader {
     skillId: string,
     updates: Partial<Omit<CustomSkill, "id" | "filePath" | "source">>,
   ): Promise<CustomSkill | null> {
+    const root = this.scopeRoot ?? this;
+    const update = root.lastSkillUpdate.then(() => this.saveSkillUpdate(skillId, updates));
+    root.lastSkillUpdate = update.catch(() => undefined);
+    return update;
+  }
+
+  private async saveSkillUpdate(
+    skillId: string,
+    updates: Partial<Omit<CustomSkill, "id" | "filePath" | "source">>,
+  ): Promise<CustomSkill | null> {
     const skill = this.getSkill(skillId);
-    if (!skill || !skill.filePath) {
+    if (!skill) return null;
+    this.assertNotPackSkill(skill);
+    if (!skill.filePath) {
       return null;
     }
 
@@ -1316,14 +1336,43 @@ export class CustomSkillLoader {
     const updatedSkill: CustomSkill = {
       ...skill,
       ...updates,
+      id: skill.id,
+      source: skill.source,
+      filePath: skill.filePath,
     };
 
-    fs.writeFileSync(skill.filePath, JSON.stringify(updatedSkill, null, 2), "utf-8");
-
-    // Reload skills to pick up the update
-    await this.reloadSkills();
+    try {
+      if (this.isInstalledSkill(skill)) {
+        await _getSkillRegistry().applyManagedSkillEdit(updatedSkill);
+      } else {
+        fs.writeFileSync(skill.filePath, JSON.stringify(updatedSkill, null, 2), "utf-8");
+      }
+    } finally {
+      // Reload skills to pick up the update, or that the skill went to quarantine
+      await this.reloadSkills();
+    }
 
     return updatedSkill;
+  }
+
+  /** True for a managed skill kept under its id, the ones that have a security report. */
+  private isInstalledSkill(skill: CustomSkill): boolean {
+    return (
+      skill.source === "managed" &&
+      SAFE_SKILL_ID.test(skill.id) &&
+      !skill.id.includes("..") &&
+      path.resolve(skill.filePath || "") ===
+        path.join(path.resolve(this.managedSkillsDir), `${skill.id}.json`)
+    );
+  }
+
+  /** A feature pack's skill counts as managed too, but its file, if it has one, is the pack's. */
+  private assertNotPackSkill(skill: CustomSkill): void {
+    if (skill.source !== "managed") return;
+    const folder = skill.filePath && path.dirname(path.resolve(skill.filePath));
+    if (folder !== path.resolve(this.managedSkillsDir)) {
+      throw new Error(`"${skill.name}" belongs to a feature pack and can't be changed here.`);
+    }
   }
 
   /**
@@ -1349,12 +1398,17 @@ export class CustomSkillLoader {
    */
   async deleteManagedSkill(skillId: string): Promise<boolean> {
     const skill = this.getSkill(skillId);
-    if (!skill || !skill.filePath || skill.source !== "managed") {
+    if (!skill || skill.source !== "managed") {
       return false;
     }
+    this.assertNotPackSkill(skill);
 
     try {
-      fs.unlinkSync(skill.filePath);
+      if (this.isInstalledSkill(skill)) {
+        _getSkillRegistry().removeManagedSkillArtifacts(skill.id);
+      } else {
+        fs.unlinkSync(skill.filePath!);
+      }
       await this.reloadSkills();
       return true;
     } catch {
@@ -1403,6 +1457,11 @@ export class CustomSkillLoader {
         source: "managed",
         filePath,
       };
+      // Earlier versions deleted only the manifest. The report left behind would quarantine this one.
+      const isLeftover =
+        !fs.existsSync(filePath) &&
+        _getSkillRegistry().getImportSecurityReport({ bundleKind: "skill", bundleId: id });
+      if (isLeftover) _getSkillRegistry().removeManagedSkillArtifacts(id);
       fs.writeFileSync(filePath, JSON.stringify(fullSkill, null, 2), "utf-8");
       await this.reloadSkills();
       return fullSkill;

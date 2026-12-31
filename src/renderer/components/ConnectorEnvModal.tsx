@@ -84,7 +84,7 @@ export function ConnectorEnvModal({
           <div className="registry-details-title">
             <h3>{serverName} Configuration</h3>
           </div>
-          <button className="mcp-modal-close" onClick={onClose}>
+          <button className="mcp-modal-close" onClick={onClose} aria-label="Close">
             <svg
               width="20"
               height="20"

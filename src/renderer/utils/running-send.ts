@@ -25,6 +25,18 @@ export function isAlternateSendChord(event: EnterChord, isMac: boolean): boolean
   return isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 }
 
+/** Keep ordinary cursor movement when the composer holds even a partial draft. */
+export function isSteeringJump(event: EnterChord, draft: string): boolean {
+  return (
+    event.key === "ArrowUp" &&
+    !draft &&
+    !event.altKey &&
+    !event.shiftKey &&
+    !event.metaKey &&
+    !event.ctrlKey
+  );
+}
+
 /**
  * Cmd+Shift+Enter on macOS, Ctrl+Shift+Enter elsewhere: run the message in a new session that
  * starts from this conversation, while this one keeps working.
@@ -42,4 +54,24 @@ export function shouldWaitForTurn(input: {
 }): boolean {
   if (!input.working) return false;
   return (input.mode === "queue") !== input.alternate;
+}
+
+/** Lead with the actual default. The other shortcut may be cut off in a narrow composer. */
+export function runningSendPlaceholder(input: { mode: RunningSendMode; isMac: boolean }): string {
+  const primary = input.mode === "steer" ? "Steer" : "Queue";
+  const alternate = input.mode === "steer" ? "Queue" : "Steer";
+  return `${primary} ↵ · ${alternate} ${input.isMac ? "⌘↵" : "Ctrl+Enter"}`;
+}
+
+/** Keep the routing hint visible once the first keystroke has replaced the placeholder. */
+export function runningSendHint(mode: RunningSendMode, mac: boolean, background = false): string {
+  const first = mode === "queue" ? "Queue after run" : "Steer next step";
+  const alternate = mode === "queue" ? "Steer next step" : "Queue after run";
+  return [
+    `${first} ↵`,
+    `${alternate} ${mac ? "⌘↵" : "Ctrl+Enter"}`,
+    background && `New session ${mac ? "⌘⇧↵" : "Ctrl+Shift+Enter"}`,
+  ]
+    .filter(Boolean)
+    .join("  ·  ");
 }

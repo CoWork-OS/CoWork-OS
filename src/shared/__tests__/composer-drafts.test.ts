@@ -10,6 +10,45 @@ import {
 import { MAX_CONNECTOR_ID_LENGTH, MAX_CONNECTORS_OFF } from "../connectors-off";
 
 describe("composer draft bounds", () => {
+  it("persists two local program choices on both composers, without granting access or accepting a command", () => {
+    const program = { kind: "claude-code", model: "sonnet" } as const;
+    const alternativeProgram = {
+      kind: "agent" as const,
+      agentId: "00000000-0000-4000-8000-000000000001",
+      choices: { model: "test" },
+    };
+    const checkout = { mode: "compare" as const, check: "npm test", alternativeProgram };
+    for (const surface of ["main", "build"] as const) {
+      const base = createEmptyComposerDraft({ scope: "local", workspaceId: "workspace", surface });
+      const stored = JSON.parse(
+        JSON.stringify({
+          ...base,
+          program,
+          checkout: {
+            ...checkout,
+            alternativeProgram: { ...alternativeProgram, command: "unexpected" },
+          },
+          accessProfileId: "full_access",
+        }),
+      );
+      const restored = normalizeComposerDraft(stored);
+      expect(restored?.program).toEqual(program);
+      expect(restored?.checkout).toEqual(checkout);
+      expect(restored).not.toHaveProperty("accessProfileId");
+      expect(
+        normalizeComposerDraft({
+          ...stored,
+          checkout: { ...checkout, alternative: { providerType: "openai", modelKey: "test" } },
+        }),
+      ).toBeNull();
+      expect(
+        normalizeComposerDraft({
+          ...stored,
+          checkout: { ...checkout, alternativeProgram: { kind: "agent", agentId: "not saved" } },
+        }),
+      ).toBeNull();
+    }
+  });
   it("restores selected roles only for the local new task and only over exact, visible labels", () => {
     const owner = { scope: "local" as const, workspaceId: "workspace" };
     const base = createEmptyComposerDraft(owner);

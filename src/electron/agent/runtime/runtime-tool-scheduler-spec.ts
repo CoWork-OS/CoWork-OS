@@ -5,6 +5,7 @@ import {
   isArtifactGenerationToolName,
   isFileMutationToolName,
 } from "../tool-semantics";
+import { STUDIO_READ_TOOLS } from "../../studio/tools";
 
 export interface ToolExecutionScopeKey {
   kind: string;
@@ -52,6 +53,7 @@ const READ_PARALLEL_TOOLS = new Set([
   "pact_get_conversation",
   "gpu_machines",
   "gpu_job_status",
+  ...STUDIO_READ_TOOLS,
   "read_file",
   "read_files",
   "list_directory",
@@ -109,6 +111,7 @@ const IDEMPOTENT_TOOLS = new Set([
   "pact_get_conversation",
   "gpu_machines",
   "gpu_job_status",
+  ...STUDIO_READ_TOOLS,
   "read_file",
   "read_files",
   "list_directory",

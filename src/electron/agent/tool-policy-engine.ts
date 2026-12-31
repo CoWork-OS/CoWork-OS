@@ -18,6 +18,7 @@ import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool
 import { CREDENTIAL_REQUEST_TOOL, hasCredentialIntent } from "./credential-tool-intent";
 import { hasGpuMachineIntent } from "./gpu-tool-intent";
 import { isGpuToolName } from "../../shared/gpu-machines";
+import { STUDIO_TOOL_NAMES } from "../studio/tools";
 import { isVisualAnalysisTool } from "../../shared/visual-consent";
 import { namesGpuMachine } from "../gpu-machines/request";
 import { mentionsSession } from "./tools/session-read";
@@ -85,6 +86,7 @@ export interface ToolPolicyContext {
    * task's swarm layer is on (not for verifiers): swarm_note may cross the plan gate.
    */
   swarmMember?: boolean;
+  roomMember?: boolean;
   /** Local review of the connector that owns dispatch. Returns undefined for native tools. */
   getMcpReadPolicy?: (
     toolName: string,
@@ -261,6 +263,9 @@ const ALWAYS_VISIBLE_TOOLS = new Set([
   "context_recall",
   // Swarm members only (the registry offers it only to them).
   "swarm_note",
+  "team_room",
+  // Agents of a film's crew only, likewise.
+  ...STUDIO_TOOL_NAMES,
   "system_info",
   "Skill",
 ]);
@@ -772,6 +777,7 @@ const ALWAYS_MUTATING = new Set([
   "android_phone_dispatch",
   // Writes a note to the memory folder; plan mode allows it only for swarm members.
   "swarm_note",
+  "team_room",
   "run_command",
   "stop_process",
   "run_applescript",
@@ -795,6 +801,16 @@ const ALWAYS_MUTATING = new Set([
   "gpu_job_stop",
   // Parks the task, as wait_for_event does.
   "gpu_job_wait",
+  // Change the film's shared state, reach other agents or run on a machine. Reading and waiting
+  // for messages stays possible in plan mode.
+  "studio_send",
+  "studio_claim",
+  "studio_release",
+  "studio_shot_update",
+  "studio_item_update",
+  "studio_submit",
+  "studio_job_start",
+  "studio_job_stop",
   "cancel_agent",
   "pause_agent",
   "resume_agent",
@@ -925,6 +941,9 @@ function applyModeGate(
   }
   // Read-only helpers run in plan mode but still share what they find with their swarm
   // (phase 5 §2): a note in the swarm folder, not a workspace or memory mutation.
+  // An admitted plan can read the room and return its own checkpoint or
+  // result. TeamRoomTools checks the mode, and RoomService verifies the receipt.
+  if (toolName === "team_room" && ctx.roomMember && mode === "plan") return null;
   if (toolName === "swarm_note" && ctx.swarmMember === true) {
     return null;
   }

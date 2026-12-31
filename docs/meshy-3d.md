@@ -26,7 +26,7 @@ everything you made, and a bundled `meshy-3d` skill that carries Meshy's workflo
 
 ## Set up
 
-1. Open **Settings → Connectors**, find **Meshy** and click **Install**.
+1. Open **Settings → Tools & Integrations → Connectors**, find **Meshy** and click **Install**.
 2. Paste your Meshy API key (`msy_…`, from meshy.ai → Settings → API; Meshy API keys need a
    Pro plan or above) and save.
 3. Ask for a model. Node.js 18 or newer with `npx` must be on your PATH. On first use, the
@@ -182,9 +182,9 @@ printability check are free. They run without asking.
 
 | Symptom                                                           | Fix                                                                                                       |
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| "Add your Meshy API key in Settings → Connectors → Meshy."        | Paste the key in the connector's settings and save.                                                       |
+| "Add your Meshy API key in Settings → Tools & Integrations → Connectors → Meshy."        | Paste the key in the connector's settings and save.                                                       |
 | "Meshy rejected the API key"                                      | The key is mistyped, revoked, or on a plan without API access.                                            |
-| The Meshy tools don't appear                                      | Check that Node.js 18+ and `npx` are on your PATH, then reconnect the connector in Settings → Connectors. |
+| The Meshy tools don't appear                                      | Check that Node.js 18+ and `npx` are on your PATH, then reconnect the connector in Settings → Tools & Integrations → Connectors. |
 | "This Meshy download link has expired"                            | The task finished more than 3 days ago. Use a saved copy, or ask the agent to make it again.              |
 | A model shows "That model is not one Meshy saved on this machine" | Open it from your workspace or the gallery; the viewer refuses files outside those places.                |
 

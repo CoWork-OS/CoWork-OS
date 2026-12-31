@@ -27,6 +27,13 @@ import {
   SkillSearchResult,
   SkillInstallProgress,
 } from "../../shared/types";
+import {
+  clawHubSkillUrl,
+  installedClawHubRef,
+  normalizeClawHubOwner,
+  parseClawHubSkillRef,
+  type ClawHubSkillRef,
+} from "../../shared/clawhub-skill-ref";
 import { getCapabilityBundleSecurityService } from "../security/capability-bundle-security";
 import { assertNetworkPolicyAllowed } from "../security/network-policy";
 import { fetchWithPolicyCheckedRedirects } from "../security/policy-checked-fetch";
@@ -51,7 +58,6 @@ const MAX_IMPORTED_SKILL_FILE_COUNT = 200;
 const MAX_GIT_IMPORT_SKILL_BUNDLES = 50;
 const CLAWHUB_API_URL = "https://clawhub.ai/api/v1";
 const CLAWHUB_CONVEX_URL = "https://wry-manatee-359.convex.cloud";
-const CLAWHUB_WEB_URL = "https://clawhub.ai";
 const IMPORTED_SKILL_ICON = "📦";
 const IMPORTED_SKILL_CATEGORY = "Imported";
 const IMPORT_COPY_SKIP_NAMES = new Set([
@@ -254,47 +260,38 @@ function parseGitUrl(input: string): { url: string; name: string } | null {
   };
 }
 
-function parseClawHubInput(input: string): { slug: string; url?: string } | null {
-  const raw = input.trim();
-  if (!raw) {
-    return null;
-  }
+/** The authors in ClawHub's answer that a slug is ambiguous. */
+function clawHubOwnerChoices(data: unknown): string[] {
+  const matches = data && typeof data === "object" ? (data as { matches?: unknown }).matches : [];
+  return (Array.isArray(matches) ? matches : []).flatMap(
+    (match) => normalizeClawHubOwner(match?.ownerHandle) ?? [],
+  );
+}
 
-  if (/^clawhub:/i.test(raw)) {
-    const slug = normalizeSkillSlug(raw.slice("clawhub:".length));
-    return slug ? { slug } : null;
+function clawHubLookupError({ slug, owner }: ClawHubSkillRef, owners?: string[]): string {
+  if (owners && owners.length > 0) {
+    const names = owners.slice(0, 5).map((name) => `@${name}`);
+    return `Several authors publish "${slug}" on ClawHub: ${names.join(", ")}. Paste the page address of the one you want, for example ${clawHubSkillUrl({ slug, owner: owners[0] })}.`;
   }
-
-  if (/^https?:\/\//i.test(raw)) {
-    try {
-      const parsed = new URL(raw);
-      const host = parsed.hostname.replace(/^www\./i, "").toLowerCase();
-      if (host !== "clawhub.ai") {
-        return null;
-      }
-      const pathParts = parsed.pathname.replace(/\/+$/g, "").split("/").filter(Boolean);
-      if (pathParts.length >= 2 && pathParts[0] !== "skills") {
-        const slug = normalizeSkillSlug(pathParts[pathParts.length - 1] || "");
-        return slug ? { slug, url: raw } : null;
-      }
-      if (pathParts.length === 1 && pathParts[0] !== "skills") {
-        const slug = normalizeSkillSlug(pathParts[0] || "");
-        return slug ? { slug, url: raw } : null;
-      }
-      return null;
-    } catch {
-      return null;
-    }
+  if (owners) {
+    return `Several authors publish "${slug}" on ClawHub. Paste the page address of the one you want.`;
   }
-
-  const slug = normalizeSkillSlug(raw);
-  return slug ? { slug } : null;
+  return `ClawHub skill not found: ${owner ? `@${owner}/` : ""}${slug}`;
 }
 
 export interface SkillRegistryConfig {
   registryUrl?: string;
   managedSkillsDir?: string;
 }
+
+interface ClawHubSkillPayload {
+  skill: Record<string, unknown>;
+  latestVersion?: Record<string, unknown>;
+  owner?: Record<string, unknown>;
+}
+
+/** `owners` is set when several authors publish the slug and ClawHub asks which one is meant. */
+type ClawHubLookup = { payload: ClawHubSkillPayload } | { payload: null; owners?: string[] };
 
 export type InstallProgressCallback = (progress: SkillInstallProgress) => void;
 export type SkillInstallResult = {
@@ -343,6 +340,11 @@ export class SkillRegistry {
    * Fetch the static catalog.json and cache it.
    */
   private async fetchCatalog(): Promise<SkillRegistryEntry[]> {
+    return this.loadCatalog().catch(() => []);
+  }
+
+  /** Rejects when the catalog can't be reached and no earlier copy is at hand. */
+  private async loadCatalog(): Promise<SkillRegistryEntry[]> {
     if (this.catalogCache && Date.now() - this.catalogCache.fetchedAt < CATALOG_CACHE_TTL_MS) {
       return this.catalogCache.entries;
     }
@@ -364,7 +366,8 @@ export class SkillRegistry {
       return entries;
     } catch (error) {
       console.error("[SkillRegistry] Failed to fetch catalog:", error);
-      return this.catalogCache?.entries || [];
+      if (this.catalogCache) return this.catalogCache.entries;
+      throw error;
     }
   }
 
@@ -466,21 +469,14 @@ export class SkillRegistry {
     return lower.endsWith(".security.json") || lower === "build-mode.json";
   }
 
-  private removeManagedSkillArtifacts(skillId: string): void {
-    const manifestPath = path.join(this.managedSkillsDir, `${skillId}.json`);
-    if (fs.existsSync(manifestPath)) {
-      fs.unlinkSync(manifestPath);
-    }
+  /** The caller has checked the id: it names files and a folder to delete. */
+  removeManagedSkillArtifacts(skillId: string): void {
+    this.securityService.removeManagedSkill(this.managedSkillsDir, skillId);
+  }
 
-    const companionDir = path.join(this.managedSkillsDir, skillId);
-    if (fs.existsSync(companionDir)) {
-      fs.rmSync(companionDir, { recursive: true, force: true });
-    }
-
-    const reportPath = this.securityService.getSkillReportPath(this.managedSkillsDir, skillId);
-    if (fs.existsSync(reportPath)) {
-      fs.unlinkSync(reportPath);
-    }
+  /** Saves the app's own edit of an installed skill. Throws when it isn't saved. */
+  async applyManagedSkillEdit(skill: CustomSkill): Promise<void> {
+    await this.securityService.applyManagedSkillEdit(this.managedSkillsDir, skill);
   }
 
   private moveManagedSkillArtifacts(skillId: string, targetDir: string): void {
@@ -974,9 +970,10 @@ export class SkillRegistry {
     };
   }
 
-  private buildClawHubCandidates(query: string): string[] {
+  private buildClawHubCandidates(query: string): ClawHubSkillRef[] {
     const trimmed = query.trim();
-    const direct = parseClawHubInput(trimmed);
+    const direct = parseClawHubSkillRef(trimmed);
+    if (direct?.owner) return [direct];
     const terms = trimmed
       .toLowerCase()
       .split(/[^a-z0-9]+/g)
@@ -998,53 +995,75 @@ export class SkillRegistry {
         candidates.add(`${base}-playbook`);
       }
     }
-    return Array.from(candidates).filter(Boolean);
+    return Array.from(candidates)
+      .filter(Boolean)
+      .map((slug) => ({ slug }));
   }
 
-  private async getClawHubSkill(slug: string): Promise<{
-    skill: Record<string, unknown>;
-    latestVersion?: Record<string, unknown>;
-    owner?: Record<string, unknown>;
-  } | null> {
-    const data = await this.fetchJson(`${CLAWHUB_API_URL}/skills/${slug}`);
+  /** The address of a ClawHub request about one skill. It names the author whenever one is known. */
+  private clawHubApiUrl(
+    pathname: string,
+    owner: string | undefined,
+    params: Record<string, string> = {},
+  ): string {
+    const query = new URLSearchParams({ ...params, ...(owner && { ownerHandle: owner }) });
+    return `${CLAWHUB_API_URL}${pathname}${query.size > 0 ? `?${query}` : ""}`;
+  }
+
+  private async getClawHubSkill({ slug, owner }: ClawHubSkillRef): Promise<ClawHubLookup> {
+    let data: unknown;
+    try {
+      const response = await this.fetchWithTimeout(this.clawHubApiUrl(`/skills/${slug}`, owner));
+      if (!response.ok && response.status !== 409) return { payload: null };
+      data = await response.json();
+      if (response.status === 409) return { payload: null, owners: clawHubOwnerChoices(data) };
+    } catch {
+      return { payload: null };
+    }
     if (!data || typeof data !== "object") {
-      return null;
+      return { payload: null };
     }
 
     const payload = data as Record<string, unknown>;
     const nestedSkill = payload.skill;
     if (!nestedSkill || typeof nestedSkill !== "object") {
-      return null;
+      return { payload: null };
     }
 
     return {
-      skill: nestedSkill as Record<string, unknown>,
-      latestVersion:
-        payload.latestVersion && typeof payload.latestVersion === "object"
-          ? (payload.latestVersion as Record<string, unknown>)
-          : undefined,
-      owner:
-        payload.owner && typeof payload.owner === "object"
-          ? (payload.owner as Record<string, unknown>)
-          : undefined,
+      payload: {
+        skill: nestedSkill as Record<string, unknown>,
+        latestVersion:
+          payload.latestVersion && typeof payload.latestVersion === "object"
+            ? (payload.latestVersion as Record<string, unknown>)
+            : undefined,
+        owner:
+          payload.owner && typeof payload.owner === "object"
+            ? (payload.owner as Record<string, unknown>)
+            : undefined,
+      },
     };
   }
 
-  private mapClawHubEntry(
-    payload: {
-      skill: Record<string, unknown>;
-      latestVersion?: Record<string, unknown>;
-      owner?: Record<string, unknown>;
-    },
-    fallbackSlug: string,
-  ): SkillRegistryEntry {
+  /** The author a card shows is the handle its install is held to, never just a display name. */
+  private clawHubAuthorFields(
+    slug: string,
+    handle: unknown,
+  ): Pick<SkillRegistryEntry, "author" | "ownerHandle" | "homepage"> {
+    const owner = normalizeClawHubOwner(handle);
+    return {
+      author: owner ? `@${owner}` : "ClawHub",
+      ...(owner && { ownerHandle: owner }),
+      homepage: clawHubSkillUrl({ slug, owner }),
+    };
+  }
+
+  private mapClawHubEntry(payload: ClawHubSkillPayload, fallbackSlug: string): SkillRegistryEntry {
     const slug = stringValue(payload.skill.slug) || fallbackSlug;
     const latestVersion =
       stringValue(payload.latestVersion?.version) ||
       stringValue((payload.skill.tags as Record<string, unknown> | undefined)?.latest) ||
       "latest";
-    const ownerHandle =
-      stringValue(payload.owner?.handle) || stringValue(payload.owner?.displayName);
     const stats =
       payload.skill.stats && typeof payload.skill.stats === "object"
         ? (payload.skill.stats as Record<string, unknown>)
@@ -1057,7 +1076,7 @@ export class SkillRegistry {
         stringValue(payload.skill.summary) || stringValue(payload.skill.description) || "",
       version: latestVersion,
       source: "clawhub",
-      author: ownerHandle ? `@${ownerHandle.replace(/^@/, "")}` : "ClawHub",
+      ...this.clawHubAuthorFields(slug, payload.owner?.handle),
       ...this.clawHubStatsFields(stats),
       tags: this.normalizeClawHubTags(payload.skill.tags),
       icon: IMPORTED_SKILL_ICON,
@@ -1066,9 +1085,6 @@ export class SkillRegistry {
         typeof payload.skill.updatedAt === "number"
           ? new Date(payload.skill.updatedAt).toISOString()
           : undefined,
-      homepage: ownerHandle
-        ? `${CLAWHUB_WEB_URL}/${ownerHandle.replace(/^@/, "")}/${slug}`
-        : `${CLAWHUB_WEB_URL}/skills`,
     };
   }
 
@@ -1084,10 +1100,6 @@ export class SkillRegistry {
       item.owner && typeof item.owner === "object"
         ? (item.owner as Record<string, unknown>)
         : undefined;
-    const ownerHandle =
-      stringValue(item.ownerHandle) ||
-      stringValue(owner?.handle) ||
-      stringValue(owner?.displayName);
     const latestVersion =
       item.latestVersion && typeof item.latestVersion === "object"
         ? (item.latestVersion as Record<string, unknown>)
@@ -1112,57 +1124,47 @@ export class SkillRegistry {
         ) ||
         "latest",
       source: "clawhub",
-      author: ownerHandle ? `@${ownerHandle.replace(/^@/, "")}` : "ClawHub",
+      ...this.clawHubAuthorFields(slug, stringValue(item.ownerHandle) || owner?.handle),
       ...this.clawHubStatsFields(stats),
       tags: this.normalizeClawHubTags(skill.tags),
       icon: IMPORTED_SKILL_ICON,
       category: "ClawHub",
       updatedAt:
         typeof skill.updatedAt === "number" ? new Date(skill.updatedAt).toISOString() : undefined,
-      homepage: ownerHandle
-        ? `${CLAWHUB_WEB_URL}/${ownerHandle.replace(/^@/, "")}/${slug}`
-        : `${CLAWHUB_WEB_URL}/skills`,
     };
   }
 
-  private findInstalledClawHubSkill(slug: string): CustomSkill | null {
-    const managedSkills = this.listManagedSkills();
-    for (const skill of managedSkills) {
-      if (skill.id === slug) {
-        return skill;
-      }
-
-      const homepageSlug = parseClawHubInput(skill.metadata?.homepage || "");
-      if (homepageSlug?.slug === slug) {
-        return skill;
-      }
-
-      const repositorySlug = parseClawHubInput(skill.metadata?.repository || "");
-      if (repositorySlug?.slug === slug) {
-        return skill;
-      }
-    }
-
-    return null;
+  private findInstalledClawHubSkill({ slug, owner }: ClawHubSkillRef): CustomSkill | null {
+    return (
+      this.listManagedSkills().find((skill) => {
+        const installed = this.clawHubOrigin(skill);
+        if (!installed) return false;
+        // A renamed skill keeps the slug it was installed under as its id.
+        const sameSlug = skill.id === slug || installed.slug === slug;
+        return sameSlug && (!owner || installed.owner === owner);
+      }) ?? null
+    );
   }
 
-  private async inspectClawHub(query: string): Promise<SkillRegistryEntry | null> {
-    const candidates = this.buildClawHubCandidates(query);
+  /** Goes by the source CoWork recorded at install. A skill without a record predates them. */
+  private clawHubOrigin(skill: CustomSkill): ClawHubSkillRef | null {
+    const report = this.securityService.readActiveSkillReport(this.managedSkillsDir, skill.id);
+    return installedClawHubRef(skill, report?.source ?? "managed");
+  }
+
+  private async inspectClawHub(candidates: ClawHubSkillRef[]): Promise<SkillRegistryEntry | null> {
     for (const candidate of candidates) {
-      const payload = await this.getClawHubSkill(candidate);
+      const { payload } = await this.getClawHubSkill(candidate);
       if (payload) {
-        return this.mapClawHubEntry(payload, candidate);
+        return this.mapClawHubEntry(payload, candidate.slug);
       }
     }
     return null;
   }
 
   private async resolveClawHubVersion(
-    slug: string,
-    payload: {
-      skill: Record<string, unknown>;
-      latestVersion?: Record<string, unknown>;
-    },
+    { slug, owner }: ClawHubSkillRef,
+    payload: ClawHubSkillPayload,
   ): Promise<string | null> {
     const explicit = stringValue(payload.latestVersion?.version);
     if (explicit) {
@@ -1178,7 +1180,9 @@ export class SkillRegistry {
       return tagLatest;
     }
 
-    const versionsData = await this.fetchJson(`${CLAWHUB_API_URL}/skills/${slug}/versions`);
+    const versionsData = await this.fetchJson(
+      this.clawHubApiUrl(`/skills/${slug}/versions`, owner),
+    );
     const items =
       versionsData &&
       typeof versionsData === "object" &&
@@ -1196,10 +1200,10 @@ export class SkillRegistry {
   }
 
   private async downloadClawHubFiles(
-    slug: string,
+    { slug, owner }: ClawHubSkillRef,
     version: string,
   ): Promise<Record<string, string>> {
-    const url = `${CLAWHUB_API_URL}/download?slug=${encodeURIComponent(slug)}&version=${encodeURIComponent(version)}`;
+    const url = this.clawHubApiUrl("/download", owner, { slug, version });
     const response = await this.fetchWithTimeout(url);
     if (!response.ok) {
       throw new Error(`ClawHub download failed with HTTP ${response.status}`);
@@ -1302,6 +1306,7 @@ export class SkillRegistry {
         page,
         pageSize,
         results: [],
+        failed: true,
       };
     }
   }
@@ -1316,9 +1321,11 @@ export class SkillRegistry {
 
     try {
       let results: SkillRegistryEntry[] = [];
+      // The request answers null when ClawHub can't be reached or refuses it.
+      let value: unknown;
 
       if (!trimmed) {
-        const value = await this.fetchClawHubConvex("query", "skills:listPublicPageV4", {
+        value = await this.fetchClawHubConvex("query", "skills:listPublicPageV4", {
           numItems: pageSize,
           sort: "downloads",
           dir: "desc",
@@ -1339,7 +1346,7 @@ export class SkillRegistry {
           .map((item) => this.mapClawHubListItem(item))
           .filter((entry): entry is SkillRegistryEntry => Boolean(entry));
       } else {
-        const value = await this.fetchClawHubConvex("action", "search:searchSkills", {
+        value = await this.fetchClawHubConvex("action", "search:searchSkills", {
           query: trimmed,
           highlightedOnly: false,
           nonSuspiciousOnly: false,
@@ -1356,8 +1363,11 @@ export class SkillRegistry {
       }
 
       if (trimmed) {
-        const exact = await this.inspectClawHub(trimmed);
-        if (exact && !results.some((entry) => entry.id === exact.id)) {
+        const exact = await this.inspectClawHub(this.buildClawHubCandidates(trimmed));
+        const known = results.some(
+          (entry) => entry.id === exact?.id && entry.ownerHandle === exact.ownerHandle,
+        );
+        if (exact && !known) {
           results.unshift(exact);
         }
       }
@@ -1368,6 +1378,7 @@ export class SkillRegistry {
         page,
         pageSize,
         results: results.slice((page - 1) * pageSize, page * pageSize),
+        ...(value === null && results.length === 0 && { failed: true as const }),
       };
     } catch (error) {
       console.error("[SkillRegistry] ClawHub search failed:", error);
@@ -1377,6 +1388,7 @@ export class SkillRegistry {
         page,
         pageSize,
         results: [],
+        failed: true,
       };
     }
   }
@@ -1390,7 +1402,7 @@ export class SkillRegistry {
     pageSize: number,
   ): Promise<SkillSearchResult> {
     try {
-      const entries = await this.fetchCatalog();
+      const entries = await this.loadCatalog();
       const q = (query || "").toLowerCase().trim();
 
       const filtered = q
@@ -1416,7 +1428,7 @@ export class SkillRegistry {
       };
     } catch (error) {
       console.error("[SkillRegistry] Catalog search failed:", error);
-      return { query, total: 0, page, pageSize, results: [] };
+      return { query, total: 0, page, pageSize, results: [], failed: true };
     }
   }
 
@@ -1425,8 +1437,8 @@ export class SkillRegistry {
    */
   async getSkillDetails(skillId: string): Promise<SkillRegistryEntry | null> {
     if (/^clawhub:/i.test(skillId.trim())) {
-      const parsed = parseClawHubInput(skillId);
-      return parsed ? this.inspectClawHub(parsed.slug) : null;
+      const ref = parseClawHubSkillRef(skillId);
+      return ref ? this.inspectClawHub([ref]) : null;
     }
 
     // Validate skill ID
@@ -1467,8 +1479,7 @@ export class SkillRegistry {
     version?: string,
     onProgress?: InstallProgressCallback,
   ): Promise<SkillInstallResult> {
-    const clawHubSource = parseClawHubInput(skillId);
-    if (clawHubSource && /^clawhub:/i.test(skillId.trim())) {
+    if (/^clawhub:/i.test(skillId.trim())) {
       return this.installFromClawHub(skillId);
     }
 
@@ -1551,22 +1562,44 @@ export class SkillRegistry {
   }
 
   async installFromClawHub(identifierOrUrl: string): Promise<SkillInstallResult> {
-    const source = parseClawHubInput(identifierOrUrl);
+    const source = parseClawHubSkillRef(identifierOrUrl);
     if (!source) {
       return { success: false, error: `Invalid ClawHub identifier: ${identifierOrUrl}` };
     }
 
-    const existingSkill = this.findInstalledClawHubSkill(source.slug);
+    const existingSkill = this.findInstalledClawHubSkill(source);
     if (existingSkill) {
       return { success: true, skill: existingSkill };
     }
-
-    const payload = await this.getClawHubSkill(source.slug);
-    if (!payload) {
-      return { success: false, error: `ClawHub skill not found: ${source.slug}` };
+    // Installed skills are kept by id, so two authors' skills can't share one.
+    const sameId = this.listManagedSkills().find((skill) => skill.id === source.slug);
+    if (sameId) {
+      const installedOwner = this.clawHubOrigin(sameId)?.owner;
+      return {
+        success: false,
+        error: `Another "${source.slug}" skill${installedOwner ? ` by @${installedOwner}` : ""} is already installed. Uninstall it first to install the one ${source.owner ? `by @${source.owner}` : "from ClawHub"}.`,
+      };
     }
 
-    const version = await this.resolveClawHubVersion(source.slug, payload);
+    const lookup = await this.getClawHubSkill(source);
+    if (!lookup.payload) {
+      return { success: false, error: clawHubLookupError(source, lookup.owners) };
+    }
+    const { payload } = lookup;
+    const owner = normalizeClawHubOwner(payload.owner?.handle);
+    if (source.owner && owner !== source.owner) {
+      return {
+        success: false,
+        error: `ClawHub lists "${source.slug}" under ${owner ? `@${owner}` : "an unknown author"}, not @${source.owner}. Nothing was installed.`,
+      };
+    }
+
+    // An old slug can lead to a renamed skill. From here on, ask for exactly the skill found.
+    const found: ClawHubSkillRef = {
+      slug: parseClawHubSkillRef(stringValue(payload.skill.slug) ?? "")?.slug ?? source.slug,
+      owner,
+    };
+    const version = await this.resolveClawHubVersion(found, payload);
     if (!version) {
       return {
         success: false,
@@ -1574,7 +1607,7 @@ export class SkillRegistry {
       };
     }
 
-    const files = await this.downloadClawHubFiles(source.slug, version);
+    const files = await this.downloadClawHubFiles(found, version);
     if (!files["SKILL.md"]) {
       return {
         success: false,
@@ -1586,12 +1619,7 @@ export class SkillRegistry {
     try {
       fs.mkdirSync(tempDir, { recursive: true });
       await this.writeImportedFiles(tempDir, files);
-      const ownerHandle = stringValue(payload.owner?.handle);
-      const sourceUrl =
-        source.url ||
-        (ownerHandle
-          ? `${CLAWHUB_WEB_URL}/${ownerHandle}/${source.slug}`
-          : `${CLAWHUB_WEB_URL}/skills`);
+      const sourceUrl = clawHubSkillUrl(found);
       const skill = this.importSkillBundle(tempDir, sourceUrl);
       skill.id = source.slug;
       if (!stringValue(skill.name)) {
@@ -1600,7 +1628,7 @@ export class SkillRegistry {
       skill.metadata = {
         ...skill.metadata,
         version,
-        author: ownerHandle || skill.metadata?.author || "ClawHub",
+        author: owner || "ClawHub",
         homepage: sourceUrl,
         repository: sourceUrl,
         tags: Array.from(

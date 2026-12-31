@@ -1,10 +1,10 @@
 // Library output recovery, end to end in the desktop app on a disposable profile.
 // Build with npm run build:electron and npm run build:react, then run this script with Node.
 //
-// Two same-name outputs in different workspaces sit behind 201 newer outputs. The Library must
-// find both by filename, tell them apart by workspace and task, reopen the right source task,
-// attach the chosen file to an unsent draft without losing its text, keep that draft after a
-// relaunch, and explain a moved file while its source task stays reachable.
+// Two same-name outputs in different projects sit behind 201 newer outputs. The Library must open
+// on what sessions made, find both by filename, tell them apart by project and session, reopen the
+// right session, attach the chosen file to an unsent draft without losing its text, keep that draft
+// after a relaunch, and explain a moved file while its session stays reachable.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -160,20 +160,24 @@ async function launch() {
 async function searchArtifacts(page, query) {
   await page.getByRole("button", { name: "Library", exact: true }).first().click();
   await page.locator(".calm-library").waitFor();
-  const artifactsTab = page.getByRole("button", { name: "Artifacts", exact: true });
-  await artifactsTab.click();
-  assert.equal(await artifactsTab.getAttribute("aria-pressed"), "true");
-  assert.equal(
-    await page.getByRole("button", { name: "Local", exact: true }).getAttribute("aria-pressed"),
-    "false",
-  );
-  const search = page.getByRole("searchbox", { name: "Search artifact filenames" });
+  // Nothing is clicked first: this is the list the Library opens on.
+  const pressed = page.locator('.file-hub-tab[aria-pressed="true"]');
+  assert.deepEqual(await pressed.allInnerTexts(), ["Created"]);
+  const search = page.getByRole("searchbox", { name: "Search created files" });
   await search.fill(query);
   return page.locator(".library-output-row").filter({ hasText: query });
 }
 
 function rowFor(rows, workspaceName) {
-  return rows.filter({ hasText: `Workspace · ${workspaceName}` });
+  return rows.filter({ hasText: workspaceName });
+}
+
+/** Attaches a row's file to a new session through the row's menu. */
+async function useInNewSession(page, row, destination) {
+  await row.getByRole("button", { name: /^More actions for / }).click();
+  const item = page.getByRole("menuitem", { name: /^Use in a new session/ });
+  if (destination) assert.match(await item.innerText(), new RegExp(`In ${destination}`));
+  await item.click();
 }
 
 async function readNewTaskDraft(page, workspaceId) {
@@ -196,12 +200,12 @@ try {
   await rowFor(rows, archive.name).waitFor();
   await rowFor(rows, team.name).waitFor();
   assert.equal(await rows.count(), 2, "Expected exactly the two same-name outputs");
-  assert.match(await rowFor(rows, archive.name).innerText(), new RegExp(`Task · ${archive.task}`));
-  assert.match(await rowFor(rows, team.name).innerText(), new RegExp(`Task · ${team.task}`));
+  assert.match(await rowFor(rows, archive.name).innerText(), new RegExp(archive.task));
+  assert.match(await rowFor(rows, team.name).innerText(), new RegExp(team.task));
   await capture(page, "1-library-results");
 
-  // 2. Open source task lands on the task that produced that row.
-  await rowFor(rows, team.name).getByRole("button", { name: "Open source task" }).click();
+  // 2. A row's session link opens the session that made the file.
+  await rowFor(rows, team.name).getByRole("button", { name: `Open session ${team.task}` }).click();
   await page.locator(".main-header-title").filter({ hasText: team.task }).waitFor();
 
   // 3. Start an unsent draft in Team B, then reuse Archive A's output in it.
@@ -211,9 +215,7 @@ try {
   await page.keyboard.type(draftText);
   await delay(600);
   rows = await searchArtifacts(page, outputName);
-  await rowFor(rows, archive.name)
-    .getByRole("button", { name: `Use ${outputName} in a new task in ${team.name}` })
-    .click();
+  await useInNewSession(page, rowFor(rows, archive.name), team.name);
   await page.getByRole("button", { name: `Remove ${outputName}` }).waitFor();
   await page.getByRole("textbox").filter({ hasText: draftText }).waitFor();
   let draft = await readNewTaskDraft(page, team.workspace.id);
@@ -225,13 +227,13 @@ try {
   );
   await capture(page, "2-draft-with-output");
 
-  // 4. A moved output explains itself, and its source task still opens.
+  // 4. A moved output explains itself, and its session still opens.
   rows = await searchArtifacts(page, movedName);
   await rows.first().waitFor();
-  await rows.first().getByRole("button", { name: /^Use .* in a new task/ }).click();
+  await useInNewSession(page, rows.first());
   await page.getByRole("alert").filter({ hasText: "moved or been deleted" }).waitFor();
   await capture(page, "3-moved-output");
-  await rows.first().getByRole("button", { name: "Open source task" }).click();
+  await rows.first().getByRole("button", { name: `Open session ${movedTask}` }).click();
   await page.locator(".main-header-title").filter({ hasText: movedTask }).waitFor();
 
   await app.close();
@@ -257,7 +259,7 @@ try {
   app = undefined;
 
   console.log(
-    `Found both ${outputName} outputs behind ${newerOutputs} newer ones, opened the right source task, ` +
+    `Found both ${outputName} outputs behind ${newerOutputs} newer ones, opened the right session, ` +
       "reused Archive A's file in a Team B draft that survived a relaunch, and explained a moved file.",
   );
 } finally {

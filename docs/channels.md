@@ -127,7 +127,7 @@ WhatsApp supports typing indicators and editable task-progress messages. CoWork 
 
 ### Setup
 
-1. Open **Settings** > **WhatsApp** tab
+1. Open **Settings** > **Channels** > **WhatsApp** tab
 2. Click **Add WhatsApp Channel**
 3. Scan the QR code with your phone (WhatsApp > Settings > Linked Devices)
 4. Once connected, the channel status shows "Connected"
@@ -344,7 +344,7 @@ Meta-hosted WhatsApp Business Cloud API. This is a separate channel from **Whats
 - Replies can include media, and long text is split at WhatsApp's 4,096-character limit
 - Free-form replies are only possible within 24 hours of the contact's last message. Outside that window CoWork **holds the reply**, sends the configured **fallback template** at most once per 24 hours per contact, and delivers the held replies as soon as the contact writes back. The window check happens before any media is sent. Without a fallback template such replies fail with an explanation. Meta's window-closed error triggers the same path, which covers restarts and reinstalls
 - Unknown senders get no reply (`silentUnauthorized` is on by default); pairing codes still work
-- **Settings > WhatsApp Business** shows webhook health: last inbound message, rejected webhooks, pending and retrying messages, held replies, and delivery counts with recent failures. Receipts are also emitted as `message:delivery_status` gateway events
+- **Settings > Channels > WhatsApp Business** shows webhook health: last inbound message, rejected webhooks, pending and retrying messages, held replies, and delivery counts with recent failures. Receipts are also emitted as `message:delivery_status` gateway events
 - Credentials, template and port can be changed with **Update settings** without removing the channel; secrets are never shown
 - Expired tokens and rate limits are reported with actionable errors, and **Test connection** checks credentials without binding a second listener
 - Spooled messages and held replies are stored under the CoWork user-data folder (`channels/webhook-state/<channel id>`, owner-only permissions; held attachment bytes live in its `held/` subfolder) and deleted when the channel is removed
@@ -393,7 +393,7 @@ Bot Framework SDK with DM/channel mentions and adaptive cards.
 2. **Get Bot Credentials** — copy the Microsoft App ID, then create and copy a client secret under Certificates & secrets
 3. **Add Teams Channel** — in the Bot resource, go to Channels and enable Microsoft Teams
 4. **Set Up Webhook** (for local dev): `ngrok http 3978` — set messaging endpoint to `https://your-ngrok-url/api/messages`
-5. **Configure in CoWork OS** — Settings > Teams tab, enter App ID, App Password, optional Tenant ID, webhook port (default: 3978)
+5. **Configure in CoWork OS** — Settings > Channels > Teams tab, enter App ID, App Password, optional Tenant ID, webhook port (default: 3978)
 
 ### Message Features
 
@@ -607,7 +607,7 @@ For personal Microsoft mailboxes, the Client ID field is not enough by itself. C
 
 Native menu bar companion for quick access. Press **⌘⇧Space** from anywhere to open a floating input window.
 
-Configure in **Settings** > **System & Security** > **Menu Bar**.
+Configure in **Settings** > **General**.
 
 ---
 

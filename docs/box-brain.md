@@ -156,7 +156,7 @@ and [MCP tool reference](https://developer.box.com/guides/box-mcp/tools).
 
 ### 1. Connect Box
 
-Open **Settings → Integrations → Box**.
+Open **Settings → Tools & Integrations → Connectors → Box**.
 
 The connection section supports either:
 

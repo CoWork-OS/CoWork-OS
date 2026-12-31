@@ -264,7 +264,7 @@ node scripts/qa/secrets-upgrade-smoke.mjs --baseline <previous app or package di
 ```
 
 The **Secrets Upgrade Smoke** workflow (`.github/workflows/secrets-upgrade-smoke.yml`) runs
-it on pull requests that touch this code. It also runs on demand before a release:
+both Linux checks on pull requests that touch this code. A manual run checks all four upgrade paths before a release.
 
 | Leg                        | From                                  | To                                            |
 | -------------------------- | ------------------------------------- | --------------------------------------------- |

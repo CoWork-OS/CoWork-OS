@@ -14,8 +14,8 @@ Make and edit 3D assets on Meshy's cloud through the Meshy connector (Meshy's ow
 ## Setup
 
 - The tools are `mcp_meshy_*` (for example `mcp_meshy_text_to_3d`). When they are not in your tool list, find them with `tool_search` ("meshy text to 3d", "meshy download"). Never guess a name.
-- No Meshy tools at all: the connector is not installed. Tell the user to add Meshy in Settings → Connectors and paste their API key there (meshy.ai → Settings → API; Pro plan or above). Never ask for the key in chat and never run Meshy's own `npx add-mcp` setup.
-- A 401 or "invalid key" error means the key in Settings → Connectors → Meshy is missing or wrong.
+- No Meshy tools at all: the connector is not installed. Tell the user to add Meshy in Settings → Tools & Integrations → Connectors and paste their API key there (meshy.ai → Settings → API; Pro plan or above). Never ask for the key in chat and never run Meshy's own `npx add-mcp` setup.
+- A 401 or "invalid key" error means the key in Settings → Tools & Integrations → Connectors → Meshy is missing or wrong.
 
 ## Credits and approvals
 

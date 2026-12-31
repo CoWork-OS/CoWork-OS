@@ -38,6 +38,19 @@ describe("the history of a session that moved to Claude Code", () => {
     expect(earlierConversation(events, "Fix it")).toBe("User: Fix it\n\nAssistant: Fixed");
   });
 
+  it("keeps waiting messages out of replay even when an answer came in after them", () => {
+    const events = [
+      own("user_message", "Opening"),
+      event("user_message", "Current", { deliveryStatus: "accepted" }),
+      event("user_message", "Next", { deliveryStatus: "queued" }),
+      event("user_message", "Later", { status: "started" }),
+    ];
+    expect(earlierConversation(events, "Opening")).toBe("User: Opening");
+    expect(earlierConversation([...events, own("assistant_message", "Finished")])).toBe(
+      "User: Opening\n\nUser: Current\n\nAssistant: Finished",
+    );
+  });
+
   it("continues only a conversation saved after the last move", () => {
     const saved = (id: string) =>
       ({ type: "log", timestamp: 1, payload: { claudeCodeSession: { id, cwd: "/w" } } }) as Any;

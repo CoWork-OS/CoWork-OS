@@ -4,9 +4,12 @@
  * and HTTP status) and, for older events without those, from the error text.
  */
 
+import { USAGE_LIMIT_TEXT } from "./usage-limit-wait";
+
 export type ErrorCategory =
   | "authentication"
   | "quota_exhausted"
+  | "usage_limit"
   | "rate_limited"
   | "context_overflow"
   | "model_not_found"
@@ -91,6 +94,11 @@ const TEXT: Record<ErrorCategory, { title: string; detail: string; steps: ErrorN
     detail:
       "Add credit or raise the limit with the provider, or switch to another model or provider.",
     steps: ["switch_model", "open_providers", "status_page"],
+  },
+  usage_limit: {
+    title: "Your plan's usage limit is reached",
+    detail: "Wait until it resets, or switch to another model or provider.",
+    steps: ["switch_model", "retry"],
   },
   rate_limited: {
     title: "The provider is limiting how fast requests can be sent",
@@ -195,6 +203,7 @@ const TEXT: Record<ErrorCategory, { title: string; detail: string; steps: ErrorN
 const REASON_CATEGORY: Record<string, ErrorCategory> = {
   authentication: "authentication",
   quota_exhausted: "quota_exhausted",
+  usage_limit: "usage_limit",
   rate_limited: "rate_limited",
   context_overflow: "context_overflow",
   overloaded: "provider_outage",
@@ -286,6 +295,7 @@ function fromText(message: string, failureClass: string): ErrorCategory {
     return "authentication";
   if (/insufficient[_ ]quota|out of credit|billing|quota exceeded|credit balance/.test(text))
     return "quota_exhausted";
+  if (USAGE_LIMIT_TEXT.test(text)) return "usage_limit";
   if (failureClass === "provider_quota" || /rate limit|too many requests|\b429\b/.test(text))
     return "rate_limited";
   if (/context (length|window)|too many tokens|maximum context|prompt is too long/.test(text))

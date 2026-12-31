@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { BrowserTabHandle, BrowserFindResult } from "./BrowserTabView";
 import type { BrowserTab } from "./browser-tabs-model";
 import { readZoomLevel, writeZoomLevel } from "./browser-zoom";
@@ -73,7 +73,14 @@ export function BrowserTabNativeView({
   const tabRef = useRef(tab);
   const activeRef = useRef(active);
   const lastBoundsRef = useRef<Bounds | null>(null);
-  const [frozenImage, setFrozenImage] = useState<{ src: string; generation: number } | null>(null);
+  // Where the live view last sat inside this frame. The still image keeps that size, so it does
+  // not stretch when the frame gets wider or narrower while it is up.
+  const viewBoxRef = useRef<CSSProperties | undefined>(undefined);
+  const [frozenImage, setFrozenImage] = useState<{
+    src: string;
+    generation: number;
+    box?: CSSProperties;
+  } | null>(null);
   const freezeGenerationRef = useRef(0);
   const pendingFrozenImageRef = useRef<{
     generation: number;
@@ -353,6 +360,9 @@ export function BrowserTabNativeView({
         const bottom = Math.min(rect.bottom, surface?.bottom ?? rect.bottom);
         const width = Math.round(right - left);
         const height = Math.round(bottom - top);
+        if (width > 0 && height > 0) {
+          viewBoxRef.current = { left: left - rect.left, top: top - rect.top, width, height };
+        }
         send(
           width > 0 && height > 0
             ? { x: Math.round(left), y: Math.round(top), width, height }
@@ -387,7 +397,7 @@ export function BrowserTabNativeView({
       displayImage: (src) =>
         new Promise<boolean>((resolve) => {
           pendingFrozenImageRef.current = { generation, resolve };
-          setFrozenImage({ src, generation });
+          setFrozenImage({ src, generation, box: viewBoxRef.current });
         }),
       isCurrent: () => !cancelled && activeRef.current && coverRef.current === "freeze",
       hide,
@@ -422,6 +432,7 @@ export function BrowserTabNativeView({
           key={frozenImage.generation}
           className="browser-workbench-tab-freeze"
           src={frozenImage.src}
+          style={frozenImage.box}
           alt=""
           draggable={false}
           onLoad={() => {

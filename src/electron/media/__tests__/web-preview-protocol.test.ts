@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   WEB_PREVIEW_CSP,
+  createConnectorScreenUrl,
   createWebPreviewUrl,
   resolveWebPreviewRequest,
   shouldBlockPreviewFrameNavigation,
@@ -34,6 +35,23 @@ describe("web preview protocol", () => {
     expect(response.headers.get("Permissions-Policy")).toContain("clipboard-write=()");
     expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
     expect(response.headers.get("X-DNS-Prefetch-Control")).toBe("off");
+  });
+
+  it("serves a connector screen under its own policy, never another page's", () => {
+    const html = "<p>board</p>";
+    const csp = "default-src 'none'; connect-src https://api.example.com;";
+    const screen = createConnectorScreenUrl(html, csp);
+    const preview = createWebPreviewUrl(html);
+    const policy = (url: string) =>
+      resolveWebPreviewRequest(url).headers.get("Content-Security-Policy");
+    expect(screen).not.toBe(preview);
+    expect(policy(screen)).toBe(csp);
+    expect(policy(preview)).toBe(WEB_PREVIEW_CSP);
+    expect(createConnectorScreenUrl(html, csp)).toBe(screen);
+    expect(policy(createConnectorScreenUrl(html, "default-src 'none'"))).toBe("default-src 'none'");
+    expect(resolveWebPreviewRequest(screen).headers.get("Permissions-Policy")).toContain(
+      "camera=()",
+    );
   });
 
   it("rejects unknown tokens and malformed URLs", () => {

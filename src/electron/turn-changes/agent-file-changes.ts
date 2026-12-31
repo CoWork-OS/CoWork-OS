@@ -73,7 +73,7 @@ export class AgentFileChanges {
 
   /** The turn is over. Records actions that never reported an end, as after Stop. */
   async settle(): Promise<void> {
-    for (const action of [...this.open.keys()]) this.finished(action, false);
+    for (const action of this.open.keys()) this.finished(action, false);
     await this.recording;
   }
 

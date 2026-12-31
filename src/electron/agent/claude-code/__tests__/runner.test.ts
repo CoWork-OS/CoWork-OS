@@ -255,6 +255,44 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
     ]);
   });
 
+  it("gives Claude Code the project's instructions in a private file, and says so once", async () => {
+    fs.writeFileSync(path.join(root, "AGENTS.md"), "Use tabs.");
+    fs.writeFileSync(path.join(root, "CLAUDE.md"), "Run the tests.");
+    const said = () =>
+      events.filter(({ payload }) => String(payload.message).startsWith("Claude Code follows"));
+    steps({ init: {} }, say("Working"), done());
+    const runner = create();
+    await runner.prompt("Fix it");
+    expect(said().map(({ payload }) => payload.message)).toEqual([
+      "Claude Code follows this project's AGENTS.md and CLAUDE.md.",
+    ]);
+    const read = () =>
+      events
+        .filter(({ type, payload }) => type === "tool_call" && payload.tool === "read_file")
+        .map(({ payload }) => (payload.input as { path: string }).path);
+    const both = [path.join(root, "AGENTS.md"), path.join(root, "CLAUDE.md")];
+    expect(read()).toEqual(both);
+    runner.admitTurn();
+    await runner.prompt("And this");
+    expect(said()).toHaveLength(1);
+    expect(read()).toEqual(both);
+    steps({ init: { tools: ["Glob", "Grep", "Read"] } }, say("Fine"), done());
+    await create({ review: true }).prompt("Check this");
+    const [first, second, review] = starts();
+    for (const start of [first, second]) {
+      expect(start.promptText).toContain("not in a terminal");
+      expect(start.promptText).toContain("Use tabs.");
+      expect(start.promptText).toContain("Run the tests.");
+      expect(start.promptMode).toBe(0o600);
+      expect(start.args.join(" ")).not.toContain("Use tabs.");
+      expect(start.args).not.toContain("--append-system-prompt");
+      expect(start.args[start.args.indexOf("--setting-sources") + 1]).toBe("user");
+      expect(fs.existsSync(start.promptFile)).toBe(false);
+    }
+    expect(review.promptText).toBeUndefined();
+    expect(review.args.join(" ")).not.toContain("append-system-prompt");
+  });
+
   it("sends the prompt on stdin, reports the reply and cleans up", async () => {
     steps({ init: {} }, say("Working"), done());
     const prompt = `Fix it; $(touch ${base}/pwned) \`id\``;

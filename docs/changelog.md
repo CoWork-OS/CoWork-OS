@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The start screens are minimal. In Calm and Modern, Home is one line of greeting and a message box near the middle of the window, without the logo, the date and **Recent work**, which the sidebar already lists. What waits for you still appears below. **Browse examples** is in the message box's **…** menu, and below the box until your first session. Build has the same layout, and its starter cards are now one line of links.
 - A small leopard stands beside **CoWork OS** at the top of the left sidebar, and the name is in the interface font instead of the logo's spaced capitals.
 
+### Fixed
+
+- Deleting a session, temporary ones included, now also deletes the second copy of its conversation that CoWork keeps in its database. Copies left by sessions you deleted earlier are removed in the background after the update.
+- The database grows more slowly. Conversation snapshots are stored once instead of twice, and the 90-day clean-up of finished sessions now covers both copies.
+- Giving freed database space back to the disk no longer freezes the window.
+
 ## [0.5.70]
 
 See [Release Notes 0.5.70](release-notes-0.5.70.md) for highlights and upgrade notes.

@@ -6,7 +6,7 @@ import path from "path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { DatabaseClient, type DatabaseClientOptions } from "../DatabaseClient";
 import { DatabaseRequestError } from "../protocol";
-import { pruneTaskEventsWithWorker, readStorageStats } from "../maintenance";
+import { pruneTaskEventsWithWorker, readStorageStats, vacuumInWorker } from "../maintenance";
 import { DATABASE_COMMANDS, requiredTablesFor } from "../commands";
 import { DatabaseManager } from "../../schema";
 import { TaskEventRepository, TaskStore, WorkspaceStore } from "../../repositories";
@@ -526,6 +526,37 @@ describe("maintenance pilot through the worker", () => {
     expect(stats.pageSize).toBeGreaterThan(0);
     expect(stats.pageCount).toBeGreaterThan(0);
     expect(stats.freelistBytes).toBe(stats.freelistCount * stats.pageSize);
+  });
+
+  it("vacuums in a worker of its own while the host keeps reading and writing", async () => {
+    const db = manager.getDatabase();
+    db.exec("CREATE TABLE vacuum_test (id INTEGER PRIMARY KEY, body BLOB)");
+    const fill = db.prepare("INSERT INTO vacuum_test (body) VALUES (zeroblob(4096))");
+    db.transaction(() => {
+      for (let i = 0; i < 2_000; i += 1) fill.run();
+    })();
+    db.exec("DELETE FROM vacuum_test WHERE id > 10");
+    const freePages = () => Number(db.pragma("freelist_count", { simple: true }));
+    const busyTimeout = db.pragma("busy_timeout", { simple: true });
+    expect(freePages()).toBeGreaterThan(1_000);
+
+    await expect(vacuumInWorker(db, 500, { workerPath })).resolves.toBe(false);
+    expect(freePages()).toBeGreaterThan(1_000);
+
+    let turns = 0;
+    const timer = setInterval(() => {
+      turns += 1;
+      fill.run();
+    }, 1);
+    try {
+      await expect(vacuumInWorker(db, 1, { workerPath })).resolves.toBe(true);
+    } finally {
+      clearInterval(timer);
+    }
+    expect(turns).toBeGreaterThan(0);
+    expect(freePages()).toBeLessThan(100);
+    expect(db.pragma("busy_timeout", { simple: true })).toBe(busyTimeout);
+    expect(db.pragma("integrity_check", { simple: true })).toBe("ok");
   });
 
   it("rejects invalid pilot arguments inside the worker", async () => {

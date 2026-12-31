@@ -203,9 +203,12 @@ Each database client sends at most 256 requests to its worker at a time. A burst
 Daily database maintenance (deferred 60 seconds after startup):
 
 - `pruneOldEvents(90)` — deletes events for terminal tasks older than 90 days, in bounded batches in the write worker (`maintenance.pruneTaskEventsBatch`)
-- `vacuumIfNeeded(500)` — runs VACUUM when freelist exceeds 500 MB; it waits for an idle window and never runs while tasks are active
+- `cleanUpWorkSessions` — removes work sessions left behind by tasks that versions up to 0.5.70 deleted and, once per database, replaces the conversation snapshots copied into `work_session_items` with a reference to their `task_events` row, in chunks of 200 items in the write worker
+- `pruneWorkSessionItems(90)` — deletes the work-session copies of those events (`work_session_items`), in the same bounded batches (`maintenance.pruneWorkSessionItemsBatch`)
+- `vacuumWhenIdle(500)` — runs VACUUM when the freelist exceeds 500 MB, in a worker started for it, so the app and its reads keep running. Writes wait until it ends, so it starts only in an idle window and never while tasks are active
 
-**Files:** `src/electron/database/repositories.ts`, `src/electron/agent/daemon.ts`
+
+**Files:** `src/electron/database/repositories.ts`, `src/electron/database/work-session-retention-sql.ts`, `src/electron/database/async/maintenance.ts`, `src/electron/agent/daemon.ts`
 
 ---
 

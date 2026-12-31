@@ -223,7 +223,7 @@ export class DatabaseClient {
       });
     }
     const kind = this.commandKinds.get(command);
-    if (kind === "write" && this.options.readonly) {
+    if (kind && kind !== "read" && this.options.readonly) {
       return fail({
         code: "invalid_request",
         message: `${command} is a write command; this client is a read-only reader`,
@@ -256,7 +256,7 @@ export class DatabaseClient {
 
     const deadlineMs =
       options.deadlineMs ??
-      (kind === "write" ? this.options.writeDeadlineMs : this.options.readDeadlineMs);
+      (kind === "read" ? this.options.readDeadlineMs : this.options.writeDeadlineMs);
     // The deadline starts now, so time spent waiting on the host counts toward it.
     const deadlineAt = Date.now() + deadlineMs;
 
@@ -424,7 +424,7 @@ export class DatabaseClient {
       this.settle(requestId, {
         code: "reply_timeout",
         message: `No reply for ${command} within ${deadlineMs + this.options.replyGraceMs} ms`,
-        outcome: kind === "write" ? "unknown" : "not_committed",
+        outcome: kind === "read" ? "not_committed" : "unknown",
       });
     }, remainingMs + this.options.replyGraceMs);
     timer.unref?.();
@@ -631,7 +631,7 @@ export class DatabaseClient {
       this.settle(requestId, {
         code,
         message,
-        outcome: request.kind === "write" ? writeOutcome : "not_committed",
+        outcome: request.kind === "read" ? "not_committed" : writeOutcome,
       });
     }
   }

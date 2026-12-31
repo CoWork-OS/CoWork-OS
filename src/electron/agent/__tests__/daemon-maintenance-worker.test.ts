@@ -19,7 +19,10 @@ describe("AgentDaemon database maintenance backend", () => {
 
   const createDaemon = () =>
     Object.assign(Object.create(AgentDaemon.prototype), {
-      dbManager: { getDatabase: () => ({}) },
+      dbManager: {
+        // The one-time work session clean-up has already run in this profile.
+        getDatabase: () => ({ open: true, prepare: () => ({ get: () => ({ value: "1" }) }) }),
+      },
       vacuumWhenIdle: vi.fn(),
       runSessionAutoPrune: vi.fn(async () => undefined),
     }) as Any;
@@ -30,6 +33,8 @@ describe("AgentDaemon database maintenance backend", () => {
       .fn()
       .mockResolvedValueOnce({ deleted: 500 })
       .mockResolvedValueOnce({ deleted: 12 })
+      .mockResolvedValueOnce({ items: 0, sessions: 0, done: true })
+      .mockResolvedValueOnce({ deleted: 3 })
       .mockResolvedValueOnce({ pageSize: 4096, pageCount: 10, freelistCount: 0, freelistBytes: 0 });
     runtime.client = { execute };
     const daemon = createDaemon();
@@ -40,6 +45,8 @@ describe("AgentDaemon database maintenance backend", () => {
     expect(execute.mock.calls.map(([command]) => command)).toEqual([
       "maintenance.pruneTaskEventsBatch",
       "maintenance.pruneTaskEventsBatch",
+      "maintenance.deleteOrphanWorkSessionsChunk",
+      "maintenance.pruneWorkSessionItemsBatch",
       "maintenance.storageStats",
     ]);
     expect(daemon.vacuumWhenIdle).toHaveBeenCalledWith(500);

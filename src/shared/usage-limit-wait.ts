@@ -31,6 +31,11 @@ export const USAGE_LIMIT_TEXT =
 /** Plans that aren't a model provider's own name. */
 export const CHATGPT_PLAN = "chatgpt";
 export const CLAUDE_CODE_PLAN = "claude-code";
+const AGENT_PLAN = "agent:";
+/** The account behind an agent the person added, by the name they see. */
+export const agentPlan = (name: string): string => `${AGENT_PLAN}${name}`;
+export const agentOfPlan = (provider: string): string | undefined =>
+  provider.startsWith(AGENT_PLAN) ? provider.slice(AGENT_PLAN.length) : undefined;
 
 /** Resets are often rounded to a minute, and a request that comes too early is refused again. */
 export const AFTER_RESET_MS = 60_000;
@@ -49,7 +54,7 @@ export const MAX_USAGE_LIMITS = 200;
 
 /** What the main process learned from the refused request. */
 export interface UsageLimitHit {
-  /** A provider type, CHATGPT_PLAN or CLAUDE_CODE_PLAN. */
+  /** A provider type, CHATGPT_PLAN, CLAUDE_CODE_PLAN or an agentPlan. */
   provider: string;
   modelKey?: string;
   /** When it resets. Missing when the provider didn't say. */
@@ -134,7 +139,9 @@ export function choseAnotherModel(
   wait: UsageLimitWait,
 ): boolean {
   const config = task?.agentConfig;
-  if (!config?.modelPinned || wait.provider === CLAUDE_CODE_PLAN) return false;
+  // While it runs in the person's own program, a model picked earlier isn't the one in use.
+  if (!config?.modelPinned || config.externalRuntime) return false;
+  if (wait.provider === CLAUDE_CODE_PLAN || agentOfPlan(wait.provider) !== undefined) return true;
   const refused = wait.provider === CHATGPT_PLAN ? "openai" : wait.provider;
   return (
     (config.providerType !== undefined && config.providerType !== refused) ||

@@ -72,6 +72,19 @@ describe("UsageLimitCard", () => {
     expect(html).not.toContain("Choose another model");
   });
 
+  it("offers another agent beside the reminder, and first until something is planned", () => {
+    const own = { askable: false, onChooseModel: undefined, onContinueWith: () => undefined };
+    const html = card({ provider: "agent:OpenCode" }, own);
+    expect(html).toContain("OpenCode usage limit reached");
+    expect(html).toMatch(/primary[^>]*>Continue with…</);
+    expect(html).not.toMatch(/primary[^>]*>Remind me/);
+    const planned = card({ next: { at: NOW + 2 * HOUR, how: "remind" } }, own);
+    expect(planned).toMatch(/"notice-btn"[^>]*>Continue with…</);
+    const reset = card({ resetsAt: NOW - HOUR }, own);
+    expect(reset).toMatch(/primary[^>]*>Continue</);
+    expect(reset).toMatch(/"notice-btn"[^>]*>Continue with…</);
+  });
+
   it("continues right away after the reset or with another model", () => {
     const reset = card({ resetsAt: NOW - 60_000 });
     expect(reset).toContain("The ChatGPT usage limit has reset");

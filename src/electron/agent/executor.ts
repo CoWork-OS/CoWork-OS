@@ -571,8 +571,8 @@ import {
 } from "./AcpxRuntimeRunner";
 import { resolveClaudeCodeTaskAccess } from "./claude-code/access";
 import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "./claude-code/admission";
-import { ClaudeCodeError } from "./claude-code/errors";
-import { CHATGPT_PLAN, CLAUDE_CODE_PLAN } from "../../shared/usage-limit-wait";
+import { ownAgentLimit } from "./own-agent-limit";
+import { CHATGPT_PLAN } from "../../shared/usage-limit-wait";
 import { canAddToClaudeCodeTurn, claudeCodeTurnPermits } from "./claude-code/provenance";
 import { CONTINUE_AFTER_RESTART_PROMPT, continueAfterRestart } from "./claude-code/resume";
 import type { ClaudeCodeRunner } from "./claude-code/runner";
@@ -4590,10 +4590,9 @@ export class TaskExecutor {
       this.daemon.reportUsageLimit?.(this.task.id, null);
       return result;
     } catch (error) {
-      const reached = error instanceof ClaudeCodeError && error.reason === "limit_reached";
       this.daemon.reportUsageLimit?.(
         this.task.id,
-        reached ? { provider: CLAUDE_CODE_PLAN, resetsAt: error.limitResetsAt } : null,
+        ownAgentLimit(error, this.getExternalRuntimeLabel()),
       );
       throw error;
     }

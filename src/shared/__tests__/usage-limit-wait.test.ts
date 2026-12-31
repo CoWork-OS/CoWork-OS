@@ -4,6 +4,7 @@ import { parseRuntimeNoticeMessage } from "../runtime-notice-message";
 import { describeUsageLimit, formatWait, planName } from "../usage-limit-text";
 import {
   AFTER_RESET_MS,
+  agentPlan,
   CHATGPT_PLAN,
   choseAnotherModel,
   CLAUDE_CODE_PLAN,
@@ -68,6 +69,16 @@ describe("choseAnotherModel", () => {
     expect(choseAnotherModel(task({ ...pinned, modelKey: "gpt-5-mini" }), wait)).toBe(true);
     expect(choseAnotherModel(task({ ...pinned, providerType: "groq" }), wait)).toBe(true);
   });
+
+  it("counts for the person's own program only once the session has left it", () => {
+    const pinned = { providerType: "groq" as const, modelKey: "x", modelPinned: true };
+    const externalRuntime = { kind: "agent" as const, agentId: "a" };
+    for (const provider of [CLAUDE_CODE_PLAN, agentPlan("OpenCode")]) {
+      const own = { ...wait, provider };
+      expect(choseAnotherModel(task({ ...pinned, externalRuntime }), own)).toBe(false);
+      expect(choseAnotherModel(task(pinned), own)).toBe(true);
+    }
+  });
 });
 
 describe("readStoredUsageLimits", () => {
@@ -84,11 +95,9 @@ describe("readStoredUsageLimits", () => {
 
 describe("wording", () => {
   it("names the plan the way the rest of the app does", () => {
-    expect([CHATGPT_PLAN, CLAUDE_CODE_PLAN, "openrouter"].map(planName)).toEqual([
-      "ChatGPT",
-      "Claude Code",
-      "OpenRouter",
-    ]);
+    expect(
+      [CHATGPT_PLAN, CLAUDE_CODE_PLAN, agentPlan("My Codex"), "openrouter"].map(planName),
+    ).toEqual(["ChatGPT", "Claude Code", "My Codex", "OpenRouter"]);
   });
 
   it("says how long and what happens next", () => {

@@ -286,7 +286,7 @@ import { SessionWindowMenuItem } from "../SessionWindowMenuItem";
 import { ownSessionId } from "../../state/session-windows-store";
 import { DiffDockButton } from "../BranchReview/dock-controls";
 import { openPhoneScreen, usePhoneScreenAvailable } from "../PhoneScreen/open-phone-screen";
-import { requestAgentHandoff } from "../AgentHandoff/open-handoff";
+import { programOfTask, requestAgentHandoff } from "../AgentHandoff/open-handoff";
 import { workspaceFilePath } from "../../../shared/keep-file-current";
 import { ContextMeter } from "./ContextMeter";
 import {
@@ -10099,6 +10099,17 @@ function MainContentComponent({
     remoteSession || isReplayMode || runsClaudeCode || runningAgentName
       ? undefined
       : () => searchSessionModels.current?.();
+  const canHandOff =
+    !isBotConversation &&
+    !remoteSession &&
+    !isBrowserHost &&
+    !task.parentTaskId &&
+    !task.agentConfig?.temporary;
+  // Leaving the person's own program is their choice, made in the review of what goes along.
+  const continueElsewhere =
+    canHandOff && (runsClaudeCode || runningAgentName)
+      ? () => requestAgentHandoff({ taskId: task.id, leaving: programOfTask(task.agentConfig) })
+      : undefined;
   const statusNotice = ((): TaskStatusNotice | undefined => {
     // A plan that is used up for now is a wait, not a failure.
     if (usageLimitWait && !isTaskWorking && !remoteSession && !isReplayMode && !needsReconcile) {
@@ -10116,6 +10127,7 @@ function MainContentComponent({
                 : undefined
             }
             onChooseModel={chooseSessionModel}
+            onContinueWith={continueElsewhere}
           />
         ),
       };
@@ -10434,23 +10446,19 @@ function MainContentComponent({
                         onDone={() => setShowTaskHeaderMenu(false)}
                       />
                     )}
-                    {!isBotConversation &&
-                      !remoteSession &&
-                      !isBrowserHost &&
-                      !task.parentTaskId &&
-                      !task.agentConfig?.temporary && (
-                        <button
-                          type="button"
-                          className="main-header-task-menu-item"
-                          role="menuitem"
-                          onClick={() => {
-                            setShowTaskHeaderMenu(false);
-                            requestAgentHandoff({ taskId: task.id });
-                          }}
-                        >
-                          <GitFork size={17} aria-hidden="true" /> Continue with another agent
-                        </button>
-                      )}
+                    {canHandOff && (
+                      <button
+                        type="button"
+                        className="main-header-task-menu-item"
+                        role="menuitem"
+                        onClick={() => {
+                          setShowTaskHeaderMenu(false);
+                          requestAgentHandoff({ taskId: task.id });
+                        }}
+                      >
+                        <GitFork size={17} aria-hidden="true" /> Continue with another agent
+                      </button>
+                    )}
                     {isBotConversation ? (
                       <>
                         <button

@@ -11,7 +11,7 @@ Anthropic decides what your account may be used for, and it can change or enforc
 | Source | What it says |
 | --- | --- |
 | [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) | You may sign in to the unmodified Claude Code with your own subscription. Other developers may not offer Claude.ai login, route requests through your plan's credentials, or collect, store or pass on your credentials. Products that run Claude Code must leave it unmodified, must not restrict its sign-in methods, and need to agree to the Commercial Terms |
-| [Claude plans with `claude -p` and third-party apps](https://support.claude.com/en/articles/15036540) | With a Claude plan, `claude -p` counts against the plan's limits. An announced change to this is paused |
+| [Claude plans with `claude -p` and third-party apps](https://support.claude.com/en/articles/15036540) | With a Claude plan, `claude -p` counts against the plan's limits. An announced change to this is paused. People have measured it using the limits faster than the terminal, see [Plan limits](#plan-limits) |
 | [Log in to your Claude account](https://support.claude.com/en/articles/13189465) | Plans are meant for ordinary use of Anthropic's own apps. Anthropic prefers an API key for other tools, treats powering them with a subscription as outside the rules, and may at its discretion allow some of them, billed as extra usage |
 
 Not confirmed:
@@ -159,7 +159,8 @@ Settings shows how much of your 5-hour, weekly and per-model weekly limits is us
 - **Cost.** `/usage` makes no model call. CoWork checks that on every read and stops asking if a version ever makes one.
 - **What is kept.** Percentages, the name of each limit, reset times and the state of extra usage, in memory only.
 - **What it means.** The figures are Claude Code's own, include your use outside CoWork, and don't include your use since they were read. A limit that has reset since then shows no percentage until the next read, and the figures of one account are removed when CoWork sees another one. CoWork only shows them. It never uses them to change your account, model or runtime.
-- **When a turn stops at a limit.** The session shows the reset time and **Remind me when it resets**, which sends you a notification once the limit has reset. CoWork never continues a Claude Code session by itself: it runs only on messages you send.
+- **Why it can run out sooner than in a terminal.** CoWork starts Claude Code with `claude -p`. In an [open report](https://github.com/anthropics/claude-code/issues/97074), people who ran the same work both ways measured about 1.5 to 2 times the use of the 5-hour limit with `claude -p`. Their results for the weekly limit differ, from no gap to about 1.75 times. Anthropic had not confirmed or explained it when this was written (2026-12-31), and it has not been measured in CoWork. If a limit matters more to you than working here, run long jobs in the terminal.
+- **When a turn stops at a limit.** The session shows the reset time and two choices. **Continue with…** opens [the review](providers.md#when-a-plans-usage-limit-is-reached) that takes the work to another agent or model. **Remind me when it resets** sends you a notification once the limit has reset. CoWork never continues or switches a Claude Code session by itself: it runs only on messages you send.
 
 With an API key or a cloud provider there are no plan limits, and Settings says so. What can't be read is left out instead of guessed, and the panel says so.
 
@@ -174,7 +175,7 @@ With an API key or a cloud provider there are no plan limits, and Settings says 
 | Your plan is not used | An API key takes priority. Look for `ANTHROPIC_API_KEY` or a key helper in your setup |
 | Claude Code can't keep to this access profile's limits | Choose **Ask for approval**, **Approve for me** or **Full access** in the access menu |
 | Approve for me refuses with "Auto mode is unavailable" | Its safety check runs on Anthropic's servers and does not work through every proxy or gateway. Choose another access |
-| A limit was reached | Choose **Remind me when it resets** and send your message after the reset, or continue with another model from the model menu |
+| A limit was reached | Choose **Continue with…** to go on with another agent or model, or **Remind me when it resets** and send your message after the reset |
 
 ## What was tested, and what was not
 

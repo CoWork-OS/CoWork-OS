@@ -126,6 +126,7 @@ describe("Claude Code plan limits", () => {
     expect(markup).toContain("Extra usage is on");
     expect(markup).toContain("25% of this month");
     expect(markup).toContain("4 minutes ago, at ");
+    expect(markup).toContain("can run out sooner here than in a terminal");
     expect(markup).toContain("Your use since then is not included");
     expect(markup).toContain("also outside CoWork");
   });

@@ -11,7 +11,7 @@ import type { Task } from "../../../shared/types";
 import { loadReviewers, findReviewer, reviewerId } from "../../second-opinion/reviewers";
 import { ipcErrorMessage } from "../../utils/ipc-error-message";
 import { ModalDialog } from "../ModalDialog";
-import type { HandoffAction } from "./open-handoff";
+import { leavingLast, type HandoffAction } from "./open-handoff";
 import "../BranchReview/branch-review.css";
 import "./agent-handoff.css";
 
@@ -65,7 +65,7 @@ export default function AgentHandoffDialog({
   onClose: () => void;
   onOpen: (task: Task) => Promise<void>;
 }) {
-  const { taskId, destination, keepConversation } = action;
+  const { taskId, destination, keepConversation, leaving } = action;
   const [options, setOptions] = useState<Option[]>([]);
   const [to, setTo] = useState(destination);
   const [preview, setPreview] = useState<AgentHandoffPreview>();
@@ -81,7 +81,7 @@ export default function AgentHandoffDialog({
     let live = true;
     void choices(destination)
       .then((list) => {
-        if (live) setOptions(list);
+        if (live) setOptions(leavingLast(list, leaving));
       })
       .catch((e) => {
         if (live) setError(ipcErrorMessage(e));
@@ -89,7 +89,7 @@ export default function AgentHandoffDialog({
     return () => {
       live = false;
     };
-  }, [destination, counter]);
+  }, [destination, counter, leaving]);
   useEffect(() => {
     let live = true;
     setLoading(true);

@@ -83,6 +83,8 @@ export default async function run({ model, relaunch, seeded, shot, app, page }) 
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
     }, folderPath);
     await button("New project").click();
+    await button("Options", dialog()).click();
+    await button("Set it up myself", dialog()).click();
     await radio(kind).click();
     assert.equal(await dialog().getByText("Frames per second").count(), 0);
     await button("Choose folder", dialog()).click();
@@ -594,6 +596,9 @@ export default async function run({ model, relaunch, seeded, shot, app, page }) 
   await page.getByRole("menuitem", { name: "Open in Studio", exact: true }).click();
   await page.getByText("Showing projects in this folder").waitFor();
   await button("New project").click();
+  await dialog().getByText(`In ${seeded.workspace.name}`, { exact: true }).waitFor();
+  await button("Options", dialog()).click();
+  await button("Set it up myself", dialog()).click();
   assert.equal(
     await dialog().getByLabel("Name", { exact: true }).inputValue(),
     seeded.workspace.name,

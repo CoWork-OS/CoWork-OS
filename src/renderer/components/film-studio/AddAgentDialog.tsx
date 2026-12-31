@@ -5,12 +5,6 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  BUILTIN_ACCESS_PROFILE_IDS,
-  BUILTIN_ACCESS_PROFILES,
-  resolveAccessProfileDefinition,
-  type AccessProfileDefinition,
-} from "../../../shared/access-profiles";
-import {
   describeHandleProblem,
   runtimeWakesItself,
   STUDIO_LIMITS,
@@ -18,15 +12,9 @@ import {
   type StudioServerAccount,
   type StudioSeat,
 } from "../../../shared/studio";
-import {
-  describeClaudeCodeAccess,
-  describeClaudeCodeDraftProblem,
-} from "../../claude-code/composer";
 import type { SettingsTarget } from "../SettingsNav/settings-pages";
-import { useBuildAccessProfile } from "../calm/BuildAccessPicker";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { useFullAccessConfirmation } from "../FullAccessConfirmationDialog";
-import { getAccessProfilePresentation } from "../MainContent/access-profile-presentation";
 import {
   accountOf,
   areSourcesRead,
@@ -49,6 +37,7 @@ import { SignInDialog } from "./SignInDialog";
 import type { ProjectPageContext } from "./studio-page";
 import { useAgentSources, useProviderModels } from "./use-agent-sources";
 import { useDialogActive } from "./use-answer";
+import { useSeatAccess } from "./use-seat-access";
 import "./crew.css";
 
 interface AgentDraft {
@@ -141,7 +130,7 @@ export function AddAgentDialog({
     if (askFullServer && askFullServer !== signInKey) setAskFullServer(null);
   }, [askFullServer, signInKey]);
 
-  const access = useAccess(runtime, draft.accessId);
+  const access = useSeatAccess(runtime, draft.accessId);
   const fullAccess = useFullAccessConfirmation();
   const agentId = runtime?.kind === "agent" ? runtime.agentId : null;
   const agreed = agentId === null || agreedTo === agentId;
@@ -342,30 +331,4 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
       {children}
     </section>
   );
-}
-
-/**
- * Access of a session on this computer. An added agent takes only Full access, a server has its
- * own setting. The person's usual choice is shown, never changed.
- */
-function useAccess(runtime: StudioRuntime | null, chosen: string | null) {
-  const { profileId, customProfiles, approvalPromptsEnabled } = useBuildAccessProfile();
-  const profiles: AccessProfileDefinition[] = [...BUILTIN_ACCESS_PROFILES, ...customProfiles];
-  const none = { profileId: undefined, profiles, isFull: false, problem: null, description: "" };
-  if (runtime?.kind === "server") return none;
-  if (runtime?.kind === "agent") {
-    return { ...none, profileId: BUILTIN_ACCESS_PROFILE_IDS.fullAccess, isFull: true };
-  }
-  // With what the profile inherits, which decides what a program may be asked to keep to.
-  const profile = resolveAccessProfileDefinition(chosen ?? profileId, customProfiles);
-  const forClaude = runtime?.kind === "claude_code";
-  return {
-    profiles,
-    profileId: profile.id,
-    isFull: profile.sandbox === "danger-full-access",
-    problem: forClaude ? describeClaudeCodeDraftProblem({ access: profile }) : null,
-    description: forClaude
-      ? describeClaudeCodeAccess(profile)
-      : getAccessProfilePresentation(profile, approvalPromptsEnabled).description,
-  };
 }

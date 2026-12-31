@@ -1,4 +1,5 @@
 /** The Studio with the app around it: its database, windows, workspaces and machines. */
+import * as os from "node:os";
 import * as path from "node:path";
 import type Database from "better-sqlite3";
 import { nativeImage, powerMonitor, type BrowserWindow } from "electron";
@@ -17,6 +18,7 @@ import { findWorkspaceOf } from "../outside-chats/OutsideChats";
 import { isProtectedWorkspaceRoot } from "../utils/workspace-roots";
 import { sendToSessionViews } from "../windows/session-windows";
 import { findProgram } from "./films/find-program";
+import { PROJECTS_FOLDER_NAME } from "./projects/new-folder";
 import { runSshKeygen } from "./rentals/machine-key";
 import { SecureProviderKeyStore } from "./rentals/provider-keys";
 import { createStudioStore } from "./store/studio-store";
@@ -76,6 +78,7 @@ export function createStudio(options: StudioOptions): StudioService {
   return new StudioService({
     store: createStudioStore(options.db),
     dataDir: options.dataDir,
+    projectsFolder: path.join(os.homedir(), PROJECTS_FOLDER_NAME),
     send: (channel, change) => sendToSessionViews(options.getMainWindow(), channel, change),
     workspaces: personWorkspaces(repository),
     daemon: options.daemon,

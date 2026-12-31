@@ -108,6 +108,7 @@ function setup(
   const service = new StudioService({
     store,
     dataDir: path.join(dir, "data"),
+    projectsFolder: path.join(dir, "CoWork Projects"),
     send: (_channel, change) => changes.push(change),
     workspaces: {
       get: async (id) => workspaces.find((workspace) => workspace.id === id) ?? null,
@@ -229,6 +230,31 @@ describe("films", () => {
     await expect(
       service.request("films.save", { ...input, workspaceId: randomUUID() }, request),
     ).rejects.toThrow("not there");
+  });
+
+  it("makes a folder for a project that was only described", async () => {
+    const { service, request, create, sql } = setup();
+    const start = { kind: "writing" as const, name: "../Train: a guide", brief: "Write a guide." };
+    const project = await service.request("projects.start", start, request);
+    const folder = path.join(dir, "CoWork Projects", "Train a guide");
+    expect(create).toHaveBeenCalledWith(folder);
+    expect(fs.statSync(folder).isDirectory()).toBe(true);
+    expect(sql.getFilm(project.id)).toMatchObject({
+      kind: "writing",
+      name: "../Train: a guide",
+      brief: "Write a guide.",
+      workspaceId: NEW,
+      folder: "",
+    });
+  });
+
+  it("uses the folder that was chosen, and gives a film its first settings", async () => {
+    const { service, request, create } = setup();
+    const place = { workspaceId: WORK, folder: "foundry" };
+    const start = { kind: "film" as const, name: "Boat", brief: "A boat.", place };
+    const film = await service.request("projects.start", start, request);
+    expect(film).toMatchObject({ ...place, fps: 24, width: 1920, height: 1080 });
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("speaks against removing a workspace while its films have work on a machine", async () => {
@@ -748,6 +774,10 @@ describe("Studio project boundaries", () => {
     );
     const status = await bridge.call(author.id, "studio_status", {});
     expect(status.text).toContain("ch1 todo @author");
+    // Work an agent only planned is not shown as begun.
+    await bridge.call(author.id, "studio_item_update", { code: "ch2", title: "Middle" });
+    const planned = await bridge.call(author.id, "studio_status", {});
+    expect(planned.text).toContain("ch2 todo @author");
     expect((await bridge.call(author.id, "studio_status", { item: "ch1" })).text).toContain(
       "End of full assignment.",
     );
@@ -783,6 +813,7 @@ describe("Studio project boundaries", () => {
     ).toBe(true);
     expect(sql.listItems(projectId)).toMatchObject([
       { code: "ch1", status: "review", revision: 2 },
+      { code: "ch2", status: "todo" },
     ]);
     expect(sql.listItems(other.id)).toEqual([]);
     await expect(

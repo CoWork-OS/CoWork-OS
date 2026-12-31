@@ -5,6 +5,7 @@ import type {
   StudioFilmInput,
   StudioWorkProject,
   StudioProjectInput,
+  StudioProjectStart,
   StudioItem,
   StudioItemInput,
   StudioOutput,
@@ -795,6 +796,8 @@ export interface StudioMethods {
   "projects.list": Method<{ archived: boolean }, StudioProjectSummary[]>;
   "projects.get": Method<InProject, StudioProjectSnapshot>;
   "projects.save": Method<StudioProjectInput, StudioProject>;
+  /** Makes a project out of a description, with a new folder unless one was chosen. */
+  "projects.start": Method<StudioProjectStart, StudioProject>;
   "items.save": Method<StudioItemInput, StudioItem>;
   "items.remove": Method<InProject & { id: string; revision: number }, void>;
   "outputs.pick": Method<InProject, string | null>;

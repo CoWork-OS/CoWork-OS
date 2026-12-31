@@ -17,6 +17,7 @@ import {
 } from "../../../shared/studio";
 import type { StudioActions } from "../../state/film-studio-store";
 import { formatCount } from "../../utils/plural";
+import { projectNameFrom } from "./start-project";
 import { addFoundShots, FoundShots, useFoundShots } from "./FindShots";
 import { Button, Dialog, Field, InlineError, Segmented } from "./primitives";
 import { useDialogActive, useFocusProblem, useFreshStart } from "./use-answer";
@@ -45,7 +46,7 @@ export function wholeNumber(text: string, min: number, max: number): number | nu
   return value >= min && value <= max ? value : null;
 }
 
-interface Folder {
+export interface ProjectFolder {
   workspaceId: string;
   workspaceName: string;
   folder: string;
@@ -57,6 +58,8 @@ export function NewFilmDialog({
   film,
   projectMode = false,
   initialFolder,
+  initialKind,
+  initialBrief,
   actions,
   onClose,
   onDone,
@@ -64,7 +67,10 @@ export function NewFilmDialog({
   /** Edits this film instead of making a new one. */
   film?: StudioProject & { workspaceName?: string };
   projectMode?: boolean;
-  initialFolder?: Folder;
+  initialFolder?: ProjectFolder;
+  /** Carried over from NewProjectDialog, together with the folder. */
+  initialKind?: StudioProjectKind;
+  initialBrief?: string;
   actions: StudioActions;
   /** Closed without a new film. */
   onClose: () => void;
@@ -78,6 +84,8 @@ export function NewFilmDialog({
       film={film}
       projectMode={projectMode}
       initialFolder={initialFolder}
+      initialKind={initialKind}
+      initialBrief={initialBrief}
       actions={actions}
       onClose={onClose}
       onSaved={(saved) => (film || !isFilmProject(saved) ? onDone(saved.id) : setCreated(saved))}
@@ -89,13 +97,17 @@ function FilmForm({
   film,
   projectMode,
   initialFolder,
+  initialKind = projectMode ? "general" : "film",
+  initialBrief = "",
   actions,
   onClose,
   onSaved,
 }: {
   film?: StudioProject & { workspaceName?: string };
   projectMode?: boolean;
-  initialFolder?: Folder;
+  initialFolder?: ProjectFolder;
+  initialKind?: StudioProjectKind;
+  initialBrief?: string;
   actions: StudioActions;
   onClose: () => void;
   onSaved: (film: StudioProject) => void;
@@ -104,12 +116,10 @@ function FilmForm({
   const [original] = useState(() =>
     film ? { id: film.id, expectedUpdatedAt: film.updatedAt } : undefined,
   );
-  const [kind, setKind] = useState<StudioProjectKind>(
-    film ? (film.kind ?? "film") : projectMode ? "general" : "film",
-  );
+  const [kind, setKind] = useState<StudioProjectKind>(film ? (film.kind ?? "film") : initialKind);
   const movie = kind === "film";
   const media = film && isFilmProject(film) ? film : undefined;
-  const [folder, setFolder] = useState<Folder | null>(
+  const [folder, setFolder] = useState<ProjectFolder | null>(
     film
       ? {
           workspaceId: film.workspaceId,
@@ -118,13 +128,18 @@ function FilmForm({
         }
       : (initialFolder ?? null),
   );
-  const [name, setName] = useState(film?.name ?? initialFolder?.workspaceName ?? "");
+  const [name, setName] = useState(
+    film?.name ??
+      (initialFolder
+        ? initialFolder.folder.split("/").at(-1) || initialFolder.workspaceName
+        : projectNameFrom(initialBrief)),
+  );
   const [nameTyped, setNameTyped] = useState(Boolean(film));
   const [size, setSize] = useState<SizeId>(media ? sizeOf(media) : "wide");
   const [width, setWidth] = useState(String(media?.width ?? 1920));
   const [height, setHeight] = useState(String(media?.height ?? 1080));
   const [fps, setFps] = useState(String(media?.fps ?? 24));
-  const [brief, setBrief] = useState(film?.brief ?? "");
+  const [brief, setBrief] = useState(film?.brief ?? initialBrief);
   const [checked, setChecked] = useState(false);
 
   const active = useDialogActive();
@@ -197,7 +212,7 @@ function FilmForm({
         film ? (movie ? "Edit film" : "Edit project") : projectMode ? "New project" : "New film"
       }
       description={film ? undefined : "Use an existing folder. Your files stay where they are."}
-      dirty={typed !== atFirst}
+      dirty={typed !== atFirst || initialBrief !== ""}
       onClose={onClose}
       onSubmit={() => void save()}
       footer={

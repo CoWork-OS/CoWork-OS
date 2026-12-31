@@ -110,7 +110,7 @@ export class ProjectWork {
           code: input.code,
           title: input.title ?? current?.title ?? "",
           notes: input.notes ?? current?.notes ?? "",
-          status: input.status ?? current?.status ?? "working",
+          status: input.status ?? current?.status ?? "todo",
           ownerSeatId: seat.id,
         },
         current,

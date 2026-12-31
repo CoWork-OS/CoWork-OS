@@ -44,6 +44,21 @@ export type StudioWorkInput = ProjectFields & { kind: StudioWorkKind };
 export type StudioFilmInput = ProjectFields & Pick<StudioFilm, "fps" | "width" | "height">;
 export type StudioProjectInput = StudioWorkInput | (StudioFilmInput & { kind: "film" });
 
+/** What the person wants done. Without a `place` the project gets a new folder of its own. */
+export type StudioProjectStart = Pick<StudioProjectCore, "name" | "brief"> & {
+  kind: StudioProjectKind;
+  place?: Pick<StudioProjectCore, "workspaceId" | "folder">;
+};
+/** A film that was only described. Its settings can be changed at any time. */
+export const NEW_FILM_PICTURE = { fps: 24, width: 1920, height: 1080 } as const;
+
+/** The agent a described project starts with. The brief itself is in what every agent reads. */
+export const STUDIO_LEAD = {
+  handle: "lead",
+  role: "Plans the brief as a few work items, then works through them and submits files for review. Writes to the director when a decision is needed or the work is done, not to announce the plan. Says when another agent would help.",
+  firstMessage: "Plan the work in the brief, then start on it.",
+} as const;
+
 export function isFilmProject(project: StudioProject): project is StudioFilm {
   return project.kind === undefined || project.kind === "film";
 }

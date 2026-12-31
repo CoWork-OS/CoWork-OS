@@ -185,6 +185,17 @@ export const STUDIO_REQUEST_SCHEMAS: Schemas = {
     z.object({ ...projectFields, kind: z.enum(STUDIO_WORK_KINDS) }).strict(),
     z.object({ ...projectFields, kind: z.literal("film"), ...video }).strict(),
   ]),
+  "projects.start": z
+    .object({
+      kind: z.enum([...STUDIO_WORK_KINDS, "film"]),
+      name: someLine(STUDIO_LIMITS.name),
+      brief: text(STUDIO_LIMITS.brief).refine((brief) => brief.trim().length > 0, "Can't be empty"),
+      place: z
+        .object({ workspaceId: WorkspaceIdSchema, folder: relativeFolder })
+        .strict()
+        .optional(),
+    })
+    .strict(),
   "items.save": z.union([
     z.object(itemFields).strict(),
     z.object({ ...itemFields, id, revision }).strict(),
@@ -438,6 +449,7 @@ const RATE_LIMITS: Partial<Record<StudioMethodName, RateLimit>> = {
   // These walk a folder, copy files or start a turn.
   "shots.detect": perMinute(20),
   "cuts.detect": perMinute(20),
+  "projects.start": perMinute(20),
   "seats.add": perMinute(20),
   "seats.deliver": perMinute(30),
   "messages.send": perMinute(30),

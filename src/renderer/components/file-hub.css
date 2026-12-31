@@ -1,0 +1,179 @@
+/* The bar above the Library's lists (FileHub.tsx): what is listed, for which project, and search. */
+
+.file-hub-toolbar {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 12px;
+  margin: 0 -12px 8px;
+  padding: 10px 12px;
+  background: var(--calm-page);
+}
+
+.file-hub-tabs,
+.file-hub-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.file-hub-tabs {
+  flex-wrap: wrap;
+}
+
+/* Beside the tabs while there is room for both, else on a line of its own. */
+.file-hub-filters {
+  flex: 1 1 260px;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.file-hub-tab {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-pill);
+  background: transparent;
+  color: var(--calm-text);
+  font: 500 13px/1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.file-hub-tab:enabled:hover {
+  background: var(--calm-surface-hover);
+}
+
+.file-hub-tab[aria-pressed="true"],
+.file-hub-tab[aria-pressed="true"]:hover {
+  border-color: var(--calm-ink);
+  background: var(--calm-ink);
+  color: var(--calm-ink-contrast);
+}
+
+.file-hub-tab:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.file-hub-search {
+  display: flex;
+  flex: 1 1 110px;
+  align-items: center;
+  gap: 8px;
+  min-width: 110px;
+  max-width: 280px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-pill);
+  color: var(--calm-text-muted);
+}
+
+.file-hub-search > svg {
+  flex: none;
+}
+
+.file-hub .file-hub-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  box-shadow: none;
+  color: var(--calm-text);
+  font: 400 13px/18px var(--font-ui);
+}
+
+.file-hub-search input::placeholder {
+  color: var(--calm-text-muted);
+}
+
+.file-hub-search input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+
+/* The pill shows the focus; a square ring inside it would read as a second box. */
+.file-hub .file-hub-search:focus-within {
+  border-color: var(--calm-accent);
+  box-shadow: 0 0 0 1px var(--calm-accent);
+}
+
+.file-hub-tab:focus-visible,
+.file-hub .library-quiet-button:focus-visible,
+.file-hub-path button:focus-visible {
+  outline: 2px solid var(--calm-accent);
+  outline-offset: 2px;
+}
+
+.file-hub-note {
+  margin: 0;
+  padding: 4px 12px 8px;
+  color: var(--calm-text-secondary);
+  font: 400 13px/18px var(--font-ui);
+}
+
+.file-hub-error {
+  color: var(--color-error, var(--calm-text));
+}
+
+.file-hub-desktop-only {
+  padding-top: 20px;
+  text-align: center;
+}
+
+/* ---------- Where a project listing is ---------- */
+
+.file-hub-path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px 8px;
+  color: var(--calm-text-muted);
+  font: 400 13px/18px var(--font-ui);
+}
+
+.file-hub-path button {
+  max-width: 260px;
+  padding: 2px 4px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--calm-text-secondary);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.file-hub-path button:first-child {
+  margin-left: -4px;
+}
+
+.file-hub-path button:hover {
+  background: var(--calm-surface-hover);
+  color: var(--calm-text);
+}
+
+.file-hub-path button[aria-current] {
+  color: var(--calm-text);
+  font-weight: 500;
+}
+
+@media (max-width: 760px) {
+  .file-hub-search {
+    max-width: none;
+  }
+}

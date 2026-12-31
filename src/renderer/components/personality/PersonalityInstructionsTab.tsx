@@ -186,7 +186,12 @@ export function PersonalityInstructionsTab({
           {(config.expertise ?? []).map((e) => (
             <span key={e.id} className="expertise-tag">
               {e.domain} ({e.level})
-              <button type="button" className="tag-remove" onClick={() => removeExpertise(e.id)}>
+              <button
+                type="button"
+                className="tag-remove"
+                aria-label={`Remove ${e.domain}`}
+                onClick={() => removeExpertise(e.id)}
+              >
                 ×
               </button>
             </span>

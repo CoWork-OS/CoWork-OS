@@ -61,6 +61,7 @@ import { createBrowserTaskCancellationMethods } from "./browser-task-cancellatio
 import { BrowserTerminalAttachmentService } from "./browser-terminal-methods";
 import { TerminalPtyManager } from "../../electron/terminal/TerminalPtyManager";
 import { assertTerminalShellAllowed } from "../../electron/terminal/terminal-shell-policy";
+import { resolveTerminalCheckout } from "../../electron/terminal/terminal-checkout";
 import { WorkSessionContractRepository } from "../../electron/database/WorkSessionContractRepository";
 import { AgentRoleRepository } from "../../electron/agents/agent-repository-facades";
 import type { ChannelGateway } from "../../electron/gateway";
@@ -480,6 +481,14 @@ export function createBrowserHostApplication(
       if (!rawWorkspace) throw new Error("Workspace is unavailable.");
       assertTerminalShellAllowed(rawWorkspace, task);
     },
+    resolveCheckout: options.agentDaemon
+      ? async (workspace, task) =>
+          (
+            await resolveTerminalCheckout(options.agentDaemon!, workspace, task, {
+              includeStatus: true,
+            })
+          ).checkout
+      : undefined,
     terminal: TerminalPtyManager.getInstance(),
   });
   return new WebApplication({

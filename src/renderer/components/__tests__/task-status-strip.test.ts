@@ -54,6 +54,31 @@ describe("TaskStatusStrip", () => {
     expect(strip({ state: "completed" })).toContain("2 files");
   });
 
+  it("leaves what happens now to the conversation while the reader is at its end", () => {
+    const strip = (liveLineInView: boolean, overrides: Partial<TaskStatusStripViewModel> = {}) =>
+      renderToStaticMarkup(
+        createElement(TaskStatusStrip, {
+          model: model({
+            phaseLabel: "Running a command",
+            nowLabel: "Running a command",
+            ...overrides,
+          }),
+          activityGroups: [],
+          outcomeMetrics: [],
+          liveLineInView,
+        }),
+      );
+    expect(strip(true)).toContain("Step 2 / 5");
+    expect(strip(true)).not.toContain("Running a command");
+    // Scrolled up, the activity comes first, so that a narrow window drops the count.
+    const away = strip(false);
+    expect(away).toContain("Running a command");
+    expect(away.indexOf("Running a command")).toBeLessThan(away.indexOf("18 sources"));
+    // Why a run stopped is not in the conversation's last line.
+    const paused = { state: "paused", phaseLabel: "Budget reached", nowLabel: undefined } as const;
+    expect(strip(true, paused)).toContain("Budget reached");
+  });
+
   it("shows the failure reason without opening the activity drawer", () => {
     const markup = renderToStaticMarkup(
       createElement(TaskStatusStrip, {

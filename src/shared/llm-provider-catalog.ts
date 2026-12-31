@@ -565,6 +565,7 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
       "kimi-k3.1-pro-turbo",
       "deepseek-v4.1-flash-uncensored",
       "deepseek-v4.1-flash-uncensored-turbo",
+      "glm-5.4-uncensored",
       "glm-5.3-uncensored",
       "glm-5.3-flash-uncensored",
       "kimi-k3.1-pro-uncensored",
@@ -574,6 +575,19 @@ export const CUSTOM_PROVIDER_CATALOG: ProviderCatalogEntry[] = [
     apiKeyPlaceholder: "sk_sr_live_...",
     apiKeyUrl: "https://scrokroad.com/dashboard/keys",
     description: "OpenAI-compatible API for open-weight models, including uncensored variants.",
+  },
+  {
+    id: "nodecode",
+    name: "Nodecode",
+    compatibility: "openai",
+    baseUrl: "https://api.nodecode.ai/v1",
+    defaultModel: "nodecode-cyber-v1",
+    knownModels: ["nodecode-cyber-v1"],
+    apiKeyLabel: "Nodecode API Key",
+    apiKeyPlaceholder: "sk-nc-...",
+    apiKeyUrl: "https://nodecode.ai/account/keys",
+    description:
+      "OpenAI-compatible API for Cyber v1, an uncensored DeepSeek V4.1 Flash for coding and authorized security testing.",
   },
   {
     id: "kimi-code",

@@ -15,26 +15,29 @@ import type { AgentDaemon } from "../daemon";
 import { resolveClaudeCodeTaskAccess } from "./access";
 import { ClaudeCodeError } from "./errors";
 import { NobodyAnswered } from "./permission";
+import { createSharedTurnTools, type SharedToolsDaemon } from "../shared-tools/turn-tools";
 import { ClaudeCodeRunner } from "./runner";
+import { ClaudeCodeSettingsManager } from "./settings";
+import { studioToolsForTask } from "./studio-tools";
 import {
   earlierConversation,
   eventsSinceEntry,
   findSavedSession,
+  firstPromptOf,
+  openingSourceOf,
   forkedConversation,
   SESSION_EVENT_TYPE,
   SESSION_FIELD,
 } from "./history";
 
 type TaskDaemon = Pick<AgentDaemon, "requestApproval" | "requestUserInput"> &
+  Partial<SharedToolsDaemon> &
   Partial<
     Pick<
       AgentDaemon,
       "getTask" | "getTaskEvents" | "getPendingInputRequests" | "respondToInputRequest"
     >
   >;
-
-const firstPromptOf = (task: Task | undefined): string | undefined =>
-  task?.rawPrompt || task?.userPrompt || task?.prompt;
 
 export function createClaudeCodeTaskRunner(input: {
   daemon: TaskDaemon;
@@ -79,7 +82,10 @@ export function createClaudeCodeTaskRunner(input: {
     taskId,
     getWorkspace: input.getWorkspace,
     onReady: input.onReady,
-    getOptions: () => input.getTask().agentConfig?.externalRuntime,
+    getOptions: () => {
+      const runtime = input.getTask().agentConfig?.externalRuntime;
+      return runtime?.kind === "acpx" ? runtime : undefined;
+    },
     delegated: Boolean(input.getTask().parentTaskId),
     review,
     emitEvent: input.emitEvent,
@@ -133,12 +139,33 @@ export function createClaudeCodeTaskRunner(input: {
         message: "Claude Code conversation started.",
         [SESSION_FIELD]: { id, cwd: input.getWorkspace().path },
       }),
+    getStudio: () => studioToolsForTask(taskId),
+    getShared: async ({ oneAtATime }) => {
+      if (!ClaudeCodeSettingsManager.sharesTools()) return null;
+      const access = () =>
+        resolveClaudeCodeTaskAccess(
+          input.getTask(),
+          input.getWorkspace().permissions,
+          loadPolicies().runtime,
+        );
+      return createSharedTurnTools({
+        daemon: daemon as SharedToolsDaemon,
+        getTask: input.getTask,
+        getWorkspace: input.getWorkspace,
+        oneAtATime,
+        answerWithinMs: () => (access() === "full" ? UNATTENDED_ANSWER_MS : undefined),
+        assertAllowed: () => {
+          access();
+          if (!ClaudeCodeSettingsManager.sharesTools()) throw new Error("Turned off.");
+        },
+      });
+    },
     originalPrompt: review ? reviewRequest : input.originalPrompt,
     earlierHistory: () => {
       // It gets one reply to judge, not the conversation of the session it is about.
       if (review) return "";
       const task = input.getTask();
-      const source = task.branchFromTaskId ? daemon.getTask?.(task.branchFromTaskId) : undefined;
+      const source = openingSourceOf(task, (id) => daemon.getTask?.(id));
       const messages =
         daemon.getTaskEvents?.(taskId, { types: ["user_message", "assistant_message"] }) ?? [];
       const log = daemon.getTaskEvents?.(taskId, { types: [SESSION_EVENT_TYPE] }) ?? [];
@@ -155,13 +182,14 @@ const IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/gif", 
 /** Pictures the person attached. Anything else is refused instead of silently left out. */
 export async function loadClaudeImages(
   images: readonly ImageAttachment[] | undefined,
+  name = "Claude Code",
 ): Promise<LLMImageContent[]> {
   const loaded: LLMImageContent[] = [];
   for (const image of images ?? []) {
     if (!IMAGE_TYPES.includes(image.mimeType)) {
       throw new ClaudeCodeError(
         "startup",
-        "Claude Code can take PNG, JPEG, GIF and WebP pictures only. Remove the other attachment, or save it in the workspace and mention it.",
+        `${name} can take PNG, JPEG, GIF and WebP pictures only. Remove the other attachment, or save it in the workspace and mention it.`,
       );
     }
     if (image.data) {

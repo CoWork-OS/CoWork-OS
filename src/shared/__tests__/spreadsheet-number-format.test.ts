@@ -38,6 +38,13 @@ describe("formatSpreadsheetValue", () => {
     expect(formatSpreadsheetValue(0.1234, "0.0%")).toBe("12.3%");
   });
 
+  it("rounds a half up in percentages", () => {
+    expect(formatSpreadsheetValue(0.285, "0%")).toBe("29%");
+    expect(formatSpreadsheetValue(-0.285, "0%")).toBe("-29%");
+    expect(formatSpreadsheetValue(0.01005, "0.00%")).toBe("1.01%");
+    expect(formatSpreadsheetValue(0.0000005, "0.0000%")).toBe("0.0001%");
+  });
+
   it("formats dates and times from Date values and serial numbers", () => {
     expect(formatSpreadsheetValue(OCT_1_2026, "yyyy-mm-dd")).toBe("2026-10-01");
     expect(formatSpreadsheetValue(46296, "m/d/yy")).toBe("10/1/26");
@@ -53,6 +60,25 @@ describe("formatSpreadsheetValue", () => {
     // ExcelJS reports built-in format 14 (the locale short date) as "mm-dd-yy".
     expect(formatSpreadsheetValue(OCT_1_2026, "mm-dd-yy")).toBe("10/1/2026");
     expect(formatSpreadsheetValue(45201, "yyyy-mm-dd", { date1904: true })).toBe("2027-10-03");
+  });
+
+  it("shows fractions of a second", () => {
+    const time = new Date(Date.UTC(2026, 9, 1, 14, 5, 9, 78));
+    expect(formatSpreadsheetValue(time, "hh:mm:ss.000")).toBe("14:05:09.078");
+    expect(formatSpreadsheetValue(time, "yyyy-mm-dd hh:mm:ss.00")).toBe("2026-10-01 14:05:09.08");
+    expect(formatSpreadsheetValue(time, "mm:ss.0")).toBe("05:09.1");
+    expect(formatSpreadsheetValue(time, "h:mm:ss.0 AM/PM")).toBe("2:05:09.1 PM");
+    expect(formatSpreadsheetValue(0.5, "mm:ss.0")).toBe("00:00.0");
+    expect(formatSpreadsheetValue(time, "ss.0000")).toBeNull();
+  });
+
+  it("rounds seconds to the digits shown and carries into the minutes", () => {
+    const almostMidnight = new Date(Date.UTC(2026, 9, 1, 23, 59, 59, 960));
+    expect(formatSpreadsheetValue(almostMidnight, "yyyy-mm-dd h:mm:ss")).toBe("2026-10-02 0:00:00");
+    expect(formatSpreadsheetValue(almostMidnight, "mm:ss.0")).toBe("00:00.0");
+    expect(formatSpreadsheetValue(almostMidnight, "h:mm:ss.00")).toBe("23:59:59.96");
+    // Without seconds in the format, Excel does not round up the minute.
+    expect(formatSpreadsheetValue(almostMidnight, "h:mm")).toBe("23:59");
   });
 
   it("returns null for General, text values and unsupported codes", () => {

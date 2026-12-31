@@ -8,6 +8,7 @@ import type {
   PermissionScopeConstraints,
   PermissionDecisionReason,
   PermissionEffect,
+  PermissionEffectClass,
   PermissionEvaluationResult,
   PermissionMode,
   PermissionPromptActionOption,
@@ -89,6 +90,21 @@ const EFFECT_PRECEDENCE: Record<PermissionEffect, number> = {
   ask: 20,
   allow: 10,
 };
+
+/**
+ * Inbox actions that reach another person. An inbox approval has no tool name of its own, so its
+ * rule is saved for `external_service`, the name that archiving or labelling a thread gets too.
+ * The effect class keeps an "Always allow" for one of these kinds from covering another.
+ */
+const INBOX_EFFECT_CLASSES = new Map<unknown, PermissionEffectClass>([
+  ["send_draft", "email_send"],
+  ["schedule_event", "calendar_event"],
+]);
+
+function inboxEffectClass(toolName: string, toolInput: unknown): PermissionEffectClass | undefined {
+  if (toolName !== "external_service" || !toolInput || typeof toolInput !== "object") return;
+  return INBOX_EFFECT_CLASSES.get((toolInput as Record<string, unknown>).action_type);
+}
 
 export interface PermissionEngineRequest {
   workspace: Workspace;
@@ -1623,7 +1639,7 @@ export class PermissionEngine {
         ? "data_export"
         : isNetworkAccess
           ? "network_read"
-          : "ordinary";
+          : (inboxEffectClass(toolName, request.toolInput) ?? "ordinary");
     const http =
       toolName === "http_request" || toolName === "web_fetch"
         ? httpPermissionContext(toolName === "web_fetch" ? { credentialId } : request.toolInput)
@@ -1919,6 +1935,13 @@ export class PermissionEngine {
       const sensitive =
         current.effectClass === "data_export" || current.effectClass === "protected_credential";
       if (sensitive && scope.effectClass === undefined) return false;
+      if (
+        (current.effectClass === "email_send" || current.effectClass === "calendar_event") &&
+        scope.effectClass === undefined &&
+        // The task's own autonomy setting names the whole approval type; it is no saved answer.
+        !(rule.source === "session" && rule.metadata?.legacyAutonomyType)
+      )
+        return false;
       if (current.http) {
         if (sensitive && !scope.http) return false;
         if (

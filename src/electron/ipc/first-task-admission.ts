@@ -52,6 +52,7 @@ export function admitFirstTask(
     // Only the person's own Claude Code, with nothing but its model and effort chosen. Whether it
     // may start is decided by admitClaudeCodeTurn, as for any other session.
     if (
+      runtime.kind !== "acpx" ||
       !isDeepStrictEqual(runtime, withClaudeCodeOptions(CLAUDE_CODE_RUNTIME_CONFIG, runtime)) ||
       config.modelKey ||
       config.providerType

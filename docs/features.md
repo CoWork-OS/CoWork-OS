@@ -60,7 +60,7 @@ Messaging channels share unified operations, plus per-channel, per-chat, and per
 - **Runtime Orchestration**: SessionRuntime owns task-session state, session checklists, resume snapshots, recovery state, and task projection while the turn kernel handles each individual step, follow-up, or text turn; metadata-driven tool scheduling, graph-backed delegation, typed worker roles, verifier verdicts, semantic tool-batch summaries, and terminal-state reconciliation keep delegated work coherent across tasks, follow-ups, teams, and ACP runs.
 - **Prompt-Aware Tooling**: visible tools receive concise prompt-local guidance after policy filtering, and planning plus execution share the same render source for compact tool text and provider-facing tool descriptions.
 - **Suggested Tasks**: when the agent notices work outside your request, such as a bug found in passing or a cost too large to fix in the same change, it proposes it as a card under its answer. You can **Start** it as its own task (Options sets folder, worktree, model, effort and permissions), use **Do it here** to send it to the same conversation, **Start all**, or dismiss it. Nothing runs until you choose. Started tasks keep the proposing task's access limits and never count as text you typed. See [Suggested Tasks](suggested-tasks.md).
-- **Composer Predictions**: an empty composer can suggest your next message after a response. Tab accepts without sending; Escape or typing dismisses. Enable or disable it in Settings > Appearance > Composer, with a one-time sidebar tooltip when the first suggestion is available. Generation uses your selected LLM provider and consumes tokens even for discarded suggestions; enabled profile routing uses the configured Cheap model. See [Composer Predictions](composer-predictions.md).
+- **Composer Predictions**: an empty composer can suggest your next message after a response. Tab accepts without sending; Escape or typing dismisses. Enable or disable it in Settings > General, with a one-time sidebar tooltip when the first suggestion is available. Generation uses your selected LLM provider and consumes tokens even for discarded suggestions; enabled profile routing uses the configured Cheap model. See [Composer Predictions](composer-predictions.md).
 - **Composer Mentions**: type `@` in the main composer to choose Agents, configured Integrations, or Files. Integration mentions render as icon+name chips and add soft runtime routing guidance without changing permissions. See [Composer Mentions](composer-mentions.md).
 - **Message Box Shortcuts**: type `/` in the main composer to search deterministic app commands and skill-backed workflow shortcuts in one picker. App commands include `/side`, `/schedule`, `/clear`, `/plan`, `/cost`, `/multitask`, `/compact`, `/doctor`, and `/undo`; `/side ...` opens a read-only side conversation about the selected running session, and `/schedule here ...` targets the selected thread for a scheduled follow-up. Plugin-pack aliases resolve to their target skills through the existing skills runtime. Skill-backed selections insert the command token so users can add context before sending. See [Message Box Shortcuts](message-box-shortcuts.md), [Side Chat](side-chat.md), and [Multitask Command](multitask.md).
 - **Sectioned Prompt Stack**: execution and follow-up prompts are built from named session- and turn-scoped sections with explicit budgets, memoization of stable sections, provider-aware prompt caching, and truncation/drop reporting when token pressure rises.
@@ -84,6 +84,9 @@ Messaging channels share unified operations, plus per-channel, per-chat, and per
 
 - **Ask (chat mode)**: Direct LLM chat with no tools by default, no step timeline, same-session follow-ups, chat-only streaming for supported providers, and a fixed high output budget for explicit `executionMode: "chat"` sessions. Uploaded PDF turns that need deeper document reading are narrowly promoted into read-only analysis so the document parser can run. See [Chat Mode](chat-mode.md).
 - **Second opinion**: another connected model reviews one reply and the files behind it, read-only, and lists points you can send back to the session. See [Second opinion](second-opinion.md).
+- **Continue a chat**: a chat you began in your own Claude Code or in an agent you added, outside CoWork, goes on here as the same conversation. See [Continuing a chat](outside-chats.md).
+- **Review a pull request**: read a GitHub pull request in **Work**, comment on its lines, approve it or request changes, and merge it. See [Reviewing a pull request](pull-request-review.md).
+- **Phone screen**: the live screen of an iPhone simulator, an Android emulator or a connected Android phone beside a session. Click and type on it, and put a picture of it into your message. See [Phone screen](phone-screen.md).
 - **Side Chat**: Right-side read-only questions about an active running session without steering or stopping the parent task. Side Chat uses a side-specific fork with hidden parent context, live parent-status snapshots for progress questions, a side-only visible transcript, and Markdown-rendered answers. See [Side Chat](side-chat.md).
 - **Document Creation**: Excel, Word, PDF, PowerPoint, HTML, and React-style outputs with professional formatting, first-class LaTeX/TikZ `.tex` -> PDF compilation when a system TeX engine is installed, plus the bundled [kami](skills/kami.md) workflow for editorial PDFs, resumes, one-pagers, and slide decks
 - **Document Artifact Workbench**: task-created Word-style files use compact artifact cards in the task feed. `.docx` opens directly into a resizable right-sidebar editor with a Google Docs-style toolbar, direct text editing, copy, save, external-open, and folder actions. `.doc`, `.rtf`, `.odt`, `.ott`, `.pages`, and related formats are recognized as document artifacts and use best-effort preview or external-app/folder actions depending on parser support. Fullscreen mode expands editable documents across the app and keeps a functional follow-up composer with the main task model picker, voice input, attachments, send behavior, latest-turn/working context, and automatic preview refresh after follow-up edits. See [Document Artifacts](document-artifacts.md).
@@ -96,7 +99,7 @@ Messaging channels share unified operations, plus per-channel, per-chat, and per
 - **Web Page Artifact Workbench**: generated `.html` / `.htm` files and built React output entrypoints render as compact task-feed cards and open by default in the resizable right-sidebar web viewer. The viewer uses a sandboxed iframe with local assets inlined where possible, browser/folder/copy actions, fullscreen follow-up context, and preview refresh after matching file/build-output updates. React-style projects without built output show a build-output-needed state instead of auto-starting a dev server. See [Web Page Artifacts](web-page-artifacts.md).
 - **Browser Workbench / Browser V2**: live browser-use prompts such as "go to this site and test it as a normal user" open a shared in-app browser session beside the task. The agent can navigate, resize to desktop/tablet/mobile viewports, snapshot, click, fill, type, scroll, inspect diagnostics, upload/download files, screenshot, and annotate while the user watches the visible cursor and page state. See [Browser Workbench](browser-workbench.md).
 - **Persistent Memory**: Cross-session memory in a local memory folder of markdown notes (git history, dreaming, optional sync and team memory), searchable archive recall, session transcript recall, privacy-aware observation capture, opt-in durable runtime context for compacted active-task recall. See [Memory Engine](memory-engine.md)
-- **Chronicle (Desktop Research Preview)**: opt-in local recent-screen context for vague prompts like `this`, `that`, `what is this`, `latest draft`, or `why is this failing`, with controls in Settings > Tools, pause/resume, promoted `screen_context` evidence, and optional linked background memory generation. See [Chronicle](chronicle.md).
+- **Chronicle (Desktop Research Preview)**: opt-in local recent-screen context for vague prompts like `this`, `that`, `what is this`, `latest draft`, or `why is this failing`, with controls in Settings > Tools & Integrations > Built-in Tools, pause/resume, promoted `screen_context` evidence, and optional linked background memory generation. See [Chronicle](chronicle.md).
 - **Knowledge Graph**: SQLite-backed entity/relationship memory with FTS5 search, graph traversal, and auto-extraction
 - **Workspace Kit**: `.cowork/` project kit + markdown indexing with context injection
 - **Agent Teams**: Multi-agent collaboration with shared checklists, graph-backed coordinated runs, and team management UI
@@ -105,7 +108,7 @@ Messaging channels share unified operations, plus per-channel, per-chat, and per
 - **External Agent Orchestration**: Discover ACP agents, target local or remote assignees from orchestration tools, and invoke A2A-compatible remote endpoints behind the normal approval/policy layer; orchestration now flows through the shared graph engine and graph-backed task state
 - **ACP Lifecycle Hardening**: ACP task state is persisted locally, survives restarts, supports remote cancel, and enforces scoped task/inbox access for non-operator clients
 - **Sub-Task Navigation**: Open a delegated sub-task, inspect its timeline, then jump back to the parent task from the main content view
-- **Git Worktree Isolation**: Tasks run in isolated git worktrees with automatic branch creation, auto-commit, merge, conflict detection, and cleanup
+- **Git Worktree Isolation**: Tasks run in isolated git worktrees with automatic branch creation, auto-commit, merge, conflict detection, and cleanup. A project folder that holds several repositories gets one branch in each; see [Git worktrees](worktrees.md#several-repositories-in-one-project-folder)
 - **Task Pinning**: Pin important tasks in the sidebar for quick access
 - **Wrap-Up Task**: Gracefully wrap up running tasks instead of hard-cancelling
 - **Capability Matcher**: Auto-select the best agents for a task
@@ -152,7 +155,7 @@ CoWork includes `llm-wiki` as a bundled first-class research-vault workflow insp
 - **Obsidian-friendly structure**: durable notes, maps, `[[wikilinks]]`, source-preserving `raw/` captures, and filed-back `outputs/`
 - **Deterministic workbench**: bundled runtimes handle raw ingest, vault-first search, slide/chart rendering, and graph analysis
 - **Deterministic maintenance**: bundled analyzer reports topology, orphan pages, broken links, ambiguous links, weakly linked pages, bridge pages, surprising cross-section links, and suggested follow-up questions
-- **GUI-first and slash-friendly**: natural prompts like `Build a persistent research vault for GRPO papers` route into `llm-wiki`, and `/llm-wiki` remains available in desktop and supported gateway channels. The optional welcome-screen vault browser is off by default and can be enabled from **Settings > Appearance > Home widgets > Show research vault**.
+- **GUI-first and slash-friendly**: natural prompts like `Build a persistent research vault for GRPO papers` route into `llm-wiki`, and `/llm-wiki` remains available in desktop and supported gateway channels. The optional welcome-screen vault browser is off by default and can be enabled from **Settings > General > Home > Show research vault**.
 - **Run artifacts + durable state**: each run writes an inspectable manifest and graph report while keeping the vault itself persistent in the workspace
 
 See [LLM Wiki](llm-wiki.md) for command syntax, layout, modes, and analyzer behavior.
@@ -197,11 +200,21 @@ Renders, simulations and training on a Linux machine you rent or own, over SSH. 
 - **In the task**: each job shows its state, elapsed time and last log line, with a stop button; videos and pictures appear among the task's files.
 - **Previews**: frames or a short clip in the chat while a job runs, when you ask or when the agent finds it worth a look.
 
+### Studio
+
+Open [Studio](studio.md) from the desktop sidebar or a saved folder. Choose General, Research, Writing or Film. Each project has its own channel, work list and file reviews.
+
+- **Crew** combines provider models, local Claude Code, connected agents and Claude Code or Codex on Linux. Agents using an API key can reply automatically within limits. Using a personal sign-in requires a handover from you.
+- **Work** lets you assign an item, send instructions to one agent and track reservations. Saving an assignment alone does not start a turn.
+- **Files** records the submitted version of a document, dataset, image or source file. Review it and share your feedback with the agent you choose. Changing the file requires a new approval.
+- **Machines** runs Linux commands on CPU or GPU hosts. Choose the inputs, check progress and select the files to retrieve. You can also rent GPUs from Lambda, Runpod and Shadeform with price and spending limits in view.
+- **Film** adds shot discovery, frame counts, render tracking and cut review. CoWork compares retrieved frames by checksum and lets you send notes about a specific frame to an agent.
+
 ### Chronicle (Desktop Research Preview)
 
 Chronicle is the desktop-only recent-screen context lane for underspecified on-screen references.
 
-- **Controls in Tools**: Chronicle is configured from `Settings > Tools > Chronicle` (Memory's Connections section links there), with consent gating, pause/resume, capture scope, Screen Recording / Accessibility / OCR status, and recent-buffer status
+- **Controls in Tools**: Chronicle is configured from `Settings > Tools & Integrations > Built-in Tools > Chronicle` (Memory's Connections section links there), with consent gating, pause/resume, capture scope, Screen Recording / Accessibility / OCR status, and recent-buffer status
 - **Dedicated Chronicle tool lane**: `screen_context_resolve` now lives in its own `chronicle` built-in tool category instead of piggybacking on `computer_use`
 - **Screen-context resolution**: `screen_context_resolve` searches recent local frames first and only falls back to a fresh local screenshot when passive context is weak
 - **No second memory system**: raw passive frames are ephemeral; only task-used observations are promoted into `.cowork/chronicle/`, unified recall, and optionally linked `screen_context` memory entries
@@ -342,7 +355,7 @@ This workflow is designed for "human-directed, agent-operated" execution:
 - **Memory as source of truth**: reflection outputs become memory candidates such as preferences, workflow patterns, open loops, corrections, recurring tasks, and ignored noise
 - **Heartbeat as scheduler**: Heartbeat decides when accumulated signals justify reflection
 - **Dreaming as memory curation**: about once a day (offered by idle Heartbeat pulses) or on **Dream now**, Dreaming tidies the memory folder; safe edits to agent-written notes are one undoable commit, and anything touching your own notes waits in **Settings > Memory > Review**
-- **Reviewable suggestions first**: useful outcomes appear in the automation inbox and Suggestions panel. The optional welcome-screen **Next actions** widget is off by default and can be enabled from **Settings > Appearance > Home widgets > Show next actions**.
+- **Reviewable suggestions first**: useful outcomes appear in the automation inbox and Suggestions panel. The optional welcome-screen **Next actions** widget is off by default and can be enabled from **Settings > General > Home > Show next actions**.
 - **Global coordinator, namespaced targets**: one coordinator ranks work globally while each workflow target keeps its own history, winner, backlog, and dispatch stream
 - **Stable target identities**: supports core-owned targets such as `global`, `workspace`, `agent_role`, `code_workspace`, and `pull_request`
 - **Fixed reflective pipeline**: collect evidence, generate 3-5 hypotheses, critique them, synthesize one winner, write backlog, and create a suggestion by default
@@ -482,7 +495,7 @@ Role-specific and workflow bundles that group skills, agent roles, connectors, a
 - **Skill conflict detection**: Warns when multiple packs register the same skill ID, preventing silent overwrites
 - **Admin Policies**: Organization-level controls for allowed/blocked/required packs, installation permissions, and agent limits
 
-Access from **Settings** > **Feature Packs**. See [Plugin Packs](plugin-packs.md) for pack management and [Message Box Shortcuts](message-box-shortcuts.md) for the composer shortcut model.
+Access from **Settings** > **Tools & Integrations** > **Feature Packs**. See [Plugin Packs](plugin-packs.md) for pack management and [Message Box Shortcuts](message-box-shortcuts.md) for the composer shortcut model.
 
 ---
 
@@ -503,7 +516,7 @@ CoWork OS supports external skill installation through the desktop GUI, not just
 - **Cross-ecosystem support**: Other external skill stores are supported when they expose Git repos, raw manifests, or raw `SKILL.md` bundle entry points
 - **Shared runtime contract**: Once loaded, external skills follow the same additive execution model as bundled skills. They can add context and scoped directives, but they cannot replace the canonical task prompt.
 
-Access from **Settings** > **Skills** > **Skill Store**. Users can start with bundled global skills such as `llm-wiki`, `kami`, `react-best-practices`, `unbroker`, and `taste-skill`, then add third-party skills through the same runtime model. See [Skill Store & External Skills](skill-store-and-external-skills.md) for install/import behavior and [Skills Runtime Model](skills-runtime-model.md) for execution semantics.
+Access from **Settings** > **Tools & Integrations** > **Skill Store**. Users can start with bundled global skills such as `llm-wiki`, `kami`, `react-best-practices`, `unbroker`, and `taste-skill`, then add third-party skills through the same runtime model. See [Skill Store & External Skills](skill-store-and-external-skills.md) for install/import behavior and [Skills Runtime Model](skills-runtime-model.md) for execution semantics.
 
 ---
 
@@ -654,7 +667,7 @@ A set of connected subsystems that make improvement visible and measurable over 
 | **Evolution Metrics**             | Computes 5 on-demand metrics: Correction Rate, Style Adaptations, Knowledge Graph growth, Task Success Rate, and Style Alignment. Produces an overall 0–100 Evolution Score. Surfaced in the Daily Briefing.                                                                               |
 | **Daily Log Summarizer**          | Retired in memory repo Phase 3: the memory folder and its dreaming replace daily summaries ([design](memory-repo-phase3-design.md)). |
 
-**Behavior Adaptation controls** (Settings > System & Security > Safety Limits > Behavior Adaptation):
+**Behavior Adaptation controls** (Settings > Security > Safety Limits > Behavior Adaptation):
 
 - **Adaptive Style** toggle — enable/disable style learning (off by default)
 - **Max drift per week** — maximum one-level style shifts per 7-day window (default: 1)
@@ -866,10 +879,10 @@ See [Live Canvas](live-canvas.md) for the full guide.
 
 ## Usage Insights
 
-Dashboard showing task activity, cost trends, agent efficiency, and productivity patterns. Access from **Settings** > **Usage Insights**.
+Dashboard showing task activity, cost trends, agent efficiency, and productivity patterns. Access from **Settings** > **Usage & Diagnostics** > **Usage Insights**.
 
 Usage Insights reads local usage data. **CoWork Pulse** is a separate, explicitly opt-in daily
-aggregate collector with controls in onboarding, **Settings → CoWork Pulse**, and
+aggregate collector with controls in onboarding, **Settings → Usage & Diagnostics → CoWork Pulse**, and
 `cowork telemetry`. It reports coarse usage to `pulse.coworkosapp.com` without task content.
 The independent update check has no installation identifier. See [CoWork Pulse](cowork-pulse.md)
 for data fields, consent/deletion behavior, metric definitions, and current limitations. This
@@ -937,6 +950,29 @@ The [deduplication tests](../src/electron/database/__tests__/pilot-dedup.test.ts
 
 **Top sessions** lists the five top-level sessions that used the most, with the usage of their sub-agents added in. Click one to open it. Both read successful calls from the local `llm_call_events` table (`src/electron/reports/usage-session-breakdown.ts`).
 
+### Claude Code and Codex outside CoWork
+
+If you also use Claude Code or Codex in a terminal, an editor or their own apps, **Show usage** adds
+them to Usage Insights: tokens and sessions of each, how much came from the cache, the models, and
+what the same tokens cost at API list prices. The period and the project you pick at the top apply
+here too; a project counts what ran in its folder.
+
+- It is off until you turn it on, and **Turn off** ends the reading. It is only in the desktop app.
+- CoWork reads the session records both programs keep on this computer (`~/.claude/projects` and
+  `~/.codex/sessions`, or where `CLAUDE_CONFIG_DIR` and `CODEX_HOME` point). It takes the token
+  counts, models, dates and folders from them, never opens a sign-in file, saves nothing and sends
+  nothing anywhere. Only totals reach the window.
+- Sessions CoWork started are left out and named in their own line. An answer that is in several
+  files, for example after you continued a session, counts once.
+- The first time can take up to a minute with years of records. After that CoWork reads only what is
+  new, until it has been idle for five minutes.
+
+What it can't know, it says or leaves out: models without a known price and answers in fast mode
+have no price, records that were deleted are missing (Claude Code removes old ones by itself), and
+the card shows when the records start later than the period. Three things count as outside although
+they came from CoWork: a session you deleted, Claude Code or Codex started by a command in a session,
+and sessions older than 90 days whose history an earlier version of CoWork already cleaned up.
+
 ### Agentic Work Units (AWU)
 
 Inspired by [Salesforce's AWU concept](https://www.salesforce.com/agentforce/agentic-work-unit/), an **Agentic Work Unit** represents one successfully completed unit of agent work.
@@ -980,7 +1016,7 @@ Supports **7-day**, **14-day**, and **30-day** windows. Per-pack analytics cross
 
 ## Storage
 
-**Settings > Storage** shows how much space CoWork's profile folder takes and what for, with the free space on that disk. Your workspaces' own files are not counted.
+**Settings > Storage & Data > Storage** shows how much space CoWork's profile folder takes and what for, with the free space on that disk. Your workspaces' own files are not counted.
 
 | Kind | What it holds | What you can do |
 | --- | --- | --- |
@@ -989,7 +1025,7 @@ Supports **7-day**, **14-day**, and **30-day** windows. Per-pack analytics cross
 | Browser data | Sign-ins, cookies and site data for the built-in browser | Clear site data in the browser's own settings |
 | Cache | Saved pages, scripts and graphics, including each browser workspace's cache | **Clear cache** empties the app's and the built-in browser's caches; sign-ins and site data stay |
 | Undo history | Earlier versions of files, kept so turns and edits can be undone | Nothing here |
-| Chronicle | Recent screen captures | Clear them in **Settings > Built-in Tools > Chronicle** |
+| Chronicle | Recent screen captures | Clear them in **Settings > Tools & Integrations > Built-in Tools > Chronicle** |
 | Files CoWork made, Skills and tools, Memory, Other | What their names say | **Show folder** opens the profile folder |
 
 The count reads only file sizes and does not follow links. On a very large folder it stops after a while and says the sizes are a lower bound. Moved backups stay in the Trash until you empty it.
@@ -1137,7 +1173,7 @@ Serve CoWork OS as a web application accessible from any browser on the network.
 | **WebSocket**      | Real-time event streaming for connected clients                                      |
 | **Health check**   | Unauthenticated `/api/health` endpoint for monitoring                                |
 
-Configure in **Settings** > **Web Access**.
+Configure in **Settings** > **Remote Access** > **Web Access**.
 
 ---
 
@@ -1180,8 +1216,8 @@ The welcome-screen **Research vault** and **Next actions** cards are opt-in. New
 
 To enable them:
 
-1. Open **Settings > Appearance**.
-2. Find **Home widgets**.
+1. Open **Settings > General**.
+2. Find **Home**.
 3. Turn on **Show research vault** to display the workspace-local `research/wiki` browser near the composer.
 4. Turn on **Show next actions** to display Workflow Intelligence suggestions under the welcome message box.
 
@@ -1222,7 +1258,7 @@ Built-in tools for efficient code navigation and editing:
 
 Make 3D models, rigged characters and printable parts with [Meshy](https://www.meshy.ai), and see them in the chat. **Full guide:** [3D Models with Meshy](meshy-3d.md).
 
-- **Meshy connector**: Meshy's own MCP server, pinned and installed from **Settings → Connectors → Meshy** with your API key. 28 tools cover:
+- **Meshy connector**: Meshy's own MCP server, pinned and installed from **Settings → Tools & Integrations → Connectors → Meshy** with your API key. 28 tools cover:
   - text, image and multi-view to 3D;
   - refine, retexture, remesh, resize, UV unwrap and convert;
   - rig, animate and text to motion;
@@ -1442,6 +1478,7 @@ See [Remote Access](remote-access.md) for details.
 - **MCP Client**: Connect to external MCP servers
 - **MCP Host**: Expose CoWork's tools as an MCP server
 - **MCP Registry**: Browse and install servers from a catalog
+- **Interactive screens**: A connector that follows the MCP Apps standard shows its own page in the conversation, such as a board, a form or a chart, in a sandbox and with any model. What you change there follows the session's permissions. See [Interactive screens](connector-screens.md).
 - **Remote MCP OAuth**: Connect remote servers that require OAuth 2.1 sign-in, such as Workday Agent-Ready Tools, as a person (PKCE) or with an agent key (JWT bearer) for headless runs. Tokens renew automatically, large catalogs load on demand through `tool_search`, tool names shared by several servers are namespaced, and write tools ask first with an approval card that shows the call's exact arguments. Saved servers can be edited in place and a pending sign-in can be cancelled. Workday servers also get **Agent setup**, which registers the agent's skills and tools in the tenant from inside CoWork. See [Remote MCP OAuth](remote-mcp-oauth.md).
 - **Secure MCP Tunnels**: Expose selected local/private MCP tools through an outbound-only CoWork relay you operate, with separate client/caller tokens, tool allowlists, read-only mode, and local audit logs. See [Secure MCP Tunnels](secure-mcp-tunnels.md).
 - **Versioned tool snapshots**: Tool discovery tracks a stable catalog hash across native tools and MCP state so status/tool changes invalidate caches immediately
@@ -1450,7 +1487,7 @@ See [Remote Access](remote-access.md) for details.
 
 ## Enterprise MCP Connectors
 
-Pre-built connectors for enterprise integrations, local services, and creative workflows. Install from **Settings > Integrations > Connectors**, or browse everything in **Settings > Add tools**. The [Connector Inventory](connector-inventory.md) lists every shipped connector, channel and skill with its actions and requirements. **Settings > Add tools** searches available and installed packs, skills, native integrations, channels, and MCP servers before opening their setup surfaces; see [Add tools discovery](add-tools-discovery.md) for what its readiness states establish.
+Pre-built connectors for enterprise integrations, local services, and creative workflows. Install from **Settings > Tools & Integrations > Connectors**, or browse everything in **Settings > Tools & Integrations > Add tools**. The [Connector Inventory](connector-inventory.md) lists every shipped connector, channel and skill with its actions and requirements. **Settings > Tools & Integrations > Add tools** finds apps, channels, skills, Feature Packs and MCP servers, shows which are set up and opens the page where you finish; see [Add tools discovery](add-tools-discovery.md) for what its labels mean.
 
 <p align="center">
   <img src="../resources/branding/images/cowork-os-11.webp" alt="Connector catalog" width="700">
@@ -1545,7 +1582,7 @@ The main composer supports grouped `@` mentions for **Agents**, **Integrations**
 
 Google Workspace uses one OAuth connection for the built-in tools and MCP connector. The default consent set covers Drive, Gmail read/send/modify, Calendar, Spreadsheets, Documents, Tasks, Presentations, Chat messages, and Chat spaces readonly. Existing users with older tokens may need to reconnect when a release adds required scopes; the status check reports missing scopes when reconnect is needed. Calendar event writes and destructive or broad Tasks/Slides operations require explicit confirmation fields before the MCP connector executes them.
 
-Configure by clicking any card in **Settings** > **Integrations**. Enterprise and local creative MCP connectors (Salesforce, Jira, HubSpot, Rhino, Blender, ComfyUI, etc.) are also managed from the same tab.
+Configure by clicking any card in **Settings** > **Tools & Integrations** > **Connectors**. Enterprise and local creative MCP connectors (Salesforce, Jira, HubSpot, Rhino, Blender, ComfyUI, etc.) are also managed from the same tab.
 
 ---
 
@@ -1594,7 +1631,7 @@ See [Getting Started](getting-started.md#today-work-and-team-calm).
 
 Schedule recurring tasks with cron expressions and optional channel delivery.
 
-- Standard cron syntax with workspace binding
+- Standard cron syntax with workspace binding, including day and month names (`MON-FRI`, `JAN`) and `0` or `7` for Sunday
 - Run standalone scheduled tasks from Settings, or use task view `... > Add automation...` to create a routine that compiles to a scheduled task when it has a schedule trigger
 - Task-sourced scheduled jobs preserve a source task title, task ID, and `cowork://tasks/<taskId>` deeplink in the compiled prompt/description
 - Target modes: create a new task for each run or continue an existing task thread with a scheduled follow-up
@@ -1656,11 +1693,11 @@ Access CoWork OS from any web browser — no Electron desktop app required.
 | **Security**            | Challenge-response authentication (extends existing control plane auth). HTTPS recommended for production                   |
 | **Existing foundation** | Control plane already serves a web dashboard at `http://127.0.0.1:18789/`. Web mode extends this to the full React UI       |
 
-A preview of the browser application now exists, without full desktop parity. Turn it on in **Settings > Web Access > Full app in the browser** (or `COWORK_WEB_ENABLED=1` on a headless host), then use **Open in browser** or `cowork web`; see [Browser application preview](browser-preview.md).
+A preview of the browser application now exists, without full desktop parity. Turn it on in **Settings > Remote Access > Web Access > Full app in the browser** (or `COWORK_WEB_ENABLED=1` on a headless host), then use **Open in browser** or `cowork web`; see [Browser application preview](browser-preview.md).
 
 In the browser app, the tab title and icon show how many sessions wait on you, and opt-in **Browser notifications** (in the bell) alert you while you are in another tab and open the task when clicked. They need HTTPS or localhost and an open tab; see [When a task needs you](browser-preview.md#when-a-task-needs-you).
 
-A signed-in browser stays signed in across restarts: through the public HTTPS address for 30 days after its last use and 90 days at most, on this computer for 24 hours at most. **Sign out all browsers** in Settings > Web Access, or `cowork web sign-out`, ends every sign-in.
+A signed-in browser stays signed in across restarts: through the public HTTPS address for 30 days after its last use and 90 days at most, on this computer for 24 hours at most. **Sign out all browsers** in Settings > Remote Access > Web Access, or `cowork web sign-out`, ends every sign-in.
 
 ---
 
@@ -1686,4 +1723,4 @@ Programmatic API for external automation and remote CoWork devices.
 
 Mobile Companions (iOS/Android node clients) were discontinued; see the [decision record](mobile-companions-discontinuation.md).
 
-Configure in **Settings** > **Access** > **Control Plane**. For reverse proxies, keep the daemon loopback/private when possible, set `COWORK_CONTROL_PLANE_ALLOWED_ORIGINS` to the public HTTPS origin, and only set `COWORK_CONTROL_PLANE_TRUST_PROXY=1` behind a proxy you control.
+Configure in **Settings** > **Remote Access** > **Control Plane**. For reverse proxies, keep the daemon loopback/private when possible, set `COWORK_CONTROL_PLANE_ALLOWED_ORIGINS` to the public HTTPS origin, and only set `COWORK_CONTROL_PLANE_TRUST_PROXY=1` behind a proxy you control.

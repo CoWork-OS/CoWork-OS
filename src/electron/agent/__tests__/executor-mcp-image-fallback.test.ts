@@ -146,7 +146,6 @@ function createImageExecutor(
     _suppressNextUserMessageEvent: false,
     planRevisionCount: 0,
     maxPlanRevisions: 5,
-    failedApproaches: new Set(),
     totalInputTokens: 0,
     totalOutputTokens: 0,
     totalCost: 0,
@@ -1143,14 +1142,24 @@ describe("TaskExecutor MCP image-generation fallback", () => {
       Object.assign(executor.task, task);
       executor.workspace.path = root;
       executor.workspace.permissions.shell = false;
-      executor.daemon.getTaskEvents.mockReturnValue(
+      // The operation runs during the step, not while this test sets it up.
+      const executeTool = executor.toolRegistry.executeTool;
+      executor.toolRegistry.executeTool = vi.fn((...args: Any[]) => {
+        if (args[1]?.action === "execute") {
+          for (const run of [operation, actualExecute.operation as Any]) {
+            run.createdAt = run.verificationResult.checkedAt = Date.now();
+          }
+        }
+        return executeTool(...args);
+      });
+      executor.daemon.getTaskEvents.mockImplementation(() =>
         eventProjectionLagged
           ? []
           : [
               {
                 type: "timeline_artifact_emitted",
                 legacyType: "file_created",
-                timestamp: Date.now(),
+                timestamp: operation.createdAt,
                 payload: { path: file, legacyType: "file_created" },
               },
             ],

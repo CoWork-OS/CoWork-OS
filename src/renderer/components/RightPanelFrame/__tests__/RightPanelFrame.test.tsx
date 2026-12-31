@@ -42,6 +42,6 @@ describe("RightPanelFrame", () => {
   it("disables docking when there is no room beside the open file", () => {
     const markup = render({ mode: "floating", canDock: false });
     expect(markup).toMatch(/<button[^>]*aria-label="Dock panel"[^>]*disabled=""/);
-    expect(markup).toContain("Not enough room to dock beside the open file");
+    expect(markup).toContain("Not enough room to dock the panel");
   });
 });

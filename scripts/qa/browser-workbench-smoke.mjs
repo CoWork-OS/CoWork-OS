@@ -6,6 +6,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright";
 import { launchCoworkDesktop } from "./electron-launch.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 // End-to-end check of the in-app browser workbench in the real Electron app, on a
 // disposable profile against a local fixture site. No model is needed: the

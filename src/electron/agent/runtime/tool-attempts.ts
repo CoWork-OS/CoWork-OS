@@ -218,6 +218,8 @@ export class ToolAttemptTracker {
     private readonly store: ToolAttemptPersistence | undefined,
     private readonly taskId: string,
     readonly runId?: string,
+    /** A local checkout check binds its dispatch to the reviewed revision, including after approval. */
+    readonly verifyShellContext?: () => Promise<void>,
   ) {}
 
   owns(name: string, ref?: { attemptId: string; idempotencyKey: string }): boolean {
@@ -249,7 +251,8 @@ export class ToolAttemptTracker {
 
   /** Local approval may span a restart. No command starts until the owning run
    * moves this specific recorded intent past the dispatch barrier. */
-  authorizeShellDispatch(ref?: { attemptId: string; idempotencyKey: string }): Promise<void> {
+  async authorizeShellDispatch(ref?: { attemptId: string; idempotencyKey: string }): Promise<void> {
+    if (this.verifyShellContext) await this.verifyShellContext();
     return this.crossApprovalBoundary("run_command", "markDispatched", ref);
   }
 

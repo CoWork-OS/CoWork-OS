@@ -77,7 +77,7 @@ CoWork OS is powerful, but it is not magic.
 - It only knows the context you give it or let it access.
 - It is strongest on workflows with clear tools, clear boundaries, and clear completion criteria.
 - It should not be given broad destructive permissions unless you actually need them.
-- Some desktop features are specific to macOS or Windows, while Linux headless setups are better for server-style automation.
+- Some desktop features are specific to macOS or Windows; see [what works on Linux](linux-installation.md#what-works-on-linux). Linux headless setups are better for server-style automation.
 
 The best results come from treating it like a capable operator you supervise, not an all-knowing system you blindly trust.
 

@@ -44,9 +44,20 @@ const NEGATED_ARTIFACT_CLAUSE_REGEX = new RegExp(
   "gi",
 );
 
+const INPUT_FILE_NAME = String.raw`(?:[\w./~-]+\.[a-z0-9]{1,5}\b|["'“‘\x60][^"'”’\x60\n]+\.[a-z0-9]{1,5}["'”’\x60])`;
+// A file that says what a result must equal: "running it gives exactly data.txt", "identical to
+// a.csv", "matches expected.json". The user already has it. A name or path that must equal
+// something is an output: "whose filename matches report.md", "the name is exactly report.md".
+const EXPECTED_CONTENT_FILE_REGEX = new RegExp(
+  String.raw`(?<!\b(?:file)?(?:names?|paths?)\s+(?:(?:that|which|is|are|be|must|should|has|have|to|exactly)\s+)*)` +
+    String.raw`\b((?:gives?|yields?|reproduces?|returns|prints|outputs)\s+exactly|identical\s+to|equal\s+to|equals|match(?:es)?(?:\s+exactly)?)\s+` +
+    String.raw`(?:(?:the|my|original|file)\s+)*${INPUT_FILE_NAME}`,
+  "gi",
+);
+
 /**
- * Contract prompt with negated artifact clauses removed, for
- * inferring which output files the user affirmatively asked for.
+ * Contract prompt with negated artifact clauses and files that only say what a result must
+ * equal removed, for inferring which output files the user affirmatively asked for.
  */
 function promptForArtifactIntent(
   taskTitle: string,
@@ -63,7 +74,7 @@ function promptForArtifactIntent(
       NEGATED_ARTIFACT_CLAUSE_REGEX,
       " ",
     ),
-  );
+  ).replace(EXPECTED_CONTENT_FILE_REGEX, "$1 ");
   return preserveCase ? request : request.toLowerCase();
 }
 const STRATEGY_CONTEXT_BLOCK_REGEX =
@@ -113,6 +124,7 @@ const COMMAND_OR_API_EVIDENCE_TOOLS = new Set([
   "gpu_run_command",
   "gpu_job_status",
   "gpu_job_wait",
+  "studio_job_status",
   "execute_code",
   "http_request",
   "web_fetch",
@@ -171,6 +183,7 @@ export const VERIFICATION_REPLY_GUIDANCE = `INTERNAL VERIFICATION RESPONSE (REQU
 - PENDING_USER_ACTION: only the user can do what is left, such as signing in. A tool you lack is not a user action.
 - FAIL_BLOCKING: a check failed or could not be carried out.
 Judge the condition the user asked to have verified, even if this step words it differently. If that condition does not hold, the check failed, also when the output reports the mismatch correctly.
+The plan may add rules of its own about how the work is done, for example that one particular sub-agent approves it. When the user's request sets no such rule, breaking it is not a failed check: do not fail for it, and mention it only if the user should know. What the user asked for, a review that found the final version faulty, and any fault in the work itself still count.
 Below it, write at most three short lines in plain words, without folder paths. They are used in the message to the user.
 - After OK, give the figures you measured (counts, totals, test results).
 - After any other word, start with the problem itself ("The totals do not match: 900 against 1300") or with what the user has to do. Leave out what passed.`;
@@ -437,7 +450,6 @@ export function promptIsMultiFileWebAppCreation(prompt: string): boolean {
 // A file the prompt names as source material: "from scene-1.png and clip-1.mp4",
 // "using notes.md", "turn report.pdf into ...". "in"/"to"/"as" are left out on
 // purpose: "save it in report.md" and "export to deck.pptx" name outputs.
-const INPUT_FILE_NAME = String.raw`(?:[\w./~-]+\.[a-z0-9]{1,5}\b|["'“‘\x60][^"'”’\x60\n]+\.[a-z0-9]{1,5}["'”’\x60])`;
 const INPUT_FILE_REFERENCE_REGEX = new RegExp(
   String.raw`\b(?:from|using|use|based\s+on|read|reading|open|load|parse|analy[sz]e|summari[sz]e|review|turn|convert|transform|attached|given|provided)\s+` +
     String.raw`(?:(?:a|an|the|my|this|these|those|attached|existing|uploaded)\s+)*` +

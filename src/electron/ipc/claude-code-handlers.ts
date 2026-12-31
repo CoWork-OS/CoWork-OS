@@ -18,6 +18,7 @@ import { checkClaudeStatus, type ClaudeCodeAccountStatus } from "../agent/claude
 import { claudeCodeUsageLimits } from "../agent/claude-code/usage-limits";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
 import { validateInput } from "../utils/validation";
+import { sendToSessionViews, sessionOfWindowSender } from "../windows/session-windows";
 
 /** Opening the limits looks again who is signed in, unless that was just done. */
 const ACCOUNT_CHECK_INTERVAL_MS = 10 * 1000;
@@ -26,6 +27,7 @@ const enabledSchema = z.discriminatedUnion("enabled", [
   z.object({ enabled: z.literal(true), acceptedDisclosureVersion: z.number().int() }).strict(),
   z.object({ enabled: z.literal(false) }).strict(),
 ]);
+const sharesToolsSchema = z.object({ sharesTools: z.boolean() }).strict();
 const limitsSchema = z.object({ refresh: z.boolean() }).strict();
 const taskOptionsSchema = z
   .object({
@@ -36,7 +38,12 @@ const taskOptionsSchema = z
   .strict();
 
 const sendQueuedNowSchema = z
-  .object({ taskId: z.string().uuid(), id: z.string().trim().min(1).max(200) })
+  .object({
+    taskId: z.string().uuid(),
+    id: z.string().trim().min(1).max(200),
+    expectedRevision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    delivery: z.literal("next_step").optional(),
+  })
   .strict();
 
 const newSessionSchema = z
@@ -58,16 +65,21 @@ export interface ClaudeCodeIpcDeps {
   sendQueuedNow: (input: SendQueuedNowInput) => Promise<void>;
 }
 
-/** Whether a request came from the app's own window, not from a page or frame inside it. */
+/**
+ * Whether a request came from the app's own window, not from a page or frame inside it. A session
+ * the person opened in its own window counts: it is the same page, opened by the main process.
+ */
 export function isMainWindowSender(
   event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">,
   window: BrowserWindow | null,
 ): boolean {
-  return Boolean(
-    window &&
-    !window.isDestroyed() &&
-    window.webContents === event.sender &&
-    event.senderFrame === window.webContents.mainFrame,
+  return (
+    Boolean(
+      window &&
+      !window.isDestroyed() &&
+      window.webContents === event.sender &&
+      event.senderFrame === window.webContents.mainFrame,
+    ) || sessionOfWindowSender(event) !== null
   );
 }
 
@@ -82,6 +94,7 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
     enabled: ClaudeCodeSettingsManager.isEnabled(),
     noticeChanged: ClaudeCodeSettingsManager.needsNewConsent(),
     newSession: ClaudeCodeSettingsManager.getNewSession(),
+    sharesTools: ClaudeCodeSettingsManager.sharesTools(),
     status,
     limits: claudeCodeUsageLimits.get(),
   });
@@ -122,10 +135,7 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
   };
 
   claudeCodeUsageLimits.setListener((limits) => {
-    const window = deps.getMainWindow();
-    if (window && !window.isDestroyed()) {
-      window.webContents.send(CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, limits);
-    }
+    sendToSessionViews(deps.getMainWindow(), CLAUDE_CODE_IPC_CHANNELS.LIMITS_UPDATED, limits);
   });
 
   // Answers at once, with what is known, so the composer opens with the last choice. It asks for
@@ -150,6 +160,12 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
       ClaudeCodeSettingsManager.disable();
       claudeCodeUsageLimits.reset();
     }
+    return state();
+  });
+
+  handle(CLAUDE_CODE_IPC_CHANNELS.SET_SHARES_TOOLS, RATE_LIMIT_CONFIGS.standard, (raw) => {
+    const { sharesTools } = validateInput(sharesToolsSchema, raw, "Claude Code setting");
+    ClaudeCodeSettingsManager.setSharesTools(sharesTools);
     return state();
   });
 

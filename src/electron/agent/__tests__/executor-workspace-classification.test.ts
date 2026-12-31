@@ -1,13 +1,25 @@
 import { describe, it, expect } from "vitest";
 import { TaskExecutor } from "../executor";
+import { BUILD_INSTRUCTIONS, GUEST_BUILD_INSTRUCTIONS } from "../../../shared/build-task";
 
 describe("TaskExecutor workspace preflight classification", () => {
-  const classify = (prompt: string) =>
-    (TaskExecutor as Any).prototype.classifyWorkspaceNeed.call({}, prompt) as
-      | "none"
-      | "new_ok"
-      | "ambiguous"
-      | "needs_existing";
+  const classify = (prompt: string, build = false) =>
+    (TaskExecutor as Any).prototype.classifyWorkspaceNeed.call(
+      build ? { task: { agentConfig: { taskOrigin: "build" } } } : {},
+      prompt,
+    ) as "none" | "new_ok" | "ambiguous" | "needs_existing";
+
+  it.each([BUILD_INSTRUCTIONS, GUEST_BUILD_INSTRUCTIONS])(
+    "keeps Build preview directions out of the user's project intent",
+    (directions) => {
+      const prompt = `Create a new project from scratch\n\n${directions}`;
+      expect(classify(prompt, true)).toBe("new_ok");
+      expect(classify(`Make a tracker\n\n${directions}`, true)).toBe("none");
+      expect(classify(`Fix the app in src/app.ts\n\n${directions}`, true)).toBe("needs_existing");
+      expect(classify(prompt, false)).toBe("needs_existing");
+      expect(classify(`${prompt}\nFix src/app.ts`, true)).toBe("needs_existing");
+    },
+  );
 
   it('does not treat new markdown file creation as "needs_existing"', () => {
     expect(classify("Create a NEW markdown file named notes.md in this folder")).toBe("new_ok");

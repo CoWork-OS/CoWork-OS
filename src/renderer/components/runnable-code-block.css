@@ -43,15 +43,14 @@
 .code-block-wrapper.code-block-runnable-command code {
   border-radius: 0;
   background: transparent;
-  /* Wrap rather than scroll sideways, so every part of the command is in view before Run. */
-  white-space: pre-wrap;
+  white-space: var(--cw-code-white-space, pre-wrap);
   overflow-wrap: anywhere;
   flex: 1 1 auto;
   min-width: 0;
   padding: 9px 0 9px 14px;
   max-height: min(240px, 40vh);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--cw-mono-size, 13px);
   line-height: 1.6;
 }
 
@@ -214,9 +213,9 @@
   background: transparent;
   color: var(--color-text-primary);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--cw-mono-size, 13px);
   line-height: 1.55;
-  white-space: pre-wrap;
+  white-space: var(--cw-code-white-space, pre-wrap);
   word-break: break-word;
 }
 
@@ -379,6 +378,6 @@
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
   font-size: 12px;
-  white-space: pre-wrap;
+  white-space: var(--cw-code-white-space, pre-wrap);
   word-break: break-word;
 }

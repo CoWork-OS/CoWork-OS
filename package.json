@@ -1,6 +1,6 @@
 {
   "name": "cowork-os",
-  "version": "0.5.66",
+  "version": "0.5.70",
   "private": false,
   "description": "Rent the model. Own everything else. Free, open-source AI app and multi-provider agent harness for coding, knowledge work, documents, and automation",
   "keywords": [
@@ -43,6 +43,7 @@
   },
   "license": "MIT",
   "author": "CoWork OS Contributors",
+  "desktopName": "cowork-os.desktop",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/CoWork-OS/CoWork-OS.git"
@@ -129,13 +130,15 @@
     "package:desktop:smoke": "node scripts/smoke-desktop-artifacts.mjs",
     "package:mac:smoke": "node scripts/smoke-desktop-artifacts.mjs --platform=mac",
     "package:win:smoke": "node scripts/smoke-desktop-artifacts.mjs --platform=win",
+    "package:linux:smoke": "node scripts/smoke-desktop-artifacts.mjs --platform=linux",
     "package:linux:server": "npm run numbat:build -- --target=linux-x64 && npm run build:web && npm run build:daemon && npm run build:connectors && node scripts/package-linux-server.mjs",
     "package:linux:server:smoke": "node scripts/smoke-linux-server-package.mjs",
     "package:linux:cli": "npm run build:cli && npm run build:connectors && node scripts/package-linux-cli.mjs",
     "package:linux:cli:smoke": "node scripts/smoke-linux-cli-package.mjs",
     "fmt": "oxfmt --write src",
     "fmt:check": "oxfmt --check src",
-    "lint": "oxlint src -c .oxlintrc.json --tsconfig tsconfig.json --max-warnings 0 && npm run -s lint:guardrails && npm run -s lint:path-containment && npm run -s lint:promises",
+    "lint": "oxlint src -c .oxlintrc.json --tsconfig tsconfig.json --max-warnings 0 && npm run -s lint:guardrails && npm run -s lint:path-containment && npm run -s lint:text-catalogs && npm run -s lint:promises",
+    "lint:text-catalogs": "node scripts/qa/check-text-catalogs.mjs",
     "lint:path-containment": "node scripts/qa/check-path-containment-idiom.mjs",
     "lint:guardrails": "node scripts/qa/check-guardrails.mjs",
     "lint:promises": "concurrently -g -m 2 -n electron,renderer,daemon,cli \"npm run -s lint:promises:run -- src/electron\" \"npm run -s lint:promises:run -- src/renderer src/shared\" \"npm run -s lint:promises:run -- src/daemon src/host\" \"npm run -s lint:promises:run -- src/cli\"",
@@ -234,10 +237,10 @@
     "@aws-sdk/client-bedrock": "^3.1009.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1009.0",
     "@aws-sdk/credential-provider-ini": "3.974.2",
+    "@aws-sdk/credential-provider-node": "3.973.2",
     "@chenglou/pretext": "^1.0.0",
     "@earendil-works/pi-ai": "^1.1.0",
     "@electron/rebuild": "4.2.1",
-    "@fontsource/montserrat": "^5.3.0",
     "@google/generative-ai": "^0.24.1",
     "@grammyjs/runner": "^2.0.3",
     "@grammyjs/transformer-throttler": "^1.2.1",
@@ -246,6 +249,8 @@
     "@phosphor-icons/react": "^2.1.10",
     "@pydantic/monty": "^1.2.0",
     "@slack/bolt": "^5.1.0",
+    "@smithy/core": "3.43.3",
+    "@smithy/signature-v4": "5.7.6",
     "@xmldom/xmldom": "^0.9.12",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",
@@ -261,6 +266,7 @@
     "exceljs": "npm:devextreme-exceljs-fork@4.4.13",
     "form-data": "4.0.7",
     "grammy": "^1.39.3",
+    "google-auth-library": "10.9.1",
     "highlight.js": "^11.11.1",
     "htmlparser2": "^12.0.0",
     "js-yaml": "^5.5.0",
@@ -305,7 +311,7 @@
     "@types/qrcode": "^1.5.5",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "@types/three": "^0.187.0",
+    "@types/three": "^0.188.0",
     "@types/ws": "^8.5.13",
     "@typescript-eslint/eslint-plugin": "^8.70.1",
     "@typescript-eslint/parser": "^8.70.1",
@@ -318,7 +324,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.11.0",
     "fast-check": "^5.0.1",
-    "oxfmt": "^0.83.0",
+    "oxfmt": "^0.85.0",
     "oxlint": "^1.47.0",
     "twilio": "^6.1.1",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
@@ -425,12 +431,17 @@
         "to": "build",
         "filter": [
           "icon.png",
+          "icon-light.png",
           "icon.icns"
         ]
       },
       {
         "from": "resources/computer-use",
         "to": "computer-use"
+      },
+      {
+        "from": "resources/phone-screen",
+        "to": "phone-screen"
       },
       {
         "from": "resources/bot-desktop",
@@ -476,7 +487,14 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "icon": "build/icon.icns",
+      "extraResources": [
+        {
+          "from": "build/Assets.car",
+          "to": "Assets.car"
+        }
+      ],
       "extendInfo": {
+        "CFBundleIconName": "AppIcon",
         "NSLocationWhenInUseUsageDescription": "CoWork OS uses your current location once to answer nearby places and walking route requests.",
         "NSLocationUsageDescription": "CoWork OS uses your current location once to answer nearby places and walking route requests.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "CoWork OS uses your current location once to answer nearby places and walking route requests.",
@@ -501,6 +519,66 @@
       ],
       "icon": "build/icon.ico"
     },
+    "linux": {
+      "target": [
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "rpm",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "protocols": [
+        {
+          "name": "CoWork OS Task Link",
+          "schemes": [
+            "cowork"
+          ]
+        }
+      ],
+      "category": "Office",
+      "icon": "build/icon.icns",
+      "maintainer": "CoWork OS Contributors <CoWork-OS@users.noreply.github.com>",
+      "syncDesktopName": true
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libgbm1",
+        "libasound2 (>= 1.0.17)"
+      ]
+    },
+    "rpm": {
+      "depends": [
+        "gtk3",
+        "libnotify",
+        "nss",
+        "libXScrnSaver",
+        "(libXtst or libXtst6)",
+        "xdg-utils",
+        "at-spi2-core",
+        "(libuuid or libuuid1)",
+        "mesa-libgbm",
+        "alsa-lib"
+      ],
+      "fpm": [
+        "--directories=/opt/CoWork OS"
+      ]
+    },
     "publish": {
       "provider": "github",
       "owner": "CoWork-OS",
@@ -508,7 +586,8 @@
       "releaseType": "draft"
     },
     "asarUnpack": [
-      "**/native-session-probe"
+      "**/native-session-probe",
+      "**/node_modules/@img/sharp-libvips-linux-*/**"
     ]
   }
 }

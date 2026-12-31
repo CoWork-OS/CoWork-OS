@@ -24,6 +24,8 @@ Cowork now supports more than ACP discovery-only plumbing:
   runtime smoke, bounded ACP rejection, cancellation cleanup, and the known platform limits.
 - Claude Code does not use acpx or its adapter. CoWork starts the copy you installed directly, with
   its own checks; see [Running a session in your own Claude Code](claude-code-runtime.md)
+- An agent you add in **Settings > AI & Models > Agents** does not use acpx either. CoWork speaks ACP
+  with it directly; see [Running a session in another agent](connected-agents.md)
 - ACP task and inbox access is scope-aware so non-operator clients are limited to their own work by default
 - remote endpoints are validated and timed out before invocation to reduce bad registrations and unsafe outbound calls
 - acpx prompt results are classified once, for initial prompts and follow-ups alike. A stop

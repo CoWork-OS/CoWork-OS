@@ -19,14 +19,23 @@ import {
   CLAUDE_CODE_RUNTIME_CONFIG,
   withClaudeCodeOptions,
 } from "../../../shared/claude-code-runtime";
-import type { AgentConfig, Task, TaskEvent, Workspace } from "../../../shared/types";
+import type {
+  AgentConfig,
+  Task,
+  TaskEvent,
+  Workspace,
+  WorktreeCandidate,
+} from "../../../shared/types";
 import { getReadOnlyExecutionToolRestrictions } from "../runtime/worker-role-registry";
 import { effectiveEventType } from "../watchdog/watchdog-progress-judge";
 import { collectChanges, diffOfChanges, eventMatches, filesChangedSince } from "./changes";
 import { buildSecondOpinionRequest } from "./prompt";
+import { preparePatchRequest, previewPatch } from "./patch-review";
 
 /** What the service needs of the daemon. */
 export interface SecondOpinionHost {
+  getCandidate?(taskId: string): Promise<{ candidate: WorktreeCandidate; paths: string[] }>;
+  validateReviewer?(config: AgentConfig): void;
   getTask(taskId: string): Task | undefined;
   getEvents(taskId: string, types?: string[]): TaskEvent[];
   /** The session's folder with its access limits, or its worktree. */
@@ -80,11 +89,16 @@ const isInternal = (event: TaskEvent) =>
 export class SecondOpinionService {
   /** Reviews whose first message is on its way: their session has no agent at work yet. */
   private readonly starting = new Set<string>();
+  private readonly sending = new Set<string>();
 
   constructor(private readonly host: SecondOpinionHost) {}
 
   /** What would be sent, for the line under the question. */
   async preview(taskId: string, eventId: string): Promise<SecondOpinionPreview> {
+    if (eventId.startsWith("worktree:")) {
+      const patch = await previewPatch(this.host, taskId, eventId.slice("worktree:".length));
+      return { patch, files: patch.changes.map((f) => f.path), leftOut: patch.exclusions.length };
+    }
     const { workspace, events, reply } = this.source(taskId, eventId);
     const changes = await collectChanges(events, reply.id, workspace);
     return { files: changes.files.map((file) => file.path), leftOut: changes.leftOut };
@@ -94,6 +108,32 @@ export class SecondOpinionService {
     input: SecondOpinionStartInput,
     { fromMainWindow }: { fromMainWindow: boolean },
   ): Promise<SecondOpinionView> {
+    if (input.patch) {
+      const task = this.host.getTask(input.taskId);
+      if (!task) throw new Error("This task no longer exists.");
+      this.assertNoneRunning(task.id);
+      const preview = await previewPatch(this.host, task.id, input.patch.revision);
+      const { scope, message } = preparePatchRequest(preview, input);
+      const config = reviewerConfig(task.agentConfig, {
+        patch: scope,
+        files: [],
+        reviewer: input.reviewer,
+        eventId: input.eventId,
+        replyId: input.eventId,
+        question: input.question?.trim(),
+      });
+      this.host.validateReviewer?.(config);
+      const latest = await this.host.getCandidate?.(task.id);
+      if (latest?.candidate.revision !== scope.revision)
+        throw new Error("This revision changed. Review it again.");
+      this.assertNoneRunning(task.id);
+      const review = this.host.createReview(task, {
+        title: `Review ${scope.branch} · ${scope.head.slice(0, 8)}`.slice(0, TITLE_MAX),
+        agentConfig: config,
+      });
+      this.host.carryUntrustedSources(task.id, review.id);
+      return this.begin(review, message, fromMainWindow);
+    }
     const { task, workspace, events, reply } = this.source(input.taskId, input.eventId);
     this.assertNoneRunning(task.id);
     const changes = await collectChanges(events, reply.id, workspace);
@@ -129,6 +169,10 @@ export class SecondOpinionService {
       leftOut: changes.leftOut,
       diff,
     });
+    return this.begin(review, message, fromMainWindow);
+  }
+
+  private begin(review: Task, message: string, fromMainWindow: boolean) {
     this.starting.add(review.id);
     void this.host
       .sendRequest(review.id, message, { fromMainWindow })
@@ -137,8 +181,23 @@ export class SecondOpinionService {
     return this.view(this.host.getTask(review.id) ?? review);
   }
 
-  async list(taskId: string): Promise<SecondOpinionView[]> {
-    return Promise.all(this.host.findReviews(taskId).map((review) => this.view(review)));
+  /** Let Work skip Git and transcript reads on unchecked tasks with no patch reviews. */
+  hasPatchReviews(taskId: string): boolean {
+    return this.host
+      .findReviews(taskId)
+      .some((review) => !!review.agentConfig?.secondOpinion?.patch);
+  }
+
+  async list(taskId: string, knownRevision?: string): Promise<SecondOpinionView[]> {
+    const reviews = this.host.findReviews(taskId);
+    // A single host inspection is sufficient even with many historical reviewers.
+    const revision =
+      knownRevision ??
+      (reviews.some((r) => r.agentConfig?.secondOpinion?.patch)
+        ? ((await this.host.getCandidate?.(taskId).catch(() => undefined))?.candidate.revision ??
+          "unavailable")
+        : undefined);
+    return Promise.all(reviews.map((review) => this.view(review, revision)));
   }
 
   /** The session a review belongs to, for the check that the caller may manage it. */
@@ -156,7 +215,21 @@ export class SecondOpinionService {
     { id, points }: SecondOpinionSendInput,
     { fromMainWindow }: { fromMainWindow: boolean },
   ): Promise<void> {
+    if (this.sending.has(id)) throw new Error("These points are already being sent.");
+    this.sending.add(id);
+    try {
+      await this.returnFindings(id, points, fromMainWindow);
+    } finally {
+      this.sending.delete(id);
+    }
+  }
+
+  private async returnFindings(id: string, points: number[], fromMainWindow: boolean) {
     const { task, config, sessionId } = this.review(id);
+    if (points.some((p) => config.sent?.includes(p)))
+      throw new Error("A selected finding was already sent.");
+    if (config.patch && (await this.stalePatch(sessionId, config)))
+      throw new Error("The branch changed. Request a new review before returning points.");
     const { result } = this.read(task);
     const chosen = (result?.points ?? []).filter((point) => points.includes(point.number));
     if (chosen.length === 0 || chosen.length !== new Set(points).size) {
@@ -309,7 +382,16 @@ export class SecondOpinionService {
     };
   }
 
-  private async view(task: Task): Promise<SecondOpinionView> {
+  private async stalePatch(sessionId: string, config: SecondOpinionConfig) {
+    try {
+      const context = await this.host.getCandidate?.(sessionId);
+      return !context || config.patch?.revision !== context.candidate.revision;
+    } catch {
+      return true;
+    }
+  }
+
+  private async view(task: Task, knownRevision?: string): Promise<SecondOpinionView> {
     const { config, sessionId } = this.review(task.id);
     const { active, finished, failure, ...read } = this.read(task);
     const status: SecondOpinionStatus = finished
@@ -334,7 +416,14 @@ export class SecondOpinionService {
         : {}),
       ...read,
       sent: config.sent ?? [],
-      stale: workspace ? await filesChangedSince(workspace.path, config.files) : false,
+      ...(config.patch ? { patch: config.patch } : {}),
+      stale: config.patch
+        ? knownRevision
+          ? knownRevision !== config.patch.revision
+          : await this.stalePatch(sessionId, config)
+        : workspace
+          ? await filesChangedSince(workspace.path, config.files)
+          : false,
     };
   }
 }
@@ -375,7 +464,7 @@ export function reviewerConfig(
     reviewPolicy: "off",
     entropySweepPolicy: "off",
     worktreeMode: "local",
-    allowedTools: REVIEWER_TOOLS,
+    allowedTools: secondOpinion.patch ? [] : REVIEWER_TOOLS,
     toolRestrictions: getReadOnlyExecutionToolRestrictions(),
     ...(reviewer.runtime
       ? {

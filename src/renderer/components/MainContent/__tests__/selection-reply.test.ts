@@ -1,5 +1,42 @@
 import { describe, expect, it } from "vitest";
-import { createSelectionQuote, getSelectionReplySource } from "../selection-reply";
+import {
+  createSelectionQuote,
+  getSelectionReplySource,
+  movePassageCaret,
+} from "../selection-reply";
+
+describe("keyboard passage selection", () => {
+  const value = "a👩🏾‍💻e\u0301";
+  const middle = value.length - 2;
+  const cursor = { value, selectionStart: 1, selectionEnd: 1, selectionDirection: "none" as const };
+  it("extends by one complete emoji and one combined letter", () => {
+    expect(movePassageCaret(cursor, "ArrowRight", true)).toEqual({
+      start: 1,
+      end: middle,
+      backward: false,
+    });
+    expect(movePassageCaret({ ...cursor, selectionEnd: middle }, "ArrowRight", true)).toEqual({
+      start: 1,
+      end: value.length,
+      backward: false,
+    });
+  });
+  it("preserves the anchor when moving back and collapses the selected range on a plain arrow", () => {
+    const reverse = { ...cursor, selectionStart: middle, selectionEnd: middle };
+    expect(movePassageCaret(reverse, "ArrowLeft", true)).toEqual({
+      start: 1,
+      end: middle,
+      backward: true,
+    });
+    expect(
+      movePassageCaret(
+        { ...cursor, selectionEnd: middle, selectionDirection: "backward" },
+        "ArrowRight",
+        false,
+      ),
+    ).toEqual({ start: middle, end: middle, backward: false });
+  });
+});
 
 function fakeSource(dataset: Record<string, string> = {}) {
   return { dataset, nodeType: 1 } as unknown as HTMLElement;

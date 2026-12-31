@@ -1486,9 +1486,17 @@ a,
 .spreadsheet-resizable-sidebar {
   display: flex;
   flex: 0 0 auto;
-  /* --workbench-reserved-right: room for a docked task panel to the sidebar's right. */
-  min-width: min(420px, max(0px, calc(100% - 398px - var(--workbench-reserved-right, 0px))));
-  max-width: max(0px, calc(100% - 398px - var(--workbench-reserved-right, 0px)));
+  /* --workbench-reserved-right: room for a docked task panel to the sidebar's right. The rest is
+     390px for the conversation, 8px for the divider and 420px for the sidebar. With less, the two
+     columns shrink in that proportion (getResizableSidebarWidthConstraints). */
+  --workbench-columns: calc(100% - 8px - var(--workbench-reserved-right, 0px));
+  --workbench-max: max(
+    0px,
+    calc(var(--workbench-columns) - 390px),
+    calc(var(--workbench-columns) * 420 / 810)
+  );
+  min-width: min(420px, var(--workbench-max));
+  max-width: var(--workbench-max);
   min-height: 0;
   height: 100%;
 }
@@ -2267,6 +2275,30 @@ a,
   height: 100%;
   object-fit: contain;
   filter: drop-shadow(0 18px 28px rgba(20, 31, 52, 0.14));
+}
+
+.pane-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  background: var(--color-bg-primary);
+}
+
+/* Words that say something still loads. Most loads end before they can be read, so they wait a
+   moment and don't flash. */
+.loading-note {
+  animation: loading-note-in 160ms ease-out 400ms both;
+}
+
+@keyframes loading-note-in {
+  from {
+    opacity: 0;
+  }
 }
 
 @keyframes task-view-logo-fade {
@@ -8054,29 +8086,8 @@ a,
 
 /* Responsive adjustments */
 @media (max-width: 768px) {
-  .settings-page-layout {
-    flex-direction: column;
-  }
-
-  .settings-sidebar {
-    width: 100%;
-    flex-direction: row;
-    flex-wrap: wrap;
-    border-right: none;
-    border-bottom: 1px solid var(--color-border);
-    padding: 12px;
-  }
-
-  .settings-nav-item {
-    flex: 1;
-    min-width: 120px;
-    justify-content: center;
-    padding: 8px 12px;
-    font-size: 13px;
-  }
-
   .settings-content {
-    padding: 20px;
+    padding: 32px 20px 20px;
   }
 }
 
@@ -8879,124 +8890,97 @@ a,
   position: fixed;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   z-index: var(--layer-toast);
   pointer-events: none;
 }
 
-/* Regular notifications: top-right, below window controls — constrained to right sidebar width */
+/* Regular notifications: top-right, 8px inside the page below the title bar */
 .toast-container-top-right {
-  top: 48px;
+  top: 56px;
   right: 16px;
-  align-items: flex-end;
-  max-width: calc(var(--right-panel-width) - 16px);
-}
-
-.toast-container-top-right .toast {
-  min-width: 180px;
-  max-width: 100%;
+  width: min(320px, calc(100vw - 32px));
 }
 
 /* Approval / shell-authorization notifications: centered */
 .toast-container-center {
   top: 50%;
   left: 50%;
+  width: min(360px, calc(100vw - 32px));
   transform: translate(-50%, -50%);
-  align-items: center;
 }
 
 .toast {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 10px 12px 14px;
   background: var(--color-bg-elevated);
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
   backdrop-filter: blur(16px) saturate(180%);
   -webkit-backdrop-filter: blur(16px) saturate(180%);
-  min-width: 280px;
-  max-width: 400px;
-  animation: slideInRight 0.3s var(--ease-out);
+  animation: toast-in 0.2s var(--ease-out);
   pointer-events: auto;
 }
 
-@keyframes slideInRight {
+@keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateX(100%);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateX(0);
+    transform: translateY(-6px);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  @keyframes slideInRight {
+  @keyframes toast-in {
     from {
       opacity: 0;
     }
   }
 }
 
-.toast-success {
-  border-left: 3px solid var(--color-success);
-}
-
-.toast-error {
-  border-left: 3px solid var(--color-error);
-}
-
-.toast-info {
-  border-left: 3px solid var(--color-accent);
-}
-
+/* The icon alone carries the status colour. It sits on the title's first line. */
 .toast-icon {
-  width: 24px;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  font-size: 12px;
-  font-weight: 700;
   flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .toast-icon-success {
-  background: var(--color-success);
-  color: white;
+  color: var(--color-success);
 }
 
 .toast-icon-error {
-  background: var(--color-error);
-  color: white;
+  color: var(--color-error);
+}
+
+.toast-icon-warning,
+.toast-icon-star {
+  color: var(--color-warning);
 }
 
 .toast-icon-info {
-  background: var(--color-accent);
-  color: var(--color-bg-primary);
+  color: var(--color-text-secondary);
 }
 
 .toast-content {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .toast-title {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
+  line-height: 18px;
   color: var(--color-text-primary);
-  margin-bottom: 2px;
 }
 
 .toast-message {
+  margin-top: 2px;
   font-size: 12px;
   color: var(--color-text-secondary);
-  line-height: 1.4;
+  line-height: 17px;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
@@ -9006,6 +8990,9 @@ a,
 .toast-dismiss {
   width: 24px;
   height: 24px;
+  /* Centres the button on the title line without making the toast taller. */
+  margin: -3px 0;
+  padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -9013,7 +9000,7 @@ a,
   border: none;
   color: var(--color-text-muted);
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: 6px;
   flex-shrink: 0;
   transition:
     background 0.15s ease,
@@ -9025,61 +9012,46 @@ a,
   color: var(--color-text-primary);
 }
 
-.toast-with-action {
-  flex-wrap: wrap;
-}
-
-/* Completion-with-outputs: clearer hierarchy, primary CTA stands out */
-.toast-success.toast-with-action .toast-message {
-  font-weight: 500;
-  color: var(--color-text-primary);
-  -webkit-line-clamp: 2;
-}
-
 .toast-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   margin-top: 10px;
 }
 
+/* Same pills as the approval card (.input-request-submit and -dismiss). */
 .toast-action-btn {
-  padding: 6px 12px;
-  background: var(--color-accent);
-  color: white;
-  border: none;
-  border-radius: 6px;
-  font-size: 12px;
+  height: 28px;
+  padding: 0 12px;
+  background: var(--color-text-primary);
+  color: var(--color-bg-primary);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
   transition:
-    background 0.15s var(--ease-out),
-    transform 0.1s var(--ease-out);
-}
-
-.toast-action-btn:active {
-  transform: scale(0.98);
+    background 0.12s ease,
+    opacity 0.12s ease;
 }
 
 .toast-action-btn:hover {
-  background: var(--color-accent-hover);
+  opacity: 0.88;
 }
 
 .toast-action-btn-secondary {
-  background: var(--color-bg-hover);
+  border-color: var(--color-border);
+  background: transparent;
   color: var(--color-text-primary);
 }
 
 .toast-action-btn-secondary:hover {
-  background: var(--color-bg-tertiary);
+  background: var(--color-bg-hover);
+  opacity: 1;
 }
 
 .toast-action-btn-danger {
   background: var(--color-error);
-}
-
-.toast-action-btn-danger:hover {
-  background: #dc2626;
 }
 
 /* ===== Quick Task FAB ===== */
@@ -12694,7 +12666,7 @@ a,
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.6;
-  white-space: pre-wrap;
+  white-space: var(--cw-code-white-space, pre-wrap);
   word-break: break-word;
   color: var(--color-text);
   background: var(--color-bg-input);
@@ -12853,6 +12825,7 @@ a,
 
 /* JSON tree */
 .file-viewer-json-tree {
+  overflow-x: auto;
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.55;
@@ -12874,7 +12847,7 @@ a,
   align-items: baseline;
   gap: 6px;
   padding-right: 8px;
-  white-space: pre-wrap;
+  white-space: var(--cw-code-white-space, pre-wrap);
   word-break: break-word;
 }
 
@@ -16042,19 +16015,6 @@ a,
       opacity: 0;
     }
   }
-}
-
-.onboarding-section {
-  margin-bottom: 28px;
-}
-
-.onboarding-section h3 {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text-secondary);
-  margin-bottom: 16px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
 
 .onboarding-provider-name {
@@ -21738,11 +21698,6 @@ a,
   font-family: var(--font-ui);
 }
 
-.density-focused .toast {
-  font-family: var(--font-ui);
-  border-radius: 10px;
-}
-
 .step-indicator {
   width: 16px;
   text-align: center;
@@ -21765,11 +21720,11 @@ a,
 }
 
 /* ============================================
-   Windows Platform Overrides
-   On Windows, vibrancy/transparency is not available.
+   Windows and Linux Overrides
+   On Windows and Linux, vibrancy/transparency is not available.
    Use fully opaque backgrounds — no alpha channels.
    ============================================ */
-html.platform-win32 {
+html:is(.platform-win32, .platform-linux) {
   --color-bg: #1a1a1c;
   --color-bg-primary: #1e1e1e;
   --color-bg-darker: #0f0f0f;
@@ -21783,7 +21738,7 @@ html.platform-win32 {
   --color-bg-glass-hover: #2a2a2a;
 }
 
-html.platform-win32.theme-light {
+html:is(.platform-win32, .platform-linux).theme-light {
   --color-bg: #f0f0f2;
   --color-bg-primary: #ffffff;
   --color-bg-darker: #f5f5f7;
@@ -21796,19 +21751,19 @@ html.platform-win32.theme-light {
   --color-bg-glass-hover: #eeeeee;
 }
 
-/* Windows: body and app container must be opaque (no vibrancy) */
-html.platform-win32 body {
+/* Body and app container must be opaque (no vibrancy) */
+html:is(.platform-win32, .platform-linux) body {
   background-color: var(--color-bg);
 }
 
-html.platform-win32 .app {
+html:is(.platform-win32, .platform-linux) .app {
   background: var(--color-bg);
 }
 
-/* Windows: disable backdrop-filter (nothing to blur without vibrancy) */
-html.platform-win32 .sidebar,
-html.platform-win32 .main-content,
-html.platform-win32 .right-panel {
+/* Disable backdrop-filter (nothing to blur without vibrancy) */
+html:is(.platform-win32, .platform-linux) .sidebar,
+html:is(.platform-win32, .platform-linux) .main-content,
+html:is(.platform-win32, .platform-linux) .right-panel {
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
@@ -21824,7 +21779,8 @@ html.platform-native-frame {
 }
 
 html.platform-native-frame .title-bar {
-  position: static;
+  /* In the flow, and still what the session header inside it is placed against. */
+  position: relative;
   z-index: auto;
   height: 38px;
   min-height: 38px;
@@ -23339,7 +23295,6 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
   color: var(--color-text-muted);
   font-size: 14px;
   font-family: var(--font-ui);
-  animation: sc-fade-in 0.24s var(--ease-out);
 }
 
 /* ==================== CRITICAL TASK COMPOSER STARTUP STYLES ==================== */
@@ -24018,8 +23973,10 @@ html.platform-darwin.theme-light .sidebar.cli-sidebar {
   display: none;
 }
 
+/* This is a fallback. Keep the input exclusions from raising specificity above
+   the transcript, side-chat and code editors' own typography rules. */
 html
-  :is(
+  :where(
     input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
     textarea,
     select,
@@ -24036,13 +23993,8 @@ html
     .command-stdin-input,
     [role="textbox"]
   ) {
-  font-family: var(--font-google-sans);
+  font-family: var(--font-ui);
   font-variant-ligatures: none;
-  font-variation-settings:
-    "ROND" 0,
-    "slnt" 0,
-    "wdth" 92;
-  letter-spacing: 0;
 }
 /* ==================== END CRITICAL TASK COMPOSER STARTUP STYLES ==================== */
 

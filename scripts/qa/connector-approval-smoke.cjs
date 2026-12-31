@@ -4,6 +4,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { spawnSync } = require("node:child_process");
+
+require("./qa-temp.mjs").useQaTemp();
 const repo = path.resolve(__dirname, "../..");
 const fromBuild = (file) => require(path.join(repo, "dist/electron/electron", file));
 const phase = process.argv[2];

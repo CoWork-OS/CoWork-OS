@@ -1,0 +1,112 @@
+.workflow-review-facts {
+  font-size: 0.9rem;
+  line-height: 1.5;
+  margin: 0.75rem 0;
+  overflow-wrap: anywhere;
+}
+
+.workflow-review-facts dl {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  gap: 0.3rem 1rem;
+}
+
+.workflow-review-facts dt,
+.workflow-review-share span {
+  color: var(--color-text-secondary);
+}
+
+.workflow-review-facts a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  color: inherit;
+  font-weight: 500;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--color-accent);
+}
+
+dialog.workflow-review-dialog {
+  width: min(33rem, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
+  padding: clamp(16px, 4vw, 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--color-border);
+  border-radius: 16px;
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.workflow-review-dialog::backdrop {
+  background: rgb(0 0 0 / 48%);
+}
+
+.workflow-review-dialog header,
+.workflow-review-dialog footer,
+.workflow-review-share {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.workflow-review-dialog h2 {
+  font-size: 1.25rem;
+}
+.workflow-review-dialog h3 {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.workflow-review-dialog p {
+  margin-block: 0.75rem;
+}
+.workflow-review-dialog pre {
+  margin-block: 0.5rem 1rem;
+  padding: 12px;
+  border-radius: 8px;
+  background: var(--color-bg-secondary);
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.workflow-review-dialog .workflow-review-message {
+  font: inherit;
+}
+.workflow-review-dialog button {
+  min-height: 44px;
+  padding: 0.5rem 0.875rem;
+  border-radius: 9px;
+  border: 1px solid var(--color-border);
+  background: var(--color-bg-secondary);
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+}
+.workflow-review-dialog button:hover {
+  background: var(--color-bg-hover);
+}
+.workflow-review-dialog button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.workflow-review-dialog button.workflow-review-confirm {
+  background: var(--color-text-primary);
+  color: var(--color-bg-primary);
+}
+.workflow-review-share span {
+  flex: 1 1 10rem;
+  font-size: 0.8rem;
+}
+.workflow-review-dialog footer {
+  justify-content: flex-end;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--color-border);
+}

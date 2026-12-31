@@ -27,7 +27,7 @@ const SECTIONS = [
     title: "Recommended",
     items: [
       "Start with restrictive workspace permissions.",
-      "Limit agent capabilities in Settings → Guardrails.",
+      "Limit agent capabilities in Settings → Security → Safety Limits.",
       "Use pairing codes and allowlists for messaging channels.",
       "Read each approval request before allowing it.",
       "Keep sensitive files outside your workspace.",

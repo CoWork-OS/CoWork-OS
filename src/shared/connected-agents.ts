@@ -1,0 +1,283 @@
+/**
+ * Agents the person installed and added in Settings > AI & Models > Agents. CoWork starts the
+ * program and talks to it over the Agent Client Protocol (docs/connected-agents.md). Shared
+ * types, IPC channels and pure helpers.
+ */
+import type { AccessProfileDefinition } from "./access-profiles";
+import { hasAccessProfileScope } from "./access-profiles";
+import { isClaudeCodeRuntime } from "./claude-code-runtime";
+import type { AgentConfig, ConnectedAgentRuntimeConfig } from "./types";
+
+export const CONNECTED_AGENT_IPC_CHANNELS = {
+  GET_STATE: "connectedAgents:getState",
+  ADD: "connectedAgents:add",
+  UPDATE: "connectedAgents:update",
+  REMOVE: "connectedAgents:remove",
+  CHECK: "connectedAgents:check",
+  SIGN_IN: "connectedAgents:signIn",
+  SET_NEW_SESSION: "connectedAgents:setNewSession",
+  SET_TASK_AGENT: "connectedAgents:setTaskAgent",
+  SEARCH_REGISTRY: "connectedAgents:searchRegistry",
+} as const;
+
+/** The programs CoWork knows how to start. The main process alone knows their commands. */
+export const CONNECTED_AGENT_PROGRAMS = [
+  "codex-acp",
+  "agy",
+  "muse",
+  "opencode",
+  "hermes",
+  "droid",
+  "copilot",
+  "cursor",
+  "grok",
+  "kiro",
+  "pi",
+] as const;
+export type ConnectedAgentProgram = (typeof CONNECTED_AGENT_PROGRAMS)[number];
+/** "registry": found in the public agent registry, started as it was listed when it was added. */
+export type ConnectedAgentKind = ConnectedAgentProgram | "registry";
+
+export const CONNECTED_AGENT_PROGRAM_LABELS: Record<ConnectedAgentProgram, string> = {
+  "codex-acp": "Codex ACP",
+  agy: "Antigravity",
+  muse: "Muse Code",
+  opencode: "OpenCode",
+  hermes: "Hermes Agent",
+  droid: "Factory Droid",
+  copilot: "GitHub Copilot",
+  cursor: "Cursor",
+  grok: "Grok Build",
+  kiro: "Kiro",
+  pi: "Pi",
+};
+
+/** Where each program's maker says how to install it. */
+export const CONNECTED_AGENT_LINKS: Record<ConnectedAgentProgram, string> = {
+  "codex-acp": "https://github.com/agentclientprotocol/codex-acp",
+  agy: "https://antigravity.google/docs/ide/extensions/acp/",
+  muse: "https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/",
+  opencode: "https://opencode.ai/docs/",
+  hermes: "https://github.com/NousResearch/hermes-agent",
+  droid: "https://docs.factory.ai/",
+  copilot: "https://github.com/github/copilot-cli",
+  cursor: "https://cursor.com/cli",
+  grok: "https://x.ai/cli",
+  kiro: "https://kiro.dev/docs/cli/",
+  pi: "https://github.com/svkozak/pi-acp",
+};
+
+/** These programs use their own installed sign-in. CoWork does not offer a
+ * custom environment or an alternate executable for them. */
+export const INSTALLED_AGENT_SETUP: Partial<
+  Record<
+    ConnectedAgentKind,
+    {
+      description: string;
+      signIn: string;
+    }
+  >
+> = {
+  "codex-acp": {
+    description:
+      "Requires the separate codex-acp adapter. The Codex CLI alone supports delegation.",
+    signIn: "Sign in with Codex in your terminal, then check the adapter again.",
+  },
+  agy: {
+    description: "Requires an Antigravity CLI release with agy acp.",
+    signIn: "Sign in with the Antigravity CLI in your terminal, then check again.",
+  },
+  muse: {
+    description: "Experimental. Requires a Muse Code release with muse acp enabled.",
+    signIn: "Sign in with Muse Code in your terminal, then check again.",
+  },
+};
+
+/** What else a program needs, said beside its name. */
+export const CONNECTED_AGENT_NEEDS: Partial<Record<ConnectedAgentKind, string>> = {
+  pi: "Requires Pi 0.99 or later and the separate pi-acp adapter, which is not made by Pi's authors.",
+};
+
+export function allowsAgentVariables(program: ConnectedAgentKind): boolean {
+  return INSTALLED_AGENT_SETUP[program] === undefined;
+}
+
+export const MAX_CONNECTED_AGENTS = 20;
+export const MAX_CONNECTED_AGENT_NAME = 40;
+export const MAX_AGENT_VARIABLES = 20;
+export const MAX_AGENT_VARIABLE_VALUE = 8_192;
+
+/** What to say before an agent is added. */
+export const CONNECTED_AGENT_NOTICE: readonly string[] = [
+  "The agent runs outside CoWork's sandbox, with its own sign-in, settings and tools. Usage counts against its own account.",
+  "The agent decides itself what it asks about. CoWork answers those questions by your permission rules, but it can't see or stop what the agent doesn't ask about.",
+  "So an agent works only in sessions with Full access, and only on messages you send yourself in this app.",
+];
+
+/** A choice the agent offers for a session, such as its model. */
+export interface ConnectedAgentOption {
+  id: string;
+  kind: "model" | "model_config" | "speed" | "thought_level";
+  name: string;
+  /** What the agent uses when nothing is chosen. */
+  current: string;
+  values: Array<{ value: string; name: string; description?: string }>;
+}
+
+/** The person's choices, by option id. A missing one is left to the agent. */
+export type ConnectedAgentChoices = Record<string, string>;
+
+/** Options returned after selecting a particular model, excluding the model list itself. */
+export interface ConnectedAgentModelOptions {
+  model: string;
+  options: ConnectedAgentOption[];
+}
+
+export function optionsForModel(
+  agent: Pick<ConnectedAgentView, "options" | "modelOptions">,
+  choices: ConnectedAgentChoices,
+): ConnectedAgentOption[] {
+  const model = agent.options.find((option) => option.kind === "model");
+  if (!model || !model.values.some(({ value }) => value === choices[model.id]))
+    return agent.options;
+  const selected = agent.modelOptions?.find((entry) => entry.model === choices[model.id]);
+  return selected ? [model, ...selected.options] : agent.options;
+}
+
+export interface ConnectedAgentSignIn {
+  id: string;
+  name: string;
+  description?: string;
+  /** To run in the person's own terminal. Without it, CoWork asks the agent to sign in. */
+  command?: string;
+}
+
+export interface ConnectedAgentStatus {
+  state: "unchecked" | "ready" | "sign_in" | "not_installed" | "failed";
+  version?: string;
+  /** The agent's own words on what went wrong, without secrets. */
+  message?: string;
+  signIn: ConnectedAgentSignIn[];
+  checkedAt?: number;
+}
+
+/** One added agent, as the window sees it: never the value of a variable. */
+export interface ConnectedAgentView {
+  id: string;
+  program: ConnectedAgentKind;
+  /** For an agent from the registry: what CoWork starts, for example "goose acp". */
+  command?: string;
+  name: string;
+  enabled: boolean;
+  /** It may use the person's connectors and skills. */
+  sharesTools?: boolean;
+  variables: string[];
+  status: ConnectedAgentStatus;
+  options: ConnectedAgentOption[];
+  modelOptions?: ConnectedAgentModelOptions[];
+  /** The last choices, for the next new session. */
+  choices: ConnectedAgentChoices;
+}
+
+export interface ConnectedAgentsState {
+  agents: ConnectedAgentView[];
+  /** The known programs, and whether each is installed here. */
+  programs: Array<{ program: ConnectedAgentProgram; installed: boolean }>;
+  /** The agent the next new session starts in; null for one of the models. */
+  chosen: string | null;
+}
+
+/**
+ * What to add: a program CoWork knows, or a registry entry. `starts` is what its row showed; the
+ * entry is refused when it would start differently now. It is never run.
+ */
+export type ConnectedAgentAddition =
+  | { program: ConnectedAgentProgram }
+  | { registryId: string; starts: string };
+
+/** One agent of the public registry, as the window sees it. */
+export interface RegistryAgentView {
+  id: string;
+  name: string;
+  description: string;
+  authors: string;
+  license: string;
+  /** An https address, when the entry has one. */
+  website?: string;
+  /** The variables, installed program and arguments; undefined when it wasn't found. */
+  starts?: string;
+  /** When it wasn't found: for the person's own terminal, if it comes from a package manager. */
+  install?: string;
+}
+
+export interface ConnectedAgentUpdate {
+  id: string;
+  name?: string;
+  enabled?: boolean;
+  sharesTools?: boolean;
+  setVariable?: { name: string; value: string };
+  removeVariable?: string;
+}
+
+/** What the next new session starts in, and the choices for it. */
+export interface ConnectedAgentNewSession {
+  agentId: string | null;
+  choices?: ConnectedAgentChoices;
+}
+
+export interface ConnectedAgentForTask {
+  taskId: string;
+  agentId: string;
+  choices: ConnectedAgentChoices;
+}
+
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
+/** They change which program or library is loaded, or belong to CoWork itself. */
+const REFUSED_VARIABLE =
+  /^(?:PATH|HOME|USERPROFILE|SHELL|IFS|ENV|BASH_ENV|PERL5.*|RUBYOPT|RUBYLIB|PYTHON.*|PI_ACP_PI_COMMAND|NODE_.*|NPM_CONFIG_.*|BUN_.*|DENO_.*|JAVA_TOOL_OPTIONS|LD_.*|DYLD_.*|COWORK_.*|ELECTRON_.*|VITE_.*)$/i;
+
+/** Why a variable can't be set for an agent, or null when it can. */
+export function agentVariableProblem(name: string): string | null {
+  if (!VARIABLE_NAME.test(name)) {
+    return "Use letters, digits and underscores for the variable's name.";
+  }
+  if (REFUSED_VARIABLE.test(name)) {
+    return `${name} can't be set here, because it changes which code the agent runs.`;
+  }
+  return null;
+}
+
+export function getConnectedAgentRuntime(
+  config: AgentConfig | null | undefined,
+): ConnectedAgentRuntimeConfig | null {
+  const runtime = config?.externalRuntime;
+  return runtime?.kind === "agent" ? runtime : null;
+}
+
+/**
+ * Whether the session runs in a program with the person's own account: Claude Code or an added
+ * agent. Only a turn the person starts in the app's window may run there, and its conversation is
+ * never sent to one of CoWork's own models on the side.
+ */
+export function isPersonalRuntime(config: AgentConfig | null | undefined): boolean {
+  return isClaudeCodeRuntime(config) || getConnectedAgentRuntime(config) !== null;
+}
+
+/** The name to show for a session's runtime. */
+export function personalRuntimeName(config: AgentConfig | null | undefined): string {
+  if (isClaudeCodeRuntime(config)) return "Claude Code";
+  return getConnectedAgentRuntime(config)?.name || "The agent";
+}
+
+/** Whether a profile is Full access without any limit, the only one an added agent takes. */
+export function allowsConnectedAgent(profile: AccessProfileDefinition): boolean {
+  return (
+    profile.sandbox === "danger-full-access" &&
+    !hasAccessProfileScope(profile) &&
+    profile.network !== "disabled" &&
+    profile.shellAccess !== false
+  );
+}
+
+export const connectedAgentAccessMessage = (name: string): string =>
+  `${name} runs outside CoWork's sandbox and decides itself what to ask, so it works only with Full access. Choose Full access, or pick another model.`;

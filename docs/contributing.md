@@ -35,6 +35,8 @@ CoWork OS has two extension points. Pick the smaller one that works.
 
 Skills must pass `npm run skills:check`. New tools must explain in their description **when** to use them, go through the tool policy in `src/electron/security/`, and never bypass approval checks.
 
+To add a model provider, an MCP server, a connector or a skill, follow [Adding an Integration](adding-integrations.md). It lists every file to change and what to say in the pull request.
+
 ## Development setup
 
 You need Node.js 24 or later, npm 10 or later, Git, and macOS or Windows for the desktop app.

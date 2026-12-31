@@ -311,7 +311,8 @@ describe("bounded turn-local artifact checks", () => {
   });
   it("reviews a write stamped a coarse clock tick before it started, not an older file", async () => {
     const { session, onVerifiedCsv } = setup();
-    const since = Date.now();
+    // Keep both mtimes off whole seconds, which modifiedSince treats as one-second ranges.
+    const since = 1_765_800_000_500;
     for (const [file, ageMs] of [
       ["fresh.csv", 10],
       ["older.csv", 150],

@@ -65,6 +65,7 @@ export const ManagedSessionRepository = serviceRepositoryFacade<
 const MANAGED_SESSION_EVENT_METHODS = [
   "create",
   "findById",
+  "listHandoffReceipts",
   "listBySessionId",
   "hasSourceTaskEvent",
 ] as const;

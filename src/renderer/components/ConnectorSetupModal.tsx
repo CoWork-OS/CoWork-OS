@@ -410,7 +410,7 @@ export function ConnectorSetupModal({
           <div className="registry-details-title">
             <h3>{serverName} Setup</h3>
           </div>
-          <button className="mcp-modal-close" onClick={onClose}>
+          <button className="mcp-modal-close" onClick={onClose} aria-label="Close">
             <svg
               width="20"
               height="20"

@@ -62,7 +62,8 @@ function computeScheduledRunAtMs(schedule: CronSchedule, nowMs: number): number 
  * - "* * * * *" - Every minute
  * - "0 * * * *" - Every hour
  * - "0 9 * * *" - Daily at 9:00 AM
- * - "0 9 * * 1-5" - Weekdays at 9:00 AM
+ * - "0 9 * * 1-5" or "0 9 * * MON-FRI" - Weekdays at 9:00 AM
+ * - "0 9 * * 0", "0 9 * * 7" or "0 9 * * SUN" - Sundays at 9:00 AM
  * - "0 0 1 * *" - First of every month
  * - "0/15 * * * *" - Every 15 minutes (step syntax)
  */
@@ -79,8 +80,8 @@ function computeNextCronRun(expr: string, now: Date, tz?: string): number | unde
   const minutes = parseField(minuteExpr, 0, 59);
   const hours = parseField(hourExpr, 0, 23);
   const days = parseField(dayExpr, 1, 31);
-  const months = parseField(monthExpr, 1, 12);
-  const dows = parseField(dowExpr, 0, 6); // 0 = Sunday
+  const months = parseMonthField(monthExpr);
+  const dows = parseDayOfWeekField(dowExpr);
 
   if (!minutes || !hours || !days || !months || !dows) {
     console.warn("[Cron] Failed to parse cron expression:", expr);
@@ -204,11 +205,39 @@ function getCronDateParts(date: Date, timeZone?: string): CronDateParts | null {
   }
 }
 
+const MONTH_NAMES = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+const DAY_NAMES = "sun mon tue wed thu fri sat".split(" ");
+
+/** Writes three-letter names as numbers, in any case. Other words stay, so the field is refused. */
+function namesToNumbers(field: string, names: string[], first: number): string {
+  return field.replace(/(?<![a-z\d])[a-z]{3}(?![a-z\d])/gi, (word) => {
+    const index = names.indexOf(word.toLowerCase());
+    return index < 0 ? word : String(index + first);
+  });
+}
+
+function parseMonthField(field: string): Set<number> | null {
+  return parseField(namesToNumbers(field, MONTH_NAMES, 1), 1, 12);
+}
+
+/** Sunday is 0. It is also 7, which lets a range end on it: "5-7" and "FRI-SUN". */
+function parseDayOfWeekField(field: string): Set<number> | null {
+  const numeric = namesToNumbers(field.replace(/-sun(?![a-z\d])/gi, "-7"), DAY_NAMES, 0);
+  const days = parseField(numeric.replace(/(?<![\d/-])7(?![\d/-])/g, "0"), 0, 6, 7);
+  if (days?.delete(7)) days.add(0);
+  return days;
+}
+
 /**
  * Parse a cron field into a set of allowed values
  * Supports: *, N, N-M, N/step, *, /step
  */
-function parseField(field: string, min: number, max: number): Set<number> | null {
+function parseField(
+  field: string,
+  min: number,
+  max: number,
+  maxRangeEnd = max,
+): Set<number> | null {
   const values = new Set<number>();
 
   // Split by comma for multiple values
@@ -237,7 +266,7 @@ function parseField(field: string, min: number, max: number): Set<number> | null
       const step = rangeMatch[3] ? parseInt(rangeMatch[3], 10) : 1;
 
       if (isNaN(start) || isNaN(end) || isNaN(step) || step < 1) return null;
-      if (start < min || end > max || start > end) return null;
+      if (start < min || end > maxRangeEnd || start > end) return null;
 
       for (let i = start; i <= end; i += step) {
         values.add(i);
@@ -287,8 +316,8 @@ export function validateCronExpression(expr: string): boolean {
     parseField(minute, 0, 59) !== null &&
     parseField(hour, 0, 23) !== null &&
     parseField(day, 1, 31) !== null &&
-    parseField(month, 1, 12) !== null &&
-    parseField(dow, 0, 6) !== null
+    parseMonthField(month) !== null &&
+    parseDayOfWeekField(dow) !== null
   );
 }
 

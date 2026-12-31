@@ -4,6 +4,7 @@ import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { dedupeOutputPaths, getUndoneFilePaths, isSameOutputPath } from "../../utils/task-outputs";
 import { getSidePanelViewerKind } from "../../utils/open-file-in-panel";
 import { isScratchOutputPath } from "../../../shared/scratch-paths";
+import { committedOutputs } from "../../utils/commit-outputs";
 import {
   ARTIFACT_REVIEW_LIMIT,
   isArtifactReview,
@@ -40,6 +41,8 @@ function normalizeOutputPath(raw: unknown): string {
 /** Paths an event says the agent wrote, split into newly created and changed files. */
 function getWrittenPaths(event: TaskEvent): { created: string[]; updated: string[] } {
   const effectiveType = getEffectiveTaskEventType(event);
+  if (effectiveType === "worktree_committed")
+    return { created: [], updated: committedOutputs(event) };
   if (effectiveType === "file_created") {
     if (event.payload?.type === "directory") return { created: [], updated: [] };
     const filePath = normalizeOutputPath(event.payload?.path);
@@ -92,7 +95,12 @@ function summarizeTurn(
     for (const name of [...written.created, ...written.updated]) {
       const key = normalizeWorkspacePathKey(workspacePath, name);
       // A display artifact can mirror an earlier host write without its digest.
-      if (type === "artifact_created" && latestWrites.has(key) && !event.payload?.sha256) continue;
+      if (
+        (type === "artifact_created" || type === "worktree_committed") &&
+        latestWrites.has(key) &&
+        !event.payload?.sha256
+      )
+        continue;
       latestWrites.set(key, event);
       reviews.delete(key);
     }
@@ -213,6 +221,24 @@ export function collectTurnOutputSummaries(
     if (summary) summaries.push(summary);
   });
   return summaries;
+}
+
+/** Fold the session list only if the final answer already lists exactly these files.
+ * Earlier turns, removals and delivery summaries may contain additional outputs. */
+export function repeatsFinalTurnFiles(
+  events: TaskEvent[],
+  files: readonly { path: string; action: string }[],
+  workspacePath?: string,
+): boolean {
+  if (!workspacePath || !files.length || files.some((file) => file.action === "deleted"))
+    return false;
+  const last = collectTurnOutputSummaries(events, { isTaskWorking: false, workspacePath }).at(-1);
+  if (!last || last.endIndex !== events.length - 1 || files.length !== last.files.length)
+    return false;
+  const finalPaths = new Set(last.files.map((file) => file.path));
+  return files.every((file) =>
+    finalPaths.delete(normalizeWorkspacePathKey(workspacePath, file.path)),
+  );
 }
 
 /** Every non-scratch file the task created or changed, in first-write order. */

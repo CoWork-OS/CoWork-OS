@@ -43,7 +43,7 @@ export interface SeenPicture {
   pictureSource?: string;
 }
 
-interface Found {
+export interface FoundFile {
   file: string;
   modifiedAt: number;
   /** From an earlier turn. Only videos of these are kept: a later answer can point at one. */
@@ -51,7 +51,7 @@ interface Found {
 }
 
 /** Whether the text names the file, and not only another one that ends the same way. */
-function names(answer: string, file: string): boolean {
+export function namesFile(answer: string, file: string): boolean {
   const name = path.basename(file);
   for (let at = answer.indexOf(name); at >= 0; at = answer.indexOf(name, at + 1)) {
     const before = answer[at - 1] ?? " ";
@@ -80,11 +80,57 @@ interface RanCommand {
 
 /** Whether the command itself makes this file, going by a part that names it as its output. */
 function makes(command: string, file: string): boolean {
-  if (names(TYPED_SCRIPT.exec(command)?.[0] ?? "", file)) return true;
+  if (namesFile(TYPED_SCRIPT.exec(command)?.[0] ?? "", file)) return true;
   return command
     .split(/[;\n&|]+/)
     .map((part) => part.trim())
-    .some((part) => MAKER.test(part) && names(part.replace(/\s-i\s+\S+/g, " "), file));
+    .some((part) => MAKER.test(part) && namesFile(part.replace(/\s-i\s+\S+/g, " "), file));
+}
+
+/** A program may name the workspace by its real path, as with /var and /private/var. */
+export function resolveInWorkspace(root: string, file: string): string {
+  const target = path.resolve(root, file);
+  if (isPathStrictlyInside(root, target)) return target;
+  try {
+    const real = fsSync.realpathSync(root);
+    if (isPathStrictlyInside(real, target)) return path.join(root, path.relative(real, target));
+  } catch {
+    // The workspace is gone; nothing is inside it.
+  }
+  return target;
+}
+
+/**
+ * The files changed since a time, wherever they are in the folder, and the videos from before it.
+ * Hidden folders and those of package managers are left out.
+ */
+export async function findChangedFiles(root: string, since: number): Promise<FoundFile[]> {
+  const found: FoundFile[] = [];
+  let folders = [root];
+  let seen = 0;
+  for (let depth = 0; depth <= MAX_DEPTH && folders.length > 0; depth += 1) {
+    const next: string[] = [];
+    for (const folder of folders) {
+      const entries = await fs.readdir(folder, { withFileTypes: true }).catch(() => []);
+      for (const entry of entries) {
+        // Links are not followed: they can lead out of the workspace.
+        if (entry.name.startsWith(".") || (seen += 1) > MAX_ENTRIES) continue;
+        const file = path.join(folder, entry.name);
+        if (entry.isDirectory()) {
+          if (!SKIPPED_FOLDERS.has(entry.name)) next.push(file);
+        } else if (entry.isFile()) {
+          const stat = await fs.stat(file).catch(() => null);
+          if (!stat || stat.size === 0) continue;
+          const earlier = !modifiedSince(stat.mtimeMs, since);
+          if (!earlier || VIDEO.test(file)) {
+            found.push({ file, modifiedAt: stat.mtimeMs, earlier });
+          }
+        }
+      }
+    }
+    folders = next;
+  }
+  return found;
 }
 
 export class TurnFiles {
@@ -115,7 +161,7 @@ export class TurnFiles {
   }
 
   /** Whether the file came from the internet, so it is material and not what was made. */
-  private wasDownloaded({ file, modifiedAt }: Found): boolean {
+  private wasDownloaded({ file, modifiedAt }: FoundFile): boolean {
     const during = [...this.ran.values()].filter(
       // Some disks keep the time of a file in whole seconds or two.
       ({ from, to }) => modifiedAt >= from - 2_000 && modifiedAt <= to + 1_000,
@@ -180,9 +226,11 @@ export class TurnFiles {
 
   /** Reports what commands made, as the answer presents it. Returns the paths. */
   async finish(answer: string): Promise<string[]> {
-    const all = (await this.search()).sort((a, b) => b.modifiedAt - a.modifiedAt);
+    const all = (await findChangedFiles(this.root, this.startedAt)).sort(
+      (a, b) => b.modifiedAt - a.modifiedAt,
+    );
     const found = all.filter(({ file, earlier }) => !earlier && !this.reported.has(file));
-    let results = found.filter(({ file }) => names(answer, file));
+    let results = found.filter(({ file }) => namesFile(answer, file));
     if (!results.some(({ file }) => PICTURE.test(file) || VIDEO.test(file))) {
       // The answer names none, so take what is most likely the result and leave the pieces out.
       const made = found.filter((entry) => !this.wasDownloaded(entry));
@@ -209,8 +257,8 @@ export class TurnFiles {
    * and a path is no use to somebody who wants to watch it. Nothing new was made here, so this
    * is only the player, not a file of this turn.
    */
-  private playAgain(answer: string, all: Found[]): void {
-    const named = all.filter(({ file, earlier }) => earlier && names(answer, file));
+  private playAgain(answer: string, all: FoundFile[]): void {
+    const named = all.filter(({ file, earlier }) => earlier && namesFile(answer, file));
     // Two folders can hold the same name; the path tells them apart, else the newest is meant.
     const video = named.find(({ file }) => answer.includes(this.relative(file))) ?? named[0];
     if (!video) return;
@@ -223,51 +271,11 @@ export class TurnFiles {
     });
   }
 
-  /** The program may name the workspace by its real path, as with /var and /private/var. */
   private resolve(file: string): string {
-    const target = path.resolve(this.root, file);
-    if (isPathStrictlyInside(this.root, target)) return target;
-    try {
-      const real = fsSync.realpathSync(this.root);
-      if (isPathStrictlyInside(real, target)) {
-        return path.join(this.root, path.relative(real, target));
-      }
-    } catch {
-      // The workspace is gone; nothing is inside it.
-    }
-    return target;
+    return resolveInWorkspace(this.root, file);
   }
 
   private relative(file: string): string {
     return path.relative(this.root, file).split(path.sep).join("/");
-  }
-
-  private async search(): Promise<Found[]> {
-    const found: Found[] = [];
-    let folders = [this.root];
-    let seen = 0;
-    for (let depth = 0; depth <= MAX_DEPTH && folders.length > 0; depth += 1) {
-      const next: string[] = [];
-      for (const folder of folders) {
-        const entries = await fs.readdir(folder, { withFileTypes: true }).catch(() => []);
-        for (const entry of entries) {
-          // Links are not followed: they can lead out of the workspace.
-          if (entry.name.startsWith(".") || (seen += 1) > MAX_ENTRIES) continue;
-          const file = path.join(folder, entry.name);
-          if (entry.isDirectory()) {
-            if (!SKIPPED_FOLDERS.has(entry.name)) next.push(file);
-          } else if (entry.isFile()) {
-            const stat = await fs.stat(file).catch(() => null);
-            if (!stat || stat.size === 0) continue;
-            const earlier = !modifiedSince(stat.mtimeMs, this.startedAt);
-            if (!earlier || VIDEO.test(file)) {
-              found.push({ file, modifiedAt: stat.mtimeMs, earlier });
-            }
-          }
-        }
-      }
-      folders = next;
-    }
-    return found;
   }
 }

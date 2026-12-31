@@ -31,7 +31,6 @@ export interface SidebarStripItemsProps {
   onSelectTask: (id: string) => void;
   onNewProjectSession: (workspace: Workspace) => void;
   /** The panel reports these while it is open; the strip does while it is hidden. */
-  onKnownWorkspaces?: (workspaces: ReadonlyMap<string, Workspace>) => void;
   onProjectWorkspaceIdsChange?: (workspaceIds: string[]) => void;
   onSessionOrderChange?: (taskIds: readonly string[]) => void;
 }
@@ -118,7 +117,6 @@ function SidebarStripItemsComponent({
   unseenCompletedTaskIds,
   onSelectTask,
   onNewProjectSession,
-  onKnownWorkspaces,
   onProjectWorkspaceIdsChange,
   onSessionOrderChange,
 }: SidebarStripItemsProps) {
@@ -153,11 +151,6 @@ function SidebarStripItemsComponent({
     );
   }, [currentWorkspace, loaded]);
 
-  // Nothing is reported before the folders are known: an empty list would unload their sessions.
-  useEffect(() => {
-    if (!loaded) return;
-    onKnownWorkspaces?.(new Map(workspaces.map((workspace) => [workspace.id, workspace])));
-  }, [loaded, onKnownWorkspaces, workspaces]);
   const projectIdsKey = useMemo(
     () =>
       getStripWorkspaces(workspaces, settings)
@@ -166,6 +159,7 @@ function SidebarStripItemsComponent({
         .join(","),
     [settings, workspaces],
   );
+  // Nothing is reported before the folders are known: an empty list would unload their sessions.
   useEffect(() => {
     if (!loaded) return;
     onProjectWorkspaceIdsChange?.(projectIdsKey ? projectIdsKey.split(",") : []);

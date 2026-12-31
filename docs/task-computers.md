@@ -7,7 +7,8 @@ this feature does not put the entire agent process or every connector in a sandb
 
 ## Choose a computer
 
-In **Build**, choose **Computer → Fresh Linux computer** or **Fresh Cua Space**.
+In **Build**, open the branch menu under the message box and choose **Fresh Linux computer** or
+**Fresh Cua Space** under **Computer**.
 Expand **Files for this computer** to select input and result paths, one per line.
 Inputs are copied from the selected workspace. Result paths are relative to the
 guest work folder and are published under `artifacts/computers/<computer-id>/`.

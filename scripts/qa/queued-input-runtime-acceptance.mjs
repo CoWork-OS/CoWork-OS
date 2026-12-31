@@ -8,6 +8,9 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const productionRenderer = process.env.COWORK_QA_RENDERER === "production";
 const profile = await mkdtemp(path.join(tmpdir(), "cowork-queued-input-qa-"));
@@ -264,7 +267,11 @@ try {
   await panel.getByRole("textbox", { name: "Edit queued message" }).fill("UI_EDITED_FOLLOW_UP");
   await panel.getByRole("button", { name: "Save queued message" }).click();
   await panel.getByText("UI_EDITED_FOLLOW_UP", { exact: true }).waitFor();
-  await page.locator(".user-message").getByText("UI_EDITED_FOLLOW_UP", { exact: true }).waitFor();
+  // A plain correction appears in the live queue until the agent reads it. It then
+  // moves into the transcript, with no second copy for the delivery receipt.
+  const edited = page.locator(".user-message").filter({ hasText: "UI_EDITED_FOLLOW_UP" });
+  await edited.waitFor({ state: "detached" });
+  assert.equal(await panel.getByText("UI_EDITED_FOLLOW_UP", { exact: true }).count(), 1);
   await page.screenshot({ path: `${profile}/queued-message.png` });
   holding = false;
   for (const res of held.splice(0)) respond(res);
@@ -272,6 +279,8 @@ try {
     () => requests.some((body) => JSON.stringify(body.messages).includes("UI_EDITED_FOLLOW_UP")),
     "provider receives edited follow-up",
   );
+  await edited.waitFor();
+  assert.equal(await edited.count(), 1);
   await until(
     () => requests.some((body) => JSON.stringify(body.messages).includes("EDITED_INITIAL_TEXT")),
     "provider receives edited initial prompt",

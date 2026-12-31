@@ -4,7 +4,7 @@ CoWork OS can import an OpenClaw home (`~/.openclaw`, or the older `~/.clawdbot`
 
 ## Two ways to import
 
-**In the app.** Open **Settings > Import**, press **Preview** next to OpenClaw, untick anything you want to leave behind, choose a workspace for workspace instructions and scheduled jobs, then press **Import**. If CoWork finds an OpenClaw home during first-run setup, it offers the same step before you connect a model.
+**In the app.** Open **Settings > Storage & Data > Import**, press **Preview** next to OpenClaw, untick anything you want to leave behind, choose a workspace for workspace instructions and scheduled jobs, then press **Import**. If CoWork finds an OpenClaw home during first-run setup, it offers the same step before you connect a model.
 
 **From the terminal.**
 
@@ -22,7 +22,7 @@ cowork import --from openclaw --workspace-id <workspaceId>
 | `--with-secrets`      | Also imports provider API keys and bot tokens. They are stored encrypted.                      |
 | `--workspace-id <id>` | Workspace for `AGENTS.md`, scheduled jobs and agent notes (`cowork workspace list` shows ids). |
 
-Quit the desktop app before importing scheduled jobs from the terminal, or import them from Settings > Import.
+Quit the desktop app before importing scheduled jobs from the terminal, or import them from Settings > Storage & Data > Import.
 
 ## What comes over
 

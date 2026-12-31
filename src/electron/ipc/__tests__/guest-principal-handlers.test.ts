@@ -148,6 +148,7 @@ describeWithSqlite("IPC handlers called from a window that accepted a session in
       resumeSession: vi.fn(async () => ({ resumed: true })),
       cancelSession: vi.fn(async (id) => ({ id })),
       exportHandoff: vi.fn(async () => ({ packagePath: "/handoff" })),
+      previewHandoffCheckout: vi.fn(),
       listSessionEvents: vi.fn(async () => []),
       getSessionWorkpaper: vi.fn(async () => ({ summary: "work" })),
     };
@@ -158,6 +159,7 @@ describeWithSqlite("IPC handlers called from a window that accepted a session in
       principals,
     });
     setupManagedSessionHandlers({
+      getMainWindow: () => null,
       managedSessionService: sessions as never,
       principals,
       checkRateLimit: vi.fn(),
@@ -356,6 +358,26 @@ describeWithSqlite("IPC handlers called from a window that accepted a session in
       const params = { limit: 40, surface: "runtime" };
       await call(list, OWNER, params);
       expect(sessions.listSessions).toHaveBeenLastCalledWith(params);
+    });
+
+    it("allows only the local owner to inspect or export a checkout selection", async () => {
+      const paths = ["src/index.ts"];
+      const taskId = shared.taskId;
+      const checkoutSelection = { paths, revision: "c".repeat(64) };
+      const preview = IPC_CHANNELS.SESSION_HANDOFF_CHECKOUT_PREVIEW;
+      const save = IPC_CHANNELS.SESSION_HANDOFF_EXPORT_IPC;
+      await expect(call(preview, CONTRIBUTOR, { taskId, paths })).rejects.toThrow(/local owner/);
+      await expect(call(save, CONTRIBUTOR, { taskId, checkoutSelection })).rejects.toThrow(
+        /local owner/,
+      );
+      await expect(call(preview, OWNER, { taskId, paths, root: "/" })).rejects.toThrow();
+      await expect(call(save, OWNER, { taskId, checkoutSelection: { paths } })).rejects.toThrow();
+      expect(sessions.previewHandoffCheckout).not.toHaveBeenCalled();
+      expect(sessions.exportHandoff).not.toHaveBeenCalled();
+      await call(preview, OWNER, { taskId, paths });
+      expect(sessions.previewHandoffCheckout).toHaveBeenCalledWith(taskId, paths);
+      await call(save, OWNER, { taskId, checkoutSelection });
+      expect(sessions.exportHandoff).toHaveBeenCalledWith({ taskId }, checkoutSelection);
     });
 
     it("applies the task's membership to a handoff exported by task", async () => {

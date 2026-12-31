@@ -255,6 +255,38 @@ describe("browser integration desktop methods", () => {
     expect(JSON.stringify(result)).not.toContain("private");
   });
 
+  it("passes the ClawHub author on and rejects what names no ClawHub skill", async () => {
+    const installFromClawHub = vi.fn(async (_identifier: string) => ({ success: false }));
+    const methods = rpcFor(
+      createBrowserIntegrationDefinitions({
+        skillRegistry: {
+          install: vi.fn(),
+          installFromClawHub,
+          installFromUrl: vi.fn(),
+          installFromGit: vi.fn(),
+          uninstall: vi.fn(),
+        } as never,
+        skillLoader: {
+          initialize: vi.fn(async () => undefined),
+          reloadSkills: vi.fn(async () => undefined),
+          clearEligibilityCache: vi.fn(),
+        } as never,
+      }),
+    );
+
+    const accepted = ["clawhub:alice/pdf", "@alice/pdf", "https://clawhub.ai/alice/skills/pdf"];
+    for (const identifier of accepted) {
+      await invoke(methods, "installSkillFromClawHub", [identifier]);
+    }
+    expect(installFromClawHub.mock.calls.map(([identifier]) => identifier)).toEqual(accepted);
+
+    for (const identifier of ["https://example.test/alice/pdf", "clawhub:alice pdf", "@/pdf"]) {
+      await expect(invoke(methods, "installSkillFromClawHub", [identifier])).rejects.toMatchObject({
+        code: "INVALID_REQUEST",
+      });
+    }
+  });
+
   it("redacts channel configs, requires secure storage, and binds WhatsApp snapshots to a browser session", async () => {
     const added = fakeChannel({
       config: {

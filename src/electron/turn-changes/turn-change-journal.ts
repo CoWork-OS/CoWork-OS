@@ -112,6 +112,21 @@ function isText(bytes: Buffer): boolean {
   return !bytes.subarray(0, 8192).includes(0);
 }
 
+type FileStates = Map<string, { before: FileState; after: FileState }>;
+
+/** Finds the turn a moment belongs to. */
+function turnFinder(turnStarts: readonly TurnStart[]): (at: number) => string {
+  const starts = [...turnStarts].sort((a, b) => a.at - b.at);
+  return (at) => {
+    let key = FIRST_TURN_KEY;
+    for (const start of starts) {
+      if (start.at <= at) key = start.key;
+      else break;
+    }
+    return key;
+  };
+}
+
 export class TurnChangeJournal {
   private readonly now: () => number;
   /** Writes per task, in order. */
@@ -215,17 +230,9 @@ export class TurnChangeJournal {
   private async turnChanges(
     lines: JournalLine[],
     turnStarts: readonly TurnStart[],
-  ): Promise<Map<string, Map<string, { before: FileState; after: FileState }>>> {
-    const starts = [...turnStarts].sort((a, b) => a.at - b.at);
-    const turnOf = (at: number) => {
-      let key = FIRST_TURN_KEY;
-      for (const start of starts) {
-        if (start.at <= at) key = start.key;
-        else break;
-      }
-      return key;
-    };
-    const turns = new Map<string, Map<string, { before: FileState; after: FileState }>>();
+  ): Promise<Map<string, FileStates>> {
+    const turnOf = turnFinder(turnStarts);
+    const turns = new Map<string, FileStates>();
     for (const line of lines) {
       if (line.kind === "revise") {
         // Part of the turn put back: the file's state after the turn is now this.
@@ -272,7 +279,7 @@ export class TurnChangeJournal {
 
   private async describe(
     turnKey: string,
-    files: Map<string, { before: FileState; after: FileState }>,
+    files: FileStates,
     workspaceRoot: string | undefined,
     undoneAt: number | undefined,
   ): Promise<TurnChangeSet | null> {
@@ -371,30 +378,8 @@ export class TurnChangeJournal {
           changeSet: set,
         };
       }
-      const restored: string[] = [];
-      try {
-        for (const change of set.files) {
-          const { before, after } = files.get(change.path)!;
-          // Check again right before writing: a folder may have become a symlink, or the file
-          // may have changed, since the list was made.
-          const canonical = canonicalizeAccessPath(change.path);
-          if (
-            this.undoTarget(change.path, workspaceRoot!) !== "ok" ||
-            !(await this.matchesNow(canonical, after))
-          ) {
-            throw new Error(`${change.displayPath} changed while undoing`);
-          }
-          if (before.exists) {
-            await fs.mkdir(path.dirname(canonical), { recursive: true });
-            await this.deps.snapshots.restore(before.sha256, canonical);
-            if (before.mode !== undefined) await fs.chmod(canonical, before.mode);
-          } else {
-            await this.deps.trash(canonical);
-          }
-          restored.push(change.path);
-        }
-      } catch (error) {
-        this.deps.log?.("Undoing a turn's file changes stopped part way", error);
+      const { restored, error } = await this.putBack(set, files, workspaceRoot!);
+      if (error) {
         // Record only the files put back, each as put back on its own, so the turn is not marked
         // undone: the rest can still be undone once the file that stopped it is sorted out.
         for (const restoredPath of restored) {
@@ -413,9 +398,7 @@ export class TurnChangeJournal {
         return {
           ok: false,
           restored,
-          error: `Stopped after ${restored.length} of ${set.files.length} files: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
+          error: `Stopped after ${restored.length} of ${set.files.length} files: ${error}`,
           ...(restored.length > 0
             ? { changeSet: sets.find((s) => s.turnKey === turnKey) }
             : { changeSet: set }),
@@ -424,6 +407,145 @@ export class TurnChangeJournal {
       await this.append(taskId, { kind: "undo", at: this.now(), turnKey, paths: restored });
       const after = await this.list(taskId, turnStarts, workspaceRoot);
       return { ok: true, restored, changeSet: after.find((s) => s.turnKey === turnKey) };
+    } finally {
+      this.undoing.delete(lockKey);
+    }
+  }
+
+  /** Writes each file's earlier version, stopping at the first that can't be written. */
+  private async putBack(
+    set: TurnChangeSet,
+    files: FileStates,
+    workspaceRoot: string,
+  ): Promise<{ restored: string[]; error?: string }> {
+    const restored: string[] = [];
+    try {
+      for (const change of set.files) {
+        const { before, after } = files.get(change.path)!;
+        // Check again right before writing: a folder may have become a symlink, or the file
+        // may have changed, since the list was made.
+        const canonical = canonicalizeAccessPath(change.path);
+        if (
+          this.undoTarget(change.path, workspaceRoot) !== "ok" ||
+          !(await this.matchesNow(canonical, after))
+        ) {
+          throw new Error(`${change.displayPath} changed while undoing`);
+        }
+        if (before.exists) {
+          await fs.mkdir(path.dirname(canonical), { recursive: true });
+          await this.deps.snapshots.restore(before.sha256, canonical);
+          if (before.mode !== undefined) await fs.chmod(canonical, before.mode);
+        } else {
+          await this.deps.trash(canonical);
+        }
+        restored.push(change.path);
+      }
+    } catch (error) {
+      this.deps.log?.("Undoing a turn's file changes stopped part way", error);
+      return { restored, error: error instanceof Error ? error.message : String(error) };
+    }
+    return { restored };
+  }
+
+  /**
+   * What changed since a moment, over every turn that followed: per file the state before the
+   * first change and after the last. Turns already undone don't count.
+   */
+  private changesSince(
+    lines: JournalLine[],
+    since: number,
+    turnStarts: readonly TurnStart[],
+  ): { files: FileStates; turns: Map<string, FileStates> } {
+    const turnOf = turnFinder(turnStarts);
+    const undone = new Set(
+      lines.filter((line): line is UndoLine => line.kind === "undo").map((line) => line.turnKey),
+    );
+    const files: FileStates = new Map();
+    const turns = new Map<string, FileStates>();
+    const add = (states: FileStates, line: ChangeLine) => {
+      const existing = states.get(line.path);
+      if (existing) existing.after = line.after;
+      else states.set(line.path, { before: line.before, after: line.after });
+    };
+    for (const line of lines) {
+      if (line.kind === "revise") {
+        const own = turns.get(line.turnKey)?.get(line.path);
+        if (!own) continue;
+        own.after = line.after;
+        files.get(line.path)!.after = line.after;
+        continue;
+      }
+      if (line.kind !== "change" || line.at < since) continue;
+      const key = turnOf(line.at);
+      if (undone.has(key)) continue;
+      const own = turns.get(key) ?? new Map();
+      turns.set(key, own);
+      add(own, line);
+      add(files, line);
+    }
+    return { files, turns };
+  }
+
+  /** The files changed since a moment, as one change each, or null when there are none. */
+  async listSince(
+    taskId: string,
+    since: number,
+    turnStarts: readonly TurnStart[],
+    workspaceRoot: string | undefined,
+  ): Promise<TurnChangeSet | null> {
+    const { files } = this.changesSince(await this.read(taskId), since, turnStarts);
+    return this.describe(FIRST_TURN_KEY, files, workspaceRoot, undefined);
+  }
+
+  /** Put every file changed since a moment back as it was then. Only when all of them can be. */
+  async undoSince(
+    taskId: string,
+    since: number,
+    turnStarts: readonly TurnStart[],
+    workspaceRoot: string | undefined,
+  ): Promise<TurnChangesUndoResult> {
+    const lockKey = `${taskId}\u0000since`;
+    if (this.undoing.has(lockKey)) {
+      return { ok: false, restored: [], error: "These changes are already being undone." };
+    }
+    this.undoing.add(lockKey);
+    try {
+      const { files, turns } = this.changesSince(await this.read(taskId), since, turnStarts);
+      const set = await this.describe(FIRST_TURN_KEY, files, workspaceRoot, undefined);
+      if (!set) return { ok: true, restored: [] };
+      if (!set.canUndo) {
+        return { ok: false, restored: [], error: "Some of these files can't be put back." };
+      }
+      const { restored, error } = await this.putBack(set, files, workspaceRoot!);
+      const done = new Set(restored);
+      // The newest turn first, so each line describes the file as the one after it left it.
+      for (const [turnKey, own] of [...turns].reverse()) {
+        const paths = [...own.keys()].filter((filePath) => done.has(filePath));
+        if (paths.length === 0) continue;
+        if (!error) {
+          await this.append(taskId, { kind: "undo", at: this.now(), turnKey, paths });
+          continue;
+        }
+        for (const filePath of paths) {
+          const at = this.now();
+          await this.append(taskId, {
+            kind: "revise",
+            at,
+            turnKey,
+            path: filePath,
+            after: own.get(filePath)!.before,
+            how: "file",
+            noteKey: `revise:${turnKey}:${at}:${filePath}`,
+          });
+        }
+      }
+      return error
+        ? {
+            ok: false,
+            restored,
+            error: `Stopped after ${restored.length} of ${set.files.length} files: ${error}`,
+          }
+        : { ok: true, restored };
     } finally {
       this.undoing.delete(lockKey);
     }

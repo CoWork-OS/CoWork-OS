@@ -1,28 +1,41 @@
 import { classifyRunOutcome, type RunSnapshot } from "../../../shared/run-outcome";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { draftModelProblem, needsDraftConnection } from "../../../shared/draft-model";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUp,
-  ChevronDown,
   ChevronRight,
-  Code2,
   LayoutDashboard,
   AppWindow,
   Gauge,
-  GitBranch,
-  Monitor,
   Plus,
   TriangleAlert,
-  type LucideIcon,
 } from "lucide-react";
 import {
   isTempWorkspaceId,
   type AgentConfig,
   type TaskStatus,
   type Workspace,
-  type WorktreeWorkspaceInfo,
+  WorktreeStart,
 } from "../../../shared/types";
+import { COMPARE_ONE_REPOSITORY } from "../../../shared/project-repositories";
 import { getWorkspaceStatusFolderLabel } from "../MainContent/welcome-suggestions";
+import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import { ModelDropdown, type ModelDropdownProps } from "../MainContent/ModelDropdown";
+import { LaunchLine } from "../MainContent/LaunchLine";
+import { LaunchOptions } from "../MainContent/RepositoryLaunchControls";
+import {
+  comparisonProgramAccess,
+  comparisonProgramPicker,
+  comparisonProgramProblem,
+} from "../MainContent/comparison-programs";
+import {
+  comparisonCheckout,
+  comparisonRoutes,
+  modelFromPicker,
+} from "../MainContent/repository-launch";
+import { useRepositoryPreview } from "../MainContent/useRepositoryPreview";
+import { useClaudeCodeState } from "../../claude-code/use-claude-code";
+import { useConnectedAgents } from "../../connected-agents/use-connected-agents";
 import { type PendingAttachment } from "../MainContent/attachments";
 import { hasHostMethod, isBrowserHost } from "../../host/browser-capabilities";
 import {
@@ -37,6 +50,7 @@ import { BUILD_FOCUS_COMPOSER_EVENT } from "./build-events";
 import {
   BUILD_INSTRUCTIONS,
   GUEST_BUILD_INSTRUCTIONS,
+  PROGRAM_COMPARISON_INSTRUCTIONS,
   getBuildComputerPolicyIssue,
 } from "./build-task";
 import { resolveAccessProfileDefinition } from "../../../shared/access-profiles";
@@ -44,6 +58,16 @@ import { UseCasesGallery } from "../UseCasesGallery";
 import { OPEN_USE_CASES_EVENT } from "../use-cases-events";
 import { AttachmentTile } from "../AttachmentTile";
 import { BuildMergeReview } from "./BuildMergeReview";
+import type { DraftCheckout } from "../../../shared/draft-checkout";
+import { COMPOSER_DRAFT_MAX_TEXT_LENGTH } from "../../../shared/composer-drafts";
+import {
+  prepareBuildDraft,
+  previewBuildAttachment,
+  removeBuildFile,
+  stageBuildFiles,
+  type BuildDraft,
+} from "./build-draft";
+import "../MainContent/work-home.css";
 
 /** Where a build runs: its checkout, and for Build Compare the shared commit and check. */
 export type BuildCheckoutOptions = Pick<
@@ -52,12 +76,23 @@ export type BuildCheckoutOptions = Pick<
   | "worktreeMode"
   | "worktreeBaseBranch"
   | "worktreeBaseCommit"
+  | "worktreeRepositories"
+  | "worktreeCheckCommand"
   | "compareGroupId"
   | "compareVariant"
   | "compareCheckCommand"
->;
+> & {
+  route?: Pick<
+    AgentConfig,
+    "providerType" | "modelKey" | "modelPinned" | "modelOptions" | "externalRuntime"
+  >;
+  programComparison?: boolean;
+  openAfterCreate?: boolean;
+  onCreated?: (taskId: string) => void;
+};
 
 interface BuildPanelProps {
+  draft: BuildDraft;
   onStart: (
     prompt: string,
     attachments?: PendingAttachment[],
@@ -114,59 +149,25 @@ const BUILD_STARTERS = [
   {
     id: "dashboard",
     icon: LayoutDashboard,
-    title: "Dashboard from a spreadsheet",
+    title: "Dashboard",
     prompt: "Turn a spreadsheet I'll share into an interactive dashboard with filters and KPIs.",
   },
   {
     id: "tool",
     icon: AppWindow,
-    title: "Small internal tool",
+    title: "Internal tool",
     prompt: "Build a small internal tool for my team. I'll describe what it should do.",
   },
   {
     id: "tracker",
     icon: Gauge,
-    title: "Live status tracker",
+    title: "Status tracker",
     prompt: "Build a live status tracker that shows what is on track, at risk and blocked.",
   },
 ];
 
 /** Same cap as the home composer: grow with the text, then scroll. */
 const COMPOSER_MAX_HEIGHT = 200;
-
-/** A native select drawn like the row's other quiet buttons: icon, value, chevron. */
-function BuildSelect({
-  icon: Icon,
-  label,
-  title,
-  value,
-  disabled,
-  onChange,
-  children,
-}: {
-  icon?: LucideIcon;
-  label: string;
-  title?: string;
-  value: string | number;
-  disabled?: boolean;
-  onChange: (value: string) => void;
-  children: ReactNode;
-}) {
-  return (
-    <label className="calm-build-select" title={title}>
-      {Icon ? <Icon size={14} aria-hidden="true" /> : null}
-      <select
-        aria-label={label}
-        value={value}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {children}
-      </select>
-      <ChevronDown className="calm-build-select-chevron" size={14} aria-hidden="true" />
-    </label>
-  );
-}
 
 function splitPathLines(value: string): string[] {
   return value
@@ -190,9 +191,11 @@ export async function submitBuildCompare(
     count: number;
     check: string;
     accessProfileId?: AccessProfileId;
-    resolveBaseCommit: (input: { workspaceId: string; branch?: string }) => Promise<{
-      commit: string;
-    }>;
+    routes?: AgentConfig[];
+    expectedCommit?: string;
+    isCurrent?: () => boolean;
+    onPartial?: (started: number, firstTaskId?: string) => void;
+    resolveBaseCommit: (input: { workspaceId: string; branch?: string }) => Promise<WorktreeStart>;
     newGroupId: () => string;
   },
 ): Promise<boolean> {
@@ -200,11 +203,35 @@ export async function submitBuildCompare(
     workspaceId: options.workspaceId,
     ...(options.branch ? { branch: options.branch } : {}),
   });
+  if (!commit) throw new Error("Comparing approaches works in one repository at a time.");
+  if (options.expectedCommit && commit !== options.expectedCommit)
+    throw new Error("The starting commit changed. Review the refreshed branch before building.");
   const compareGroupId = options.newGroupId();
   const check = options.check.trim();
-  let admittedAny = false;
-  for (let variant = 1; variant <= Math.min(Math.max(options.count, 2), 3); variant += 1) {
+  const count = Math.min(Math.max(options.count, 2), 3);
+  const programComparison = options.routes?.some((route) => route.externalRuntime);
+  if (programComparison && (count !== 2 || !check))
+    throw new Error("Compare installed programs in two branches with one check.");
+  if (options.routes && (!options.routes[0] || !options.routes[1]))
+    throw new Error("Choose a source for both approaches.");
+  let firstTaskId: string | undefined;
+  for (let variant = 1; variant <= count; variant += 1) {
+    if (options.isCurrent && !options.isCurrent()) {
+      if (variant > 1) options.onPartial?.(variant - 1, firstTaskId);
+      return false;
+    }
+    const route = options.routes?.[variant === 2 ? 1 : 0];
     const admitted = await submitBuildTask(onStart, text, attachments, {
+      ...(route
+        ? {
+            route,
+            programComparison,
+            openAfterCreate: variant === count,
+            onCreated: (taskId: string) => {
+              if (variant === 1) firstTaskId = taskId;
+            },
+          }
+        : {}),
       ...(options.accessProfileId ? { accessProfileId: options.accessProfileId } : {}),
       worktreeMode: "worktree",
       ...(options.branch ? { worktreeBaseBranch: options.branch } : {}),
@@ -212,30 +239,17 @@ export async function submitBuildCompare(
       compareGroupId,
       compareVariant: variant,
       ...(check ? { compareCheckCommand: check } : {}),
+    }).catch((error) => {
+      if (variant === 1) throw error;
+      return false;
     });
-    if (!admitted) break;
-    admittedAny = true;
+    if (!admitted) {
+      if (variant > 1) options.onPartial?.(variant - 1, firstTaskId);
+      return false;
+    }
   }
-  return admittedAny;
+  return true;
 }
-
-/**
- * The unsent prompt and attachments outlive the view, so leaving Build (for
- * Home, a session or settings) and coming back keeps what was typed. Cleared
- * once a build starts.
- */
-const buildDraft: { value: string; attachments: PendingAttachment[] } = {
-  value: "",
-  attachments: [],
-};
-
-type CheckoutMode = "local" | "worktree" | "compare";
-
-const buildCheckoutDraft: {
-  workspaceId?: string;
-  mode: CheckoutMode;
-  branch: string;
-} = { mode: "local", branch: "" };
 
 export async function submitBuildTask(
   onStart: BuildPanelProps["onStart"],
@@ -246,9 +260,11 @@ export async function submitBuildTask(
   const trimmed =
     text.trim() || (attachments.length > 0 ? "Build something from the attached files." : "");
   if (!trimmed) return false;
-  const instructions = options?.executionEnvironment
-    ? GUEST_BUILD_INSTRUCTIONS
-    : BUILD_INSTRUCTIONS;
+  const instructions = options?.programComparison
+    ? PROGRAM_COMPARISON_INSTRUCTIONS
+    : options?.executionEnvironment
+      ? GUEST_BUILD_INSTRUCTIONS
+      : BUILD_INSTRUCTIONS;
   const result = await onStart(`${trimmed}\n\n${instructions}`, attachments, options);
   return result !== false;
 }
@@ -259,6 +275,7 @@ export async function submitBuildTask(
  * previewable web artifact.
  */
 export function BuildPanel({
+  draft,
   onStart,
   workspace,
   onSelectWorkspace,
@@ -272,70 +289,59 @@ export function BuildPanel({
   onOpenBuild,
 }: BuildPanelProps) {
   const access = useBuildAccessProfile();
-  const [value, setValue] = useState(() => buildDraft.value);
-  const [computer, setComputer] = useState<"host" | "bot-desktop" | "cua">("host");
-  const [computerInputs, setComputerInputs] = useState("");
-  const [computerOutputs, setComputerOutputs] = useState("");
-  const [checkoutMode, setCheckoutMode] = useState<CheckoutMode>(() =>
-    buildCheckoutDraft.workspaceId === workspace?.id ? buildCheckoutDraft.mode : "local",
-  );
-  const [startingBranch, setStartingBranch] = useState(() =>
-    buildCheckoutDraft.workspaceId === workspace?.id ? buildCheckoutDraft.branch : "",
-  );
-  const checkoutWorkspaceId = useRef(workspace?.id);
-  const [worktreeWorkspace, setWorktreeWorkspace] = useState<WorktreeWorkspaceInfo | null>(null);
-  const [worktreeError, setWorktreeError] = useState<string | null>(null);
-  // Build Compare: how many variants, and the check each one runs before it finishes.
-  const [compareCount, setCompareCount] = useState(2);
-  const [compareCheck, setCompareCheck] = useState("");
-
-  useEffect(() => {
-    let current = true;
-    setWorktreeWorkspace(null);
-    setWorktreeError(null);
-    if (checkoutWorkspaceId.current !== workspace?.id) {
-      checkoutWorkspaceId.current = workspace?.id;
-      setStartingBranch("");
-      setCheckoutMode("local");
-    }
-    if (!workspace || workspace.isTemp || isTempWorkspaceId(workspace.id)) {
-      setWorktreeError("Choose a Git project folder to use a worktree.");
-      return;
-    }
-    if (
-      !hasHostMethod("getWorktreeWorkspaceInfo") ||
-      !window.electronAPI?.getWorktreeWorkspaceInfo
-    ) {
-      setWorktreeError("Worktree selection is unavailable on this host. Use the desktop app.");
-      return;
-    }
-    void window.electronAPI
-      .getWorktreeWorkspaceInfo(workspace.id)
-      .then((info) => {
-        if (!current) return;
-        if (info.workspaceId !== workspace.id)
-          throw new Error("The host returned another workspace.");
-        setWorktreeWorkspace(info);
-        setStartingBranch((branch) => (info.branches.includes(branch) ? branch : ""));
-      })
-      .catch((error: unknown) => {
-        if (current)
-          setWorktreeError(
-            error instanceof Error ? error.message : "Could not check the Git repository.",
-          );
-      });
+  const isCalm = useIsCalmTheme();
+  const value = draft.draft?.text ?? "";
+  const setValue = (text: string) => draft.update({ text });
+  const checkout = draft.draft?.checkout ?? { mode: "local" };
+  const setCheckout = (patch: Partial<DraftCheckout>) =>
+    draft.update({ checkout: { ...checkout, ...patch } });
+  const computer = checkout.computer ?? "host";
+  const computerInputs = checkout.inputPaths ?? "";
+  const computerOutputs = checkout.outputPaths ?? "";
+  const checkoutMode = checkout.mode;
+  const compareCount = checkout.variants ?? 2;
+  const compareCheck = checkout.check ?? "";
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const [partialBuild, setPartialBuild] = useState<{ count: number; taskId?: string }>();
+  const activeKey = useRef<string | null>(draft.draftKey);
+  useLayoutEffect(() => {
+    activeKey.current = draft.draftKey;
+    setDraftError(null);
+    setPartialBuild(undefined);
     return () => {
-      current = false;
+      activeKey.current = null;
     };
-  }, [workspace?.id, workspace?.path, workspace?.permissions.write]);
-  useEffect(() => {
-    buildCheckoutDraft.workspaceId = workspace?.id;
-    buildCheckoutDraft.mode = checkoutMode;
-    buildCheckoutDraft.branch = startingBranch;
-  }, [workspace?.id, checkoutMode, startingBranch]);
+  }, [draft.draftKey]);
+  const isCurrent = () => activeKey.current === draft.draftKey;
+
+  const project =
+    workspace && !workspace.isTemp && !isTempWorkspaceId(workspace.id) ? workspace : undefined;
+  const {
+    preview,
+    info: worktreeWorkspace,
+    error: worktreeError,
+    refresh: refreshRepository,
+  } = useRepositoryPreview(
+    project?.id,
+    checkout,
+    project
+      ? {
+          path: project.path,
+          writable: project.permissions.write,
+          useIsolationDefault: false,
+        }
+      : undefined,
+  );
+  const several = Boolean(worktreeWorkspace?.repositories);
+  // Several repositories each start at their own branch, whatever was chosen in another folder.
+  const startingBranch = (!several && checkout.branch) || "";
   const worktreeAvailable =
     worktreeWorkspace?.workspaceId === workspace?.id && worktreeWorkspace?.available === true;
-  const worktreeReason = worktreeError || worktreeWorkspace?.reason || "Checking Git repository…";
+  const worktreeReason = !project
+    ? "Choose a Git project folder to use a worktree."
+    : !hasHostMethod("getWorktreeWorkspaceInfo")
+      ? "Worktree selection is unavailable on this host. Use the desktop app."
+      : worktreeError || worktreeWorkspace?.reason || "Checking Git repository…";
   const [useCasesOpen, setUseCasesOpen] = useState(false);
 
   useEffect(() => {
@@ -365,13 +371,11 @@ export function BuildPanel({
   }, []);
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const [attachments, setAttachments] = useState<PendingAttachment[]>(() => buildDraft.attachments);
-
-  useEffect(() => {
-    buildDraft.value = value;
-    buildDraft.attachments = attachments;
-  }, [value, attachments]);
-  const canAttach = hasHostMethod("selectFiles");
+  const attachments = (draft.draft?.attachments ?? []).map(previewBuildAttachment);
+  const canAttach = Boolean(
+    workspace && hasHostMethod("selectFiles") && hasHostMethod("putComposerDraftAttachment"),
+  );
+  const [staging, setStaging] = useState(false);
 
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -381,26 +385,20 @@ export function BuildPanel({
   }, [value]);
 
   const attachFiles = async () => {
+    if (!workspace || staging) return;
+    setDraftError(null);
+    setStaging(true);
     try {
       const pickerDefaultPath =
-        workspace && !workspace.isTemp && !isTempWorkspaceId(workspace.id)
-          ? workspace.path
-          : undefined;
+        !workspace.isTemp && !isTempWorkspaceId(workspace.id) ? workspace.path : undefined;
       const files = await window.electronAPI.selectFiles(pickerDefaultPath);
-      if (!files?.length) return;
-      setAttachments((current) => {
-        const known = new Set(current.map((file) => file.path ?? file.name));
-        const added = files
-          .filter((file) => !known.has(file.path ?? file.name))
-          .map((file) => ({
-            ...file,
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          }));
-        return [...current, ...added];
-      });
+      if (files?.length && isCurrent())
+        await stageBuildFiles(draft, workspace.id, files, isCurrent);
     } catch (error) {
-      console.error("Failed to select files:", error);
+      if (isCurrent())
+        setDraftError(error instanceof Error ? error.message : "Could not attach the files.");
     } finally {
+      setStaging(false);
       inputRef.current?.focus();
     }
   };
@@ -424,7 +422,68 @@ export function BuildPanel({
   const computerIssue =
     computerPolicyIssue ??
     (capacity && !capacity.available ? describeTaskComputerCapacity(capacity) : null);
+  const missingBranch = Boolean(
+    checkoutMode !== "local" &&
+    worktreeAvailable &&
+    startingBranch &&
+    (!worktreeWorkspace?.branches.includes(startingBranch) || startingBranch.length > 250),
+  );
+  const comparing = checkoutMode === "compare";
+  const waitingForCommit = comparing && !isBrowserHost() && !preview?.commit;
+  const branchProblem = !worktreeAvailable
+    ? worktreeReason
+    : missingBranch
+      ? "This branch is unavailable. Choose a starting branch."
+      : comparing && several
+        ? `Compare approaches: ${COMPARE_ONE_REPOSITORY}.`
+        : (preview?.error ?? (waitingForCommit ? "Checking the starting commit…" : undefined));
+  const firstModel =
+    draft.draft?.model ??
+    modelFromPicker(
+      {
+        providerType: model.selectedProvider,
+        modelKey: model.selectedModel,
+        reasoningEffort: model.selectedReasoningEffort,
+      },
+      model.models,
+    );
+  const firstProgram = draft.draft?.program;
+  const programComparison = comparing && Boolean(firstProgram || checkout.alternativeProgram);
+  const offerPrograms = !isBrowserHost() && Boolean(comparing || firstProgram);
+  const claude = useClaudeCodeState(offerPrograms);
+  const connected = useConnectedAgents(offerPrograms);
+  const offers = offerPrograms
+    ? { claude, agents: connected?.agents, installed: connected?.programs }
+    : undefined;
+  const programPicker = comparisonProgramPicker(
+    offers,
+    firstProgram,
+    (program) => {
+      if (!submitting) draft.update({ program, ...(!program ? { model: firstModel } : {}) });
+    },
+    onOpenSettings,
+  );
+  const profile = resolveAccessProfileDefinition(access.profileId, access.customProfiles);
+  const modelProblem =
+    (!firstProgram && draftModelProblem(draft.draft?.model, model.providers, model.models)) ||
+    (firstProgram && !comparing
+      ? "Choose Compare to use this program in Build, or choose a model."
+      : undefined) ||
+    (comparing &&
+      (draftModelProblem(checkout.alternative, model.providers) ||
+        comparisonProgramProblem(checkout, firstProgram, offers ?? {}, profile))) ||
+    undefined;
+  const connectBeforeBuilding = needsDraftConnection(
+    model.providers,
+    draft.draft?.model,
+    Boolean(firstProgram),
+  );
   const canSubmit =
+    Boolean(workspace) &&
+    !modelProblem &&
+    !waitingForCommit &&
+    !missingBranch &&
+    !staging &&
     (value.trim().length > 0 || attachments.length > 0) &&
     !submitting &&
     !computerIssue &&
@@ -434,10 +493,24 @@ export function BuildPanel({
    * Build Compare: the same request as several worktree builds, all started from one commit
    * and checked by the same command, to compare and merge one.
    */
-  const submitCompare = async (text: string): Promise<boolean> => {
+  const submitCompare = async (text: string, files: PendingAttachment[]): Promise<boolean> => {
     const resolveBaseCommit = window.electronAPI?.resolveWorktreeBaseCommit;
     if (!workspace || !resolveBaseCommit) return false;
-    return submitBuildCompare(onStart, text, attachments, {
+    const routes = await comparisonRoutes(
+      window.electronAPI,
+      checkout,
+      firstModel,
+      firstProgram,
+      profile,
+    );
+    if (!isCurrent()) return false;
+    return submitBuildCompare(onStart, text, files, {
+      routes,
+      expectedCommit: preview?.commit,
+      isCurrent,
+      onPartial: (count, taskId) => {
+        if (isCurrent()) setPartialBuild({ count, taskId });
+      },
       workspaceId: workspace.id,
       ...(startingBranch ? { branch: startingBranch } : {}),
       count: compareCount,
@@ -449,15 +522,39 @@ export function BuildPanel({
   };
 
   const submit = async (text: string) => {
-    if (!canSubmit) return;
+    if (!canSubmit || !workspace) return;
+    if (connectBeforeBuilding) {
+      if (onOpenSettings) onOpenSettings("llm");
+      else setDraftError("Connect an AI source before building. Your draft is saved here.");
+      return;
+    }
+    setDraftError(null);
+    setPartialBuild(undefined);
     setSubmitting(true);
     try {
+      const { saved, attachments: files } = await prepareBuildDraft(draft, workspace.id, isCurrent);
+      const singleBase =
+        checkoutMode === "worktree" && computer === "host"
+          ? await window.electronAPI.resolveWorktreeBaseCommit({
+              workspaceId: workspace.id,
+              ...(startingBranch ? { branch: startingBranch } : {}),
+            })
+          : undefined;
+      if (!isCurrent()) return;
       const admitted =
         checkoutMode === "compare"
-          ? await submitCompare(text)
-          : await submitBuildTask(onStart, text, attachments, {
+          ? await submitCompare(text, files)
+          : await submitBuildTask(onStart, text, files, {
               accessProfileId: access.profileId,
               worktreeMode: checkoutMode,
+              ...(singleBase
+                ? {
+                    ...(singleBase.repositories
+                      ? { worktreeRepositories: singleBase.repositories }
+                      : { worktreeBaseCommit: singleBase.commit }),
+                    ...(compareCheck.trim() ? { worktreeCheckCommand: compareCheck.trim() } : {}),
+                  }
+                : {}),
               ...(computer !== "host"
                 ? {
                     executionEnvironment: {
@@ -472,12 +569,11 @@ export function BuildPanel({
                 ? { worktreeBaseBranch: startingBranch }
                 : {}),
             });
-      if (admitted) {
-        // Admission can navigate away before another render/effect is committed.
-        buildDraft.value = "";
-        buildDraft.attachments = [];
-        setValue("");
-        setAttachments([]);
+      if (admitted) await draft.clearAfterAcceptedDraft(saved, saved.revision);
+    } catch (error) {
+      if (isCurrent()) {
+        if (comparing) refreshRepository();
+        setDraftError(error instanceof Error ? error.message : "Could not start this build.");
       }
     } finally {
       setSubmitting(false);
@@ -497,24 +593,12 @@ export function BuildPanel({
         }}
       />
       <div className="calm-view-inner calm-build-inner">
-        <div className="calm-build-kicker">
-          <Code2 size={16} aria-hidden="true" />
-          <span>Build</span>
-          {onOpenPersonalApps && (
-            <button
-              className="calm-topbar-button"
-              type="button"
-              onClick={() => onOpenPersonalApps(value.trim())}
-            >
-              Build a personal app
-            </button>
-          )}
-        </div>
-        <h1 className="calm-greeting calm-build-title">What should we build?</h1>
-        <p className="calm-view-subtitle">
-          Describe a dashboard, tool or small app. CoWork writes the code and shows you a live
-          preview.
-        </p>
+        <h1 className="work-home-heading">What should we build?</h1>
+        {programComparison && (
+          <p className="calm-view-subtitle">
+            Build the same app in two branches. Review each result before merging.
+          </p>
+        )}
 
         <form
           className="calm-build-composer"
@@ -529,30 +613,20 @@ export function BuildPanel({
                 <AttachmentTile
                   key={attachment.id}
                   attachment={attachment}
-                  onRemove={() =>
-                    setAttachments((current) => current.filter((file) => file.id !== attachment.id))
-                  }
-                  disabled={submitting}
+                  onRemove={() => removeBuildFile(draft, attachment.id)}
+                  disabled={submitting || staging}
                 />
               ))}
             </div>
           )}
-          <button
-            type="button"
-            className="attachment-btn calm-build-attach"
-            onClick={() => void attachFiles()}
-            disabled={submitting || !canAttach}
-            title={canAttach ? "Add files" : "File uploads are unavailable on this host"}
-            aria-label="Add files"
-          >
-            <Plus size={20} aria-hidden="true" />
-          </button>
           <textarea
             ref={inputRef}
             value={value}
+            maxLength={COMPOSER_DRAFT_MAX_TEXT_LENGTH}
+            disabled={!workspace || submitting}
             onChange={(event) => setValue(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 void submit(value);
               }
@@ -561,20 +635,49 @@ export function BuildPanel({
             rows={1}
             aria-label="Describe what to build"
           />
-          <ModelDropdown {...model} variant="label" align="right" />
-          <button
-            type="submit"
-            className="calm-send-button"
-            disabled={!canSubmit}
-            aria-label="Start building"
-            title="Start building"
-          >
-            <ArrowUp size={18} aria-hidden="true" />
-          </button>
+          <div className="calm-build-controls">
+            <button
+              type="button"
+              className="attachment-btn calm-build-attach"
+              onClick={() => void attachFiles()}
+              disabled={submitting || staging || !canAttach}
+              title={canAttach ? "Add files" : "File uploads are unavailable on this host"}
+              aria-label="Add files"
+            >
+              <Plus size={18} aria-hidden="true" />
+            </button>
+            <BuildAccessPicker
+              profileId={access.profileId}
+              customProfiles={access.customProfiles}
+              approvalPromptsEnabled={access.approvalPromptsEnabled}
+              onSelect={access.select}
+              onOpenSettings={onOpenSettings ? () => onOpenSettings("system") : undefined}
+              disabled={submitting}
+            />
+            <div className="calm-build-send">
+              <ModelDropdown
+                {...model}
+                {...programPicker}
+                repositoryDraft={comparing || Boolean(firstProgram)}
+                scopeLabel={comparing ? "Approach A" : model.scopeLabel}
+                variant="label"
+                align="right"
+              />
+              <button
+                type="submit"
+                className={isCalm ? "calm-send-button" : "lets-go-btn lets-go-btn-sm"}
+                disabled={!canSubmit}
+                aria-label={connectBeforeBuilding ? "Connect AI to build" : "Start building"}
+                title={connectBeforeBuilding ? "Connect AI to build" : "Start building"}
+              >
+                <ArrowUp size={16} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
         </form>
 
-        <div className="calm-build-status">
-          <div className="calm-build-location">
+        <LaunchLine
+          folder={
             <CalmFolderMenu
               scope={{
                 label: getWorkspaceStatusFolderLabel(workspace),
@@ -587,84 +690,96 @@ export function BuildPanel({
                 onOpen: () => void loadRecentWorkspaces(),
               }}
             />
-            <BuildSelect
-              icon={GitBranch}
-              label="Build location"
-              title={
-                checkoutMode === "compare"
-                  ? "Build the same request in several checkouts and compare them"
-                  : checkoutMode === "worktree"
-                    ? "Build in a separate Git checkout"
-                    : "Build directly in the selected folder"
-              }
-              value={checkoutMode}
-              disabled={submitting}
-              onChange={(next) => setCheckoutMode(next as CheckoutMode)}
-            >
-              <option value="local">Local</option>
-              <option value="worktree" disabled={!worktreeAvailable}>
-                Worktree
-              </option>
-              <option value="compare" disabled={!worktreeAvailable || computer !== "host"}>
-                Compare
-              </option>
-            </BuildSelect>
-            <BuildSelect
-              icon={Monitor}
-              label="Task computer"
-              title={
-                checkoutMode === "compare"
-                  ? "Compare builds run on this computer"
-                  : computer === "host"
-                    ? `Computer: build on ${isBrowserHost() ? "the server" : "this computer"}`
-                    : "Computer: build on a fresh computer that is deleted when the task ends"
-              }
-              value={computer}
-              disabled={submitting || checkoutMode === "compare"}
-              onChange={(next) => setComputer(next as typeof computer)}
-            >
-              <option value="host">{isBrowserHost() ? "The server" : "This computer"}</option>
-              <option value="bot-desktop">Fresh Linux computer</option>
-              <option value="cua">Fresh Cua Space</option>
-            </BuildSelect>
-            {checkoutMode === "compare" && worktreeAvailable && (
-              <BuildSelect
-                label="Number of variants"
-                value={compareCount}
-                disabled={submitting}
-                onChange={(next) => setCompareCount(Number(next))}
-              >
-                <option value={2}>2 variants</option>
-                <option value={3}>3 variants</option>
-              </BuildSelect>
-            )}
-            {checkoutMode !== "local" && worktreeAvailable && (
-              <BuildSelect
-                label="Starting branch"
-                value={startingBranch}
-                disabled={submitting}
-                onChange={setStartingBranch}
-              >
-                <option value="">
-                  Current checkout ({worktreeWorkspace?.currentBranch || "HEAD"})
-                </option>
-                {worktreeWorkspace?.branches.map((branch) => (
-                  <option key={branch} value={branch}>
-                    {branch}
-                  </option>
-                ))}
-              </BuildSelect>
-            )}
-          </div>
-          <BuildAccessPicker
-            profileId={access.profileId}
-            customProfiles={access.customProfiles}
-            approvalPromptsEnabled={access.approvalPromptsEnabled}
-            onSelect={access.select}
-            onOpenSettings={onOpenSettings ? () => onOpenSettings("system") : undefined}
-            disabled={submitting}
+          }
+          workspaceId={workspace?.id}
+          info={worktreeWorkspace?.workspaceId === workspace?.id ? worktreeWorkspace : undefined}
+          checkout={checkout}
+          unavailable={worktreeReason}
+          compareUnavailable={
+            computer === "host" ? undefined : "Compare works on this computer only"
+          }
+          commit={preview?.commit}
+          busy={submitting}
+          computer={{
+            value: computer,
+            choices: [
+              { value: "host", label: isBrowserHost() ? "The server" : "This computer" },
+              ...[
+                {
+                  value: "bot-desktop",
+                  label: "Fresh Linux computer",
+                  detail: capacity?.available
+                    ? `Deleted when the task ends. ${describeTaskComputerCapacity(capacity)}`
+                    : "Deleted when the task ends",
+                },
+                { value: "cua", label: "Fresh Cua Space", detail: "Deleted when the task ends" },
+              ].map((choice) => ({ ...choice, disabled: comparing })),
+            ],
+            onSelect: (value) =>
+              setCheckout({
+                computer: value === "host" ? undefined : (value as DraftCheckout["computer"]),
+              }),
+          }}
+          onMode={(mode) =>
+            setCheckout(
+              mode === "compare"
+                ? comparisonCheckout(checkout, firstModel, firstProgram, model.providers)
+                : { mode },
+            )
+          }
+          onBranch={(branch) => setCheckout({ branch })}
+          onRefresh={refreshRepository}
+        />
+        {(checkoutMode !== "local" || worktreeWorkspace?.isSubfolder) && (
+          <LaunchOptions
+            preview={preview ?? { workspaceId: workspace?.id ?? "", checkout }}
+            firstModel={firstModel}
+            firstProgram={firstProgram}
+            offers={offers}
+            models={model.models}
+            providers={model.providers}
+            onOpenSettings={onOpenSettings}
+            onCheckout={setCheckout}
+            busy={submitting}
+            offerCheck={computer === "host" && worktreeAvailable}
+            offerThirdRun={!programComparison}
+            checkRequired={programComparison}
+            problem={branchProblem}
+            access={
+              programComparison
+                ? comparisonProgramAccess(
+                    firstProgram,
+                    checkout.alternativeProgram,
+                    profile,
+                    offers,
+                  )
+                : undefined
+            }
+            onRefresh={refreshRepository}
+            onSubmit={() => void submit(value)}
           />
-        </div>
+        )}
+        {partialBuild && (
+          <p className="calm-build-notice" role="alert">
+            <TriangleAlert size={14} aria-hidden="true" />
+            <span>
+              {partialBuild.count === 1 ? "Approach A started." : "Approaches A and B started."} The
+              next approach could not start. Your draft is here. Sending again starts a new
+              comparison.
+            </span>
+            {partialBuild.taskId && onOpenBuild && (
+              <button type="button" onClick={() => onOpenBuild(partialBuild.taskId!)}>
+                Open approach A
+              </button>
+            )}
+          </p>
+        )}
+        {(draftError || modelProblem) && (
+          <p className="calm-build-notice" role="alert">
+            <TriangleAlert size={14} aria-hidden="true" />
+            <span>{modelProblem ?? draftError}</span>
+          </p>
+        )}
         {computerIssue ? (
           <p className="calm-build-notice" role="status">
             <TriangleAlert size={14} aria-hidden="true" />
@@ -693,7 +808,8 @@ export function BuildPanel({
                   rows={3}
                   spellCheck={false}
                   placeholder="data/input.csv"
-                  onChange={(event) => setComputerInputs(event.target.value)}
+                  maxLength={32768}
+                  onChange={(event) => setCheckout({ inputPaths: event.target.value })}
                 />
               </label>
               <label>
@@ -706,7 +822,8 @@ export function BuildPanel({
                   rows={3}
                   spellCheck={false}
                   placeholder="result.csv"
-                  onChange={(event) => setComputerOutputs(event.target.value)}
+                  maxLength={32768}
+                  onChange={(event) => setCheckout({ outputPaths: event.target.value })}
                 />
               </label>
             </div>
@@ -716,53 +833,32 @@ export function BuildPanel({
             </p>
           </details>
         ) : null}
-        {checkoutMode === "compare" && worktreeAvailable && (
-          <input
-            className="calm-build-compare-check"
-            type="text"
-            value={compareCheck}
-            maxLength={500}
-            disabled={submitting}
-            onChange={(event) => setCompareCheck(event.target.value)}
-            placeholder="Check each variant runs before it finishes, e.g. npm test (optional)"
-            aria-label="Check command for every variant"
-          />
-        )}
-        <div className="calm-build-footnote">
-          <p className="calm-build-location-help" aria-live="polite">
-            {checkoutMode === "compare" && worktreeAvailable
-              ? "Builds the same request in separate checkouts from one commit. Compare them below and merge one."
-              : checkoutMode === "worktree" && worktreeAvailable
-                ? "Starts from committed code in a separate checkout. Local uncommitted changes stay in your folder."
-                : capacity?.available
-                  ? `Builds on a Linux computer that is deleted when the task ends. ${describeTaskComputerCapacity(capacity)}`
-                  : !worktreeAvailable
-                    ? worktreeReason
-                    : "Local builds edit this folder. Choose Worktree to keep changes isolated."}
-          </p>
-          <span className="calm-build-hints" aria-hidden="true">
-            <kbd>↵</kbd> to build · <kbd>⇧↵</kbd> new line
-          </span>
-        </div>
-
-        <div className="calm-build-starters">
-          {BUILD_STARTERS.map((starter) => {
-            const Icon = starter.icon;
-            return (
+        {/* One quiet line. The starters go once there is something to build or to go back to. */}
+        <div className="calm-build-ideas">
+          {!value.trim() &&
+            recentBuilds.length === 0 &&
+            BUILD_STARTERS.map(({ id, icon: Icon, title, prompt }) => (
               <button
-                key={starter.id}
+                key={id}
                 type="button"
-                className="calm-build-starter"
+                title={prompt}
                 onClick={() => {
-                  setValue(starter.prompt);
+                  setValue(prompt);
                   inputRef.current?.focus();
                 }}
               >
-                <Icon size={18} aria-hidden="true" />
-                <span>{starter.title}</span>
+                <Icon size={14} aria-hidden="true" />
+                {title}
               </button>
-            );
-          })}
+            ))}
+          <button type="button" onClick={() => setUseCasesOpen(true)}>
+            Browse examples
+          </button>
+          {onOpenPersonalApps && (
+            <button type="button" onClick={() => onOpenPersonalApps(value.trim())}>
+              Build a personal app
+            </button>
+          )}
         </div>
 
         {workspace && worktreeAvailable && (
@@ -800,14 +896,6 @@ export function BuildPanel({
             </ul>
           </section>
         )}
-
-        <button
-          type="button"
-          className="use-cases-link use-cases-welcome-link"
-          onClick={() => setUseCasesOpen(true)}
-        >
-          See what people build with CoWork OS
-        </button>
       </div>
     </main>
   );

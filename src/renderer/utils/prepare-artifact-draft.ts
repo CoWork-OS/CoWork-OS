@@ -9,7 +9,11 @@ import { MAX_ATTACHMENTS } from "../components/MainContent/main-content-constant
 import { composerDraftStore } from "../state/composer-draft-store";
 
 /** Stage a verified library file for the local new-session composer. Never submit the draft. */
-export async function prepareArtifactDraft(workspaceId: string, artifactId: string): Promise<void> {
+export async function prepareArtifactDraft(
+  workspaceId: string,
+  artifactId: string,
+  expectedSha256?: string,
+): Promise<void> {
   const {
     getComposerDraft,
     upsertComposerDraft,
@@ -32,6 +36,9 @@ export async function prepareArtifactDraft(workspaceId: string, artifactId: stri
   let linked = false;
   let writeInFlight = false;
   try {
+    if (expectedSha256 && (ref.sha256 !== expectedSha256 || ref.status === "unavailable")) {
+      throw new Error("The approved file changed while attaching it. Check the export again.");
+    }
     // Each contender adds just its file to the current durable revision. A renderer edit
     // racing the host write is flushed first on the next attempt.
     for (let attempt = 0; attempt < 4; attempt++) {

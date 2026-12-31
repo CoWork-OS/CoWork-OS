@@ -6,10 +6,15 @@
  *
  * The allowance stays far below the time between two turns, so a file left by
  * an earlier turn still never counts as written by the current one.
+ *
+ * Some drives (HFS+, many network shares) keep whole seconds only. A stamp on a
+ * whole second therefore stands for any moment in that second.
  */
 export const FILE_MTIME_SKEW_MS = 50;
 
 /** Whether a file with this mtime can have been written at or after `sinceMs`, a Date.now() reading. */
 export function modifiedSince(mtimeMs: number | undefined, sinceMs: number): boolean {
-  return typeof mtimeMs === "number" && mtimeMs + FILE_MTIME_SKEW_MS >= sinceMs;
+  if (typeof mtimeMs !== "number") return false;
+  const resolution = mtimeMs % 1000 === 0 ? 1000 : 0;
+  return mtimeMs + resolution + FILE_MTIME_SKEW_MS >= sinceMs;
 }

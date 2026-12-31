@@ -2,6 +2,7 @@ import { createHash } from "crypto";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
+import { fileVersionOf, type VersionFacts } from "../utils/file-version";
 
 export const PREVIEW_CACHE_DIR = path.join(os.tmpdir(), "cowork-preview-cache");
 
@@ -9,8 +10,8 @@ const running = new Map<string, Promise<string>>();
 
 /**
  * Path of a cached copy of a file in a format the app can show, made by the first of `attempts`
- * that succeeds. A copy is made once per path, size and date, and opening the same file again
- * while it is being made waits for it. Throws the last error when no attempt succeeds.
+ * that succeeds. A copy is made once per path and version of the file, and opening the same file
+ * again while it is being made waits for it. Throws the last error when no attempt succeeds.
  */
 export async function cachedPreviewCopy({
   filePath,
@@ -20,14 +21,14 @@ export async function cachedPreviewCopy({
   cacheDir = PREVIEW_CACHE_DIR,
 }: {
   filePath: string;
-  stats: { size: number; mtimeMs: number };
+  stats: VersionFacts;
   /** Of the copy, for example ".mp4". */
   extension: string;
   attempts: Array<(outputPath: string) => Promise<unknown>>;
   cacheDir?: string;
 }): Promise<string> {
   const key = createHash("sha256")
-    .update(`${filePath}\0${stats.size}\0${Math.floor(stats.mtimeMs)}`)
+    .update(`${filePath}\0${await fileVersionOf(filePath, stats)}`)
     .digest("hex")
     .slice(0, 32);
   const copyPath = path.join(cacheDir, `${key}${extension}`);

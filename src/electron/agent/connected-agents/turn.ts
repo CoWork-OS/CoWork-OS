@@ -1,0 +1,207 @@
+/** Turns what an agent reports during one turn into the events of the conversation. */
+import { AcpxChangedPathTracker } from "../AcpxRuntimeRunner";
+import { CommandOutputs } from "../claude-code/command-outputs";
+import { redactForHistory } from "../claude-code/process";
+import { ClaudeCodeProgress } from "../claude-code/progress";
+import { resolveInWorkspace, TurnFiles } from "../claude-code/turn-files";
+import { sharedCallForHistory } from "../shared-tools/history";
+import { isRecord, text } from "./rpc";
+import { sharedInputOf, sharedToolCallOf } from "./shared-tools";
+import {
+  changesFiles,
+  describeToolCall,
+  mergeUpdate,
+  readToolCall,
+  type AgentToolCall,
+} from "./tool-calls";
+
+const MAX_EVENT_TEXT = 20_000;
+const MAX_MESSAGE_CHARS = 1_000_000;
+
+interface KnownCall {
+  update: Record<string, unknown>;
+  announced?: { tool: string; input: Record<string, unknown> };
+  /** Files that were not there before. */
+  fresh: Set<string>;
+  done: boolean;
+}
+
+export class AgentTurn {
+  readonly commands: CommandOutputs;
+  private readonly files: TurnFiles;
+  private readonly progress: ClaudeCodeProgress;
+  private readonly calls = new Map<string, KnownCall>();
+  private readonly changed = new AcpxChangedPathTracker();
+  private readonly changedPaths = new Set<string>();
+  private kind: "text" | "thinking" | undefined;
+  private messageId = "";
+  private message = "";
+  private lastText = "";
+  private ended = false;
+
+  constructor(
+    private readonly cwd: string,
+    private readonly emit: (type: string, payload: Record<string, unknown>) => void,
+    /** Name of the server with the person's connectors and skills, when it was offered. */
+    private readonly sharedServer?: string,
+  ) {
+    this.files = new TurnFiles(cwd, emit);
+    this.commands = new CommandOutputs((payload) => {
+      this.files.command(payload);
+      emit("command_output", payload);
+    });
+    this.progress = new ClaudeCodeProgress((payload) => {
+      if (!this.ended) emit("llm_streaming", payload);
+    });
+    this.progress.waiting();
+  }
+
+  observe(update: Record<string, unknown>): void {
+    if (this.ended) return;
+    switch (update.sessionUpdate) {
+      case "agent_message_chunk":
+        return this.write("text", update);
+      case "agent_thought_chunk":
+        return this.write("thinking", update);
+      case "tool_call":
+      case "tool_call_update":
+        return this.onToolCall(update);
+    }
+  }
+
+  /** What is known about the action a permission request is for. */
+  describe(toolCall: unknown): AgentToolCall {
+    const update = isRecord(toolCall) ? toolCall : {};
+    return readToolCall(mergeUpdate(this.calls.get(text(update.toolCallId))?.update, update));
+  }
+
+  private write(kind: "text" | "thinking", update: Record<string, unknown>): void {
+    const piece = isRecord(update.content) ? text(update.content.text) : "";
+    if (!piece) return;
+    const messageId = text(update.messageId);
+    if (this.kind !== kind || messageId !== this.messageId) {
+      this.flush();
+      this.kind = kind;
+      this.messageId = messageId;
+      this.progress.observe({ type: "content_block_start", content_block: { type: kind } });
+    }
+    if (kind === "text" && this.message.length < MAX_MESSAGE_CHARS) this.message += piece;
+    this.progress.observe({ type: "content_block_delta", delta: { text: piece } });
+  }
+
+  /** The message is complete: something else began, or the turn ended. */
+  private flush(): void {
+    const message = this.message.trim();
+    this.message = "";
+    this.kind = undefined;
+    if (!message) return;
+    this.progress.clear();
+    this.lastText = message;
+    this.emit("assistant_message", { message });
+  }
+
+  private onToolCall(update: Record<string, unknown>): void {
+    const id = text(update.toolCallId);
+    if (!id) return;
+    this.flush();
+    const known: KnownCall = this.calls.get(id) ?? { update: {}, fresh: new Set(), done: false };
+    this.calls.set(id, known);
+    if (known.done) return;
+    known.update = mergeUpdate(known.update, update);
+    this.changed.observe(update);
+    const call = readToolCall(known.update);
+    const finished = call.status === "completed" || call.status === "failed";
+    if (!known.announced && (finished || isReady(call))) this.announce(known, call);
+    if (finished) this.finishCall(known, call);
+    if ([...this.calls.values()].every((entry) => entry.done)) this.progress.waiting();
+    else this.progress.clear();
+  }
+
+  private announce(known: KnownCall, call: AgentToolCall): void {
+    for (const { path: file, before } of call.changes) {
+      if (before === undefined) known.fresh.add(file);
+    }
+    if (changesFiles(call) && call.status !== "completed") {
+      for (const file of call.paths) if (!this.files.exists(file)) known.fresh.add(file);
+    }
+    const shared = this.sharedServer && sharedToolCallOf(call, this.sharedServer);
+    known.announced = shared
+      ? sharedCallForHistory(shared, sharedInputOf(call))
+      : describeToolCall(call, this.cwd, known.fresh.has(call.paths[0]));
+    this.emit("tool_call", {
+      ...known.announced,
+      toolUseId: call.id,
+      // A command and a changed file have rows of their own.
+      ...(call.command || changesFiles(call) ? {} : { ownRow: true }),
+    });
+    if (call.command) this.commands.start(call.id, call.command, this.cwd);
+  }
+
+  private finishCall(known: KnownCall, call: AgentToolCall): void {
+    known.done = true;
+    const failedCommand = Boolean(call.exitCode);
+    const success = call.status === "completed" && !failedCommand;
+    const output = redactForHistory(call.output, MAX_EVENT_TEXT);
+    const tool = known.announced?.tool ?? call.kind;
+    if (call.command) {
+      // It may have named its command only now.
+      this.commands.start(call.id, call.command, this.cwd);
+      const code = failedCommand ? `\nexit code ${call.exitCode}` : "";
+      this.commands.finish(call.id, `${output}${code}`, success);
+    }
+    const files = changesFiles(call);
+    this.emit("tool_result", {
+      tool,
+      toolUseId: call.id,
+      ...(call.command || (files && success) ? {} : { ownRow: true }),
+      success,
+      ...(success
+        ? { result: { output, ...(files || call.command ? {} : subjectOf(known)) } }
+        : { error: output || "The action did not work." }),
+    });
+    if (!files || !success) return;
+    for (const { path: file, before } of call.changes) {
+      if (before === undefined) known.fresh.add(file);
+    }
+    for (const file of call.paths) {
+      const target = resolveInWorkspace(this.cwd, file);
+      if (!this.files.exists(target)) continue; // Deleted, or moved away.
+      this.changedPaths.add(target);
+      this.files.changed(target, known.fresh.has(file));
+    }
+  }
+
+  /** The turn is over; reports what it said last and which files it made or changed. */
+  async finish(cancelled: boolean): Promise<{ assistantText: string; changedPaths: string[] }> {
+    this.stop();
+    const made = cancelled ? [] : await this.files.finish(this.lastText).catch(() => []);
+    const reported = this.changed.changedPaths().map((file) => resolveInWorkspace(this.cwd, file));
+    return {
+      assistantText: this.lastText,
+      changedPaths: [...new Set([...this.changedPaths, ...reported, ...made])],
+    };
+  }
+
+  /** Also after a crash, so what the agent said until then stays in the conversation. */
+  stop(): void {
+    if (!this.ended) this.flush();
+    this.ended = true;
+    this.progress.clear();
+    this.commands.stop();
+  }
+}
+
+/** The first report often comes before the agent knows the input, such as a command's text. */
+const isReady = (call: AgentToolCall): boolean =>
+  call.kind === "execute"
+    ? Boolean(call.command)
+    : call.status === "in_progress" || Boolean(call.url || call.query || call.paths.length > 0);
+
+/** What a step's row names: the file it read, the page it fetched or the words it looked for. */
+const subjectOf = ({ announced }: KnownCall): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(announced?.input ?? {}).map(([key, value]) => [
+      key,
+      redactForHistory(text(value), 2_000),
+    ]),
+  );

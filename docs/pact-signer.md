@@ -48,7 +48,7 @@ The development signer is never used as a fallback for another deployment.
 
 ## Base URL
 
-Configure in **Settings > Connectors > PACT business agents > Identity** (signer URL and issuer),
+Configure in **Settings > Tools & Integrations > Connectors > PACT business agents > Identity** (signer URL and issuer),
 or with `pact.settings.update` over the Control Plane (admin scope).
 
 CoWork calls:

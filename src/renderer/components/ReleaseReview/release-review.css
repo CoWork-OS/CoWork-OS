@@ -1,0 +1,189 @@
+.release-review {
+  container-type: inline-size;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.rr-heading,
+.rr-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.rr-heading {
+  justify-content: space-between;
+  margin: 0 0 15px;
+}
+.rr-heading h2 {
+  font-size: 19px;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.rr-actions + .rr-actions,
+.rr-body > .rr-actions,
+.rr-body > button {
+  margin-block: 8px;
+}
+.rr-row {
+  border-top: 1px solid var(--br-border);
+}
+.release-review button.rr-row-title {
+  display: grid;
+  grid-template-columns: 16px minmax(124px, 23%) minmax(0, 1fr) 16px;
+  gap: 10px;
+  text-align: left;
+  width: 100%;
+  min-height: 46px;
+  border: 0;
+  padding: 10px 6px;
+  background: transparent;
+  color: var(--br-text);
+}
+.rr-row-title b {
+  font-size: 13px;
+  font-weight: 565;
+}
+.rr-row-title span {
+  font-size: 12px;
+  font-weight: 420;
+  line-height: 1.45;
+}
+.rr-row-title[aria-expanded="true"] svg:last-child {
+  transform: rotate(90deg);
+}
+.rr-row-title[aria-expanded="true"] b {
+  font-weight: 650;
+}
+.rr-body {
+  padding: 0 24px 18px 32px;
+}
+.rr-inset,
+.rr-notice {
+  background: var(--br-soft);
+  padding: 12px 14px;
+  border-radius: 8px;
+  margin-block: 10px;
+}
+.release-review p.rr-notice {
+  margin: 10px 0;
+}
+.release-review p.rr-prose {
+  white-space: pre-wrap;
+  color: var(--br-text);
+}
+.rr-secondary {
+  margin-top: 15px;
+}
+.rr-secondary .rr-row-title b {
+  font-size: 12px;
+  font-weight: 480;
+}
+.release-review label {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 520;
+  margin: 9px 0;
+  min-width: 0;
+}
+.release-review :is(input:not([type="checkbox"]), textarea, select) {
+  box-sizing: border-box;
+  font: 400 13px/1.5 var(--font-ui, system-ui);
+  width: 100%;
+  background: var(--br-bg);
+  color: var(--br-text);
+  min-width: 0;
+  border: 1px solid var(--br-border);
+  padding: 7px 9px;
+  border-radius: 6px;
+}
+.release-review textarea {
+  resize: vertical;
+}
+.release-review textarea:focus-visible {
+  outline: 2px solid var(--br-accent);
+  outline-offset: 1px;
+}
+.release-review label.rr-tick {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+}
+.release-review input[type="checkbox"] {
+  accent-color: var(--br-accent);
+  margin: 0;
+  flex: 0 0 auto;
+}
+.rr-fields {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 14px;
+}
+.rr-fields > div {
+  min-width: 0;
+}
+.rr-rule,
+.rr-hunk {
+  margin: 12px 0;
+}
+.rr-hunk summary,
+.rr-rule summary {
+  font-weight: 540;
+}
+.rr-hunk pre,
+.rr-inset pre {
+  overflow: auto;
+  max-height: 330px;
+  background: var(--br-soft);
+  border-radius: 7px;
+  padding: 10px;
+  white-space: pre-wrap;
+}
+.rr-hunk pre span {
+  display: block;
+}
+.rr-plus {
+  background: color-mix(in srgb, var(--br-good) 11%, transparent);
+}
+.rr-minus {
+  background: color-mix(in srgb, var(--color-error) 10%, transparent);
+}
+.rr-history {
+  margin: 0;
+  padding-left: 20px;
+}
+.rr-history li {
+  padding-bottom: 9px;
+}
+.release-review .rr-effects {
+  padding: 12px 6px;
+  border-top: 1px solid var(--br-border);
+  font-size: 12px;
+}
+@container (max-width:575px) {
+  .release-review button.rr-row-title {
+    grid-template-columns: 16px minmax(0, 1fr) 16px;
+    gap: 4px 8px;
+  }
+  .rr-row-title span {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .rr-row-title svg:last-child {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .rr-body {
+    padding: 0 4px 14px 8px;
+  }
+  .rr-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

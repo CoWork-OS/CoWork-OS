@@ -14,6 +14,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { spawn, spawnSync } from "node:child_process";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const require = createRequire(import.meta.url);
 const WebSocket = require("ws");

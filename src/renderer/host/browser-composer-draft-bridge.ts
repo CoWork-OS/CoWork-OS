@@ -280,10 +280,16 @@ function validateOwner(value: unknown): BrowserComposerDraftOwner {
   const scope = value.scope === "local" || value.scope === "remote" ? value.scope : null;
   if (!scope) throw new Error("Invalid composer draft scope.");
   const workspaceId = normalizedRequiredString(value.workspaceId, "workspaceId", 256);
-  const surface = value.surface === "main" || value.surface === "side-chat" ? value.surface : null;
+  const surface =
+    value.surface === "main" || value.surface === "side-chat" || value.surface === "build"
+      ? value.surface
+      : null;
   if (!surface) throw new Error("Invalid composer draft surface.");
   const taskId = normalizedOptionalString(value.taskId);
   const remoteDeviceId = normalizedOptionalString(value.remoteDeviceId);
+  if (surface === "build" && (taskId || scope !== "local")) {
+    throw new Error("Build drafts require a local workspace and no conversation.");
+  }
   if (taskId && taskId.length > 256) throw new Error("taskId is too long.");
   if (remoteDeviceId && remoteDeviceId.length > 256) throw new Error("remoteDeviceId is too long.");
   if (scope === "local" && remoteDeviceId) {
@@ -321,6 +327,8 @@ function validateRekeyDestination(
   fromOwner: BrowserComposerDraftOwner,
 ): BrowserComposerDraftOwner {
   if (!isRecord(value)) throw new Error("Invalid composer draft rekey request.");
+  if (fromOwner.surface === "build")
+    throw new Error("Build drafts cannot be moved into conversations.");
   const taskId = normalizedOptionalString(value.nextTaskId);
   const remoteDeviceId = normalizedOptionalString(value.nextRemoteDeviceId);
   if (taskId && taskId.length > 256) throw new Error("nextTaskId is too long.");

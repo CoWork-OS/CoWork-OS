@@ -60,7 +60,6 @@ import {
 } from "./database/repository-facades";
 import path from "path";
 import { isPathInside } from "./utils/path-containment";
-import os from "os";
 import * as fs from "fs/promises";
 import * as fsSync from "fs";
 import { randomUUID } from "crypto";
@@ -116,7 +115,6 @@ import { setupPluginDistributionHandlers } from "./ipc/plugin-distribution-handl
 import { setupAdminPolicyHandlers } from "./ipc/admin-policy-handlers";
 import { setupAgentSecurityHandlers } from "./ipc/agent-security-handlers";
 import { NumbatService } from "./security/numbat";
-import { setupWorktreeHandlers } from "./ipc/worktree-handlers";
 
 import { UsageInsightsProjector } from "./reports/UsageInsightsProjector";
 import { describeCronRunStatus } from "../shared/cron-outcomes";
@@ -189,11 +187,14 @@ import { AppearanceManager } from "./settings/appearance-manager";
 import { MemoryFeaturesManager } from "./settings/memory-features-manager";
 import { PersonalityManager } from "./settings/personality-manager";
 import { MCPClientManager } from "./mcp/client/MCPClientManager";
+import { setConnectorScreensDrawable } from "./mcp/client/screen-capability";
 import { MCPEventService } from "./mcp/events/MCPEventService";
 import { trayManager } from "./tray";
 import { attachCompletionAlerts } from "./notifications/completion-alerts";
+import { usageLimitAlert } from "./agent/usage-limit-service";
 import { KeepAwakeController, countWorkingTasks } from "./power/keep-awake";
-import { createQuitConfirmation, quitConfirmationText } from "./utils/quit-confirmation";
+import { createQuitConfirmation, quitDialog } from "./utils/quit-confirmation";
+import { createStudio, type StudioService } from "./studio";
 import {
   CRON_ACTIVE_TASK_STATUSES,
   CronService,
@@ -244,6 +245,12 @@ import {
   ChronicleSettingsManager,
 } from "./chronicle";
 import { revealWindow } from "./utils/window-visibility";
+import {
+  configureSessionWindows,
+  releaseSessionWindows,
+  sessionWindowIds,
+} from "./windows/session-windows";
+import { SESSION_WINDOW_PARAM } from "../shared/session-windows";
 import { StartupActionGate } from "./utils/startup-action-gate";
 import {
   showKeychainStartupNotice,
@@ -413,6 +420,7 @@ import {
   APP_DISPLAY_NAME,
   MAC_SAFE_STORAGE_MIGRATION_WORKER_FLAG,
   applyApplicationIdentity,
+  bundleSwitchesIconAppearance,
   getDesktopIconImage,
   getDesktopIconPath,
 } from "./branding";
@@ -606,6 +614,8 @@ let detachTaskLifecycleSync: (() => void) | null = null;
 /** Stops the watchdog control loop and detaches its powerMonitor sleep recovery. */
 let stopWatchdog: (() => void) | null = null;
 let keepAwake: KeepAwakeController | null = null;
+/** Films made with code. Only in the desktop app: it needs a window for every paid step. */
+let studioService: StudioService | null = null;
 /** Set when the system is shutting down or restarting: nobody is asked about quitting. */
 let systemShutdownInProgress = false;
 let tempWorkspacePruneTimer: NodeJS.Timeout | null = null;
@@ -643,17 +653,12 @@ if (HEADLESS) process.env.COWORK_HEADLESS = "1";
 const quitConfirmation = createQuitConfirmation({
   isEnabled: () => trayManager.getSettings().confirmQuitWhileRunning,
   workingTaskCount: () => (agentDaemon ? countWorkingTasks(agentDaemon) : 0),
+  rentedMachines: () => studioService?.openRentalCost() ?? null,
   // A mock-keychain launch is a test harness: a blocking dialog would hang it.
   isUnattended: () =>
     HEADLESS || systemShutdownInProgress || app.commandLine.hasSwitch(MOCK_KEYCHAIN_SWITCH),
-  ask: (workingTaskCount) => {
-    const options = {
-      type: "question" as const,
-      buttons: ["Quit", "Cancel"],
-      defaultId: 0,
-      cancelId: 1,
-      ...quitConfirmationText(workingTaskCount),
-    };
+  ask: (workingTaskCount, rented) => {
+    const options = quitDialog(workingTaskCount, rented);
     const parent =
       mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : null;
     const choice = parent
@@ -710,10 +715,13 @@ const TRANSIENT_MAIN_PROCESS_ERROR_RE = new RegExp(
 );
 let processErrorGuardsInstalled = false;
 const MAIN_WINDOW_STATE_FILE = "main-window-state.json";
-const MAIN_WINDOW_MIN_WIDTH = 1200;
-const MAIN_WINDOW_MIN_HEIGHT = 800;
+// Two windows fit side by side on a 1366 px wide screen.
+const MAIN_WINDOW_MIN_WIDTH = 680;
+const MAIN_WINDOW_MIN_HEIGHT = 560;
 const MAIN_WINDOW_DEFAULT_WIDTH = 1600;
 const MAIN_WINDOW_DEFAULT_HEIGHT = 1000;
+const SESSION_WINDOW_WIDTH = 960;
+const SESSION_WINDOW_HEIGHT = 780;
 let startupUserDataDir: string | null = null;
 
 interface MainWindowState {
@@ -1598,7 +1606,7 @@ function installNativeApplicationMenu(): void {
 }
 
 function installDevelopmentBranding(): void {
-  if (process.platform === "darwin") {
+  if (process.platform === "darwin" && !bundleSwitchesIconAppearance()) {
     const iconPath = getDesktopIconPath();
     if (iconPath) {
       try {
@@ -1857,6 +1865,8 @@ app.commandLine.appendSwitch("ignore-gpu-blocklist");
 registerCanvasScheme();
 registerMediaScheme();
 registerWebPreviewScheme();
+// Connectors may offer interactive screens only where a window can draw them.
+setConnectorScreensDrawable(!HEADLESS);
 registerLocationProbeScheme();
 registerTaskDeeplinkProtocol();
 
@@ -2082,6 +2092,8 @@ if (isMacSafeStorageMigrationWorker) {
     });
     const startupActionGate = new StartupActionGate();
 
+    const hideWindowsForAcceptance = process.env.COWORK_TEST_HIDE_MAIN_WINDOW === "1";
+
     function ensureMainWindowVisible(): void {
       if (!revealWindow(mainWindow)) createWindow();
     }
@@ -2179,22 +2191,11 @@ if (isMacSafeStorageMigrationWorker) {
       app.exit(1);
     }
 
-    function createWindow() {
-      syncNativeThemeWithAppearance();
+    /** The look and the page settings the app's own windows share. */
+    function appWindowOptions(): Electron.BrowserWindowConstructorOptions {
       const isMac = process.platform === "darwin";
-      const usesNativeWindowFrame = shouldUseNativeWindowFrame({
-        platform: process.platform,
-        wslDistroName: process.env.WSL_DISTRO_NAME,
-        osRelease: os.release(),
-      });
+      const usesNativeWindowFrame = shouldUseNativeWindowFrame(process.platform);
       let useMacVibrancy = isMac && !nativeTheme.prefersReducedTransparency;
-      const {
-        isMaximized: shouldStartMaximized,
-        isFullScreen: shouldStartFullScreen,
-        ...initialWindowBounds
-      } = getInitialMainWindowBounds();
-      const hideMainWindowForAcceptance = process.env.COWORK_TEST_HIDE_MAIN_WINDOW === "1";
-      let rendererRecoveryAttempts = 0;
 
       // Determine initial background color when the window should be opaque.
       let windowBgColor = "#1a1a1c";
@@ -2211,12 +2212,10 @@ if (isMacSafeStorageMigrationWorker) {
         // Fallback to dark if settings aren't available yet
       }
 
-      mainWindow = new BrowserWindow({
-        show: !hideMainWindowForAcceptance,
-        ...initialWindowBounds,
+      return {
+        show: !hideWindowsForAcceptance,
         minWidth: MAIN_WINDOW_MIN_WIDTH,
         minHeight: MAIN_WINDOW_MIN_HEIGHT,
-        center: initialWindowBounds.x === undefined || initialWindowBounds.y === undefined,
         icon: getDesktopIconPath(),
         ...(usesNativeWindowFrame ? {} : { titleBarStyle: isMac ? "hiddenInset" : "hidden" }),
         ...(usesNativeWindowFrame ? { frame: true } : {}),
@@ -2240,9 +2239,27 @@ if (isMacSafeStorageMigrationWorker) {
           webviewTag: true, // Enable webview for canvas interactive mode
           preload: path.join(__dirname, "preload.js"),
         },
+      };
+    }
+
+    function createWindow() {
+      syncNativeThemeWithAppearance();
+      const {
+        isMaximized: shouldStartMaximized,
+        isFullScreen: shouldStartFullScreen,
+        ...initialWindowBounds
+      } = getInitialMainWindowBounds();
+      let rendererRecoveryAttempts = 0;
+
+      mainWindow = new BrowserWindow({
+        ...appWindowOptions(),
+        ...initialWindowBounds,
+        center: initialWindowBounds.x === undefined || initialWindowBounds.y === undefined,
       });
 
-      if (hideMainWindowForAcceptance) app.dock?.hide();
+      // A native frame would show Electron's default menu bar. Its shortcuts keep working.
+      if (shouldUseNativeWindowFrame(process.platform)) mainWindow.setMenuBarVisibility(false);
+      if (hideWindowsForAcceptance) app.dock?.hide();
       // Reloading the app clears forms that could no longer acknowledge their dismissal.
       mainWindow.webContents.on("did-finish-load", () =>
         getBrowserCredentialService()?.dismissClosedPrompts(),
@@ -2262,7 +2279,7 @@ if (isMacSafeStorageMigrationWorker) {
         }
         if (process.env.NODE_ENV === "development") {
           void mainWindow.loadURL(getDevServerUrl());
-          if (!hideMainWindowForAcceptance) mainWindow.webContents.openDevTools();
+          if (!hideWindowsForAcceptance) mainWindow.webContents.openDevTools();
           return;
         }
 
@@ -2318,6 +2335,8 @@ if (isMacSafeStorageMigrationWorker) {
         browserTabViewHost?.closeAll();
         getBrowserWorkbenchService().setMainWindow(null);
         mainWindow = null;
+        // Outside macOS the app ends with its main window.
+        if (process.platform !== "darwin") app.quit();
       });
       getBrowserWorkbenchService().setMainWindow(mainWindow);
       attachBrowserWorkbenchWindowInput(mainWindow);
@@ -2363,8 +2382,13 @@ if (isMacSafeStorageMigrationWorker) {
         }
       });
 
+      guardAppWindowNavigation(mainWindow);
+    }
+
+    /** Keeps the app's own page in the window; links open in the system browser. */
+    function guardAppWindowNavigation(window: BrowserWindow): void {
       // Open external links in the system browser instead of inside the app
-      mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+      window.webContents.setWindowOpenHandler(({ url }) => {
         // Scheme-checked: renderer content includes unsanitized .docx hyperlink
         // targets (mammoth does no href validation), so an unfiltered
         // openExternal here would launch smb://, file://, or any registered
@@ -2373,7 +2397,7 @@ if (isMacSafeStorageMigrationWorker) {
         return { action: "deny" };
       });
 
-      mainWindow.webContents.on("will-navigate", (event, url) => {
+      window.webContents.on("will-navigate", (event, url) => {
         // Allow navigation to the app itself (dev server or file://), block external URLs
         if (!isAppOwnedUrl(url)) {
           event.preventDefault();
@@ -2383,8 +2407,8 @@ if (isMacSafeStorageMigrationWorker) {
 
       // Preview frames (inline HTML answers, artifact previews) may not navigate themselves
       // away from their page; see shouldBlockPreviewFrameNavigation.
-      mainWindow.webContents.on("will-frame-navigate", (details) => {
-        const appFrame = mainWindow?.webContents.mainFrame;
+      window.webContents.on("will-frame-navigate", (details) => {
+        const appFrame = window.webContents.mainFrame;
         const blocked = shouldBlockPreviewFrameNavigation({
           isMainFrame: details.isMainFrame,
           currentUrl: details.frame?.url,
@@ -2402,6 +2426,43 @@ if (isMacSafeStorageMigrationWorker) {
         }
       });
     }
+
+    let nextSessionWindowOffset = 0;
+    function createSessionWindow(taskId: string): BrowserWindow {
+      const offset = (nextSessionWindowOffset++ % 6) * 28;
+      const beside = mainWindow && !mainWindow.isDestroyed() ? mainWindow.getNormalBounds() : null;
+      const placed = beside
+        ? { x: beside.x + 48 + offset, y: beside.y + 48 + offset }
+        : { x: undefined, y: undefined };
+      const size = { width: SESSION_WINDOW_WIDTH, height: SESSION_WINDOW_HEIGHT };
+      const onScreen =
+        placed.x !== undefined && isWindowBoundsOnScreen({ x: placed.x, y: placed.y, ...size });
+      const window = new BrowserWindow({
+        ...appWindowOptions(),
+        ...size,
+        ...(onScreen ? placed : { center: true }),
+      });
+      if (shouldUseNativeWindowFrame(process.platform)) window.setMenuBarVisibility(false);
+      guardAppWindowNavigation(window);
+      if (process.env.NODE_ENV === "development") {
+        const url = new URL(getDevServerUrl());
+        url.searchParams.set(SESSION_WINDOW_PARAM, taskId);
+        void window.loadURL(url.toString());
+      } else {
+        void window.loadFile(path.join(__dirname, "../../renderer/index.html"), {
+          query: { [SESSION_WINDOW_PARAM]: taskId },
+        });
+      }
+      return window;
+    }
+    configureSessionWindows({
+      create: createSessionWindow,
+      reveal: (window) => {
+        if (!hideWindowsForAcceptance) revealWindow(window);
+      },
+      getMainWindow: () => mainWindow,
+      openMain: createWindow,
+    });
 
     void app.whenReady().then(async () => {
       if (await primeMacSafeStorageContext()) {
@@ -2728,8 +2789,6 @@ if (isMacSafeStorageMigrationWorker) {
           coreMemoryDistillRunRepo,
           coreMemoryScopeStateRepo,
           automationProfileRepo,
-          hostWorkspaceRepository,
-          coreMemoryScopeResolver,
         );
         coreFailureMiningService = new CoreFailureMiningService(
           coreTraceRepo,
@@ -2987,6 +3046,22 @@ if (isMacSafeStorageMigrationWorker) {
       numbatService.attachTaskEventEmitter((taskId, type, payload) => {
         agentDaemon?.logEvent(taskId, type, payload);
       });
+      // Before the daemon takes up the sessions of the last run: one that belongs to a film's crew
+      // looks for the Studio's tools in its first turn, and a crew without them counts as none.
+      if (!HEADLESS) {
+        try {
+          studioService = createStudio({
+            db: dbManager.getDatabase(),
+            daemon: agentDaemon,
+            dataDir: path.join(getUserDataDir(), "studio"),
+            getMainWindow: () => mainWindow,
+          });
+          // Quitting asks about rented machines, also before the Studio itself has started.
+          void studioService.readRentals();
+        } catch (error) {
+          logger.error("Failed to initialize the Studio:", error);
+        }
+      }
       await agentDaemon.initialize();
       logStartupLane("blocking_startup", { event: "agent_daemon_ready" });
       detachTaskLifecycleSync = attachControlPlaneTaskLifecycleSync({
@@ -3013,6 +3088,7 @@ if (isMacSafeStorageMigrationWorker) {
                   })
                 ).enabled
               : false,
+          usageLimit: usageLimitAlert,
           notify: (notification) => getNotificationService()?.add(notification),
           reportError: (error) => logger.warn("Could not raise a completion alert:", error),
         });
@@ -3706,12 +3782,22 @@ if (isMacSafeStorageMigrationWorker) {
         agentDaemon,
       });
 
+      // In quiet startup the first request of the window or of an agent starts it, unless a
+      // rented machine is running: its end and its cost need somebody who looks.
+      if (studioService) {
+        const studio = studioService;
+        deferStartupTask("studio", () =>
+          startupQuietMode ? studio.startIfRented() : studio.start(),
+        );
+      }
+
       // Setup IPC handlers
       await setupIpcHandlers(dbManager, agentDaemon, channelGateway, {
         getMainWindow: () => mainWindow,
         getRoutineService: () => routineService,
         getPulseService: () => pulseService,
         getDailyBriefingService: () => dailyBriefingService,
+        getStudio: () => studioService,
       });
       logStartupLane("blocking_startup", { event: "ipc_handlers_ready" });
       if (subconsciousLoopService) {
@@ -4261,9 +4347,6 @@ if (isMacSafeStorageMigrationWorker) {
         setupCanvasHandlers(mainWindow, agentDaemon);
         startupActionGate.open();
         CanvasManager.getInstance().setMainWindow(mainWindow);
-
-        // Initialize Git Worktree handlers
-        setupWorktreeHandlers(agentDaemon);
 
         const channelInitStartedAt = Date.now();
         await channelGateway.initialize(mainWindow);
@@ -5144,10 +5227,8 @@ if (isMacSafeStorageMigrationWorker) {
           }
         });
 
-        // Initialize system tray (macOS menu bar / Windows system tray)
-        if (process.platform === "darwin" || process.platform === "win32") {
-          await trayManager.initialize(mainWindow, channelGateway, dbManager, agentDaemon);
-        }
+        // The menu bar or system tray icon, notification settings and the quick task shortcut.
+        await trayManager.initialize(mainWindow, channelGateway, dbManager, agentDaemon);
 
         // Show migration notification after window is ready
         if (migrationResult.migrated && migrationResult.migratedKeys.length > 0) {
@@ -5175,7 +5256,8 @@ if (isMacSafeStorageMigrationWorker) {
         if (revealWindow(mainWindow)) {
           return;
         }
-        if (BrowserWindow.getAllWindows().length === 0) {
+        // A session's own window does not stand in for the main one.
+        if (BrowserWindow.getAllWindows().length <= sessionWindowIds().length) {
           createWindow();
         }
       });
@@ -5238,6 +5320,7 @@ if (isMacSafeStorageMigrationWorker) {
           // that save hit a closed database and the latest draft text was lost.
           name: "windows",
           run: async () => {
+            releaseSessionWindows();
             await closeWindowsForShutdown(BrowserWindow.getAllWindows());
             await waitForComposerDraftWrites();
           },
@@ -5357,6 +5440,15 @@ if (isMacSafeStorageMigrationWorker) {
           run: () => {
             keepAwake?.stop();
             keepAwake = null;
+          },
+        },
+        {
+          // Before the daemon, whose sessions it follows. Nothing is stopped on a machine: jobs
+          // and rentals go on, and are picked up again at the next start.
+          name: "studio",
+          run: async () => {
+            await studioService?.close();
+            studioService = null;
           },
         },
         { name: "agent daemon", run: () => agentDaemon?.shutdown() },

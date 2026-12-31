@@ -37,6 +37,7 @@ import {
 import { applyNonInteractiveEnvDefaults } from "./non-interactive-env";
 import {
   macOSToolchainProfileRules,
+  macOSTraversalRules,
   resolveActiveDeveloperDir,
   resolveMacOSToolchainAccess,
   writeSanitizedNpmrc,
@@ -415,6 +416,8 @@ export class MacOSSandbox implements ISandbox {
     for (const pathToAllow of pathsToAllow) {
       try {
         validatePathForSandboxProfile(pathToAllow);
+        // Node looks up every folder above a script before it runs the script.
+        next += macOSTraversalRules([pathToAllow]);
         next += `(allow file-read* (subpath "${escapeSandboxProfileString(pathToAllow)}"))\n`;
       } catch (err) {
         console.warn(`[MacOSSandbox] Skipping unsafe read path: ${pathToAllow}`, err);

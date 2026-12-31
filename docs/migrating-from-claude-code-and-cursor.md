@@ -6,7 +6,7 @@ The import only reads those folders. It never changes or deletes anything there,
 
 ## Two ways to import
 
-**In the app.** Open **Settings > Import**, press **Preview** next to Claude Code or Cursor, choose a workspace if you want its memory or project rules, untick anything you want to leave behind, then press **Import**. If CoWork finds either tool during first-run setup, it offers the same step before you connect a model.
+**In the app.** Open **Settings > Storage & Data > Import**, press **Preview** next to Claude Code or Cursor, choose a workspace if you want its memory or project rules, untick anything you want to leave behind, then press **Import**. If CoWork finds either tool during first-run setup, it offers the same step before you connect a model.
 
 **From the terminal.**
 
@@ -24,15 +24,15 @@ cowork import --from cursor --workspace-id <id>
 | `--with-secrets`      | Also imports API keys and MCP servers that need a token. They are stored encrypted.                      |
 | `--workspace-id <id>` | Workspace for Claude Code's memory notes and Cursor's project rules (`cowork workspace list` shows ids). |
 
-Quit the desktop app before importing MCP servers from the terminal, or import them from Settings > Import; the open app keeps its own copy of the server list.
+Quit the desktop app before importing MCP servers from the terminal, or import them from Settings > Storage & Data > Import; the open app keeps its own copy of the server list.
 
 ## What comes over from Claude Code
 
 | Claude Code                                                          | CoWork                                                        | Notes                                                                                                                                                                       |
 | -------------------------------------------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `~/.claude/CLAUDE.md`                                                | **Response guidance** (Settings > Personality > Instructions) | Skipped when CoWork already has response guidance, or when the file is longer than 12,000 characters. A project's own `CLAUDE.md` needs no import: CoWork already reads it. |
-| `~/.claude/skills/`                                                  | Installed skills (Settings > Skills)                          | Every skill goes through CoWork's security scan; one that fails it is quarantined, not installed. Linked skill folders are listed and left alone.                           |
-| `mcpServers` in `~/.claude.json`                                     | MCP servers, switched off (Settings > MCP Servers)            | Your user-scope servers. A server whose headers, environment, arguments or address hold a token needs the credentials box. Turn each one on after checking it.              |
+| `~/.claude/skills/`                                                  | Installed skills (Settings > Tools & Integrations > Skills)                          | Every skill goes through CoWork's security scan; one that fails it is quarantined, not installed. Linked skill folders are listed and left alone.                           |
+| `mcpServers` in `~/.claude.json`                                     | MCP servers, switched off (Settings > Tools & Integrations > MCP Servers)            | Your user-scope servers. A server whose headers, environment, arguments or address hold a token needs the credentials box. Turn each one on after checking it.              |
 | `Bash(...)` rules in `permissions.allow`                             | Commands CoWork runs without asking                           | See [Command rules](#command-rules).                                                                                                                                        |
 | `ANTHROPIC_API_KEY` and other provider keys in `settings.json` `env` | Model settings, encrypted                                     | Only with the credentials box or `--with-secrets`. Claude Code's own sign-in is not imported.                                                                               |
 | `projects/<workspace>/memory/`                                       | The memory inbox                                              | Needs a workspace. Each note lands in the inbox for you to keep or discard.                                                                                                 |
@@ -49,7 +49,7 @@ Quit the desktop app before importing MCP servers from the terminal, or import t
 
 ## MCP servers
 
-Imported servers arrive switched off with **Imported from Claude Code** or **Imported from Cursor** in their description. Open **Settings > MCP Servers**, check the command or address, and turn the server on. A server CoWork already has (same name, same command line or same address) is skipped.
+Imported servers arrive switched off with **Imported from Claude Code** or **Imported from Cursor** in their description. Open **Settings > Tools & Integrations > MCP Servers**, check the command or address, and turn the server on. A server CoWork already has (same name, same command line or same address) is skipped.
 
 Servers that use `${VAR}` placeholders are skipped because CoWork does not fill them in; add them by hand with the real values. Servers that are turned off in the other tool stay behind.
 

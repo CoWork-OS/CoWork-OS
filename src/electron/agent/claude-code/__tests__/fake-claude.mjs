@@ -12,6 +12,9 @@ if (args[0] === "--version") {
 
 const value = (flag) => args[args.indexOf(flag) + 1];
 const configPath = value("--mcp-config");
+const promptFile = args.includes("--append-system-prompt-file")
+  ? value("--append-system-prompt-file")
+  : undefined;
 const config = JSON.parse(fs.readFileSync(configPath, "utf8")).mcpServers.cowork;
 const input = readline.createInterface({ input: process.stdin });
 const closed = new Promise((resolve) => input.once("close", resolve));
@@ -31,6 +34,13 @@ fs.appendFileSync(
     cwd: process.cwd(),
     pid: process.pid,
     configPath,
+    ...(promptFile
+      ? {
+          promptFile,
+          promptText: fs.readFileSync(promptFile, "utf8"),
+          promptMode: fs.statSync(promptFile).mode & 0o777,
+        }
+      : {}),
     configMode: fs.statSync(configPath).mode & 0o777,
     timeout: config.timeout,
     env: Object.keys(process.env),
@@ -49,19 +59,25 @@ const init = {
 };
 const print = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 
-async function approve(request) {
+async function ask(method, params) {
   const response = await fetch(config.url, {
     method: "POST",
     headers: { ...config.headers, "content-type": "application/json" },
     body: JSON.stringify({
       jsonrpc: "2.0",
       id: 1,
-      method: "tools/call",
-      params: { name: "approve", arguments: request },
+      method,
+      params,
     }),
   });
-  const data = (await response.text()).split("\n").find((line) => line.startsWith("data: "));
-  return JSON.parse(JSON.parse(data.slice(6)).result.content[0].text);
+  const reply = await response.text();
+  const data = reply.split("\n").find((line) => line.startsWith("data: "));
+  return JSON.parse(data ? data.slice(6) : reply).result;
+}
+
+async function approve(request) {
+  const { content } = await ask("tools/call", { name: "approve", arguments: request });
+  return JSON.parse(content[0].text);
 }
 
 const resumed = args.includes("--resume");
@@ -106,6 +122,20 @@ for (const step of resumed && process.env.FAKE_RESUME_STEPS
         ],
       },
     });
+  }
+  // A call of a tool of the connection itself, after what "tools/list" says about it.
+  if (step.connected) {
+    const { name, input } = step.connected;
+    const { tools } = await ask("tools/list", {});
+    const id = `connected-${name}`;
+    const tool = { type: "tool_use", id, name: `mcp__cowork__${name}`, input };
+    print({ type: "assistant", message: { content: [tool] } });
+    const answer = await ask("tools/call", { name, arguments: input });
+    const entry = { listed: tools.map((offered) => offered.name), answer };
+    fs.appendFileSync(`${process.env.FAKE_LOG}.connected`, `${JSON.stringify(entry)}\n`);
+    const { content, isError } = answer;
+    const block = { type: "tool_result", tool_use_id: id, is_error: isError === true, content };
+    print({ type: "user", message: { content: [block] } });
   }
   if (step.hook) {
     const { hooks } = JSON.parse(fs.readFileSync(value("--settings"), "utf8"));

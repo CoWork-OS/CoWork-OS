@@ -7,6 +7,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), "cowork-cli-approval-revision-"));

@@ -2,7 +2,7 @@
  * Settings for the opt-in Camofox browser provider.
  *
  * Stored in its own encrypted SecureSettingsRepository category so the Camofox keys never
- * leave the main process. The server must be on this Mac's loopback interface, and CoWork only
+ * leave the main process. The server must be on this computer's loopback interface, and CoWork only
  * uses it with an access key: Camofox has no authentication unless CAMOFOX_ACCESS_KEY is set,
  * so without one any local process (or a page that can reach loopback) could drive the
  * signed-in sessions CoWork loads into it.
@@ -71,14 +71,14 @@ export function resolveCamofoxOrigin(serverUrl: string): string {
     throw new Error("Camofox server URL is not a valid URL.");
   }
   if (parsed.protocol !== "http:") {
-    throw new Error("Camofox server URL must use http:// on this Mac (loopback).");
+    throw new Error("Camofox server URL must use http:// on this computer (loopback).");
   }
   if (parsed.username || parsed.password) {
     throw new Error("Camofox server URL must not embed credentials; set the keys instead.");
   }
   if (!isLoopbackHost(parsed.hostname)) {
     throw new Error(
-      "Camofox must run on this Mac: use 127.0.0.1 or [::1]. " +
+      "Camofox must run on this computer: use 127.0.0.1 or [::1]. " +
         "A Camofox server on the network would let anyone there drive your sessions.",
     );
   }

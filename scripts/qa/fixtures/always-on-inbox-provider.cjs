@@ -36,5 +36,6 @@ globalThis.fetch = async (input, options) => {
     if (create) throw new TypeError("Synthetic socket closed after the provider committed");
     return Response.json({ name: "spaces/p0test/messages/only-message" });
   }
+  if (url.hostname !== "127.0.0.1") throw new Error("Inbox fixture allows loopback only");
   return fetchActual(input, options);
 };

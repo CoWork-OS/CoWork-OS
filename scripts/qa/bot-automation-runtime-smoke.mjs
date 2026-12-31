@@ -8,6 +8,9 @@ import net from "node:net";
 import { createRequire } from "node:module";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 const require = createRequire(import.meta.url);
 const WebSocket = require("ws");
 const botNotificationFixture=process.argv.includes("--bot-notifications");

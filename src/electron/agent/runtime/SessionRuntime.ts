@@ -4292,9 +4292,10 @@ export class SessionRuntime {
    * return from another runtime this text is all the new model gets, so answers stay whole.
    */
   private restoreFromEventText(events: TaskEvent[], returned: boolean): void {
-    const answerLimit = returned ? 20_000 : 500;
-    const conversationParts: string[] = [];
     const task = this.deps.getTask();
+    // A fork from an earlier message has only this text too: the source's saved state is newer.
+    const answerLimit = returned || task.branchFromTaskId ? 20_000 : 500;
+    const conversationParts: string[] = [];
     conversationParts.push(`Original task: ${task.title}`);
     conversationParts.push(`Task details: ${task.prompt}`);
     conversationParts.push("");
@@ -4656,6 +4657,7 @@ export class SessionRuntime {
         followUp = {
           ...followUp,
           // The durable receipt wins if a restart separated a queue edit from its snapshot.
+          ...(typeof receipt.waitForTurn === "boolean" ? { waitForTurn: receipt.waitForTurn } : {}),
           ...(Number.isSafeInteger(receipt.queuedEditRevision) &&
           Number(receipt.queuedEditRevision) > 0 &&
           typeof receipt.message === "string" &&
@@ -4783,6 +4785,7 @@ export class SessionRuntime {
           ? { notificationKind: payload.notificationKind }
           : {}),
         deliveryMode: payload.deliveryMode === "follow_up" ? "follow_up" : "message",
+        ...(payload.waitForTurn === true ? { waitForTurn: true } : {}),
         ...(recoveredImages ? { images: recoveredImages } : {}),
         messageSource:
           payload.messageSource === "agent" || payload.messageSource === "user"

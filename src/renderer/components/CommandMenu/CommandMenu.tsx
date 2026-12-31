@@ -18,7 +18,6 @@ import {
   MIN_FILE_QUERY_LENGTH,
   MIN_MESSAGE_QUERY_LENGTH,
   buildCommandMenuSections,
-  buildSettingsIndex,
   flattenCommandMenuSections,
   moveCommandMenuSelection,
   normalizeCommandMenuQuery,
@@ -27,9 +26,15 @@ import {
   type CommandMenuItem,
   type CommandMenuMessageTarget,
   type CommandMenuScope,
-  type CommandMenuSettingsEntry,
   type CommandMenuShortcutSpec,
 } from "./command-menu-model";
+import type { SettingsAnchor } from "../SettingsNav/reveal-setting";
+import type { SettingsTarget } from "../SettingsNav/settings-pages";
+import {
+  buildSettingsSearchItems,
+  searchSettings,
+  type SettingsSearchItem,
+} from "../SettingsNav/settings-search";
 import "./command-menu.css";
 
 const MESSAGE_SEARCH_DELAY_MS = 250;
@@ -50,14 +55,13 @@ export interface CommandMenuProps {
   shortcuts?: readonly CommandMenuShortcutSpec[];
   /** Scope to open on. "Keyboard shortcuts" opens the menu on the Shortcuts scope. */
   initialScope?: CommandMenuScope;
-  /** Settings sections, for hosts that already have them. Loaded on open otherwise. */
-  settingsIndex?: readonly CommandMenuSettingsEntry[];
   onClose: () => void;
   onRunAction: (action: CommandMenuAction) => void;
   onOpenSession: (taskId: string) => void;
   /** A message hit may be in a session that is not loaded yet. */
   onOpenMessageHit: (target: CommandMenuMessageTarget) => void;
-  onOpenSettingsTab: (tab: string) => void;
+  /** Opens a settings page; `anchor` is the setting to scroll to. */
+  onOpenSetting: (target: SettingsTarget, anchor?: SettingsAnchor) => void;
   /** Opens a workspace file. Without it the Files scope is hidden. */
   onOpenFile?: (file: { path: string; root: string }) => void;
 }
@@ -83,20 +87,16 @@ export function CommandMenu({
   actions,
   shortcuts,
   initialScope = "all",
-  settingsIndex: providedSettingsIndex,
   onClose,
   onRunAction,
   onOpenSession,
   onOpenMessageHit,
-  onOpenSettingsTab,
+  onOpenSetting,
   onOpenFile,
 }: CommandMenuProps) {
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState<CommandMenuScope>(initialScope);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [loadedSettingsIndex, setLoadedSettingsIndex] = useState<
-    readonly CommandMenuSettingsEntry[]
-  >([]);
   const [messageResponse, setMessageResponse] = useState<{
     workspaceId: string;
     query: string;
@@ -108,29 +108,20 @@ export function CommandMenu({
   const [files, setFiles] = useState<WorkspaceFileSearchResult | null>(null);
   const [searchingFiles, setSearchingFiles] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
-  const settingsIndex = providedSettingsIndex ?? loadedSettingsIndex;
-
-  // The Settings section list lives in the lazily loaded Settings chunk.
-  useEffect(() => {
-    if (providedSettingsIndex) return;
-    let cancelled = false;
-    void import("../Settings")
-      .then((module) => {
-        if (cancelled) return;
-        const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
-        setLoadedSettingsIndex(
-          buildSettingsIndex(module.settingsSidebarItems, module.sidebarSearchEntries, isMac),
-        );
-      })
-      .catch(() => {
-        // The menu still works without the Settings rows.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [providedSettingsIndex]);
+  const settingsItems = useMemo<SettingsSearchItem[]>(
+    () =>
+      buildSettingsSearchItems(typeof navigator !== "undefined" && /Mac/i.test(navigator.platform)),
+    [],
+  );
 
   const normalizedQuery = normalizeCommandMenuQuery(query);
+  const foundSettings = useMemo(
+    () =>
+      normalizedQuery
+        ? searchSettings(settingsItems, normalizedQuery)
+        : settingsItems.filter((item) => item.id.startsWith("page:")),
+    [settingsItems, normalizedQuery],
+  );
   const wantsMessages = scope === "all" || scope === "messages";
   const canSearchMessages =
     wantsMessages &&
@@ -224,7 +215,7 @@ export function CommandMenu({
         query,
         actions,
         tasks,
-        settings: settingsIndex,
+        settings: foundSettings,
         messages:
           messageResponse &&
           messageResponse.workspaceId === workspaceId &&
@@ -240,7 +231,7 @@ export function CommandMenu({
       query,
       actions,
       tasks,
-      settingsIndex,
+      foundSettings,
       messageResponse,
       expandedMessageGroups,
       workspaceId,
@@ -288,7 +279,7 @@ export function CommandMenu({
         query: query.trim(),
       });
     } else if (item.kind === "file") onOpenFile?.({ path: item.path, root: item.root });
-    else onOpenSettingsTab(item.tab);
+    else onOpenSetting(item.target, item.anchor);
     onClose();
   };
 

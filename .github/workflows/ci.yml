@@ -19,9 +19,6 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: true
 
-# GitHub runs at most about 20 of our jobs at once. A pull request that needs every job below
-# and the macOS tests uses 18, so short checks share a job and the shard counts stay low: past the limit, a job
-# only waits for another one to finish.
 jobs:
   registry-publication-tests:
     name: Release & Documentation Checks
@@ -436,6 +433,7 @@ jobs:
     # native helpers build in macos-tests.yml, and installers.yml compiles and packages on
     # both systems.
     name: Build (windows-latest)
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
 
     steps:

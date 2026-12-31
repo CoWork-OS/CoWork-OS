@@ -61,7 +61,17 @@
 
 .ibx-canvas.is-compact {
   position: relative;
-  grid-template-columns: clamp(272px, 42%, 340px) minmax(0, 1fr);
+  grid-template-columns: clamp(304px, 42%, 340px) minmax(0, 1fr);
+}
+
+.ibx-canvas.is-compact .ibx-triage {
+  gap: 4px;
+}
+
+.ibx-canvas.is-compact .ibx-triage .ibx-tabs {
+  gap: 8px;
+  padding-right: 10px;
+  mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent);
 }
 
 /* In compact windows the agent rail slides over the reader instead of squeezing it. */
@@ -625,6 +635,7 @@ html.theme-light .ibx-avatar {
 
 .ibx-list-head {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 12px 12px 0;
 }
@@ -1249,10 +1260,13 @@ html.theme-light .ibx-avatar {
 
 .ibx-empty-keys {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   margin-top: 4px;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .ibx-bulkbar {
@@ -2497,6 +2511,10 @@ html.theme-light .ibx-avatar {
 }
 
 @container (max-width: 470px) {
+  .ibx-empty {
+    padding-inline: 12px;
+  }
+
   .ibx-toolbar .ibx-hide-narrow,
   .ibx-toolbar .ibx-draft-label {
     display: none;

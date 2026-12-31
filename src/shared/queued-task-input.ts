@@ -10,6 +10,8 @@ export interface QueuedTaskInput {
   steers?: boolean;
   /** It can be added to the running turn instead (Claude Code only). */
   canSendNow?: boolean;
+  /** A native turn can read this at the next step. It cannot change a request in flight. */
+  canSteerNext?: boolean;
   /** It was added to the running turn and has not been read yet. */
   sending?: boolean;
 }
@@ -23,6 +25,10 @@ export function isWaitingToBeRead(payload: unknown): boolean {
 export interface SendQueuedNowInput {
   taskId: string;
   id: string;
+  /** The revision displayed at the time of the click. Only the host supplies the text. */
+  expectedRevision: number;
+  /** Distinct from an immediate send. Reject if the native turn is no longer available. */
+  delivery?: "next_step";
 }
 
 export const QUEUED_MESSAGE_DELETED = "QUEUED_MESSAGE_DELETED";

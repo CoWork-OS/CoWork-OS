@@ -63,6 +63,38 @@ describe("inferRequiredArtifactExtensions input references", () => {
     ).toEqual(["summary.md"]);
   });
 
+  it.each([
+    // #1243: a finished task was reported as partly done because data.txt was not written.
+    [
+      "I also have a file /app/data.txt that has a bunch of text. Write me data.comp that's " +
+        "compressed such that running cat data.comp | /app/decomp gives exactly data.txt.",
+      [],
+    ],
+    ["Write copy.csv so that it is identical to source.csv", ["copy.csv"]],
+    ["Write pack.bin, byte-for-byte equal to original.json", []],
+    ["Create out.json that matches expected.json", ["out.json"]],
+    ["Create a.md and make b.md match a.md", ["a.md", "b.md"]],
+    ['Create out.txt whose decoded text equals the file "my notes.txt"', ["out.txt"]],
+  ] as const)("does not require a file that a result must equal: %s", (prompt, expected) => {
+    const outputs = extractExplicitOutputRequirements("", prompt);
+    expect(outputs.paths).toEqual(expected);
+    expect(outputs.extensions).toEqual([
+      ...new Set(expected.map((file) => file.slice(file.lastIndexOf(".")))),
+    ]);
+  });
+
+  it.each([
+    ["Write the summary to a file whose name is exactly report.md", "report.md"],
+    ["Create a report whose filename matches report.md", "report.md"],
+    ["Write the results to a file with a name identical to results.json", "results.json"],
+    ["Create a report; its path must be equal to out/report.md", "out/report.md"],
+    ["Create exactly one file, report.md", "report.md"],
+    ["Create a matching report.md", "report.md"],
+    ["Write a script that gives totals and save them in totals.csv", "totals.csv"],
+  ])("still requires the output named in: %s", (prompt, file) => {
+    expect(extractExplicitOutputRequirements("", prompt).paths).toEqual([file]);
+  });
+
   it("still requires an output format the input does not mention", () => {
     const extensions = infer("Create slides.pptx from report.pdf");
     expect(extensions).toContain(".pptx");

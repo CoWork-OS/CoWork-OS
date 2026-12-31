@@ -49,6 +49,47 @@ const handoffId = z.string().trim().min(1).max(256);
 const handoffTimestamp = z.number().int().nonnegative().max(8_640_000_000_000_000);
 const handoffSha256 = z.string().regex(/^[a-f0-9]{64}$/);
 
+const checkoutCommit = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/);
+const checkoutBranch = z
+  .string()
+  .max(180)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/);
+const checkoutPath = z.string().min(1).max(400);
+export const HandoffCheckoutPreviewRequestSchema = z
+  .object({
+    taskId: handoffId,
+    paths: z.array(checkoutPath).min(1).max(8),
+  })
+  .strict();
+export const HandoffCheckoutSelectionSchema = HandoffCheckoutPreviewRequestSchema.omit({
+  taskId: true,
+}).extend({ revision: handoffSha256 });
+
+/** One literal replacement per selected file. No patch commands or Git objects. */
+export const HandoffCheckoutSchema = z
+  .object({
+    base: checkoutCommit,
+    head: checkoutCommit,
+    branch: checkoutBranch,
+    files: z
+      .array(
+        z
+          .object({
+            path: checkoutPath,
+            baseSha256: handoffSha256,
+            sha256: handoffSha256,
+            firstLine: z.number().int().min(1).max(65537),
+            removeLines: z.number().int().nonnegative().max(65536),
+            insert: z.string().max(65536),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(8),
+  })
+  .strict();
+export type HandoffCheckout = z.infer<typeof HandoffCheckoutSchema>;
+
 export const SessionHandoffManifestSchema = z
   .object({
     kind: z.literal(SESSION_HANDOFF_KIND),
@@ -155,6 +196,7 @@ export const SessionHandoffManifestSchema = z
       .max(200),
     /** Side-effect keys the source session already completed, so they are not repeated. */
     completedSideEffects: z.array(z.string().max(500)).max(500),
+    checkout: HandoffCheckoutSchema.optional(),
     checkpoint: z
       .object({
         createdAt: handoffTimestamp,
@@ -189,6 +231,7 @@ export const SessionHandoffExportIpcRequestSchema = z
   .object({
     sessionId: handoffId.optional(),
     taskId: handoffId.optional(),
+    checkoutSelection: HandoffCheckoutSelectionSchema.optional(),
   })
   .strict()
   .refine((request) => Boolean(request.sessionId) !== Boolean(request.taskId), {
@@ -215,5 +258,7 @@ export const SessionHandoffImportRequestSchema = z
     message: z.string().trim().max(16_000).optional(),
     /** Validate and list what would be restored, without writing or starting a session. */
     dryRun: z.boolean().optional(),
+    expectedReviewDigest: handoffSha256.optional(),
+    applyCheckout: checkoutBranch.optional(),
   })
   .strict();

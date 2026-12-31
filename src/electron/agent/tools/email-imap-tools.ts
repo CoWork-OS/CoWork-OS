@@ -29,7 +29,7 @@ export class EmailImapTools {
   private channelStore: ChannelStore;
 
   constructor(
-    private db: Database.Database,
+    db: Database.Database,
     private daemon: AgentDaemon,
     private taskId: string,
   ) {

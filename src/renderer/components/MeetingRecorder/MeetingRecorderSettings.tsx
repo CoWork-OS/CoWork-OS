@@ -34,7 +34,7 @@ export function meetingRecorderBlocker(status: MeetingRecorderStatus): string | 
   return null;
 }
 
-/** Settings > Integrations > Meeting recorder: start and stop, the setting, saved meetings. */
+/** Settings > Tools & Integrations > Connectors > Meeting recorder: start and stop, the setting, saved meetings. */
 export function MeetingRecorderSettings() {
   const { available, status } = useMeetingRecorder();
   const [now, setNow] = useState(() => Date.now());

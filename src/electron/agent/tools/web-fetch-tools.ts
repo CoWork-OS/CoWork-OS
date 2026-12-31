@@ -1,3 +1,4 @@
+import { rooms } from "../../control-plane/room-bridge";
 import { looksBinary } from "./looks-binary";
 import { Workspace } from "../../../shared/types";
 import type { DeclaredAgentSettings } from "../../../shared/browser-settings";
@@ -13,10 +14,7 @@ import { AgentDaemon } from "../daemon";
 import { LLMTool } from "../llm/types";
 import { parseRetryAfterMs } from "../llm/provider-error-classifier";
 import type { NetworkPolicyDecision } from "../../security/network-policy";
-import {
-  assertPolicyAllowsUrl,
-  fetchWithPolicyCheckedRedirects,
-} from "../../security/policy-checked-fetch";
+import { fetchWithPolicyCheckedRedirects } from "../../security/policy-checked-fetch";
 import { readBoundedResponse } from "../../security/bounded-response";
 import {
   DEFAULT_PDF_PARSE_LIMITS,
@@ -150,10 +148,6 @@ export class WebFetchTools {
     this.workspace = workspace;
   }
 
-  private ensureDomainAllowed(url: string): void {
-    this.ensureNetworkAllowed(url, "web_fetch");
-  }
-
   private networkPolicyOptions(toolName: string) {
     return {
       toolName,
@@ -166,10 +160,6 @@ export class WebFetchTools {
       onDecision: (decision: NetworkPolicyDecision) =>
         this.daemon.logEvent(this.taskId, "network_policy_decision", decision),
     };
-  }
-
-  private ensureNetworkAllowed(url: string, toolName: string): void {
-    assertPolicyAllowsUrl(url, this.networkPolicyOptions(toolName));
   }
 
   private async fetchWithPolicyCheckedRedirects(
@@ -261,6 +251,18 @@ export class WebFetchTools {
     }
     if (typeof credentialId !== "string" || !credentialId.trim()) {
       throw new Error("credentialId must be a non-empty protected credential id.");
+    }
+    // A room grant is already bound to this task and HTTPS host. It still
+    // uses the normal credential approval, network policy and redaction path.
+    if (credentialId.trim().startsWith("room:")) {
+      if (credentialHeader !== undefined || credentialPrefix !== undefined)
+        throw new Error("Room grants require the default bearer header.");
+      return {
+        used: true,
+        secret: rooms().credential(this.taskId, credentialId.trim(), destination),
+        headerName: "Authorization",
+        prefix: "Bearer ",
+      };
     }
     if (!this.protectedCredentialService) {
       throw new Error("Protected credential support is unavailable in this runtime.");
@@ -781,12 +783,12 @@ export class WebFetchTools {
         ).toString("utf8");
       }
 
-      // Truncate if needed
+      // Redact the complete value before cutting a window through an echo.
+      responseBody = redactSecret(responseBody, credentialSecret);
       const truncated = responseBody.length > maxLength;
       if (truncated) {
         responseBody = responseBody.substring(0, maxLength) + "\n\n... [Response truncated]";
       }
-      responseBody = redactSecret(responseBody, credentialSecret);
       if (responseBody) {
         recordUntrustedContentRead(this.daemon, this.taskId, "web", url, "http_request");
       }

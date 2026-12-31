@@ -312,6 +312,7 @@ export class TerminalPtyManager {
   createTab(params: {
     workspaceId: string;
     workspacePath: string;
+    checkout?: ShellSessionInfo["checkout"];
     cwd?: string;
     title?: string;
     cols?: number;
@@ -340,6 +341,7 @@ export class TerminalPtyManager {
       taskId: tabToken,
       workspaceId: params.workspaceId,
       scope: "tab",
+      ...(params.checkout ? { checkout: { ...params.checkout } } : {}),
       cwd,
       status: "inactive",
       retained: true,
@@ -365,7 +367,12 @@ export class TerminalPtyManager {
       ...(params.codeBlockTaskId ? { codeBlockTaskId: params.codeBlockTaskId } : {}),
     };
     this.tabs.set(info.id, runtime);
-    this.spawn(runtime);
+    try {
+      this.spawn(runtime);
+    } catch (error) {
+      this.tabs.delete(info.id);
+      throw error;
+    }
     return { ...runtime.info };
   }
 
@@ -373,6 +380,10 @@ export class TerminalPtyManager {
     return Array.from(this.tabs.values())
       .filter((runtime) => !workspaceId || runtime.info.workspaceId === workspaceId)
       .map((runtime) => ({ ...runtime.info }));
+  }
+
+  hasLiveProcess(tabId: string): boolean {
+    return Boolean(this.tabs.get(tabId)?.process);
   }
 
   /** Stop every retained PTY in a workspace after shell capability revocation. */

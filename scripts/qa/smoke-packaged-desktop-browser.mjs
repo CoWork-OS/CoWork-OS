@@ -6,6 +6,9 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = process.cwd();
 const require = createRequire(import.meta.url);

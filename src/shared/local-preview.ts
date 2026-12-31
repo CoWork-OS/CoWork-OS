@@ -25,6 +25,9 @@ export interface LocalPreviewProcessInfo {
   workspaceId: string;
   workspacePath: string;
   workingDirectory: string;
+  /** Main-process proof of the checkout present at launch. Never accepted from the UI. */
+  checkoutKey?: string;
+  branch?: string;
   templateId: LocalPreviewTemplateId;
   command: string;
   host: "127.0.0.1";
@@ -55,4 +58,18 @@ export interface LocalPreviewLogEvent {
   stream: "stdout" | "stderr";
   output: string;
   timestamp: number;
+}
+
+/**
+ * Local preview is an opt-in developer surface. A workspace is eligible when
+ * its package manifest exposes an explicitly named `dev` script; an already
+ * started preview is handled separately by the card so failed/stopped runs
+ * remain recoverable.
+ */
+export function hasLocalPreviewDevScript(manifest: unknown): boolean {
+  if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) return false;
+  const scripts = (manifest as { scripts?: unknown }).scripts;
+  if (!scripts || typeof scripts !== "object" || Array.isArray(scripts)) return false;
+  const devScript = (scripts as { dev?: unknown }).dev;
+  return typeof devScript === "string" && devScript.trim().length > 0;
 }

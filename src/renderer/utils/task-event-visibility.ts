@@ -1,8 +1,10 @@
+import { isConnectorScreenEventType } from "../../shared/connector-screens";
 import { isDeletedQueuedFollowUp } from "../../shared/queued-task-input";
 import type { EventType, TaskEvent, TaskStatus } from "../../shared/types";
 import {
   BOT_CONVERSATION_INTERNAL_PROMPT_PATTERNS,
   BotGreetingTracker,
+  botQuestionTakenUpAt,
   toBotMessage,
 } from "../../shared/bot-messages";
 import { inferTimelineSubStageLabel } from "../../shared/timeline-v2";
@@ -372,6 +374,21 @@ function isPlanBookkeepingEvent(event: TaskEvent): boolean {
 }
 
 /**
+ * The executor's own notes on whether a step has done what it must. It logs one each time it asks
+ * the model to go on, so "Adjusting approach" would show where the model just thinks on.
+ */
+function isStepContractEvent(event: TaskEvent): boolean {
+  const type = getEffectiveTaskEventType(event);
+  if (type.startsWith("step_contract_") || type === "mutation_duplicate_bypass_applied") {
+    return true;
+  }
+  return (
+    isStageBoundaryTimelineGroupEvent(event) &&
+    getTimelineGroupLabel(event) === inferTimelineSubStageLabel("step_contract_escalated")
+  );
+}
+
+/**
  * The newest event a row can be named after. The markers around tool batches and phases are
  * skipped, and so is bookkeeping: they say nothing that the calls inside them don't.
  */
@@ -379,6 +396,7 @@ export function findLatestActivityEvent(events: readonly TaskEvent[]): TaskEvent
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
     if (isToolBatchTimelineGroupEvent(event) || isPlanBookkeepingEvent(event)) continue;
+    if (isStepContractEvent(event)) continue;
     if (isStageBoundaryTimelineGroupEvent(event) && !isSubStageTimelineGroupEvent(event)) continue;
     return event;
   }
@@ -689,6 +707,32 @@ function collapseRepeatedAssistantMessage(value: string): string {
   return value;
 }
 
+/** Tells which question of the person an answer belongs to; see `botQuestionTakenUpAt`. */
+class BotAnswerTurns {
+  private readonly byTask = new Map<string, { turn: number; waiting: number[] }>();
+
+  addQuestion(taskId: string, takenUpAt: number): void {
+    const state = this.byTask.get(taskId) ?? { turn: 0, waiting: [] };
+    state.waiting.push(takenUpAt);
+    this.byTask.set(taskId, state);
+  }
+
+  /** The turn of the latest answer. */
+  current(taskId: string): number {
+    return this.byTask.get(taskId)?.turn ?? 0;
+  }
+
+  /** The turn of an answer given at this time. Questions taken up together share one. */
+  forAnswer(taskId: string, timestamp: number): number {
+    const state = this.byTask.get(taskId);
+    if (!state) return 0;
+    const waiting = state.waiting.filter((takenUpAt) => takenUpAt > timestamp);
+    if (waiting.length < state.waiting.length) state.turn += 1;
+    state.waiting = waiting;
+    return state.turn;
+  }
+}
+
 /**
  * Keep bot conversations message-first. Handoff delivery and retry lifecycle
  * events are represented by BotCollaborationHeader, while the transcript gets
@@ -698,7 +742,11 @@ function collapseRepeatedAssistantMessage(value: string): string {
 export function filterBotConversationTranscriptEvents(events: TaskEvent[]): TaskEvent[] {
   const out: TaskEvent[] = [];
   const byStableMessageId = new Map<string, number>();
-  const byMessageText = new Map<string, { index: number; timestamp: number }>();
+  const byMessageText = new Map<
+    string,
+    { index: number; timestamp: number; messageId: string; turn: number }
+  >();
+  const turns = new BotAnswerTurns();
   const greetings = new BotGreetingTracker();
 
   for (const event of events) {
@@ -720,8 +768,11 @@ export function filterBotConversationTranscriptEvents(events: TaskEvent[]): Task
         typeof payload.resultSummary === "string" ? payload.resultSummary.trim() : "";
       const collapsedSummary = collapseRepeatedAssistantMessage(rawSummary);
       const summary = normalizeConversationMessage(collapsedSummary);
+      const turn = turns.forAnswer(event.taskId, timestamp);
       if (summary) {
-        const previousAssistant = byMessageText.get(`${event.taskId}|assistant_message|${summary}`);
+        const previousAssistant = byMessageText.get(
+          `${event.taskId}|assistant_message|turn:${turn}|${summary}`,
+        );
         if (
           previousAssistant &&
           Math.abs(timestamp - previousAssistant.timestamp) <=
@@ -759,12 +810,19 @@ export function filterBotConversationTranscriptEvents(events: TaskEvent[]): Task
           ? payload.message_id.trim()
           : "";
     const message = normalizeConversationMessage(collapsedMessage);
-    const messageScope = getBotTranscriptMessageScope(payload);
+    const questionTakenUpAt =
+      effectiveType === "user_message" ? botQuestionTakenUpAt(payload, timestamp) : null;
+    const fromPerson = questionTakenUpAt !== null;
+    const isAnswer = effectiveType === "assistant_message";
+    const turn = isAnswer ? turns.forAnswer(event.taskId, timestamp) : turns.current(event.taskId);
+    const messageScope = isAnswer ? `turn:${turn}` : getBotTranscriptMessageScope(payload);
+    const textKey = message ? `${event.taskId}|${effectiveType}|${messageScope}|${message}` : "";
+    // The person can ask the same thing again, so their text alone does not identify a message.
     const stableKey = messageId
-      ? `${event.taskId}|${effectiveType}|${messageId}`
-      : message
-        ? `${event.taskId}|${effectiveType}|${messageScope ? `scope:${messageScope}|` : ""}text:${message}`
-        : "";
+      ? `${event.taskId}|${effectiveType}|id:${messageId}`
+      : fromPerson
+        ? ""
+        : textKey;
     if (stableKey && byStableMessageId.has(stableKey)) {
       // Delivery status can be updated by a later receipt event. Keep the
       // latest copy for agent messages so the compact card is not left queued.
@@ -773,20 +831,23 @@ export function filterBotConversationTranscriptEvents(events: TaskEvent[]): Task
       }
       continue;
     }
-    if (message) {
-      const textKey = messageScope
-        ? `${event.taskId}|${effectiveType}|${messageScope}|${message}`
-        : `${event.taskId}|${effectiveType}|${message}`;
+    if (textKey) {
       const previous = byMessageText.get(textKey);
-      if (
-        previous &&
-        Math.abs(timestamp - previous.timestamp) <= BOT_CONVERSATION_MESSAGE_DEDUPE_WINDOW_MS
-      ) {
-        if (payload.messageSource === "agent") out[previous.index] = renderEvent;
-        continue;
+      if (previous) {
+        const isRecent =
+          Math.abs(timestamp - previous.timestamp) <= BOT_CONVERSATION_MESSAGE_DEDUPE_WINDOW_MS;
+        // Two ids mean the person sent it twice. Without them, it is a repeat until it is answered.
+        const isRepeat = fromPerson
+          ? !(messageId && previous.messageId) && (isRecent || previous.turn === turn)
+          : isRecent;
+        if (isRepeat) {
+          if (payload.messageSource === "agent") out[previous.index] = renderEvent;
+          continue;
+        }
       }
-      byMessageText.set(textKey, { index: out.length, timestamp });
+      byMessageText.set(textKey, { index: out.length, timestamp, messageId, turn });
     }
+    if (questionTakenUpAt !== null) turns.addQuestion(event.taskId, questionTakenUpAt);
     if (stableKey) byStableMessageId.set(stableKey, out.length);
     out.push(renderEvent);
   }
@@ -986,6 +1047,11 @@ export function isTaskProposalEvent(event: TaskEvent): boolean {
   return effectiveType === "task_proposal_created" || effectiveType === "task_proposal_updated";
 }
 
+/** Connector screen events render as the screen itself, never as rows of their own. */
+function isConnectorScreenEvent(event: TaskEvent): boolean {
+  return isConnectorScreenEventType(getEffectiveTaskEventType(event));
+}
+
 export function filterVerboseTimelineNoise(events: TaskEvent[]): TaskEvent[] {
   const out: TaskEvent[] = [];
   const seenExactIds = new Set<string>();
@@ -1017,7 +1083,7 @@ export function filterVerboseTimelineNoise(events: TaskEvent[]): TaskEvent[] {
     }
     if (isLowValueVerboseLifecycleEvent(event)) continue;
     if (effectiveType === "progress_update") continue;
-    if (isTaskProposalEvent(event)) continue;
+    if (isTaskProposalEvent(event) || isConnectorScreenEvent(event)) continue;
     const exactId =
       typeof event.eventId === "string" && event.eventId.trim().length > 0
         ? event.eventId.trim()
@@ -1070,7 +1136,7 @@ export function shouldShowTaskEventInSummaryMode(
 
 export function shouldShowTaskEventInStepFeed(event: TaskEvent): boolean {
   if (isImplementationOnlyBrowserActionEvent(event)) return false;
-  if (isTaskProposalEvent(event)) return false;
+  if (isTaskProposalEvent(event) || isConnectorScreenEvent(event)) return false;
   if (isToolBatchTimelineGroupEvent(event)) return false;
   if (isToolBatchLaneEvent(event)) return false;
   if (isPlanBookkeepingEvent(event)) return false;

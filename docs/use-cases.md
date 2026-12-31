@@ -9,7 +9,7 @@ remain beneath the selected profile and may pause for approval.
 
 ## Use-Case Gallery
 
-On [Modern and Calm Home](core-desktop-experience.md), select **Browse examples**. On the Terminal welcome screen, select **See how people use CoWork OS**. Open [Finished work](finished-work-examples.md) to explore eight results, download the files or see how each request was written. Choose **Start a draft** to adapt one to your work. CoWork asks before replacing existing text and waits for you to send it.
+On [Modern and Calm Home](core-desktop-experience.md), open the message box's **…** menu and select **Browse examples**. Before your first session it is also below the message box. On the Terminal welcome screen, select **See how people use CoWork OS**. Open [Finished work](finished-work-examples.md) to explore eight results, download the files or see how each request was written. Choose **Start a draft** to adapt one to your work. CoWork asks before replacing existing text and waits for you to send it.
 
 The gallery is also available through **What’s new**. The Build and Bots creation forms open their own prompt tabs.
 
@@ -332,7 +332,7 @@ After creation, show the linked handoff record and the issue id.
 Prompt:
 
 ```
-Open Settings > Integrations > Identity.
+Open Settings > Channels > Identity.
 Search for a contact by name, email, phone, handle, or CRM id.
 Show the best candidate matches, then let me manually link the correct handle to the correct contact identity.
 Do not auto-link ambiguous matches.
@@ -745,7 +745,7 @@ Finish and verify Phase 1 before starting Phase 2, and keep PROGRESS.md up to da
 
 ### 24) 3D Models, Game Assets and 3D Prints (Meshy)
 
-Needs the Meshy connector (Settings → Connectors → Meshy) and a Meshy API key. Every call that spends credits shows its cost on the approval card first.
+Needs the Meshy connector (Settings → Tools & Integrations → Connectors → Meshy) and a Meshy API key. Every call that spends credits shows its cost on the approval card first.
 
 Prompt (game prop):
 

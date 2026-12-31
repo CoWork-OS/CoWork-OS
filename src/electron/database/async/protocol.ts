@@ -6,7 +6,8 @@
 
 export const DATABASE_PROTOCOL_VERSION = 1;
 
-export type DatabaseCommandKind = "read" | "write";
+/** `exclusive` changes the file like `write`, but cannot run inside a transaction (VACUUM). */
+export type DatabaseCommandKind = "read" | "write" | "exclusive";
 
 /**
  * Whether a failed request may have changed the database.

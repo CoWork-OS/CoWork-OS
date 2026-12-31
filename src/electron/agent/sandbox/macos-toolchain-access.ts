@@ -685,6 +685,13 @@ function traversalEntries(paths: readonly string[]): string[] {
 
 const quote = (value: string): string => `"${escapeSandboxProfileString(value)}"`;
 
+/** Seatbelt rule that lets a program resolve the granted paths; see traversalEntries. */
+export function macOSTraversalRules(granted: readonly string[]): string {
+  const entries = traversalEntries(granted);
+  if (!entries.length) return "";
+  return `(allow file-read-metadata\n${entries.map((entry) => `  (literal ${quote(entry)})`).join("\n")}\n)\n`;
+}
+
 /** Seatbelt rules granting toolchain access, followed by the credential denials. */
 export function macOSToolchainProfileRules(access: MacOSToolchainAccess): string {
   const granted = [
@@ -694,10 +701,7 @@ export function macOSToolchainProfileRules(access: MacOSToolchainAccess): string
     ...access.writeFiles,
   ];
   let rules = "\n; Developer toolchains: installs and configuration (read-only)\n";
-  const ancestors = traversalEntries(granted);
-  if (ancestors.length) {
-    rules += `(allow file-read-metadata\n${ancestors.map((entry) => `  (literal ${quote(entry)})`).join("\n")}\n)\n`;
-  }
+  rules += macOSTraversalRules(granted);
   const readFilters = [
     ...access.readDirs.map((dir) => `  (subpath ${quote(dir)})`),
     ...access.readFiles.map((file) => `  (literal ${quote(file)})`),

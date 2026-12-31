@@ -1,23 +1,19 @@
 import { useEffect, useState } from "react";
 import {
-  ArrowUpLeftIcon,
   ArrowUpRightIcon,
   ChartBarIcon,
   ChatCircleTextIcon,
-  ClockCounterClockwiseIcon,
   FileTextIcon,
   FolderOpenIcon,
   PauseCircleIcon,
-  PlayCircleIcon,
   ShieldCheckIcon,
 } from "@phosphor-icons/react";
 import {
   formatHomeSessionTime,
   type HomeSessions,
   type HomeSessionSummary,
-  type HomeWorkRow,
 } from "../../utils/home-sessions";
-import { formatHomeDate, homeGreeting } from "../../utils/home-today";
+import { homeGreeting } from "../../utils/home-today";
 import "./work-home.css";
 
 export function HomeHeading({ name, returning }: { name?: string; returning: boolean }) {
@@ -27,15 +23,9 @@ export function HomeHeading({ name, returning }: { name?: string; returning: boo
     return () => window.clearInterval(timer);
   }, []);
   return (
-    <header className="work-home-heading">
-      <span className="work-home-mark" aria-hidden="true" />
-      <div>
-        <p>{formatHomeDate(now)}</p>
-        <h1>
-          {returning || name?.trim() ? homeGreeting(now, name) : "What would you like to work on?"}
-        </h1>
-      </div>
-    </header>
+    <h1 className="work-home-heading">
+      {returning || name?.trim() ? homeGreeting(now, name) : "What would you like to work on?"}
+    </h1>
   );
 }
 
@@ -44,72 +34,60 @@ const starters = [
   {
     icon: ChartBarIcon,
     title: "Analyze a spreadsheet",
-    detail: "Find changes and explain what drove them",
     prompt:
       "Compare the periods in the attached spreadsheet. Check the totals, explain the biggest changes and make a chart I can share.",
   },
   {
     icon: FileTextIcon,
     title: "Write a brief",
-    detail: "Turn rough notes into a decision",
     prompt:
       "Turn my notes into a one-page brief. Lead with the decision, compare the options and flag any missing evidence.\n\n",
   },
   {
     icon: FolderOpenIcon,
     title: "Organize a folder",
-    detail: "Review a plan before anything moves",
     prompt:
       "Look through this folder and suggest a clearer structure. Show me which files you would move or rename and wait for my approval before making changes.",
   },
 ];
 
-function WorkRow({
+function WaitingRow({
   row,
   onOpen,
   now,
 }: {
-  row: HomeWorkRow | HomeSessionSummary;
+  row: HomeSessionSummary;
   onOpen: (taskId: string) => void;
   now: number;
 }) {
-  const recent = "state" in row ? row : null;
-  const Icon = recent
-    ? recent.state === "active"
-      ? PlayCircleIcon
-      : recent.file
-        ? FileTextIcon
-        : ClockCounterClockwiseIcon
-    : row.attention === "Approval needed"
+  const Icon =
+    row.attention === "Approval needed"
       ? ShieldCheckIcon
       : row.attention === "Response needed"
         ? ChatCircleTextIcon
         : PauseCircleIcon;
-  const label =
-    recent?.state === "finished"
-      ? (recent.file ?? recent.folder)
-      : (recent?.label ?? row.attention);
-  const description = [row.title, recent?.folder, recent?.file, recent?.label ?? row.attention]
-    .filter(Boolean)
-    .join(" · ");
+  const description = [row.title, row.attention].filter(Boolean).join(" · ");
   return (
     <button
       type="button"
       className="work-home-row"
-      data-state={recent?.state ?? "waiting"}
       onClick={() => onOpen(row.id)}
       title={`Open session · ${description}`}
       aria-label={`Open session · ${description}`}
     >
-      <Icon aria-hidden="true" size={19} />
+      <Icon aria-hidden="true" size={16} />
       <span className="work-home-title">{row.title}</span>
-      <span className="work-home-state">{label}</span>
+      <span className="work-home-state">{row.attention}</span>
       <span className="work-home-time">{formatHomeSessionTime(row.updatedAt, now)}</span>
-      <ArrowUpRightIcon aria-hidden="true" size={15} className="work-home-open" />
+      <ArrowUpRightIcon aria-hidden="true" size={14} className="work-home-open" />
     </button>
   );
 }
 
+/**
+ * What Home shows under the message box: sessions waiting on the person, or ideas for someone
+ * with no sessions yet. Otherwise nothing, since the sidebar already lists recent work.
+ */
 export function HomeWork({
   sessions,
   onOpen,
@@ -132,71 +110,48 @@ export function HomeWork({
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
-  const waiting = hasToday ? [] : sessions.needsYou;
-  const recent = sessions.recent;
-  const empty = !hasToday && !waiting.length && !recent.length;
-  const examples = (
-    <button type="button" className="work-home-link" onClick={onExamples}>
-      Browse examples
-    </button>
-  );
-  return (
-    <div className="work-home-activity">
-      {waiting.length > 0 && (
-        <section aria-label="Needs you">
-          <div className="work-home-section">
-            <h2>Needs you</h2>
-            {waiting.length > 2 && (
-              <button
-                type="button"
-                className="work-home-link"
-                aria-expanded={expanded}
-                onClick={() => setExpanded(!expanded)}
-              >
-                {expanded ? "Show fewer" : "Show more"}
-              </button>
-            )}
-            {!recent.length && waiting.length <= 2 && examples}
-          </div>
-          {waiting.slice(0, expanded ? undefined : 2).map((row) => (
-            <WorkRow key={row.id} row={row} onOpen={onOpen} now={now} />
-          ))}
-        </section>
-      )}
-      {recent.length > 0 && (
-        <section aria-label="Recent work">
-          <div className="work-home-section">
-            <h2>Recent work</h2>
-            {examples}
-          </div>
-          {recent.map((row) => (
-            <WorkRow key={row.id} row={row} onOpen={onOpen} now={now} />
-          ))}
-        </section>
-      )}
-      {!recent.length && (hasToday || waiting.length > 2 || (empty && hasDraft)) && examples}
-      {empty && !hasDraft && (
-        <section aria-label="Start with a draft">
-          <div className="work-home-section">
-            <h2>Start with a draft</h2>
-            {examples}
-          </div>
-          {starters.map(({ icon: Icon, title, detail, prompt }) => (
+  if (hasToday) return null;
+  const waiting = sessions.needsYou;
+  if (waiting.length > 0) {
+    return (
+      <section className="work-home-waiting" aria-label="Needs you">
+        <div className="work-home-section">
+          <h2>Needs you</h2>
+          {waiting.length > 2 && (
             <button
               type="button"
-              key={title}
-              className="work-home-row work-home-starter"
-              onClick={() => onDraft(prompt)}
-              title={prompt}
+              className="work-home-link"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
             >
-              <Icon size={20} aria-hidden="true" />
-              <span className="work-home-title">{title}</span>
-              <span className="work-home-detail">{detail}</span>
-              <ArrowUpLeftIcon aria-hidden="true" size={16} />
+              {expanded ? "Show fewer" : "Show more"}
             </button>
-          ))}
-        </section>
-      )}
-    </div>
+          )}
+        </div>
+        {waiting.slice(0, expanded ? undefined : 2).map((row) => (
+          <WaitingRow key={row.id} row={row} onOpen={onOpen} now={now} />
+        ))}
+      </section>
+    );
+  }
+  if (sessions.hasRecent || hasDraft) return null;
+  return (
+    <section className="work-home-ideas" aria-label="Start with a draft">
+      {starters.map(({ icon: Icon, title, prompt }) => (
+        <button
+          type="button"
+          key={title}
+          className="work-home-link work-home-starter"
+          onClick={() => onDraft(prompt)}
+          title={prompt}
+        >
+          <Icon size={14} aria-hidden="true" />
+          {title}
+        </button>
+      ))}
+      <button type="button" className="work-home-link" onClick={onExamples}>
+        Browse examples
+      </button>
+    </section>
   );
 }

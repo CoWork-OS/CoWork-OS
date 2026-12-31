@@ -269,8 +269,6 @@ describeWithSqlite("core memory candidates, distillation and cleanup", () => {
         } as never,
         { touchDistill: vi.fn(async () => undefined) } as never,
         { findById: async () => ({ id: "profile-1" }) } as never,
-        {} as never,
-        new CoreMemoryScopeResolver(),
       );
     }
 

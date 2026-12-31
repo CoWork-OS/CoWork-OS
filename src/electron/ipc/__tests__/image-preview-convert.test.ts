@@ -34,7 +34,7 @@ describe("prepareImagePreviewCopy", () => {
     for (const platform of ["darwin", "linux"] as const) {
       const copy = await prepareImagePreviewCopy(
         `/photos/${platform}.HEIC`,
-        { size: 1, mtimeMs: 1 },
+        { size: 1, mtimeMs: 1, ino: 1, ctimeMs: 1, blocks: 0, dev: 1 },
         { run, platform, cacheDir: dir },
       );
       expect(copy.mimeType).toBe("image/jpeg");

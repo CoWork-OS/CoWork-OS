@@ -103,6 +103,19 @@ describe("TurnOutputsRow with recorded changes", () => {
     expect(markup).not.toContain('class="turn-outputs-undo"');
   });
 
+  it("limits Undo to journalled files when a command produced another output", () => {
+    const markup = render({
+      files: [
+        { path: "a.ts", action: "updated" },
+        { path: "delivery.csv", action: "updated" },
+      ],
+      changeSet: changeSet({ files: [changeSet().files[0]] }),
+      onUndo: async () => ({ ok: true, restored: [] }),
+    });
+    expect(markup).toContain("Undo 1 file");
+    expect(markup).not.toContain("turn-outputs-lines");
+  });
+
   it("stays the plain file line without recorded changes", () => {
     const markup = render({});
     expect(markup).not.toContain("turn-outputs-undo");

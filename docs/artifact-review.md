@@ -16,7 +16,7 @@ The [finished examples](finished-work-examples.md) provide known files for these
 
 ## Reading a result
 
-Expand **File checks** beside the files in a finished turn. The label changes with the evidence.
+The files of a finished turn are listed under its answer. When a check found, corrected or could not finish something, its label is beside them. When all is well, press **…** there and expand **File checks**. The label changes with the evidence.
 
 | Label | What happened |
 | --- | --- |

@@ -17,6 +17,7 @@ import { usePositionUpdates } from "../../hooks/usePositionUpdates";
 import { getFloatingPosition } from "../../utils/floating-position";
 import {
   getDockPreviewActive,
+  getRestLimitBesideBrowser,
   RIGHT_PANEL_DOCK_GAP,
   shouldUndock,
 } from "../../utils/right-panel-dock";
@@ -31,7 +32,11 @@ export interface RightPanelFrameProps {
   anchorRef: RefObject<HTMLElement | null>;
   /** The workspace the panel docks into; its right edge is the dock target. */
   containerRef: RefObject<HTMLElement | null>;
+  /** The column of the in-app browser while it is open; a floating panel rests to its left. */
+  browserSlot?: HTMLElement | null;
   onModeChange: (mode: RightPanelMode) => void;
+  /** Called when a drag opens or closes the dock column, so the layout can make room for it. */
+  onDockPreviewChange?: (open: boolean) => void;
   onClose: () => void;
   /** Renders the panel; `header` is the grip strip to place at the top of the card. */
   children: (header: ReactNode) => ReactNode;
@@ -52,6 +57,8 @@ interface DragState {
   mode: RightPanelMode;
   lastX: number;
   lastY: number;
+  /** The furthest left the card's right edge has been in this drag. */
+  leftmostRight: number;
   frame: number | null;
   preview: boolean;
 }
@@ -97,7 +104,9 @@ export function RightPanelFrame({
   canDock,
   anchorRef,
   containerRef,
+  browserSlot = null,
   onModeChange,
+  onDockPreviewChange,
   onClose,
   children,
 }: RightPanelFrameProps) {
@@ -105,6 +114,8 @@ export function RightPanelFrame({
   const floating = mode === "floating";
   const [anchoredPosition, setAnchoredPosition] = useState<Point | null>(null);
   const [droppedPosition, setDroppedPosition] = useState<Point | null>(null);
+  // The furthest right a resting card may start while the browser is open.
+  const [restLimit, setRestLimit] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const [dockPreview, setDockPreview] = useState(false);
   const dragRef = useRef<DragState | null>(null);
@@ -113,8 +124,13 @@ export function RightPanelFrame({
 
   // Handlers read the latest props through a ref so the header (and the panel below it) does
   // not re-render on every pointer move.
-  const latest = useRef({ mode, canDock, onModeChange, containerRef });
-  latest.current = { mode, canDock, onModeChange, containerRef };
+  const latest = useRef({ mode, canDock, onModeChange, onDockPreviewChange, containerRef });
+  latest.current = { mode, canDock, onModeChange, onDockPreviewChange, containerRef };
+
+  const showDockPreview = useCallback((open: boolean) => {
+    setDockPreview(open);
+    latest.current.onDockPreviewChange?.(open);
+  }, []);
 
   const getCard = useCallback(
     () => frameRef.current?.querySelector<HTMLElement>(":scope > .right-panel") ?? null,
@@ -172,6 +188,31 @@ export function RightPanelFrame({
     return () => window.removeEventListener("resize", onResize);
   }, [dragging, droppedPosition === null, floating]);
 
+  // The browser draws its page above the app's own UI, so a floating panel would vanish behind it.
+  // The panel rests over the conversation instead: when it opens, when it is dropped on the
+  // browser, and when the browser opens or grows under it. Only the drawn position moves, so the
+  // panel goes back to its own place when the browser closes. Runs before paint.
+  useLayoutEffect(() => {
+    if (!floating || dragging) return;
+    const measure = () => {
+      const width = frameRef.current?.offsetWidth || 280;
+      setRestLimit(
+        browserSlot
+          ? Math.round(getRestLimitBesideBrowser(width, browserSlot.getBoundingClientRect().left))
+          : null,
+      );
+    };
+    measure();
+    if (!browserSlot) return;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(browserSlot);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [browserSlot, dragging, floating]);
+
   // Settle: after docking, slide the card from where it was dropped into its column.
   useLayoutEffect(() => {
     const from = settleFromRef.current;
@@ -189,21 +230,38 @@ export function RightPanelFrame({
     });
   }, [floating, getCard]);
 
-  useEffect(() => () => detachDragRef.current?.(), []);
+  useEffect(
+    () => () => {
+      detachDragRef.current?.();
+      const drag = dragRef.current;
+      dragRef.current = null;
+      if (!drag) return;
+      // The layout outlives the panel: it must not keep, or get, a dock column for it.
+      if (drag.frame !== null) window.cancelAnimationFrame(drag.frame);
+      if (drag.preview) latest.current.onDockPreviewChange?.(false);
+    },
+    [],
+  );
 
+  const applyPointerRef = useRef<() => void>(() => {});
   const applyPointer = useCallback(() => {
     const drag = dragRef.current;
     if (!drag) return;
     drag.frame = null;
     const dx = drag.lastX - drag.startX;
     const dy = drag.lastY - drag.startY;
+    if (drag.mode === "floating" || shouldUndock(dx)) setRestLimit(null);
 
     if (drag.mode === "docked") {
       if (!shouldUndock(dx)) return;
-      // Lift out: from here on the card follows the pointer as a floating panel.
+      // Lift out: from here on the card follows the pointer as a floating panel. Its column is
+      // drawn open for one more frame, so it closes smoothly instead of vanishing.
       drag.mode = "floating";
-      setDroppedPosition({ left: drag.originLeft + dx, top: drag.originTop + dy });
+      drag.preview = latest.current.canDock;
+      showDockPreview(drag.preview);
+      setDroppedPosition({ left: drag.originLeft, top: drag.originTop + dy });
       latest.current.onModeChange("floating");
+      drag.frame = window.requestAnimationFrame(applyPointerRef.current);
       return;
     }
 
@@ -212,9 +270,16 @@ export function RightPanelFrame({
       drag.width,
     );
     const container = latest.current.containerRef.current?.getBoundingClientRect();
+    const cardRight = left + drag.width;
+    drag.leftmostRight = Math.min(drag.leftmostRight, cardRight);
     const preview =
       latest.current.canDock && container
-        ? getDockPreviewActive({ right: left + drag.width }, container)
+        ? getDockPreviewActive({
+            cardRight,
+            leftmostRight: drag.leftmostRight,
+            containerRight: container.right,
+            open: drag.preview,
+          })
         : false;
     // While the column is open the card snaps into it, instead of sliding off screen.
     setDroppedPosition(
@@ -224,25 +289,34 @@ export function RightPanelFrame({
     );
     if (preview !== drag.preview) {
       drag.preview = preview;
-      setDockPreview(preview);
+      showDockPreview(preview);
     }
-  }, []);
+  }, [showDockPreview]);
+  applyPointerRef.current = applyPointer;
 
   const finishDrag = useCallback(() => {
     const drag = dragRef.current;
+    // Settle where the pointer was released. A quick flick can end before its last move was
+    // applied, or in the frame of the lift-out, whose open column does not mean "dock here".
+    while (drag && drag.frame !== null) {
+      window.cancelAnimationFrame(drag.frame);
+      applyPointer();
+    }
     detachDragRef.current?.();
     detachDragRef.current = null;
     dragRef.current = null;
     if (!drag) return;
-    if (drag.frame !== null) window.cancelAnimationFrame(drag.frame);
     setDragging(false);
-    setDockPreview(false);
+    showDockPreview(false);
     if (drag.mode === "floating" && drag.preview && latest.current.canDock) {
-      settleFromRef.current = frameRef.current?.getBoundingClientRect() ?? null;
+      // Lifted out and back within one frame: the card never left its column on screen.
+      if (latest.current.mode === "floating") {
+        settleFromRef.current = frameRef.current?.getBoundingClientRect() ?? null;
+      }
       setDroppedPosition(null);
       latest.current.onModeChange("docked");
     }
-  }, []);
+  }, [applyPointer, showDockPreview]);
 
   const handleGripPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -265,6 +339,7 @@ export function RightPanelFrame({
         mode: currentMode,
         lastX: event.clientX,
         lastY: event.clientY,
+        leftmostRight: rect.right,
         frame: null,
         preview: false,
       };
@@ -321,7 +396,7 @@ export function RightPanelFrame({
             type="button"
             className="right-panel-frame-icon-btn"
             aria-label="Dock panel"
-            title={canDock ? "Dock panel" : "Not enough room to dock beside the open file"}
+            title={canDock ? "Dock panel" : "Not enough room to dock the panel"}
             disabled={!canDock}
             onClick={() => onModeChange("docked")}
           >
@@ -345,7 +420,11 @@ export function RightPanelFrame({
     [canDock, floating, handleGripPointerDown, onModeChange],
   );
 
-  const position = droppedPosition ?? anchoredPosition;
+  const ownPosition = droppedPosition ?? anchoredPosition;
+  const position =
+    ownPosition && restLimit !== null && ownPosition.left > restLimit
+      ? { ...ownPosition, left: restLimit }
+      : ownPosition;
   // Geometry changes every frame while dragging, so it is set here rather than in CSS.
   const floatingStyle: CSSProperties | undefined =
     floating && position ? { left: position.left, top: position.top } : undefined;

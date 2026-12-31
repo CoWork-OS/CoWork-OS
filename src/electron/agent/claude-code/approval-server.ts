@@ -1,12 +1,15 @@
 /**
  * The loopback MCP server Claude Code asks for permission. It lives for one turn, listens on
  * 127.0.0.1 only, and answers only requests that carry that turn's random token. In auto mode
- * it also answers the hook that Claude Code calls before each action.
+ * it also answers the hook that Claude Code calls before each action. It offers the Studio tools in a
+ * turn of a film's crew, and the person's connectors and skills where they turned that on.
  */
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { PermissionDecision } from "./permission";
+import type { SharedTurnTools } from "../shared-tools/turn-tools";
+import type { StudioTurnTools } from "./studio-tools";
 
 export const APPROVAL_SERVER_NAME = "cowork";
 export const APPROVAL_TOOL_NAME = "approve";
@@ -69,6 +72,9 @@ export async function startApprovalServer(
     keepaliveMs?: number;
     /** Without it the hook address does not exist. */
     onHook?: (event: HookEvent) => Promise<HookAnswer>;
+    /** Without these two the only tool is the one that asks for permission. */
+    studio?: StudioTurnTools;
+    shared?: SharedTurnTools;
   } = {},
 ): Promise<ApprovalServer> {
   const token = randomBytes(32).toString("hex");
@@ -94,6 +100,31 @@ export async function startApprovalServer(
     } catch {
       return { behavior: "deny", message: "CoWork could not get a decision for this." };
     }
+  };
+
+  /** The answer to a call of a tool offered beside the permission tool, or null for that one. */
+  const answerOffered = async (
+    params: unknown,
+    signal: AbortSignal,
+  ): Promise<Record<string, unknown> | null> => {
+    const name = isRecord(params) ? params.name : undefined;
+    const input = isRecord(params) && isRecord(params.arguments) ? params.arguments : {};
+    const { studio, shared } = options;
+    const crewTool = studio?.tools.find((offered) => offered.name === name);
+    const sharedTool = shared?.tools.find((offered) => offered.name === name);
+    const running =
+      studio && crewTool
+        ? studio
+            .call(crewTool.name, input, signal)
+            .catch(() => ({ ok: false, text: "The Studio could not do this. Try again later." }))
+        : shared && sharedTool
+          ? shared
+              .call(sharedTool.name, input, signal)
+              .catch(() => ({ ok: false, text: "CoWork could not do this. Go on without it." }))
+          : null;
+    if (!running) return null;
+    const { ok, text } = await running;
+    return { content: [{ type: "text", text }], ...(ok ? {} : { isError: true }) };
   };
 
   const answerHook = async (
@@ -173,12 +204,20 @@ export async function startApprovalServer(
           () => response.write(": waiting\n\n"),
           options.keepaliveMs ?? KEEPALIVE_MS,
         );
+        // A wait for one of these ends when the turn does or when Claude Code gives up on it.
+        const gone = new AbortController();
+        const onGone = () => gone.abort();
+        response.once("close", onGone);
         try {
-          const decision = await answerCall(message.params);
-          const result = { content: [{ type: "text", text: JSON.stringify(decision) }] };
+          let result = await answerOffered(message.params, gone.signal);
+          if (!result) {
+            const decision = await answerCall(message.params);
+            result = { content: [{ type: "text", text: JSON.stringify(decision) }] };
+          }
           response.end(`event: message\ndata: ${reply(result)}\n\n`);
         } finally {
           clearInterval(keepalive);
+          response.off("close", onGone);
         }
         return;
       }
@@ -211,6 +250,13 @@ export async function startApprovalServer(
                   required: ["tool_name", "input"],
                 },
               },
+              ...[...(options.studio?.tools ?? []), ...(options.shared?.tools ?? [])].map(
+                ({ name, description, inputSchema }) => ({
+                  name,
+                  description,
+                  inputSchema,
+                }),
+              ),
             ],
           }),
         );

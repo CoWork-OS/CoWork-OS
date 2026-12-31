@@ -1220,7 +1220,6 @@ describe("TaskExecutor chat mode", () => {
     };
     executor.hasUploadedPdfAttachmentContext = () => true;
     expect(executor.shouldUseReadOnlyPdfAttachmentMode()).toBe(false);
-    expect(executor.resolveConversationMode("Run npm install")).toBe("chat");
     expect(executor.getEffectiveExecutionMode()).toBe("chat");
   });
   const createInferredChatExecutor = (
@@ -1495,7 +1494,7 @@ describe("TaskExecutor chat mode", () => {
     ).toBe(false);
   });
 
-  it("prefers the latest follow-up assistant text over stale prior summaries", () => {
+  it("reports the latest assistant text over stale prior summaries", () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
 
     executor.task = {
@@ -1513,12 +1512,12 @@ describe("TaskExecutor chat mode", () => {
       "Premier League fixtures: Liverpool vs Chelsea; Brentford vs Manchester City.";
     executor.getContentFallback = vi.fn().mockReturnValue("");
 
-    expect((TaskExecutor as Any).prototype.buildFollowUpResultSummary.call(executor)).toBe(
+    expect((TaskExecutor as Any).prototype.buildReportAnswer.call(executor)).toBe(
       "Premier League fixtures: Liverpool vs Chelsea; Brentford vs Manchester City.",
     );
   });
 
-  it("prefers the latest persisted follow-up assistant message over stale assistant text", () => {
+  it("reports the latest persisted assistant message over stale assistant text", () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
 
     executor.task = {
@@ -1542,7 +1541,7 @@ describe("TaskExecutor chat mode", () => {
     executor.lastAssistantOutput = "Goal active.\n\nObjective: Track release blockers";
     executor.getContentFallback = vi.fn().mockReturnValue("");
 
-    expect((TaskExecutor as Any).prototype.buildFollowUpResultSummary.call(executor)).toBe(
+    expect((TaskExecutor as Any).prototype.buildReportAnswer.call(executor)).toBe(
       "Goal active.\n\nObjective: Track release blockers",
     );
   });
@@ -1569,7 +1568,7 @@ describe("TaskExecutor chat mode", () => {
     );
 
     expect(executor.lastAssistantText).toBe("Goal active.\n\nObjective: Track release blockers");
-    expect((TaskExecutor as Any).prototype.buildFollowUpResultSummary.call(executor)).toBe(
+    expect((TaskExecutor as Any).prototype.prepareFollowUpAnswer.call(executor).text).toBe(
       "Goal active.\n\nObjective: Track release blockers",
     );
   });
@@ -1736,7 +1735,6 @@ describe("TaskExecutor chat mode", () => {
       updateTask: vi.fn(),
     };
     executor.emitEvent = vi.fn();
-    executor.buildChatOrThinkSystemPrompt = vi.fn().mockReturnValue("system prompt");
     executor.getRoleContextPrompt = vi.fn().mockReturnValue("");
     executor.buildUserProfileBlock = vi.fn().mockReturnValue("");
     executor.buildUserContent = vi.fn().mockResolvedValue("Say hello");

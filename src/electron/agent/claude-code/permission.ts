@@ -50,6 +50,8 @@ export interface PermissionDeps {
   signal: AbortSignal;
   /** Where the program keeps the output of this turn's background commands. */
   commandOutputs?: ReadonlySet<string>;
+  /** Full names of the Studio tools, only in a turn of an agent in a film's crew. */
+  studioTools?: ReadonlySet<string>;
   /** One card for one action. Anything but a clear yes is false. */
   ask: (question: PermissionQuestion) => Promise<boolean>;
   /** Null when the person dismissed the question. */
@@ -83,7 +85,7 @@ function pathRefusal(target: string, reason: string): PermissionDecision {
 }
 
 /** The first credential store a search starting at `root` would walk into. */
-function credentialStoreUnder(root: string): string | undefined {
+export function credentialStoreUnder(root: string): string | undefined {
   const home = os.homedir();
   return HOME_CREDENTIAL_STORE_PATHS.map((relative) => path.join(home, relative)).find(
     (store) => isPathInside(root, store) && fs.existsSync(store),
@@ -95,7 +97,7 @@ function credentialStoreUnder(root: string): string | undefined {
  * spaces included). The same absolute path goes back in the answer, so what was judged is what
  * is used. Null when it can't be told where the path leads.
  */
-function absoluteTarget(raw: string, base: string): string | null {
+export function absoluteTarget(raw: string, base: string): string | null {
   const value = raw.trim();
   if (!value) return null;
   if (/^~(?:[\\/]|$)/.test(value)) return path.join(os.homedir(), value.slice(1));
@@ -347,6 +349,11 @@ export async function decidePermission(
 ): Promise<PermissionDecision> {
   try {
     if (deps.signal.aborted) return deny("The task was stopped.");
+    // The Studio's act only inside the film, and it checks what this agent may do there. The
+    // shared ones ask in CoWork's own way when they are called.
+    if (!deps.delegated && deps.studioTools?.has(tool)) {
+      return { behavior: "allow", updatedInput: input };
+    }
     const decision = await (() => {
       switch (tool) {
         case "Read":
@@ -382,7 +389,7 @@ export async function decidePermission(
 export async function checkHardLimits(
   tool: string,
   input: Record<string, unknown>,
-  deps: Pick<PermissionDeps, "workspace" | "signal">,
+  deps: Pick<PermissionDeps, "workspace" | "signal" | "studioTools">,
 ): Promise<{ refusal: string } | { refusal: null; input: Record<string, unknown> }> {
   // Claude Code always sends a question to the person itself.
   if (tool === "AskUserQuestion") return { refusal: null, input };

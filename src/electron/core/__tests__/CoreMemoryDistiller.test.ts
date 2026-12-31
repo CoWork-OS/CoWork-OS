@@ -58,8 +58,6 @@ function createDistiller(candidates: Any[], lifecycle: Lifecycle[]) {
     } as Any,
     { touchDistill: vi.fn() } as Any,
     {} as Any,
-    {} as Any,
-    {} as Any,
   );
 }
 

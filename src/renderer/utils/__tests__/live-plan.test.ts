@@ -274,6 +274,25 @@ describe.each([
   ];
   const twoFailed: Entry[] = [sixSteps, start("1"), fail("1"), start("2"), fail("2")];
 
+  it("counts the checklist's items when the plan has a single step", () => {
+    const plan = deriveLivePlan({
+      state: "working",
+      planSteps: [step("1", "in_progress")],
+      checklistState: checklist(
+        ["Read", "completed"],
+        ["Check", "in_progress"],
+        ["Write", "pending"],
+      ),
+      events: [event("user_message", 1), event("task_list_created", 2)],
+    });
+    const strip = { primaryLabel: "Working", activeStepOrdinal: 1, totalPlanSteps: 1 };
+    const label = (more = {}) =>
+      matchStripToLivePlan({ ...strip, ...more } as Any, plan).primaryLabel;
+    expect(plan?.source).toBe("checklist");
+    expect(label()).toBe("Step 2 / 3");
+    expect(label({ primaryLabel: "Paused" })).toBe("Paused");
+  });
+
   it("moves past failed steps", () => {
     expect(card(twoFailed.slice(0, 3))).toEqual(["2", "Step 2 / 6"]);
     expect(card(twoFailed)).toEqual(["3", "Step 3 / 6"]);

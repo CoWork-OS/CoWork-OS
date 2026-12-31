@@ -400,6 +400,10 @@ A verifier is read-only in the same way, with one addition: with
 and PDF pages with `analyze_image` and `read_pdf_visual`. Without a saved answer it asks in the chat of
 its main task.
 
+A read-only agent reports once, when it ends. It cannot wait for a later file, and a verifier
+cannot send notes. To have a corrected version checked, the main task starts a new verifier and
+gives it the earlier finding.
+
 The researcher boundary is re-applied at daemon entrypoints and when the executor
 merges or restores task configuration. Turn-only overrides and recovered queued
 messages cannot restore shell, write, or external ACP runtime access. The boundary

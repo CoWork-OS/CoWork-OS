@@ -56,13 +56,25 @@ export class GpuMachineSettingsManager {
 
   /** Adds a machine, or changes the one with the given id. */
   static save(input: GpuMachineInput): GpuMachine {
+    return this.write(input, false);
+  }
+
+  /** Only for a rental the provider listed again. Its jobs still refer to the original id. */
+  static restoreRental(input: GpuMachineInput & { id: string }): GpuMachine {
+    return this.write(input, true);
+  }
+
+  private static write(input: GpuMachineInput, restoring: boolean): GpuMachine {
     const problem = describeGpuMachineError(input);
     if (problem) throw new Error(problem);
     const machines = this.load();
     const existing = input.id ? machines.find((machine) => machine.id === input.id) : undefined;
-    if (input.id && !existing) throw new Error("That GPU machine is no longer in the list.");
-    const next = normalizeGpuMachine({ ...input, id: existing?.id ?? randomUUID() });
-    if (!next) throw new Error("The GPU machine could not be saved.");
+    if (restoring && existing) throw new Error("That GPU machine is already in the list.");
+    if (input.id && !existing && !restoring)
+      throw new Error("That GPU machine is no longer in the list.");
+    const id = restoring ? input.id : (existing?.id ?? randomUUID());
+    const next = normalizeGpuMachine({ ...input, id });
+    if (!next || next.id !== id) throw new Error("The GPU machine could not be saved.");
     const sameName = (machine: GpuMachine) =>
       machine.id !== next.id && machine.name.toLowerCase() === next.name.toLowerCase();
     if (machines.some(sameName)) throw new Error(`There is already a machine named ${next.name}.`);

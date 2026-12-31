@@ -1,16 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { QueuedTaskInput } from "../../shared/queued-task-input";
 import { Clock } from "lucide-react";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
 import "./queued-messages.css";
 
+export interface QueuedMessagesControl {
+  editLatest: () => boolean;
+}
+
 /** Render with key={taskId}: a reply from another session must never replace this draft. */
 export function QueuedMessagesPanel({
   taskId,
   onChanged,
+  onVisibleFollowUps,
+  onFocusComposer,
+  ref,
 }: {
   taskId: string;
   onChanged?: () => void;
+  onVisibleFollowUps?: (visible: { taskId: string; ids: ReadonlySet<string> } | undefined) => void;
+  onFocusComposer?: () => void;
+  ref?: Ref<QueuedMessagesControl>;
 }) {
   const [items, setItems] = useState<QueuedTaskInput[]>([]);
   const [edit, setEdit] = useState<{ item: QueuedTaskInput; text: string } | null>(null);
@@ -25,11 +35,52 @@ export function QueuedMessagesPanel({
   const generation = useRef(0);
   const mounted = useRef(true);
   const editorRef = useRef<HTMLTextAreaElement>(null);
+  const writing = useRef(false);
+  const editButtons = useRef(new Map<string, HTMLButtonElement>());
+  const returnToEdit = useRef<string | null>(null);
+  const mac = window.electronAPI?.getPlatform?.() === "darwin";
   const editingId = edit?.item.id;
+  const lastEditableId = items.filter((item) => !item.sending).at(-1)?.id;
+  useImperativeHandle(
+    ref,
+    () => ({
+      editLatest() {
+        if (editorRef.current) {
+          editorRef.current.focus();
+          return true;
+        }
+        const button = lastEditableId && editButtons.current.get(lastEditableId);
+        if (!button || button.disabled) return false;
+        button.click();
+        return true;
+      },
+    }),
+    [lastEditableId],
+  );
+  // The transcript stays authoritative until the queue has actually loaded in this pane.
+  useEffect(() => {
+    const ids = new Set(items.filter((item) => item.kind === "follow_up").map((item) => item.id));
+    onVisibleFollowUps?.(!readError && ids.size ? { taskId, ids } : undefined);
+    return () => onVisibleFollowUps?.(undefined);
+  }, [items, onVisibleFollowUps, readError, taskId]);
+
   // The Edit button that had the focus is gone once the editor opens.
   useEffect(() => {
     if (editingId) editorRef.current?.focus();
-  }, [editingId]);
+    else if (!saving && !pendingAction && returnToEdit.current) {
+      const button =
+        editButtons.current.get(returnToEdit.current) ??
+        (lastEditableId && editButtons.current.get(lastEditableId));
+      returnToEdit.current = null;
+      if (
+        document.activeElement !== document.body &&
+        !document.activeElement?.closest(".queued-messages")
+      )
+        return;
+      if (button) button.focus();
+      else onFocusComposer?.();
+    }
+  }, [editingId, lastEditableId, onFocusComposer, pendingAction, saving]);
   const refresh = useCallback(async () => {
     const request = ++generation.current;
     try {
@@ -92,9 +143,15 @@ export function QueuedMessagesPanel({
         : null
     : null;
 
+  const cancelEdit = () => {
+    if (writing.current) return;
+    setEdit(null);
+    setSaveError(null);
+  };
   const save = async () => {
-    if (!edit || saving || editConflict || !edit.text.trim()) return;
+    if (!edit || writing.current || editConflict || !edit.text.trim()) return;
     const submitted = edit;
+    writing.current = true;
     setSaving(true);
     setSaveError(null);
     try {
@@ -118,12 +175,20 @@ export function QueuedMessagesPanel({
         await refresh();
       }
     } finally {
+      writing.current = false;
       if (mounted.current) setSaving(false);
     }
   };
   const runAction = async (item: QueuedTaskInput, action: "send" | "delete") => {
-    if (pendingAction || edit || item.sending || item.kind !== "follow_up") return;
+    if (writing.current || edit || item.sending || item.kind !== "follow_up") return;
+    if (
+      action === "send" &&
+      (!(item.canSendNow || item.canSteerNext) || !window.electronAPI.sendQueuedInputNow)
+    )
+      return;
     const { id } = item;
+    writing.current = true;
+    returnToEdit.current = id;
     setPendingAction({ id, action });
     setActionError(null);
     try {
@@ -139,7 +204,13 @@ export function QueuedMessagesPanel({
         setItems((current) => current.filter((entry) => entry.id !== id));
         onChanged?.();
       } else {
-        await window.electronAPI.sendQueuedInputNow?.({ taskId, id });
+        await window.electronAPI.sendQueuedInputNow?.({
+          taskId,
+          id,
+          expectedRevision: item.revision,
+          ...(item.canSteerNext ? { delivery: "next_step" as const } : {}),
+        });
+        if (mounted.current) onChanged?.();
       }
     } catch (cause) {
       if (mounted.current) {
@@ -154,18 +225,51 @@ export function QueuedMessagesPanel({
         await refresh();
         if (mounted.current) setPendingAction(null);
       }
+      writing.current = false;
     }
   };
-  const actionsDisabled = Boolean(edit || pendingAction);
+  const actionsDisabled = Boolean(edit || pendingAction || saving);
   if (!items.length && !edit && !readError && !saveError) return null;
   // The editor takes the place of the message it edits, unless that one changed meanwhile.
   const rows = editConflict ? items : items.filter((item) => item !== queuedVersion);
   return (
-    <section className="queued-messages" aria-label="Queued messages">
+    <section
+      className="queued-messages"
+      aria-label="Queued messages"
+      onKeyDown={(event) => {
+        if (
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          edit ||
+          event.altKey ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey
+        )
+          return;
+        if (event.key !== "Escape" && event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+        const row = (event.target as Element).closest<HTMLElement>(".queued-messages-row");
+        if (!row) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") return onFocusComposer?.();
+        const editable = rows.filter((item) => !item.sending);
+        const index = editable.findIndex((item) => item.id === row.dataset.messageId);
+        const next = editable[index + (event.key === "ArrowUp" ? -1 : 1)];
+        if (next) editButtons.current.get(next.id)?.focus();
+        else if (event.key === "ArrowDown") onFocusComposer?.();
+      }}
+    >
       {rows.length > 0 && (
         <div className="queued-messages-list">
           {rows.map((item) => (
-            <div className="queued-messages-row" key={`${item.kind}:${item.id}`}>
+            <div
+              className="queued-messages-row"
+              data-message-id={item.id}
+              key={`${item.kind}:${item.id}`}
+              role="group"
+              aria-label={`Queued message · ${item.message.slice(0, 100)}`}
+            >
               <Clock aria-hidden="true" />
               <em className="queued-messages-state">
                 {item.sending
@@ -196,27 +300,48 @@ export function QueuedMessagesPanel({
                 <button
                   type="button"
                   className="queued-messages-btn"
-                  title="Your change reaches the agent before this message starts."
+                  title={
+                    item.id === lastEditableId
+                      ? "Press ↑ in an empty message box to edit this. Esc cancels the edit."
+                      : "Edit this waiting message. Use ↑ and ↓ to move between messages."
+                  }
+                  aria-keyshortcuts={item.id === lastEditableId ? "ArrowUp" : undefined}
+                  ref={(button) => {
+                    if (button) editButtons.current.set(item.id, button);
+                    else editButtons.current.delete(item.id);
+                  }}
                   disabled={actionsDisabled}
                   onClick={() => {
+                    returnToEdit.current = item.id;
                     setEdit({ item, text: item.message });
                     setSaveError(null);
                   }}
                 >
-                  Edit
+                  {item.id === lastEditableId && <kbd aria-hidden="true">↑</kbd>}Edit
                 </button>
               )}
-              {!item.sending && item.canSendNow && (
-                <button
-                  type="button"
-                  className="queued-messages-btn primary"
-                  title="Give this to the agent now instead of after its work"
-                  disabled={actionsDisabled}
-                  onClick={() => void runAction(item, "send")}
-                >
-                  Send now
-                </button>
-              )}
+              {!item.sending &&
+                item.kind === "follow_up" &&
+                (item.canSendNow || item.canSteerNext) &&
+                typeof window.electronAPI.sendQueuedInputNow === "function" && (
+                  <button
+                    type="button"
+                    className="queued-messages-btn primary"
+                    title={
+                      item.canSteerNext
+                        ? "Use this at the next step. The current request will finish first."
+                        : "Give this to the agent now instead of after its work"
+                    }
+                    disabled={actionsDisabled}
+                    onClick={() => void runAction(item, "send")}
+                  >
+                    {pendingAction?.id === item.id && pendingAction.action === "send"
+                      ? "Sending…"
+                      : item.canSteerNext
+                        ? "Steer next step"
+                        : "Send now"}
+                  </button>
+                )}
             </div>
           ))}
         </div>
@@ -228,21 +353,37 @@ export function QueuedMessagesPanel({
             aria-label="Edit queued message"
             value={edit.text}
             disabled={saving}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                cancelEdit();
+              } else if (
+                event.key === "Enter" &&
+                (mac ? event.metaKey : event.ctrlKey) &&
+                !event.shiftKey &&
+                !event.altKey
+              ) {
+                event.preventDefault();
+                event.stopPropagation();
+                void save();
+              }
+            }}
             onChange={(event) => setEdit({ ...edit, text: event.target.value })}
           />
           {editConflict && !saving && (
             <div role="status">{editConflict} Copy your draft before closing this editor.</div>
           )}
           <div className="queued-message-edit-actions">
+            <span>{mac ? "⌘↵" : "Ctrl+Enter"} to save · Esc to cancel</span>
             <button
               type="button"
               className="queued-messages-btn"
               aria-label="Cancel edit"
+              aria-keyshortcuts="Escape"
               disabled={saving}
-              onClick={() => {
-                setEdit(null);
-                setSaveError(null);
-              }}
+              onClick={cancelEdit}
             >
               Cancel
             </button>
@@ -250,6 +391,7 @@ export function QueuedMessagesPanel({
               type="button"
               className="queued-messages-btn primary"
               aria-label="Save queued message"
+              aria-keyshortcuts={mac ? "Meta+Enter" : "Control+Enter"}
               disabled={saving || Boolean(editConflict) || !edit.text.trim()}
               onClick={() => void save()}
             >

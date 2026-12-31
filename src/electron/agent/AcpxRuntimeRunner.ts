@@ -9,6 +9,7 @@ import {
 } from "../../shared/types";
 import type { AdminPolicies } from "../admin/policies";
 import { hermesAcpCommand } from "../acp/hermes-agent";
+import { ACPX_SESSION_FIELD } from "./saved-session-fields";
 
 /** ACP adapters cannot enforce CoWork's bounded filesystem/network policy. */
 export function assertAcpxExecutionAuthority(
@@ -471,6 +472,7 @@ export function mapAcpxSessionUpdate(
 }
 
 export class AcpxRuntimeRunner {
+  private savedSessionId?: string;
   private readonly sessionName: string;
   private activePromptProcess: ChildProcessWithoutNullStreams | null = null;
 
@@ -655,6 +657,13 @@ export class AcpxRuntimeRunner {
             : undefined;
         if (resultObj && typeof resultObj.sessionId === "string") {
           sessionId = resultObj.sessionId;
+          if (sessionId !== this.savedSessionId) {
+            this.savedSessionId = sessionId;
+            this.input.emitEvent("log", {
+              message: "The agent's conversation started.",
+              [ACPX_SESSION_FIELD]: { id: sessionId, agent: this.input.runtimeConfig.agent },
+            });
+          }
         }
         if (resultObj && typeof resultObj.stopReason === "string") {
           stopReason = resultObj.stopReason;

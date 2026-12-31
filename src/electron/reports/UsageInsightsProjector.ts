@@ -446,6 +446,7 @@ export class UsageInsightsProjector {
     }, 250);
   }
 
+  // oxlint-disable-next-line no-unused-private-class-members -- shutdown() calls it through `instance`
   private async stop(): Promise<void> {
     this.shuttingDown = true;
     if (this.refreshTimer) {

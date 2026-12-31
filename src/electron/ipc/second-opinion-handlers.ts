@@ -28,6 +28,14 @@ const startSchema = z
     taskId: z.string().uuid(),
     eventId: eventIdSchema,
     question: z.string().trim().max(SECOND_OPINION_QUESTION_MAX).optional(),
+    patch: z
+      .object({
+        revision: z.string().regex(/^[a-f0-9]{64}$/),
+        paths: z.array(z.string().min(1).max(4000)).min(1).max(40),
+        includeCheck: z.boolean(),
+      })
+      .strict()
+      .optional(),
     reviewer: z.union([
       z
         .object({

@@ -11,6 +11,7 @@ import {
 } from "../../shared/claude-code-runtime";
 import { announceClaudeCodeState, claudeCodeAvailable } from "../claude-code/use-claude-code";
 import { ClaudeCodeLimitsView, useCurrentLimits } from "./ClaudeCodeLimits";
+import { SharedToolsSwitch } from "./SharedToolsSwitch";
 import "./claude-code.css";
 
 const DOCS_URL = "https://github.com/CoWork-OS/CoWork-OS/blob/main/docs/claude-code-runtime.md";
@@ -51,7 +52,7 @@ export function describeClaudeCodeStatus(status: ClaudeCodeStatus): {
 }
 
 /** A command for the person's own terminal, with a button that copies it. */
-function TerminalCommand({ command }: { command: string }) {
+export function TerminalCommand({ command }: { command: string }) {
   const [result, setResult] = useState<"" | "copied" | "failed">("");
   return (
     <div className="claude-code-command">
@@ -246,6 +247,19 @@ export function ClaudeCodeSettings() {
             Turn on
           </button>
         </div>
+      )}
+
+      {state?.enabled && (
+        <SharedToolsSwitch
+          agent="Claude Code"
+          checked={state.sharesTools === true}
+          disabled={busy === "switch"}
+          onChange={(sharesTools) =>
+            void run("switch", async () =>
+              window.electronAPI.setClaudeCodeSharesTools?.({ sharesTools }),
+            )
+          }
+        />
       )}
 
       <div className="claude-code-row">

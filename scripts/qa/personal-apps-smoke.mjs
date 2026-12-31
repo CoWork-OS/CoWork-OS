@@ -14,6 +14,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { _electron as electron } from "playwright";
 import { PDFDocument } from "pdf-lib";
 import { launchCoworkDesktop } from "./electron-launch.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const require = createRequire(import.meta.url);

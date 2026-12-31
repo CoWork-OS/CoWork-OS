@@ -3,7 +3,6 @@ import type { Task } from "../../shared/types";
 import { isAutomatedTaskLike } from "../../shared/automated-task-detection";
 import { getSidebarSessionTitle, shouldShowTaskInSidebarSessions } from "../components/Sidebar";
 import { withAttentionOverlay } from "./sidebar-session-state";
-import { getPrimaryOutputFileName, resolveTaskOutputSummaryFromTask } from "./task-outputs";
 
 export interface HomeSessionSummary {
   id: string;
@@ -17,22 +16,14 @@ export interface HomeSessions {
   needsYou: HomeSessionSummary[];
   /** Automated sessions that finished cleanly in the last day: work handled without the user. */
   handled: HomeSessionSummary[];
-  /** Manual work shown after decisions, with live sessions first. */
-  recent: HomeWorkRow[];
+  /** Whether the sidebar lists any manual work that isn't waiting: Home then offers no starters. */
+  hasRecent: boolean;
 }
 
-export interface HomeWorkRow extends HomeSessionSummary {
-  state: "active" | "finished" | "other";
-  label: string;
-  file?: string;
-  folder?: string;
-}
-
-export const EMPTY_HOME_SESSIONS: HomeSessions = { needsYou: [], handled: [], recent: [] };
+export const EMPTY_HOME_SESSIONS: HomeSessions = { needsYou: [], handled: [], hasRecent: false };
 
 const NEEDS_YOU_LIMIT = 6;
 const HANDLED_LIMIT = 4;
-const RECENT_LIMIT = 4;
 const HANDLED_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 function summarize(task: Task, attention?: string): HomeSessionSummary {
@@ -45,15 +36,14 @@ function summarize(task: Task, attention?: string): HomeSessionSummary {
 }
 
 /**
- * Home separates waiting sessions from recent manual work, with active sessions
- * first. Calm also shows automations that finished successfully in the last day.
+ * Home lists only sessions waiting on the user; the sidebar has the rest. Calm also
+ * shows automations that finished successfully in the last day.
  * Each parent session represents its sub-agents.
  */
 export function buildHomeSessions(
   tasks: readonly Task[],
   now = Date.now(),
   waiting?: ReadonlyMap<string, string>,
-  workspaces?: ReadonlyMap<string, { name: string }>,
 ): HomeSessions {
   const activityOf = withAttentionOverlay(waiting);
   const roots = tasks
@@ -62,8 +52,7 @@ export function buildHomeSessions(
 
   const needsYou: HomeSessionSummary[] = [];
   const handled: HomeSessionSummary[] = [];
-  const active: HomeWorkRow[] = [];
-  const finished: HomeWorkRow[] = [];
+  let hasRecent = false;
   for (const task of roots) {
     const activity = activityOf(task);
     if (activity?.category === "needs-you") {
@@ -71,25 +60,7 @@ export function buildHomeSessions(
       continue;
     }
     if (!isAutomatedTaskLike(task)) {
-      if (!shouldShowTaskInSidebarSessions(task)) continue;
-      if (activity) {
-        if (active.length < RECENT_LIMIT) {
-          active.push({ ...summarize(task), state: "active", label: activity.label });
-        }
-      } else if (finished.length < RECENT_LIMIT) {
-        const outcome = classifyRunOutcome(task);
-        const file = outcome.successful
-          ? getPrimaryOutputFileName(resolveTaskOutputSummaryFromTask(task))
-          : "";
-        const folder = workspaces?.get(task.workspaceId)?.name;
-        finished.push({
-          ...summarize(task),
-          state: outcome.successful ? "finished" : "other",
-          label: outcome.label,
-          ...(file ? { file } : {}),
-          ...(folder ? { folder } : {}),
-        });
-      }
+      hasRecent ||= shouldShowTaskInSidebarSessions(task);
       continue;
     }
     if (handled.length >= HANDLED_LIMIT) continue;
@@ -98,10 +69,9 @@ export function buildHomeSessions(
       handled.push({ ...summarize(task), updatedAt: finishedAt });
     }
   }
-  const recent = [...active, ...finished].slice(0, RECENT_LIMIT);
-  return needsYou.length === 0 && handled.length === 0 && recent.length === 0
+  return needsYou.length === 0 && handled.length === 0 && !hasRecent
     ? EMPTY_HOME_SESSIONS
-    : { needsYou, handled, recent };
+    : { needsYou, handled, hasRecent };
 }
 
 /** Value equality, so callers can keep a stable reference across task updates. */
@@ -118,14 +88,7 @@ export function sameHomeSessions(a: HomeSessions, b: HomeSessions): boolean {
   return (
     sameList(a.needsYou, b.needsYou) &&
     sameList(a.handled, b.handled) &&
-    sameList(a.recent, b.recent) &&
-    a.recent.every(
-      (item, index) =>
-        item.state === b.recent[index].state &&
-        item.label === b.recent[index].label &&
-        item.file === b.recent[index].file &&
-        item.folder === b.recent[index].folder,
-    )
+    a.hasRecent === b.hasRecent
   );
 }
 

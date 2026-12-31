@@ -67,6 +67,7 @@ import {
 } from "./sub-agent-reports";
 import {
   describeSubAgentWaitLimit,
+  hasRunningSubAgent,
   STEP_SUB_AGENT_WAIT_LIMIT_MS,
   type StepSubAgentWaitEnd,
   subAgentsNeededByStep,
@@ -228,12 +229,15 @@ function withSurfaceOriginNote(
 }
 import { hasAnswerSurfaceBlock } from "../../shared/answer-surfaces/blocks";
 import { AnswerSurfaceStateStore } from "../answer-surfaces/AnswerSurfaceStateStore";
+import { ConnectorScreenStore } from "../connector-screens/ConnectorScreenStore";
+import { formatConnectorScreenReports } from "../connector-screens/screen-reports";
 import { buildUserMessageAttachmentMetadata } from "../../shared/user-message-attachments";
 import * as fs from "fs";
 import * as fsPromises from "fs/promises";
 import * as path from "path";
 import * as os from "os";
 import { createHash, randomUUID } from "crypto";
+import { scopedReviewRequest } from "./second-opinion/review-request";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { AgentDaemon } from "./daemon";
@@ -269,14 +273,17 @@ import {
 import { ToolBatchExecutor } from "./runtime/tool-batch-executor";
 import { ToolScheduler, type ToolScheduleCallReport } from "./runtime/ToolScheduler";
 import {
+  WebToolLimits,
+  type WebFetchPolicyCheck,
+  type WebSearchBudgetCheck,
+} from "./executor-web-tool-limits";
+import {
   ToolExecutionCoordinator,
   type CoordinatedToolExecutionResult,
 } from "./runtime/ToolExecutionCoordinator";
 import { buildToolResultEnvelope } from "./runtime/tool-result-envelope";
 import { StreamingToolExecutor } from "./runtime/StreamingToolExecutor";
-import { DeferredToolCatalog } from "./runtime/DeferredToolCatalog";
 import { fitToolsToTokenBudget } from "./runtime/context-tool-budget";
-import { ToolSearchService } from "./runtime/ToolSearchService";
 import { createToolBatchSummaryGenerator } from "./runtime/ToolBatchSummaryGenerator";
 import { resolveDefaultRuntimeToolSchedulerSpec } from "./runtime/runtime-tool-scheduler-spec";
 import {
@@ -344,6 +351,7 @@ import {
   type ToolResultSpillSink,
 } from "./tool-result-spill";
 import { ToolResultSpillStore } from "./tool-result-spill-store";
+import { deviceRunGuidance } from "./device-run-migration";
 import { buildTaskIdentityLine } from "../../shared/task-origin-refs";
 import { TurnOutputEvidence } from "./runtime/turn-output-evidence";
 import { readArtifactBrief } from "./artifact-review/brief";
@@ -351,7 +359,7 @@ import { artifactReviewKind } from "./artifact-review/inspect";
 import { readExportFigures } from "./artifact-review/figures";
 import { ArtifactReviewSession } from "./artifact-review/session";
 import type { LLMResponse } from "./llm/types";
-import { normalizeExternalRuntimeAgent } from "../../shared/types";
+import { normalizeExternalRuntimeAgent, type ExternalRuntimeConfig } from "../../shared/types";
 import {
   assertOutputBudgetAvailable,
   outputBudgetDiagnostics,
@@ -370,6 +378,7 @@ import {
   LLMRefusalError,
   classifyProviderError,
   resolveProviderRetryDelayMs,
+  type ProviderErrorClassification,
 } from "./llm/provider-error-classifier";
 import {
   providerResponseStop,
@@ -540,6 +549,8 @@ import {
   TEMP_FOLDER_LOST_NOTE,
 } from "../utils/temp-workspace";
 import { relativePathEscapes } from "../utils/path-containment";
+import { listRepositoryFolders } from "../git/project-repositories";
+import { MAX_PROJECT_REPOSITORIES } from "../../shared/project-repositories";
 import {
   initialUntrustedSourcesForTask,
   linkedMemorySource,
@@ -563,12 +574,23 @@ import {
 } from "./AcpxRuntimeRunner";
 import { resolveClaudeCodeTaskAccess } from "./claude-code/access";
 import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "./claude-code/admission";
+import { ownAgentLimit } from "./own-agent-limit";
+import { CHATGPT_PLAN } from "../../shared/usage-limit-wait";
 import { canAddToClaudeCodeTurn, claudeCodeTurnPermits } from "./claude-code/provenance";
 import { CONTINUE_AFTER_RESTART_PROMPT, continueAfterRestart } from "./claude-code/resume";
 import type { ClaudeCodeRunner } from "./claude-code/runner";
 import { createClaudeCodeTaskRunner, loadClaudeImages } from "./claude-code/task-runner";
 import { createNoProvider } from "./claude-code/no-provider";
+import { resolveInWorkspace } from "./claude-code/turn-files";
+import { admitConnectedAgentTurn } from "./connected-agents/admission";
+import type { ConnectedAgentRunner } from "./connected-agents/runner";
+import { createConnectedAgentTaskRunner } from "./connected-agents/task-runner";
 import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
+import {
+  getConnectedAgentRuntime,
+  isPersonalRuntime,
+  personalRuntimeName,
+} from "../../shared/connected-agents";
 import {
   classifyAcpPromptResult,
   safeAcpStopReason,
@@ -643,6 +665,7 @@ import {
 import { maybeApplyQualityPasses as maybeApplyQualityPassesUtil } from "./executor-llm-turn-utils";
 import { ProgressScoreEngine } from "./progress-score-engine";
 import { processAssistantResponseText as processAssistantResponseTextUtil } from "./executor-assistant-output-utils";
+import { STATUS_ONLY_REPLIES, selectTurnAnswer } from "./executor-turn-answer";
 import {
   buildTaskKickoffSummary,
   responseHasAssistantText,
@@ -676,11 +699,17 @@ import {
 } from "./step-event-wait";
 import { NO_PICTURE_CONSENT_MESSAGE, startTimerWithoutWaits } from "./picture-consent-cards";
 import { PictureConsentRefusedError } from "./sub-agent-picture-question";
-import { GPU_CHANGE_TOOLS, isGpuToolName } from "../../shared/gpu-machines";
+import { inspectedExistingFile } from "./read-only-check-evidence";
+import { isGpuToolName } from "../../shared/gpu-machines";
 import { requestsGpuMachine } from "../gpu-machines/request";
+import { studioPersonText } from "../../shared/runtime-notice-message";
+import { assertStudioDelivery, studioRoutes } from "../studio/provider-route";
+import { STUDIO_TOOL_NAMES, isStudioToolName } from "../studio/tools";
+import { studioToolTimeoutMs } from "./tools/studio-tools";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
 import { userTypedFollowUpText } from "./follow-up-provenance";
 import { userTypedWords } from "./user-typed-words";
+import { buildWorkspaceRequest } from "../../shared/build-task";
 import { listAttachedFilePaths } from "./runtime/composer-draft-sent-check";
 import { isTaskPromptFromUser } from "./task-prompt-provenance";
 
@@ -805,7 +834,6 @@ import {
   responseHasVerificationSignal as responseHasVerificationSignalUtil,
   responseLooksOperationalOnly as responseLooksOperationalOnlyUtil,
   shouldPreserveExistingDeliverableForRecovery as shouldPreserveExistingDeliverableForRecoveryUtil,
-  shouldRequireExecutionEvidence as shouldRequireExecutionEvidenceUtil,
   detectReadOnlyConstraint as detectReadOnlyConstraintUtil,
   isPlainVerificationOk,
   readVerificationReply,
@@ -881,7 +909,7 @@ import {
   descriptionNamesCodeSourceFile,
   extractArtifactExtensionsFromText,
   extractArtifactPathCandidates,
-  extractExtensionlessAbsolutePaths,
+  extractUnlistedAbsolutePaths,
   extractArtifactPathAlternativeGroups,
   hasArtifactExtensionMention,
   isReadOnlyConstraintOnlyStep,
@@ -898,6 +926,12 @@ import {
   REMOTE_ACTION_CONTRACT_REASON,
   REMOTE_ACTION_MODE_LABEL,
 } from "./remote-step-contract";
+import {
+  commandChangesFilesDirectly,
+  namedScriptFiles,
+  restOfScriptRunStep,
+  scriptRunNeedsShell,
+} from "./script-run-step";
 import { stepReadsOnlyImages } from "./step-image-inputs";
 import {
   describeRequiredToolsForNudge,
@@ -923,7 +957,6 @@ import {
   buildCanvasFallbackHtml as buildCanvasFallbackHtmlUtil,
   isCanvasPlaceholderHtml as isCanvasPlaceholderHtmlUtil,
   normalizeCanvasContent as normalizeCanvasContentUtil,
-  sanitizeForCanvasText as sanitizeForCanvasTextUtil,
 } from "./executor-canvas-utils";
 import {
   detectTestRequirement as detectTestRequirementUtil,
@@ -1231,6 +1264,8 @@ interface StepExecutionContract {
   requiredExtensions: string[];
   enforcementLevel: StepContractEnforcementLevel;
   contractReason: string;
+  /** The step is to run a script, and only a command can do that. */
+  runsScript?: boolean;
   verificationMode: StepVerificationMode;
   artifactKind: StepArtifactKind;
   verificationPathDecisions?: VerificationArtifactPathDecision[];
@@ -1244,6 +1279,10 @@ interface MutationEvidence {
   fs_exists: boolean;
   mtime_after_step_start: boolean;
   size_bytes: number | null;
+  /** When the file was last written, to tell later whether another step wrote it again. */
+  mtime_ms?: number;
+  /** The shell command that wrote the file. */
+  command?: string;
   observed_event_type?: string | null;
 }
 
@@ -1297,91 +1336,6 @@ interface ToolBatchCorrelationMeta {
   groupId?: string;
 }
 
-interface ParallelExecutionJob {
-  correlation: ToolBatchCorrelationMeta;
-  toolName: string;
-  canonicalToolName: string;
-  input: Any;
-  run: () => Promise<{
-    result?: Any;
-    error?: Any;
-    durationMs: number;
-    resultJson: string;
-    envelope?: Any;
-    policyTrace?: Any;
-  }>;
-}
-
-interface ParallelExecutionOutcome {
-  correlation: ToolBatchCorrelationMeta;
-  toolName: string;
-  canonicalToolName: string;
-  input: Any;
-  result?: Any;
-  error?: Any;
-  durationMs: number;
-  resultJson: string;
-  envelope?: Any;
-  policyTrace?: Any;
-}
-
-interface ParallelBatchAttemptResult {
-  toolResults: LLMToolResult[];
-  skippedToolCallsByPolicy: number;
-  hasHardToolFailureAttempt: boolean;
-  hadRecoverableUnavailableAlternative: boolean;
-  hadToolError: boolean;
-  hadToolSuccessAfterError: boolean;
-  hadRecoverableVisionFallback: boolean;
-  hadAnyToolSuccess: boolean;
-  allToolErrorsInputDependent: boolean;
-  lastToolErrorReason: string;
-  stepToolCallsExecuted: number;
-  stepWebSearchCallsExecuted: number;
-  stepHadWebSearchCall: boolean;
-}
-
-const PARALLEL_TOOL_CALL_EXPLICIT_DENYLIST = new Set<string>([
-  // Keep asynchronous submission, polling and cancellation ordered for a given run.
-  "generate_video",
-  "get_video_generation_job",
-  "cancel_video_generation_job",
-  "run_command",
-  "run_applescript",
-  "schedule_task",
-  "wait_for_event",
-  // Each builds on what the one before it did on the machine.
-  ...GPU_CHANGE_TOOLS,
-  "spawn_agent",
-  "orchestrate_agents",
-  "send_agent_message",
-  "switch_workspace",
-  "request_user_input",
-  // Waits on the person signing in; never run beside other calls.
-  "connect_integration",
-  // Waits on the person adding a secret.
-  "request_protected_credential",
-  "integration_setup",
-  "browser_click",
-  "browser_fill",
-  "browser_type",
-  "browser_press",
-  "browser_scroll",
-  "browser_select",
-  "browser_drag",
-  "browser_file_upload",
-  "browser_handle_dialog",
-  "browser_close",
-  "canvas_create",
-  "canvas_push",
-  "canvas_eval",
-  "write_clipboard",
-  "open_application",
-  "open_url",
-  "open_path",
-  "show_in_folder",
-]);
-
 const SAFE_INTEGRATION_MENTION_TOOL_ALLOWLIST = new Set<string>([
   "gmail_action",
   "gmail_search_emails",
@@ -1433,6 +1387,14 @@ const execFileAsync = promisify(execFile);
 const VIDEO_ATTACHMENT_MIME_TYPES = new Set(["video/mp4", "video/quicktime", "video/webm"]);
 const VIDEO_FRAME_SAMPLE_LIMIT = 10;
 
+interface WorkspaceGitInfo {
+  isRepo: boolean;
+  branch?: string;
+  detachedHead?: boolean;
+  /** The folders of the repositories in it, when it is none itself. */
+  repositories?: string[];
+}
+
 /**
  * TaskExecutor handles the execution of a single task
  * It implements the plan-execute-observe agent loop
@@ -1441,6 +1403,8 @@ const VIDEO_FRAME_SAMPLE_LIMIT = 10;
 export class TaskExecutor {
   private _runtime?: SessionRuntime;
   private provider!: LLMProvider;
+  /** A Studio wake grants no permission to use a plan. Replaced on each new turn. */
+  private studioTurn?: AgentConfig["studioInitialTurn"];
   /** The route and saved connection settings `provider` was built from. */
   private providerConnection?: {
     type: LLMProviderType;
@@ -1453,8 +1417,6 @@ export class TaskExecutor {
   private toolBatchSummaryGenerator = createToolBatchSummaryGenerator();
   private toolExecutionCoordinator!: ToolExecutionCoordinator;
   private streamingToolExecutor: StreamingToolExecutor | null = null;
-  private deferredToolCatalog: DeferredToolCatalog | null = null;
-  private toolSearchService: ToolSearchService | null = null;
   private readonly discoveredDeferredToolNames = new Set<string>();
   private sandboxRunner: SandboxRunner;
   private contextManager!: ContextManager;
@@ -1468,7 +1430,7 @@ export class TaskExecutor {
   private matchingDocumentGuard?: MatchingDocumentFormatsGuard;
   private matchingDocumentDecisions?: WeakMap<object, MatchingDocumentDecision>;
   private activeBasePromptRoutingBlocks?: Set<BasePromptRoutingBlock>;
-  private workspaceGitInfo?: { isRepo: boolean; branch?: string; detachedHead?: boolean };
+  private workspaceGitInfo?: WorkspaceGitInfo;
   private lastWebFetchFailure: {
     timestamp: number;
     tool: "web_fetch" | "http_request";
@@ -1569,6 +1531,8 @@ export class TaskExecutor {
   } | null = null;
   private readonly promptSectionCache = new Map<string, string | null>();
   private lastUserMessage: string;
+  /** The latest follow-up as the conversation shows it, without what the host added for the model. */
+  private lastFollowUpText?: string;
   /**
    * The words the user typed in the latest message to this task, or "" when that message was
    * injected: an automation, heartbeat, trigger or webhook follow-up, another agent's message,
@@ -1709,6 +1673,8 @@ export class TaskExecutor {
     | null = null;
   private lastToolDisabledScope: "provider" | "global" | null = null;
   private lastAssistantText: string | null = null;
+  /** What the current follow-up has said so far, oldest first. Its answer comes only from these. */
+  private turnReplies: string[] = [];
   private explicitChatSummaryBlock: string | null = null;
   private explicitChatSummaryCreatedAt: number = 0;
   private explicitChatSummarySourceMessageCount: number = 0;
@@ -1817,25 +1783,6 @@ export class TaskExecutor {
 
   private static readonly MIN_RESULT_SUMMARY_LENGTH = 20;
   private static readonly MAX_ASSISTANT_CONTEXT_CHARS = 4000;
-  private static readonly RESULT_SUMMARY_PLACEHOLDERS = new Set<string>([
-    "i understand. let me continue.",
-    "done.",
-    "done",
-    "task complete.",
-    "task complete",
-    "task completed.",
-    "task completed",
-    "task completed successfully.",
-    "task completed successfully",
-    "complete.",
-    "complete",
-    "completed.",
-    "completed",
-    "all set.",
-    "all set",
-    "finished.",
-    "finished",
-  ]);
 
   private promptRequestsConciseResultSummary(): boolean {
     const prompt = `${this.task.title || ""}\n${this.getContractPrompt()}`.toLowerCase();
@@ -1852,7 +1799,7 @@ export class TaskExecutor {
   private isUsefulResultSummaryCandidate(text: string): boolean {
     const trimmed = text.trim();
     if (!trimmed) return false;
-    if (TaskExecutor.RESULT_SUMMARY_PLACEHOLDERS.has(trimmed.toLowerCase())) return false;
+    if (STATUS_ONLY_REPLIES.has(trimmed.toLowerCase())) return false;
     if (
       trimmed.length < TaskExecutor.MIN_RESULT_SUMMARY_LENGTH &&
       !this.promptRequestsConciseResultSummary()
@@ -1894,6 +1841,19 @@ export class TaskExecutor {
   private hasUserAddressedRequiredDecision(text: string): boolean {
     const key = this.getRequiredDecisionPromptKey(text);
     return key.length > 0 && this.getAddressedRequiredDecisionPromptSet().has(key);
+  }
+
+  /**
+   * A follow-up reached a paused session: the person's words settle what it asked and join the
+   * request. `personText` is their part of a handover in a film's crew (`studioPersonText`).
+   */
+  private takeUserAnswer(message: string, personText: string | null): void {
+    if (personText === "") return;
+    // A reply from the person acknowledges a workspace preflight pause. A crew handover
+    // without such a reply must leave that question open.
+    if (this.lastPauseReason?.startsWith("workspace_")) this.workspacePreflightAcknowledged = true;
+    this.markRequiredDecisionAddressedByUserInput();
+    this.task.prompt = `${this.task.prompt}\n\nUSER UPDATE:\n${personText ?? message}`;
   }
 
   private markRequiredDecisionAddressedByUserInput(): void {
@@ -2460,7 +2420,7 @@ export class TaskExecutor {
     if (this.cancelled || this.task.runId !== expectedRunId) return;
     const committed = await this.daemon.completeTask(this.task.id, trimmedSummary || undefined, {
       expectedRunId,
-      followUp: { message, userMessage: this.lastUserMessage },
+      followUp: { message, userMessage: this.lastFollowUpText ?? this.lastUserMessage },
       ...reviewMetadata,
       terminalStatus: clearFailureAfterGoal
         ? "ok"
@@ -2500,11 +2460,31 @@ export class TaskExecutor {
     return true;
   }
 
-  private buildFollowUpResultSummary(): string {
-    return this.prepareFollowUpAnswer().text;
+  /**
+   * Records something this turn told the person as its answer. Each path that ends a follow-up
+   * with its own words calls this; warnings added beside an answer do not.
+   */
+  private recordTurnReply(text: string): void {
+    this.turnReplies ??= [];
+    this.turnReplies.push(text);
+  }
+
+  /** Ends a follow-up with words of the app itself: shown, kept in the conversation, the answer. */
+  private replyInTurn(messages: LLMMessage[], message: string): void {
+    this.emitEvent("assistant_message", { message });
+    messages.push({ role: "assistant", content: [{ type: "text", text: message }] });
+    this.recordTurnReply(message);
   }
 
   private prepareFollowUpAnswer(): { text: string; sources: AnswerCitationSource[] } {
+    // This value is persisted and rendered as the final answer. Keep it
+    // lossless; only prompt-context copies are bounded.
+    const answer = selectTurnAnswer(this.turnReplies ?? []);
+    return answer ? this.prepareAnswerCitations(answer) : { text: "", sources: [] };
+  }
+
+  /** The answer quoted in a plan run's written report. */
+  private buildReportAnswer(): string {
     const candidates = [
       this.getLatestAssistantConversationText(),
       this.lastAssistantText,
@@ -2518,12 +2498,10 @@ export class TaskExecutor {
       const trimmed = String(candidate).trim();
       if (readVerificationReply(trimmed)) continue;
       if (!this.isUsefulResultSummaryCandidate(trimmed)) continue;
-      // This value is persisted and rendered as the final answer. Keep it
-      // lossless; only prompt-context copies are bounded below.
-      return this.prepareAnswerCitations(trimmed);
+      return this.prepareAnswerCitations(trimmed).text;
     }
 
-    return { text: "", sources: [] };
+    return "";
   }
 
   /** A delayed response has no authority over a later run or a cancelled turn. */
@@ -3635,577 +3613,6 @@ export class TaskExecutor {
     };
   }
 
-  private isParallelToolCallEligible(toolName: string, input: Any): boolean {
-    if (!this.toolBatchParallelEnabled || this.toolBatchParallelMax <= 1) return false;
-    const canonicalToolName = canonicalizeToolNameUtil(toolName);
-    if (!canonicalToolName) return false;
-    if (PARALLEL_TOOL_CALL_EXPLICIT_DENYLIST.has(canonicalToolName)) return false;
-    const schedulerSpec = this.getSchedulerSpecForTool(canonicalToolName, input);
-    if (
-      schedulerSpec.concurrencyClass === "read_parallel" ||
-      schedulerSpec.concurrencyClass === "side_effect_parallel"
-    ) {
-      return (
-        schedulerSpec.idempotent &&
-        isEffectivelyIdempotentToolCallUtil({
-          toolName: canonicalToolName,
-          input,
-          isIdempotentTool: (candidateToolName) =>
-            ToolCallDeduplicator.isIdempotentTool(candidateToolName),
-        })
-      );
-    }
-    if (this.isFileMutationTool(canonicalToolName)) return false;
-    if (isArtifactGenerationToolNameUtil(canonicalToolName)) return false;
-    if (canonicalToolName.startsWith("canvas_")) return false;
-    if (canonicalToolName.startsWith("browser_")) return false;
-
-    // Keep strict safety defaults for side-effecting integrations.
-    if (canonicalToolName.endsWith("_action")) {
-      return false;
-    }
-
-    return isEffectivelyIdempotentToolCallUtil({
-      toolName: canonicalToolName,
-      input,
-      isIdempotentTool: (candidateToolName) =>
-        ToolCallDeduplicator.isIdempotentTool(candidateToolName),
-    });
-  }
-
-  private async runParallelJobsWithLimit(
-    jobs: ParallelExecutionJob[],
-  ): Promise<ParallelExecutionOutcome[]> {
-    if (jobs.length === 0) return [];
-    const maxConcurrency = Math.min(Math.max(1, this.toolBatchParallelMax), jobs.length);
-    const outcomes: ParallelExecutionOutcome[] = [];
-    let cursor = 0;
-    let peakConcurrency = 0;
-    let inFlight = 0;
-
-    const worker = async () => {
-      while (true) {
-        const nextIndex = cursor;
-        cursor += 1;
-        if (nextIndex >= jobs.length) break;
-        const job = jobs[nextIndex];
-        inFlight += 1;
-        if (inFlight > peakConcurrency) peakConcurrency = inFlight;
-        try {
-          const outcome = await job.run();
-          outcomes[nextIndex] = {
-            correlation: job.correlation,
-            toolName: job.toolName,
-            canonicalToolName: job.canonicalToolName,
-            input: job.input,
-            result: outcome.result,
-            error: outcome.error,
-            durationMs: outcome.durationMs,
-            resultJson: outcome.resultJson,
-            envelope: outcome.envelope,
-            policyTrace: outcome.policyTrace,
-          };
-        } catch (error: Any) {
-          outcomes[nextIndex] = {
-            correlation: job.correlation,
-            toolName: job.toolName,
-            canonicalToolName: job.canonicalToolName,
-            input: job.input,
-            error,
-            durationMs: 0,
-            resultJson: "",
-          };
-        } finally {
-          inFlight -= 1;
-        }
-      }
-    };
-
-    await Promise.all(Array.from({ length: maxConcurrency }, () => worker()));
-
-    this.emitEvent("log", {
-      metric: "parallel_peak_concurrency",
-      peak: peakConcurrency,
-      requested: jobs.length,
-      maxConfigured: this.toolBatchParallelMax,
-    });
-
-    return outcomes;
-  }
-
-  private async tryExecuteEligibleToolBatchInParallel(params: {
-    phase: "step" | "follow_up";
-    stepId: string;
-    stepDescription: string;
-    responseContent: Any[];
-    availableToolNames: Set<string>;
-    forceFinalizeWithoutTools: boolean;
-    stepMode: StepContractMode | "analysis_only";
-    targetPaths?: string[];
-    stepWebSearchCallCount: number;
-    toolErrors: Set<string>;
-    persistentToolFailures: Map<string, number>;
-    requiredTools: Set<string>;
-    requiredToolsAttempted: Set<string>;
-    requiredToolsSucceeded: Set<string>;
-    followUp?: boolean;
-    assistantText?: string;
-  }): Promise<ParallelBatchAttemptResult | null> {
-    if (!this.toolBatchParallelEnabled || this.toolBatchParallelMax <= 1) {
-      return null;
-    }
-    if (params.forceFinalizeWithoutTools) {
-      return null;
-    }
-    const toolUseBlocks = (params.responseContent || []).filter(
-      (content) => content?.type === "tool_use",
-    );
-    if (toolUseBlocks.length < 2) return null;
-
-    const groupId =
-      typeof this.currentToolBatchGroupId === "string" &&
-      this.currentToolBatchGroupId.trim().length > 0
-        ? this.currentToolBatchGroupId
-        : undefined;
-    const batchCreatedPaths = new Set<string>();
-    let projectedStepWebSearchCount = params.stepWebSearchCallCount;
-    let callIndex = 0;
-    const jobs: ParallelExecutionJob[] = [];
-    let skippedToolCallsByPolicy = 0;
-    let stepWebSearchCallsExecuted = 0;
-    let stepHadWebSearchCall = false;
-    let stepToolCallsExecuted = 0;
-
-    for (const content of params.responseContent || []) {
-      if (content?.type !== "tool_use") continue;
-      callIndex += 1;
-      const correlation = this.buildToolCorrelationMeta({
-        toolUseId: String(content.id || ""),
-        toolCallIndex: callIndex,
-        phase: params.phase,
-        groupId,
-      });
-
-      const preflight = await this.preflightToolInvocation({
-        content,
-        contextText: `${params.stepDescription}\n${this.getExecutionTaskPrompt()}`,
-        stepMode: params.stepMode,
-        stepId: params.stepId,
-        rewriteReason: params.followUp ? "tool_pre_execution_follow_up" : "tool_pre_execution",
-        followUp: params.followUp,
-      });
-      if (preflight.status === "blocked") {
-        return null;
-      }
-      const canonicalContentName = preflight.canonicalToolName;
-
-      if (params.requiredTools.has(canonicalContentName)) {
-        params.requiredToolsAttempted.add(canonicalContentName);
-      }
-      const policyDecision = evaluateToolPolicy(content.name, this.getToolPolicyContext());
-      if (policyDecision.decision !== "allow") return null;
-      if (this.toolFailureTracker.isDisabled(content.name, content.input)) return null;
-      if (!params.availableToolNames.has(content.name)) return null;
-      // Its call may wait for a person first; prepareCall does that.
-      if (this.toolRegistry?.isPictureToolHeld?.(content.name)) return null;
-
-      const duplicateCheck = this.toolCallDeduplicator.checkDuplicate(content.name, content.input);
-      if (duplicateCheck.isDuplicate) {
-        return null;
-      }
-
-      const fileOpCheck = this.checkFileOperation(content.name, content.input, batchCreatedPaths, {
-        preview: true,
-      });
-      if (fileOpCheck.blocked) {
-        return null;
-      }
-
-      if (content.name === "web_fetch") {
-        const webFetchPolicyCheck = this.evaluateWebFetchPolicy(content.input);
-        if (webFetchPolicyCheck.blocked) return null;
-      }
-      if (content.name === "web_search") {
-        const webSearchBudgetCheck = this.evaluateWebSearchPolicyAndBudget(
-          content.input,
-          projectedStepWebSearchCount,
-        );
-        if (webSearchBudgetCheck.blocked) return null;
-        projectedStepWebSearchCount += 1;
-      }
-
-      if (!this.isParallelToolCallEligible(content.name, content.input)) {
-        return null;
-      }
-
-      const run = async () => {
-        const startedAt = Date.now();
-        const toolTimeoutMs = this.getToolTimeoutMs(content.name, content.input);
-        let result: Any;
-        let envelope: Any;
-        let policyTrace: Any;
-        try {
-          const coordinated = await executeWithWorkspaceRecovery(
-            {
-              toolName: content.name,
-              input: content.input,
-              toolTimeoutMs,
-              stepId: params.stepId,
-              ...(params.phase === "step"
-                ? { targetPaths: params.targetPaths }
-                : { followUp: true }),
-            },
-            () => this.executeToolWithHeartbeat(content.name, content.input, toolTimeoutMs),
-            (request) => this.tryWorkspaceBoundaryRecovery(request),
-          );
-          result = coordinated.result;
-          envelope = coordinated.envelope;
-          policyTrace = coordinated.policyTrace;
-          content.input = coordinated.recoveredInput ?? content.input;
-        } catch (error) {
-          return { error, durationMs: Date.now() - startedAt, resultJson: "" };
-        }
-
-        return {
-          result,
-          durationMs: Date.now() - startedAt,
-          resultJson: JSON.stringify(result),
-          envelope,
-          policyTrace,
-        };
-      };
-
-      jobs.push({
-        correlation,
-        toolName: content.name,
-        canonicalToolName: canonicalContentName,
-        input: content.input,
-        run,
-      });
-    }
-
-    if (jobs.length !== toolUseBlocks.length) {
-      return null;
-    }
-
-    // Reserve budget deterministically in model order before dispatch.
-    for (const job of jobs) {
-      this.enforceToolBudget();
-      this.totalToolCallCount++;
-      stepToolCallsExecuted++;
-      if (job.toolName === "web_search") {
-        this.webSearchToolCallCount++;
-        stepWebSearchCallsExecuted++;
-        stepHadWebSearchCall = true;
-      }
-      this.emitEvent(
-        "tool_call",
-        this.attachToolCorrelationMetadata(
-          {
-            tool: job.toolName,
-            input: job.input,
-          },
-          job.correlation,
-        ),
-      );
-      this.emitToolLaneStarted(job.toolName, job.correlation);
-    }
-
-    const startedAt = Date.now();
-    this.emitEvent("log", {
-      metric: "parallel_batch_started",
-      phase: params.phase,
-      stepId: params.stepId,
-      candidateCount: jobs.length,
-      maxConcurrency: this.toolBatchParallelMax,
-    });
-    this.emitEvent("log", {
-      metric: "parallel_candidate_count",
-      phase: params.phase,
-      stepId: params.stepId,
-      count: jobs.length,
-    });
-
-    const toolResults: LLMToolResult[] = [];
-    let hasHardToolFailureAttempt = false;
-    let hadToolError = false;
-    let hadToolSuccessAfterError = false;
-    let hadRecoverableVisionFallback = false;
-    let hadAnyToolSuccess = false;
-    let hadRecoverableUnavailableAlternative = false;
-    let allToolErrorsInputDependent = true;
-    let lastToolErrorReason = "";
-    const successfulToolNames = new Set<string>();
-    const toolFailureReasons = new Map<string, string[]>();
-    const scheduledOutcome = await this.getToolScheduler().executeBatch({
-      calls: jobs.map((job, index) => ({
-        index,
-        toolUse: {
-          type: "tool_use",
-          id: job.correlation.toolUseId,
-          name: job.toolName,
-          input: job.input,
-        },
-      })),
-      maxParallel: this.toolBatchParallelMax,
-      shouldContinue: () => !this.cancelled && !this.taskCompleted,
-      summarizeBatch: (_batch, reports) =>
-        this.summarizeToolBatch(params.phase, reports, params.assistantText),
-      prepareCall: async (scheduledCall) => {
-        const job = jobs[scheduledCall.index]!;
-        return {
-          status: "scheduled" as const,
-          call: {
-            ...scheduledCall,
-            toolName: job.toolName,
-            input: job.input,
-            spec: this.getSchedulerSpecForTool(job.toolName, job.input),
-            run: async () => {
-              const outcome = await job.run();
-              return {
-                ...outcome,
-                metadata: {
-                  correlation: job.correlation,
-                  toolName: job.toolName,
-                  canonicalToolName: job.canonicalToolName,
-                  input: job.input,
-                },
-              };
-            },
-            finalize: async (rawOutcome) => {
-              const correlation = rawOutcome.metadata?.correlation as Any;
-              const toolName = String(rawOutcome.metadata?.toolName || job.toolName);
-              const canonicalToolName = String(
-                rawOutcome.metadata?.canonicalToolName || job.canonicalToolName,
-              );
-              const input = rawOutcome.metadata?.input ?? job.input;
-              const failureMessage =
-                (rawOutcome.error as Any)?.message ||
-                (rawOutcome.result && rawOutcome.result.success === false
-                  ? this.getToolFailureReason(rawOutcome.result, "unknown error")
-                  : "");
-
-              if (this.isCancelledToolOutcome(rawOutcome)) {
-                return this.finalizeCancelledToolExecution({
-                  toolName,
-                  toolUseId: String(job.correlation.toolUseId || ""),
-                  correlation: job.correlation,
-                });
-              }
-
-              if (rawOutcome.error) {
-                this.releaseBatchCreatedPathReservation(batchCreatedPaths, toolName, input);
-                hadToolError = true;
-                params.toolErrors.add(toolName);
-                lastToolErrorReason = `Tool ${toolName} failed: ${failureMessage}`;
-                toolFailureReasons.set(toolName, [
-                  ...(toolFailureReasons.get(toolName) || []),
-                  failureMessage,
-                ]);
-                if (!_isInputDependentError(failureMessage)) {
-                  allToolErrorsInputDependent = false;
-                }
-                const failureTracking = recordToolFailureOutcomeUtil({
-                  toolName,
-                  failureReason: failureMessage,
-                  result: { error: failureMessage },
-                  persistentToolFailures: params.persistentToolFailures,
-                  recordFailure: (candidateToolName, error) =>
-                    this.toolFailureTracker.recordFailure(
-                      candidateToolName,
-                      error,
-                      input,
-                      rawOutcome.error,
-                    ),
-                  isHardToolFailure: (candidateToolName, toolResult, error) =>
-                    this.isHardToolFailure(candidateToolName, toolResult, error),
-                });
-                this.crossStepToolFailures.set(
-                  canonicalToolName,
-                  (this.crossStepToolFailures.get(canonicalToolName) || 0) + 1,
-                );
-                if (failureTracking.shouldDisable || failureTracking.isHardFailure) {
-                  hasHardToolFailureAttempt = true;
-                }
-                if (this.isRecoverableVisionToolConfigurationFailure(toolName, failureMessage)) {
-                  hadRecoverableVisionFallback = true;
-                }
-                const disabledScope = this.getToolCooldownScope(
-                  toolName,
-                  input,
-                  failureTracking.shouldDisable,
-                );
-                this.emitEvent(
-                  "tool_error",
-                  this.attachToolCorrelationMetadata(
-                    {
-                      tool: toolName,
-                      error: failureMessage,
-                      disabled: Boolean(disabledScope),
-                      disabledScope,
-                    },
-                    correlation,
-                  ),
-                );
-                this.emitToolLaneFinished(
-                  toolName,
-                  correlation,
-                  "failed",
-                  failureMessage || "Tool execution failed",
-                );
-                return {
-                  toolResult: {
-                    type: "tool_result",
-                    tool_use_id: correlation.toolUseId,
-                    content: JSON.stringify({
-                      error: failureMessage || "Tool execution failed",
-                    }),
-                    is_error: true,
-                  },
-                };
-              }
-
-              const result = rawOutcome.result;
-              const resultStr = rawOutcome.resultJson || JSON.stringify(result);
-              this.toolCallDeduplicator.recordCall(toolName, input, resultStr);
-              this.recordFileOperation(toolName, input, result);
-
-              const toolSucceeded = !(result && result.success === false);
-              this.recordRunToolOutcome(toolName, input, result, toolSucceeded);
-              if (toolSucceeded) {
-                this.toolFailureTracker.recordSuccess(toolName, input);
-                hadAnyToolSuccess = true;
-                successfulToolNames.add(canonicalToolName);
-                if (hadToolError) {
-                  hadToolSuccessAfterError = true;
-                }
-                if (toolName === "Skill") {
-                  this.consumeResolvedSkillInvocationResult(
-                    result,
-                    String(input?.skill || ""),
-                    "model",
-                  );
-                }
-                this.recordToolUsage(toolName);
-                this.recordToolResult(toolName, result, input);
-                if (params.requiredTools.has(canonicalToolName)) {
-                  params.requiredToolsSucceeded.add(canonicalToolName);
-                }
-                const currentFailures = this.crossStepToolFailures.get(canonicalToolName) || 0;
-                if (currentFailures > 0) {
-                  this.crossStepToolFailures.set(canonicalToolName, currentFailures - 1);
-                }
-              } else {
-                this.releaseBatchCreatedPathReservation(batchCreatedPaths, toolName, input);
-                const reason = this.getToolFailureReason(result, "unknown error");
-                hadToolError = true;
-                params.toolErrors.add(toolName);
-                lastToolErrorReason = `Tool ${toolName} failed: ${reason}`;
-                toolFailureReasons.set(toolName, [
-                  ...(toolFailureReasons.get(toolName) || []),
-                  reason,
-                ]);
-                if (!_isInputDependentError(reason)) {
-                  allToolErrorsInputDependent = false;
-                }
-                const failureTracking = recordToolFailureOutcomeUtil({
-                  toolName,
-                  failureReason: reason,
-                  result,
-                  persistentToolFailures: params.persistentToolFailures,
-                  recordFailure: (candidateToolName, error) =>
-                    this.toolFailureTracker.recordFailure(candidateToolName, error, input, result),
-                  isHardToolFailure: (candidateToolName, toolResult, error) =>
-                    this.isHardToolFailure(candidateToolName, toolResult, error),
-                });
-                this.crossStepToolFailures.set(
-                  canonicalToolName,
-                  (this.crossStepToolFailures.get(canonicalToolName) || 0) + 1,
-                );
-                if (failureTracking.shouldDisable || failureTracking.isHardFailure) {
-                  hasHardToolFailureAttempt = true;
-                }
-                if (this.isRecoverableVisionToolConfigurationFailure(toolName, reason)) {
-                  hadRecoverableVisionFallback = true;
-                }
-                const disabledScope = this.getToolCooldownScope(
-                  toolName,
-                  input,
-                  failureTracking.shouldDisable,
-                );
-                this.emitEvent(
-                  "tool_error",
-                  this.attachToolCorrelationMetadata(
-                    {
-                      tool: toolName,
-                      error: reason,
-                      disabled: Boolean(disabledScope),
-                      ...(result ? { envelope: rawOutcome.metadata?.envelope } : {}),
-                      ...(result ? { policyTrace: rawOutcome.metadata?.policyTrace } : {}),
-                      disabledScope,
-                    },
-                    correlation,
-                  ),
-                );
-              }
-
-              return {
-                toolResult: this.emitNormalizedToolExecutionResult({
-                  toolName,
-                  toolUseId: correlation.toolUseId,
-                  result,
-                  rawResult: resultStr,
-                  correlation,
-                  envelope: rawOutcome.metadata?.envelope,
-                  policyTrace: rawOutcome.metadata?.policyTrace,
-                }),
-              };
-            },
-          },
-        };
-      },
-    });
-    toolResults.push(...scheduledOutcome.toolResults);
-
-    this.emitEvent("log", {
-      metric: "parallel_executed_count",
-      phase: params.phase,
-      stepId: params.stepId,
-      count: scheduledOutcome.callReports.length,
-    });
-    this.emitEvent("log", {
-      metric: "parallel_fallback_count",
-      phase: params.phase,
-      stepId: params.stepId,
-      count: 0,
-    });
-    this.emitEvent("log", {
-      metric: "parallel_batch_completed",
-      phase: params.phase,
-      stepId: params.stepId,
-      durationMs: Date.now() - startedAt,
-      count: scheduledOutcome.callReports.length,
-      successCount: toolResults.filter((entry) => !entry.is_error).length,
-      failCount: toolResults.filter((entry) => entry.is_error).length,
-    });
-
-    return {
-      toolResults,
-      skippedToolCallsByPolicy,
-      hasHardToolFailureAttempt,
-      hadRecoverableUnavailableAlternative,
-      hadToolError,
-      hadToolSuccessAfterError,
-      hadRecoverableVisionFallback,
-      hadAnyToolSuccess,
-      allToolErrorsInputDependent,
-      lastToolErrorReason,
-      stepToolCallsExecuted,
-      stepWebSearchCallsExecuted,
-      stepHadWebSearchCall,
-    };
-  }
-
   private emitEvent(type: string, payload: Any): void {
     let payloadObj: Record<string, unknown> =
       payload && typeof payload === "object" && !Array.isArray(payload)
@@ -4469,20 +3876,27 @@ export class TaskExecutor {
     if (!externalRuntime) return null;
     return {
       runtime: externalRuntime.kind,
-      runtimeAgent: externalRuntime.agent,
+      runtimeAgent:
+        externalRuntime.kind === "agent"
+          ? personalRuntimeName(this.task.agentConfig)
+          : externalRuntime.agent,
     };
   }
 
-  private getAcpxExternalRuntimeConfig(): AgentConfig["externalRuntime"] | null {
+  private getAcpxExternalRuntimeConfig(): ExternalRuntimeConfig | null {
     const runtime = this.task?.agentConfig?.externalRuntime;
     return runtime?.kind === "acpx" ? runtime : null;
   }
 
+  /** Whether an outside program does this task's work, however CoWork reaches it. */
   private isAcpxExternalRuntimeTask(): boolean {
-    return this.getAcpxExternalRuntimeConfig() !== null;
+    return (
+      this.getAcpxExternalRuntimeConfig() !== null || isPersonalRuntime(this.task?.agentConfig)
+    );
   }
 
   private getAcpxRuntimeAgentDisplayName(): string {
+    if (isPersonalRuntime(this.task.agentConfig)) return personalRuntimeName(this.task.agentConfig);
     const runtime = this.getAcpxExternalRuntimeConfig();
     return runtime ? getAcpxAgentDisplayName(runtime.agent) : "External agent";
   }
@@ -4490,15 +3904,16 @@ export class TaskExecutor {
   /** How the selected runtime is reached, for labels: "Codex CLI via ACP", "Claude Code". */
   private getExternalRuntimeLabel(): string {
     const name = this.getAcpxRuntimeAgentDisplayName();
-    return isClaudeCodeRuntime(this.task.agentConfig) ? name : `${name} via ACP`;
+    return isPersonalRuntime(this.task.agentConfig) ? name : `${name} via ACP`;
   }
 
-  /** Claude Code runs only turns a person started here; every other runtime needs no permit. */
+  /** A person's own program runs only turns they started here; acpx agents need no permit. */
   private admitExternalRuntimeTurn(turn: ClaudeCodeTurn): void {
-    if (!isClaudeCodeRuntime(this.task.agentConfig)) return;
-    admitClaudeCodeTurn(this.task, turn);
+    if (!isPersonalRuntime(this.task.agentConfig)) return;
+    if (isClaudeCodeRuntime(this.task.agentConfig)) admitClaudeCodeTurn(this.task, turn);
+    else admitConnectedAgentTurn(this.task, turn);
     const runner = this.getAcpxRuntimeRunner();
-    if ("admitTurn" in runner) runner.admitTurn();
+    if ("admitTurn" in runner) runner.admitTurn(turn.kind === "initial");
   }
 
   private async promptExternalRuntime(
@@ -4506,12 +3921,42 @@ export class TaskExecutor {
     images: ImageAttachment[] | undefined,
   ): Promise<AcpxPromptResult> {
     const runner = this.getAcpxRuntimeRunner(); // Rechecks scope after the asynchronous setup.
-    return "admitTurn" in runner
-      ? runner.prompt(prompt, await loadClaudeImages(images))
-      : runner.prompt(prompt);
+    if (!("admitTurn" in runner)) return runner.prompt(prompt);
+    try {
+      const result = await runner.prompt(
+        prompt,
+        await loadClaudeImages(images, this.getExternalRuntimeLabel()),
+      );
+      this.daemon.reportUsageLimit?.(this.task.id, null);
+      return result;
+    } catch (error) {
+      this.daemon.reportUsageLimit?.(
+        this.task.id,
+        ownAgentLimit(error, this.getExternalRuntimeLabel()),
+      );
+      throw error;
+    }
   }
 
-  private getAcpxRuntimeRunner(): AcpxRuntimeRunner | ClaudeCodeRunner {
+  /** The runner of an agent the person added; it checks the access itself, on every turn. */
+  private getConnectedAgentRunner(agentId: string): ConnectedAgentRunner {
+    const scope = JSON.stringify([this.workspace.id, this.workspace.path, agentId]);
+    if (this.acpxRuntimeRunner && this.acpxRuntimeScope !== scope) {
+      throw new Error("The agent or workspace of this session changed. Start a new session.");
+    }
+    this.acpxRuntimeScope = scope;
+    this.acpxRuntimeRunner ??= createConnectedAgentTaskRunner({
+      daemon: this.daemon,
+      getTask: () => this.task,
+      getWorkspace: () => this.workspace,
+      emitEvent: (type, payload) => this.emitEvent(type, payload),
+    });
+    return this.acpxRuntimeRunner as ConnectedAgentRunner;
+  }
+
+  private getAcpxRuntimeRunner(): AcpxRuntimeRunner | ClaudeCodeRunner | ConnectedAgentRunner {
+    const connected = getConnectedAgentRuntime(this.task.agentConfig);
+    if (connected) return this.getConnectedAgentRunner(connected.agentId);
     // Recheck on every follow-up, including when an adapter session already
     // exists, so a narrowed task cannot reuse broader delegated authority.
     const runtime = this.getAcpxExternalRuntimeConfig();
@@ -4564,7 +4009,10 @@ export class TaskExecutor {
   ): Promise<void> {
     this.assertProviderTurnOpen();
     const target = this.getAcpxExternalRuntimeConfig()?.agent;
-    if (!target || normalizeExternalRuntimeAgent(target) !== target) {
+    if (
+      !getConnectedAgentRuntime(this.task.agentConfig) &&
+      (!target || normalizeExternalRuntimeAgent(target) !== target)
+    ) {
       throw new Error("Missing or unsupported ACP agent.");
     }
     if (this.task.agentConfig?.interactionMode?.mode === "chat") {
@@ -4661,6 +4109,7 @@ export class TaskExecutor {
       this.bestKnownOutcome = undefined;
       this.lastAssistantOutput = null;
       this.lastNonVerificationOutput = null;
+      this.lastAssistantText = null;
       this.nativeOutputCheck = undefined;
       this.windowStartEventCount = this.getTaskEventCount(current.id);
     }
@@ -4794,7 +4243,7 @@ export class TaskExecutor {
       ...(outcome.kind !== "completed" ? { reason: outcome.reason } : {}),
     });
 
-    const completionName = isClaudeCodeRuntime(this.task.agentConfig) ? "Claude Code" : "acpx";
+    const completionName = isPersonalRuntime(this.task.agentConfig) ? runtimeLabel : "acpx";
     const completionLabel =
       phase === "initial"
         ? `${completionName} runtime completed`
@@ -4843,7 +4292,7 @@ export class TaskExecutor {
     const root = path.resolve(this.workspace.path);
     const verified: string[] = [];
     for (const candidate of paths) {
-      const resolved = path.resolve(root, candidate);
+      const resolved = resolveInWorkspace(root, candidate);
       const relative = path.relative(root, resolved);
       if (!relative || relativePathEscapes(relative)) continue;
       const access = evaluateWorkspaceFilesystemAccess(this.workspace, resolved, "read");
@@ -4913,8 +4362,8 @@ export class TaskExecutor {
   private async closeAcpxRuntimeSession(reason: string): Promise<void> {
     if (!this.isAcpxExternalRuntimeTask() || !this.acpxRuntimeRunner) return;
     this.emitEvent("log", {
-      message: isClaudeCodeRuntime(this.task.agentConfig)
-        ? `Claude Code turn closed after ${reason}.`
+      message: isPersonalRuntime(this.task.agentConfig)
+        ? `${this.getExternalRuntimeLabel()} turn closed after ${reason}.`
         : `Closing acpx session after ${reason}.`,
     });
     await this.acpxRuntimeRunner.closeSession();
@@ -6135,7 +5584,6 @@ export class TaskExecutor {
       this.normalizeOutOfWorkspaceDiscoveryPlanSteps(coalescedSteps),
     );
     const scaffoldRoot = this.inferScaffoldRootFromPlanSteps(executableSteps);
-    this.planScaffoldRoot = scaffoldRoot;
     const rootedSteps = scaffoldRoot
       ? executableSteps.map((step) => ({
           ...step,
@@ -6723,29 +6171,6 @@ export class TaskExecutor {
     nextContent[firstTextIndex] = { ...block, text: stripped };
     cloned[firstUserIndex] = { ...message, content: nextContent as LLMContent[] };
     return cloned;
-  }
-
-  private prependTextToFirstUserMessage(messages: LLMMessage[], prefix: string): void {
-    const trimmedPrefix = (prefix || "").trim();
-    if (!trimmedPrefix) return;
-    const firstUserIndex = messages.findIndex((msg) => msg.role === "user");
-    if (firstUserIndex === -1) return;
-
-    const message = messages[firstUserIndex];
-    if (typeof message.content === "string") {
-      messages[firstUserIndex] = {
-        ...message,
-        content: `${trimmedPrefix}\n\n${message.content}`,
-      };
-      return;
-    }
-
-    if (!Array.isArray(message.content)) return;
-
-    messages[firstUserIndex] = {
-      ...message,
-      content: [{ type: "text", text: `${trimmedPrefix}\n\n` }, ...message.content] as LLMContent[],
-    };
   }
 
   private emitExplicitChatCompactionLifecycle(
@@ -7705,15 +7130,11 @@ ${transcript}
   private planAlignmentReview?: { plan: Plan; misaligned: MisalignedStep[] };
   private planRevisionLimitLogged = false;
   private readonly maxPlanRevisions: number = 5;
-  private planScaffoldRoot: string | null = null;
   // Verification repair passes: findings by repair/re-check step id.
   private verificationRepairPassesUsed = 0;
   private verificationRepairFindingsByStepId: Map<string, string> = new Map();
   /** The closing message of each finished repair step, for the pass after it. */
   private verificationRepairReportsByStepId: Map<string, string> = new Map();
-
-  // Failed approach tracking to prevent retrying the same failed strategies
-  private failedApproaches: Set<string> = new Set();
 
   // Abort controller for cancelling LLM requests
   private abortController: AbortController = new AbortController();
@@ -7738,6 +7159,8 @@ ${transcript}
   private iterationCount: number = 0;
   private totalToolCallCount = 0;
   private webSearchToolCallCount = 0;
+  /** `webSearchToolCallCount` when the current message arrived: each message gets a full allowance. */
+  private webSearchCallsBeforeTurn = 0;
   private duplicatesBlockedCount = 0;
   private rateLimitBlockedCount = 0;
   private readonly webSearchMode: WebSearchMode;
@@ -7877,13 +7300,16 @@ ${transcript}
   private readonly logTag: string;
   private agentPolicyConfig: AgentPolicyConfig | null = null;
   private agentPolicyFilePath: string | null = null;
-  private acpxRuntimeRunner: AcpxRuntimeRunner | ClaudeCodeRunner | null = null;
+  private acpxRuntimeRunner: AcpxRuntimeRunner | ClaudeCodeRunner | ConnectedAgentRunner | null =
+    null;
   private acpxRuntimeScope?: string;
   private lastRoutingState: LLMRoutingRuntimeState | null = null;
   private cachedLlmSettings: ReturnType<typeof LLMProviderFactory.loadSettings> | null = null;
   private jevLoopDecisionService: DecisionService | null | undefined;
   private jevP2DecisionService: DecisionService | null | undefined;
   private jevOutputGuardrailAttempts = 0;
+  /** The run and route that a plan's usage limit refused last; see reportUsageLimit. */
+  private usageLimitHit?: { runId: string; route: string };
   private providerFailoverSelections: Array<
     ReturnType<typeof LLMProviderFactory.resolveTaskModelSelection>
   > = [];
@@ -9288,6 +8714,7 @@ ${transcript}
     private workspace: Workspace,
     private daemon: AgentDaemon,
   ) {
+    this.studioTurn = task.agentConfig?.studioInitialTurn;
     this.eventEmitter = new ExecutorEventEmitter((type, payload) => {
       this.daemon.logEvent(this.task.id, type, {
         ...payload,
@@ -9539,6 +8966,7 @@ ${transcript}
     this.guardrailPhaseBEnabled = isFeatureEnabled("COWORK_GUARDRAIL_PHASE_B", true);
     const canonicalPrompt = this.getContractPrompt();
     this.lastUserMessage = canonicalPrompt;
+    this.lastFollowUpText = undefined;
     this.captureUserAuthoredTaskText();
     this.getSessionRuntime().setRecoveryRequestActive(this.isRecoveryIntent(this.lastUserMessage));
     this.capabilityUpgradeRequested = this.isCapabilityUpgradeIntent(this.lastUserMessage);
@@ -9593,8 +9021,6 @@ ${transcript}
     this.toolRegistry = this.buildToolRegistry(workspace);
     this.toolScheduler = new ToolScheduler();
     this.toolExecutionCoordinator = new ToolExecutionCoordinator(this.toolRegistry);
-    this.deferredToolCatalog = new DeferredToolCatalog(this.toolRegistry.getTools());
-    this.toolSearchService = new ToolSearchService(this.toolRegistry.getDeferredTools());
     this.reloadAgentPolicy();
 
     // Initialize sandbox runner
@@ -9907,34 +9333,6 @@ ${transcript}
         : "",
     ].filter(Boolean);
     return sections.join("\n\n");
-  }
-
-  private resolveConversationMode(prompt: string, isInitialPrompt?: boolean): "task" | "chat" {
-    if (this.task.agentConfig?.interactionMode?.mode === "chat") return "chat";
-    const mode = this.task.agentConfig?.conversationMode ?? "hybrid";
-    if (mode === "task") return "task";
-    // "Think with me" mode — Socratic reasoning, restrict to chat (no tools)
-    if (mode === "think") {
-      if (!isInitialPrompt) {
-        // Allow follow-ups to escalate from think to task if explicitly requested
-        const reroute = IntentRouter.route("", prompt);
-        if (reroute.intent === "execution") return "task";
-      }
-      return "chat";
-    }
-    if (mode === "chat") {
-      // Respect explicit chat mode for the initial task prompt — it was set
-      // programmatically (e.g., synthesis sub-agents) and should not be re-routed.
-      if (isInitialPrompt) return "chat";
-      // Allow follow-ups to escalate from chat to task if the message
-      // clearly requires tool use (re-route through IntentRouter)
-      const reroute = IntentRouter.route("", prompt);
-      if (reroute.intent === "execution" || reroute.intent === "mixed") {
-        return "task";
-      }
-      return "chat";
-    }
-    return this.isCompanionPrompt(prompt) ? "chat" : "task";
   }
 
   private memoryContextBuilderInstance?: MemoryContextBuilderService;
@@ -10317,6 +9715,7 @@ ${transcript}
       // Everything below can change between chats or messages. It stays out of the cached
       // prefix, so the fixed instructions above are reused (#1205).
       buildSystemBlock("chat_workspace", `WORKSPACE: ${this.workspace.path}`, "turn", false),
+      buildSystemBlock("device_run", deviceRunGuidance(this.task), "turn", false),
       buildSystemBlock("chat_shared_history", ctx.sharedHistory || "", "turn", false),
       buildSystemBlock("chat_relevant_memory", ctx.relevantMemory || "", "turn", false),
       buildSystemBlock(
@@ -10420,21 +9819,6 @@ ${transcript}
       }),
     );
     return changed ? { ...response, content } : response;
-  }
-
-  private buildChatOrThinkSystemPrompt(
-    isThinkMode: boolean,
-    ctx: {
-      identityPrompt: string;
-      roleContext: string;
-      profileContext: string;
-      personalityPrompt: string;
-      sharedHistory?: string;
-      relevantMemory?: string;
-      extraChatRules?: string[];
-    },
-  ): string {
-    return flattenSystemBlocks(this.buildChatOrThinkSystemBlocks(isThinkMode, ctx));
   }
 
   private buildSubAgentChatSystemBlocks(roleContext: string): LLMSystemBlock[] {
@@ -10796,6 +10180,7 @@ ${transcript}
         if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
         this.assertProviderTurnOpen();
         this.recordProviderStop(this.requireUsableProviderResponse(response));
+        this.reportUsageLimit();
         const elapsedMs = Date.now() - attemptStart;
         const stopReason = response?.stopReason;
         const contentBlocks = Array.isArray(response?.content) ? response.content.length : 0;
@@ -10905,6 +10290,7 @@ ${transcript}
         if (!isRetryable || attempt === maxAttempts - 1) {
           const stop = providerErrorStop(classification);
           if (stop) this.recordProviderStop(stop);
+          this.reportUsageLimit(classification, errorMessage);
           logger.info(
             `${this.logTag}[LLM ${llmCallId}] terminal failure: ${operation} ` +
               `(attempt ${attemptNumber}/${maxAttempts}, ${elapsedMs}ms, retryable=${isRetryable}) -> ${errorMessage}`,
@@ -10951,6 +10337,41 @@ ${transcript}
     }
 
     throw lastError || new Error(`${operation} failed after ${maxRetries + 1} attempts`);
+  }
+
+  /**
+   * Tells the daemon whether the model's last answer in this session was "your plan is used up",
+   * so the session can continue after the reset. Called without a failure after a good answer.
+   * Another failure in the refused run says nothing new; in a later run, it is what the person
+   * has to see now.
+   */
+  private reportUsageLimit(failure?: ProviderErrorClassification, message = ""): void {
+    const runId = this.task.runId ?? this.task.id;
+    const route = JSON.stringify([this.provider?.type, this.modelId]);
+    if (failure?.reason === "usage_limit") {
+      this.usageLimitHit = { runId, route };
+      this.daemon.reportUsageLimit?.(this.task.id, {
+        provider:
+          this.provider.type === "openai" && /chatgpt/i.test(message)
+            ? CHATGPT_PLAN
+            : this.provider.type,
+        modelKey: this.modelKey || this.modelId,
+        ...(failure.limitResetsAt !== undefined ? { resetsAt: failure.limitResetsAt } : {}),
+      });
+      return;
+    }
+    if (failure) {
+      if (failure.reason === "cancelled" || this.usageLimitHit?.runId === runId) return;
+      this.daemon.reportUsageLimit?.(this.task.id, {
+        failed: true,
+        modelKey: this.modelKey || this.modelId,
+      });
+      return;
+    }
+    // While a refused turn winds down, another model may still write its summary.
+    if (this.usageLimitHit?.runId === runId && this.usageLimitHit.route !== route) return;
+    this.usageLimitHit = undefined;
+    this.daemon.reportUsageLimit?.(this.task.id, null);
   }
 
   private normalizePositiveTokenLimit(value: unknown): number | null {
@@ -11162,6 +10583,8 @@ ${transcript}
     const expectedRunId = this.task?.runId ?? this.task?.id;
     // Pace model calls while timeline projections in the database worker catch up.
     await this.daemon?.waitForTimelineCapacity?.();
+    // Settings can change during a tool call or while waiting for the timeline.
+    if (this.studioTurn) this.assertStudioTurn();
     this.refreshProviderIfSettingsChanged();
     const parentSignal = this.abortController.signal;
     const requestAbort = new AbortController();
@@ -11181,6 +10604,14 @@ ${transcript}
       : undefined;
 
     try {
+      if (this.task?.agentConfig?.secondOpinion?.patch) {
+        request = scopedReviewRequest(
+          request,
+          this.task.agentConfig.secondOpinion,
+          effectiveProvider.type,
+          this.modelKey,
+        );
+      }
       const normalizedMessages = assertNormalizedTurnTranscript(request.messages, (message) =>
         this.emitEvent("log", { message }),
       );
@@ -11456,7 +10887,7 @@ ${transcript}
     eventPayload?: Record<string, unknown>;
     updateLastAssistantText?: boolean;
   }): { assistantText: string; assistantAskedQuestion: boolean; hasMeaningfulText: boolean } {
-    return processAssistantResponseTextUtil({
+    const processed = processAssistantResponseTextUtil({
       ...opts,
       sanitizeAssistantText: (text) => {
         const sanitized = sanitizeToolCallTextFromAssistant(text);
@@ -11484,6 +10915,8 @@ ${transcript}
         this.lastAssistantText = text;
       },
     });
+    if (processed.hasMeaningfulText) this.recordTurnReply(processed.assistantText);
+    return processed;
   }
 
   /**
@@ -11778,14 +11211,11 @@ ${transcript}
     return candidate > 0 ? candidate : null;
   }
 
-  private getEffectiveWebSearchTaskLimit(input: Any): number {
+  /** The model's own `maxUses` caps the step, not the task: it cannot know what earlier steps used. */
+  private getEffectiveWebSearchTaskLimit(): number {
     let limit = this.webSearchMaxUsesPerTask;
     if (this.budgetContractsEnabled) {
       limit = Math.min(limit, this.budgetContract.maxWebSearchCalls);
-    }
-    const requestedMaxUses = this.resolveRequestedWebSearchMaxUses(input);
-    if (requestedMaxUses) {
-      limit = Math.min(limit, requestedMaxUses);
     }
     return Math.max(1, limit);
   }
@@ -11801,19 +11231,12 @@ ${transcript}
 
   private evaluateWebSearchPolicyAndBudget(
     input: Any,
-    stepWebSearchCallCount: number,
-  ): {
-    blocked: boolean;
-    reason?: string;
-    failureClass?: NonNullable<Task["failureClass"]>;
-    scope?: "mode" | "task" | "step";
-    used: number;
-    limit: number;
-    remaining: number;
-    stepUsed: number;
-    stepLimit: number;
-    stepRemaining: number;
-  } {
+    stepUsed: number,
+    reserved = 0,
+  ): WebSearchBudgetCheck {
+    const taskWebSearchCallCount =
+      this.webSearchToolCallCount - (this.webSearchCallsBeforeTurn || 0) + reserved;
+    const stepWebSearchCallCount = stepUsed + reserved;
     if (this.webSearchMode === "disabled") {
       return {
         blocked: true,
@@ -11821,7 +11244,7 @@ ${transcript}
           "web_search is disabled by policy mode. Set Guardrails > Web Search Policy > Mode to cached or live to enable it.",
         failureClass: "contract_error",
         scope: "mode",
-        used: this.webSearchToolCallCount,
+        used: taskWebSearchCallCount,
         limit: 0,
         remaining: 0,
         stepUsed: stepWebSearchCallCount,
@@ -11830,18 +11253,18 @@ ${transcript}
       };
     }
 
-    const taskLimit = this.getEffectiveWebSearchTaskLimit(input);
+    const taskLimit = this.getEffectiveWebSearchTaskLimit();
     const stepLimit = this.getEffectiveWebSearchStepLimit(input);
-    const taskRemaining = Math.max(0, taskLimit - this.webSearchToolCallCount);
+    const taskRemaining = Math.max(0, taskLimit - taskWebSearchCallCount);
     const stepRemaining = Math.max(0, stepLimit - stepWebSearchCallCount);
 
-    if (this.webSearchToolCallCount >= taskLimit) {
+    if (taskWebSearchCallCount >= taskLimit) {
       return {
         blocked: true,
-        reason: `web_search budget exhausted: ${this.webSearchToolCallCount}/${taskLimit}.`,
+        reason: `web_search budget exhausted: ${taskWebSearchCallCount}/${taskLimit}.`,
         failureClass: "budget_exhausted",
         scope: "task",
-        used: this.webSearchToolCallCount,
+        used: taskWebSearchCallCount,
         limit: taskLimit,
         remaining: taskRemaining,
         stepUsed: stepWebSearchCallCount,
@@ -11856,7 +11279,7 @@ ${transcript}
         reason: `web_search step budget exhausted: ${stepWebSearchCallCount}/${stepLimit}.`,
         failureClass: "budget_exhausted",
         scope: "step",
-        used: this.webSearchToolCallCount,
+        used: taskWebSearchCallCount,
         limit: taskLimit,
         remaining: taskRemaining,
         stepUsed: stepWebSearchCallCount,
@@ -11867,13 +11290,29 @@ ${transcript}
 
     return {
       blocked: false,
-      used: this.webSearchToolCallCount,
+      used: taskWebSearchCallCount,
       limit: taskLimit,
       remaining: taskRemaining,
       stepUsed: stepWebSearchCallCount,
       stepLimit,
       stepRemaining,
     };
+  }
+
+  /** The web tool limits for one plan step, or for one follow-up turn. */
+  private createWebToolLimits(stepId: string): WebToolLimits {
+    return new WebToolLimits({
+      stepId,
+      checkFetch: (input) => this.evaluateWebFetchPolicy(input),
+      checkSearch: (input, stepUsed, reserved) =>
+        this.evaluateWebSearchPolicyAndBudget(input, stepUsed, reserved),
+      countSearch: () => {
+        this.webSearchToolCallCount += 1;
+      },
+      recordBlockedSearch: (input, reason) =>
+        this.notCheckedLedger.recordBlocked("web_search", input, reason),
+      emitEvent: (type, payload) => this.emitEvent(type, payload),
+    });
   }
 
   private getWebFetchRequestCorpus(): string {
@@ -11885,6 +11324,19 @@ ${transcript}
     ]
       .join("\n")
       .toLowerCase();
+  }
+
+  private getEarlierUserMessageText(): string {
+    try {
+      return this.daemon
+        .getTaskEvents(this.task.id, { types: ["user_message"] })
+        .map((event) => String(event.payload?.message || ""))
+        .join("\n")
+        .toLowerCase();
+    } catch (error) {
+      logger.warn(`${this.logTag} Could not read earlier messages for the web_fetch check:`, error);
+      return "";
+    }
   }
 
   private normalizeUrlForCorpusMatch(url: string): string[] {
@@ -11899,12 +11351,7 @@ ${transcript}
     return Array.from(variants.values()).filter(Boolean);
   }
 
-  private evaluateWebFetchPolicy(input: Any): {
-    blocked: boolean;
-    reason?: string;
-    failureClass?: NonNullable<Task["failureClass"]>;
-    scope?: "mode";
-  } {
+  private evaluateWebFetchPolicy(input: Any): WebFetchPolicyCheck {
     if (this.webSearchMode !== "cached") {
       return { blocked: false };
     }
@@ -11923,6 +11370,12 @@ ${transcript}
     const corpus = this.getWebFetchRequestCorpus();
     const urlVariants = this.normalizeUrlForCorpusMatch(url);
     if (urlVariants.some((variant) => variant && corpus.includes(variant))) {
+      return { blocked: false };
+    }
+    // A page given earlier in the conversation stays open to the agent. Only the address counts
+    // here: the looser host match below would combine words from unrelated messages.
+    const earlierMessages = this.getEarlierUserMessageText();
+    if (urlVariants.some((variant) => variant && earlierMessages.includes(variant))) {
       return { blocked: false };
     }
 
@@ -12288,6 +11741,7 @@ ${transcript}
       stepFailureReason === "rate_limited" ||
       stepFailureReason === "quota_exhausted" ||
       providerReason === "rate_limited" ||
+      providerReason === "usage_limit" ||
       providerReason === "quota_exhausted"
     ) {
       return "provider_quota";
@@ -12584,12 +12038,6 @@ ${transcript}
     return `${parts[0]}::${parts[1]}`.slice(0, 1000);
   }
 
-  private async maybeCompactBeforeContinuation(
-    assessment: ReturnType<typeof ProgressScoreEngine.assessWindow>,
-  ): Promise<void> {
-    await this.getSessionRuntime().maybeCompactBeforeContinuation(assessment);
-  }
-
   private async recoverFromContextCapacityOverflow(opts: {
     error: unknown;
     messages: LLMMessage[];
@@ -12879,6 +12327,10 @@ ${transcript}
         normalizedSettingsTimeout ??
         gpuToolTimeoutMs(toolName, toolInput, TaskExecutor.APPROVAL_GATED_TOOL_TIMEOUT_MS)
       );
+    }
+
+    if (isStudioToolName(toolName)) {
+      return normalizedSettingsTimeout ?? studioToolTimeoutMs(toolName, toolInput);
     }
 
     // Private input and approvals wait for a human; cancellation is forwarded to the credential service.
@@ -14498,6 +13950,7 @@ ${transcript}
    * even if Playwright is never mentioned.
    */
   private detectVisualQARequirement(prompt: string): boolean {
+    if (this.isReadOnlyWorker()) return false;
     const lower = prompt.toLowerCase();
 
     // Exclude non-app contexts (email templates, static docs, etc.)
@@ -15338,10 +14791,6 @@ ${transcript}
     return buildsCanvas && makesMedia;
   }
 
-  private stepRequiresImageVerification(step: PlanStep): boolean {
-    return this.resolveVerificationModeForStep(step) === "image_file";
-  }
-
   private stepExplicitlyRequestsImageFileVerification(description: string): boolean {
     const desc = String(description || "").toLowerCase();
     if (!desc.trim()) return false;
@@ -15487,7 +14936,8 @@ ${transcript}
     }
 
     if (this.stepExplicitlyRequestsImageFileVerification(description)) {
-      return "image_file";
+      // "image_file" asks for a picture made during this task, which a read-only check cannot make.
+      return this.isReadOnlyWorker() ? "artifact_file" : "image_file";
     }
 
     if (this.stepIndicatesBrowserSessionVerification(description)) {
@@ -15518,8 +14968,28 @@ ${transcript}
       return "none";
     }
 
+    // "resolves sqlite3 on PATH" is about the environment variable, unless the step also gives
+    // the file's own path. "The response has the JSON keys" is about a response, unless the plan
+    // saves a JSON file.
+    const namesWorkspaceFile = extractUnlistedAbsolutePaths(step.description).some((candidate) =>
+      this.isPathInsideWorkspace(candidate),
+    );
+    let fileDescription = namesWorkspaceFile
+      ? description
+      : String(step.description || "")
+          .replace(/\bPATH\b/g, " ")
+          .toLowerCase();
+    const planSavesJson = this.plan?.steps?.some((candidate) =>
+      candidate.outputs?.some((output) => /\.jsonl?$/i.test(output)),
+    );
+    if (
+      !planSavesJson &&
+      /https?:\/\/|\b(?:endpoint|api|requests?|responses?)\b/.test(description)
+    ) {
+      fileDescription = fileDescription.replace(/(?<![.\w-])json\s+(?:keys?|fields?)\b/g, " ");
+    }
     // "...and no file-writing operations" forbids a file; it does not ask to verify one.
-    const positiveDescription = description.replace(
+    const positiveDescription = fileDescription.replace(
       /\b(?:no|without|never|do\s+not|don't|must\s+not|should\s+not)\b(?:[^,.;!?\n]|\.(?=[a-z0-9_/-]))*/g,
       " ",
     );
@@ -15794,6 +15264,15 @@ ${transcript}
     }
   }
 
+  /** Whether this task is offered `run_command`, so that a step can be held to using it. */
+  private canRequireCommand(): boolean {
+    return (
+      this.isRegistryToolAvailable("run_command") &&
+      !this.isToolRestrictedByPolicy("run_command") &&
+      !this.hasExplicitBotTeamDelegationRequest()
+    );
+  }
+
   private resolveStepExecutionContract(step: PlanStep): StepExecutionContract {
     const descriptionRaw = String(step.description || "");
     const description = descriptionRaw.toLowerCase();
@@ -15876,20 +15355,29 @@ ${transcript}
       this.promptHasReadOnlyConstraint(`${this.task?.title || ""}\n${this.getContractPrompt()}`);
     const artifactPreparationDeferred =
       !outputsDeclared && this.isArtifactPreparationDeferredToLaterWrite(step);
-    // "Read X", "Inspect A, B, and C": the files a read-only step names are its
+    // "Read X", "Inspect A, B, and C", "Run check.py on X": the files such a step names are its
     // inputs. Forcing a write there made the model touch them or bootstrap a stub.
-    const readOnlyInspectionStep =
-      !declaresOutputs &&
-      !verificationStep &&
-      isReadOnlyInspectionStep(descriptionRaw) &&
-      !this.isSinglePlanStepForTaskArtifactOutput(step);
+    const mayBeInputsOnly =
+      !declaresOutputs && !verificationStep && !this.isSinglePlanStepForTaskArtifactOutput(step);
+    const onlyRunsScript = mayBeInputsOnly && this.onlyRunsScript(step);
+    const inputsOnlyStep =
+      onlyRunsScript || (mayBeInputsOnly && isReadOnlyInspectionStep(descriptionRaw));
+    // No file shows that the script ran, so the command itself has to. A plan that declared the
+    // step's outputs or tools has said how it is done.
+    const runsScript =
+      onlyRunsScript &&
+      !outputsDeclared &&
+      requiredTools.size === 0 &&
+      scriptRunNeedsShell(descriptionRaw) &&
+      this.canRequireCommand();
+    if (runsScript) requiredTools.add("run_command");
     // Mutation constraints such as "Do not create or modify the target before
     // the wait" describe when a write must happen, not a separate edit action.
     // Keep those negated clauses out of the direct-edit tool inference so a
     // shell write is not followed by a spurious required edit_file call.
     const positiveMutationDescription = stripNegatedClauses(description);
     const applicationWriteIntent =
-      !readOnlyInspectionStep &&
+      !inputsOnlyStep &&
       !nativePresentation &&
       !nativeUiOperation &&
       hasNativeApplicationOutputIntent(this.getContractPrompt()) &&
@@ -15907,7 +15395,7 @@ ${transcript}
       requiredTools.add("application_operation");
     }
     const requiresArtifactEvidence =
-      hasReadOnlyConstraint || nativeUiOperation || readOnlyInspectionStep
+      hasReadOnlyConstraint || nativeUiOperation || inputsOnlyStep
         ? false
         : artifactPreparationDeferred
           ? false
@@ -15918,10 +15406,10 @@ ${transcript}
     const artifactWriteRequired = artifactContractMode === "artifact_write_required";
     const softwareArtifactExtensionMentioned = hasArtifactExtensionMention(description);
     const scaffoldIntent = descriptionHasScaffoldIntent(description);
-    const hasWriteIntent = !readOnlyInspectionStep && descriptionHasWriteIntent(description);
+    const hasWriteIntent = !inputsOnlyStep && descriptionHasWriteIntent(description);
     const directFileMutationIntent =
       !outputsDeclared &&
-      !readOnlyInspectionStep &&
+      !inputsOnlyStep &&
       !nativePresentation &&
       !nativeUiOperation &&
       !applicationWriteIntent &&
@@ -16103,7 +15591,7 @@ ${transcript}
         // The plan says a command writes the file ("run the export script"), or a GPU machine.
         (declaresOutputs &&
           Array.from(requiredTools).some(
-            (name) => name === "run_command" || isGpuToolName(name),
+            (name) => name === "run_command" || isGpuToolName(name) || name === "studio_job_start",
           )) ||
         requiredTools.has("create_document") ||
         requiredTools.has("generate_document") ||
@@ -16154,6 +15642,7 @@ ${transcript}
       requiredExtensions: Array.from(requiredExtensions.values()),
       enforcementLevel: modeDetails.enforcementLevel,
       contractReason: modeDetails.contractReason,
+      runsScript,
       verificationMode,
       artifactKind,
       verificationPathDecisions,
@@ -16818,10 +16307,6 @@ ${transcript}
     return promptIsWatchSkipRecommendationTaskUtil(this.task.title, this.getContractPrompt());
   }
 
-  private shouldRequireExecutionEvidence(): boolean {
-    return shouldRequireExecutionEvidenceUtil(this.task.title, this.getContractPrompt());
-  }
-
   private getImageGenerationTaskText(): string {
     const task = this.task || {};
     // rawPrompt, userPrompt and prompt are usually the same text; one copy is enough.
@@ -16881,6 +16366,7 @@ ${transcript}
   }
 
   private isTerminalImageGenerationTask(): boolean {
+    if (this.isReadOnlyWorker()) return false;
     const taskText = this.getImageGenerationTaskText();
     if (!taskText.trim()) return false;
     if (!this.hasTextToImageGenerationIntent(taskText)) return false;
@@ -16905,6 +16391,7 @@ ${transcript}
   }
 
   private isSimpleImageGenerationTask(): boolean {
+    if (this.isReadOnlyWorker()) return false;
     const taskText = this.getImageGenerationTaskText();
     if (!taskText.trim()) return false;
     if (!this.hasTextToImageGenerationIntent(taskText)) return false;
@@ -17233,7 +16720,16 @@ ${transcript}
     return promptRequestsArtifactOutputUtil(this.task.title, this.getContractPrompt());
   }
 
+  /**
+   * A verifier, researcher or other helper that cannot write files. Its prompt is role text, tool
+   * guidance and the quoted request of another task, so none of it asks this task for a file.
+   */
+  private isReadOnlyWorker(): boolean {
+    return this.task?.agentConfig?.readOnlyExecution === true;
+  }
+
   private inferRequiredArtifactExtensions(): string[] {
+    if (this.isReadOnlyWorker()) return [];
     return inferRequiredArtifactExtensionsUtil(this.task.title, this.getContractPrompt());
   }
 
@@ -17259,6 +16755,8 @@ ${transcript}
     stepContract: Pick<StepExecutionContract, "requiredExtensions">,
     step?: PlanStep,
   ): string[] {
+    // The types a check's own steps name are what it looks at. Its verdict reports a missing file.
+    if (this.isReadOnlyWorker()) return [];
     const stepScopedRequiredArtifactExtensions = (stepContract.requiredExtensions || []).map(
       (ext) => String(ext).toLowerCase(),
     );
@@ -17723,6 +17221,8 @@ ${transcript}
     });
     // Persistent goals use the runtime checks at finalization as their verification contract.
     if (activeGoal) contract.requiresVerificationEvidence = false;
+    // An agent of a film's crew hands its work over in the channel; others and the person check it.
+    if (this.toolRegistry?.hasFilmSeat?.()) contract.requiresVerificationEvidence = false;
     return this.scopeCompletionContractToWorkerRole(contract);
   }
 
@@ -17737,7 +17237,7 @@ ${transcript}
    */
   private scopeCompletionContractToWorkerRole(contract: CompletionContract): CompletionContract {
     const workerRole = resolveWorkerRoleKind(this.task?.workerRole);
-    const readOnly = this.task?.agentConfig?.readOnlyExecution === true;
+    const readOnly = this.isReadOnlyWorker();
     if (!readOnly && workerRole !== "synthesizer") return contract;
     return {
       ...contract,
@@ -17826,6 +17326,7 @@ ${transcript}
   }
 
   private taskRequestsPresentationArtifactOutput(): boolean {
+    if (this.isReadOnlyWorker()) return false;
     const task: Any = this.task || {};
     return promptRequestsPresentationArtifactOutputUtil(task.title, this.getContractPrompt());
   }
@@ -17835,7 +17336,7 @@ ${transcript}
     taskPresentationArtifactIntent = this.taskRequestsPresentationArtifactOutput(),
   ): boolean {
     const desc = String(description || "").toLowerCase();
-    if (!desc.trim()) return false;
+    if (!desc.trim() || this.isReadOnlyWorker()) return false;
     if (descriptionHasReadOnlyIntent(desc) && !descriptionHasWriteIntent(desc)) return false;
 
     const stepPresentationCreation = promptRequestsPresentationArtifactOutputUtil("", desc);
@@ -18267,8 +17768,7 @@ ${transcript}
       const absolute = path.resolve(this.workspace.path, candidatePath);
       if (!this.canReadWorkspacePath(absolute)) return false;
       const stats = fs.statSync(absolute);
-      // File clocks can be coarser than Date.now(), so allow a second of slack.
-      return stats.isFile() && stats.size > 0 && stats.mtimeMs + 1000 >= since;
+      return stats.isFile() && stats.size > 0 && modifiedSince(stats.mtimeMs, since);
     } catch {
       return false;
     }
@@ -19793,6 +19293,16 @@ ${transcript}
    */
   private async autoGenerateReport(): Promise<void> {
     if (!this.task.agentConfig?.autoReportEnabled) return;
+    // A background summary writes into the very checkout being committed.
+    // Its timing and the project's ignore rules must never decide the patch.
+    // The run summary is already saved with the task. Reports the user asked
+    // the agent to produce still go through its regular file tools.
+    if (
+      this.task.worktreePath ||
+      this.task.agentConfig.requireWorktree ||
+      this.task.agentConfig.worktreeMode === "worktree"
+    )
+      return;
     const reportRunId = this.task.runId;
     // Child lanes (collab members, verifiers, synthesis) hand their output to
     // the parent; writing a report file for each surfaced internal notes as
@@ -19825,7 +19335,7 @@ ${transcript}
 
       const seenResultEvidence = new Set<string>();
       const resultEvidence = [
-        ["Final answer", this.buildFollowUpResultSummary()],
+        ["Final answer", this.buildReportAnswer()],
         ["Persisted task summary", this.task.resultSummary],
         ["Best-known outcome summary", this.bestKnownOutcome?.resultSummary],
         ["Last substantive assistant response", this.lastNonVerificationOutput],
@@ -20128,10 +19638,6 @@ ${transcript}
       }
     }
     return Array.from(hints).slice(0, 4);
-  }
-
-  private sanitizeForCanvasText(raw: string): string {
-    return sanitizeForCanvasTextUtil(raw);
   }
 
   private normalizeCanvasContent(payload: string, fallbackPrompt: string): string {
@@ -20654,6 +20160,10 @@ ${transcript}
     // Swarm members keep swarm_note under an inherited allowlist; explicit restrictions
     // (verifiers) still win (phase 5 §2).
     if (this.swarmForTools && !allowlist.has("*")) allowlist.add("swarm_note");
+    // Likewise an agent of a film's crew keeps its way to the others.
+    if (this.toolRegistry?.hasStudioSeat?.() === true && !allowlist.has("*")) {
+      for (const name of STUDIO_TOOL_NAMES) allowlist.add(name);
+    }
 
     return allowlist;
   }
@@ -20846,61 +20356,10 @@ ${transcript}
       botTeamId: botMessagingContext?.botTeamId || this.task.agentConfig?.botTeamId,
       botMessagingAuthorized,
       swarmMember: this.swarmForTools !== null,
+      roomMember: !!this.task.agentConfig?.roomJob,
       getMcpReadPolicy: (toolName: string) => this.getMcpToolPolicy(toolName),
       botWorksOn: this.resolveBotWorksOn(),
     };
-  }
-
-  private buildAvailableToolsCacheKey(params: {
-    disabledTools: string[];
-    restrictedTools: Set<string>;
-    allowedTools: Set<string>;
-    hasAllowlist: boolean;
-  }): string {
-    const currentStep =
-      this.currentStepId && this.plan?.steps
-        ? this.plan.steps.find((candidate) => candidate.id === this.currentStepId)
-        : undefined;
-    const usageCounts =
-      this.toolUsageCounts instanceof Map ? this.toolUsageCounts : new Map<string, number>();
-    const recentUsage = Array.from(usageCounts.entries())
-      .filter(([, count]) => count > 0)
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 16);
-    const daemon = this.daemon as Any | undefined;
-    const botMessagingContext =
-      typeof daemon?.getBotConversationMessagingContext === "function"
-        ? daemon.getBotConversationMessagingContext(this.task.id)
-        : undefined;
-
-    return JSON.stringify({
-      toolCatalogVersion:
-        this.toolRegistry && typeof (this.toolRegistry as Any).getToolCatalogVersion === "function"
-          ? (this.toolRegistry as Any).getToolCatalogVersion()
-          : "unknown",
-      stepId: this.currentStepId || "",
-      stepDescription: currentStep?.description?.slice(0, 220) || "",
-      executionMode: this.getEffectiveExecutionMode(),
-      taskDomain: this.getEffectiveTaskDomain(),
-      humanInputPolicy: this.humanInputPolicy,
-      workspaceProjectInput: allowsProjectInput(this.task.agentConfig),
-      taskIntent: this.task.agentConfig?.taskIntent || "",
-      botConversation: this.task.agentConfig?.botConversation === true,
-      botTeamId: botMessagingContext?.botTeamId || this.task.agentConfig?.botTeamId || "",
-      botMessagingAuthorized:
-        botMessagingContext?.authorized === true ||
-        (typeof daemon?.isBotConversationMessagingAuthorized === "function" &&
-          daemon.isBotConversationMessagingAuthorized(this.task.id) === true),
-      webSearchMode: this.webSearchMode,
-      visualCanvasTask: this.isVisualCanvasTask(),
-      hasAllowlist: params.hasAllowlist,
-      allowedTools: Array.from(params.allowedTools.values()).sort(),
-      restrictedTools: Array.from(params.restrictedTools.values()).sort(),
-      disabledTools: [...params.disabledTools].sort(),
-      recentUsage,
-      recoveryRequestActive: this.recoveryRequestActive,
-      lastAssistantOutput: this.lastAssistantOutput?.slice(0, 240) || "",
-    });
   }
 
   /** Sets userAuthoredTaskText from the task as it is now; the constructor calls it once. */
@@ -21592,6 +21051,7 @@ ${transcript}
       this.buildExecutionEnvironmentPrompt(),
       // This task's own ID and the IDs it links to (Chain of Recall); stable per task.
       buildTaskIdentityLine(this.task),
+      deviceRunGuidance(this.task),
     ]
       .filter(Boolean)
       .join("\n");
@@ -21622,7 +21082,9 @@ ${transcript}
       ? `Git: repository on branch "${git.branch}" at task start.`
       : git?.detachedHead
         ? "Git: repository with a detached HEAD at task start."
-        : "";
+        : git?.repositories?.length
+          ? `Git: this folder is not a repository itself. It holds these: ${git.repositories.join(", ")}. Run Git in the repository's own folder, or name it in the git tools.`
+          : "";
     const game = this.getGameActivation();
     const gameLine = game.active ? gameEnvironmentLine(this.gameWorkspaceProbe) : "";
     return [environment, gitLine, gameLine].filter(Boolean).join("\n");
@@ -21647,9 +21109,9 @@ ${transcript}
    * running `git` here could execute repository-configured hooks or filters outside
    * the sandbox and tool policy.
    */
-  private getWorkspaceGitInfo(): { isRepo: boolean; branch?: string; detachedHead?: boolean } {
+  private getWorkspaceGitInfo(): WorkspaceGitInfo {
     if (this.workspaceGitInfo) return this.workspaceGitInfo;
-    let info: { isRepo: boolean; branch?: string; detachedHead?: boolean } = { isRepo: false };
+    let info: WorkspaceGitInfo = { isRepo: false };
     try {
       const gitPath = path.join(this.workspace.path, ".git");
       if (
@@ -21667,6 +21129,14 @@ ${transcript}
           if (branch) info.branch = branch;
           else if (/^[0-9a-f]{40,64}$/i.test(head)) info.detachedHead = true;
         }
+      } else if (this.workspace.permissions.read && !this.workspace.isTemp) {
+        // Folder names go into the prompt, so only plain ones do.
+        info.repositories = listRepositoryFolders(this.workspace.path).filter(
+          (name) =>
+            /^[\p{L}\p{N}_.@+/-]{1,100}$/u.test(name) &&
+            this.canReadWorkspacePath(path.join(this.workspace.path, name)),
+        );
+        if (info.repositories.length > MAX_PROJECT_REPOSITORIES) delete info.repositories;
       }
     } catch {
       // Best-effort context; leave unknown repository details out of the prompt.
@@ -21684,9 +21154,12 @@ ${transcript}
     }
     if (taskDomain === "code") return true;
     // Unclassified or ops work inside a repository is usually code work too.
-    return (
-      (taskDomain === "general" || taskDomain === "operations") && this.getWorkspaceGitInfo().isRepo
-    );
+    return (taskDomain === "general" || taskDomain === "operations") && this.isInRepository();
+  }
+
+  private isInRepository(): boolean {
+    const { isRepo, repositories } = this.getWorkspaceGitInfo();
+    return isRepo || Boolean(repositories?.length);
   }
 
   private hasExplicitLiveVisualSurfaceIntent(text: string): boolean {
@@ -21977,6 +21450,15 @@ ${transcript}
         changes.map((change) => change.key),
       );
       return formatAnswerSurfaceChanges(changes);
+    } catch {
+      return "";
+    }
+  }
+
+  /** What happened in connectors' screens since the last turn, as a note reported once. */
+  private async takeConnectorScreenReports(): Promise<string> {
+    try {
+      return formatConnectorScreenReports(await ConnectorScreenStore.takeReports(this.task.id));
     } catch {
       return "";
     }
@@ -22453,6 +21935,9 @@ ${transcript}
       taskDomain: params.taskDomain,
       webSearchModeContract: this.buildWebSearchModeContract(),
       worktreeBranch: this.task.worktreeBranch,
+      worktreeRepositories: this.task.worktreeBranch
+        ? this.getWorkspaceGitInfo().repositories
+        : undefined,
       worktreeSetupCommand: this.task.worktreeBranch ? this.worktreeSetupCommand() : undefined,
       // The surface reference adds its own share instead of crowding out other sections.
       totalBudgetTokens:
@@ -22490,7 +21975,7 @@ ${transcript}
 
   private buildCompletionGuidancePrompt(): string {
     const prompt = this.getContractPrompt();
-    const hasReadOnly = detectReadOnlyConstraintUtil(prompt);
+    const hasReadOnly = this.isReadOnlyWorker() || detectReadOnlyConstraintUtil(prompt);
     const explicitExts = hasReadOnly
       ? []
       : extractExplicitOutputExtensionsUtil(this.task.title || "", prompt);
@@ -22704,6 +22189,10 @@ ${transcript}
       const sendTool = tools.find((tool) => tool.name === "send_agent_message");
       if (sendTool && !filtered.includes(sendTool)) filtered.push(sendTool);
     }
+    // Offered only to an agent of a film's crew, which needs them whatever the message is about.
+    for (const tool of tools) {
+      if (isStudioToolName(tool.name) && !filtered.includes(tool)) filtered.push(tool);
+    }
     if (
       this.hasMessagingChannelIntent(
         [this.task.title, this.task.prompt, this.getExecutionTaskPrompt()]
@@ -22792,6 +22281,7 @@ ${transcript}
     }
     const botTeamDelegationRequested = this.hasExplicitBotTeamDelegationRequest();
 
+    if (this.task.agentConfig?.roomJob) always.add("team_room");
     if (this.swarmForTools) {
       // Any step may share a finding with the other agents on the same goal (phase 5 §2).
       always.add("swarm_note");
@@ -23493,6 +22983,8 @@ ${transcript}
       // GPU machine tools likewise: the task's own words admitted them, and a plan step such as
       // "Compile the renderer" does not say where it runs.
       if (isGpuToolName(name)) return true;
+      // The Studio tools are offered only to an agent of a film's crew, for any step.
+      if (isStudioToolName(name)) return true;
       return allowlist.has(name);
     });
 
@@ -23848,7 +23340,9 @@ ${transcript}
       fallbackTaskDomain,
     );
     const fallbackWebSearchModeContract = this.buildWebSearchModeContract();
-    const fallbackIdentityLine = buildTaskIdentityLine(this.task);
+    const fallbackIdentityLine = [buildTaskIdentityLine(this.task), deviceRunGuidance(this.task)]
+      .filter(Boolean)
+      .join("\n");
     this.systemPrompt = `You are an AI assistant helping with tasks. Use the available tools to complete the work.
 Current time: ${getCurrentDateTimeContext()}
 Workspace: ${this.workspace.path}
@@ -23891,16 +23385,6 @@ You are continuing a previous conversation. The context from the previous conver
       // Non-critical - don't fail if pruning fails
       logger.debug(`${this.logTag} Failed to prune old snapshots:`, error);
     }
-  }
-
-  /**
-   * Restore conversation history from the most recent snapshot in the database.
-   * Returns true if a snapshot was found and restored, false otherwise.
-   */
-  private restoreFromSnapshot(events: TaskEvent[]): boolean {
-    this.sessionKickoffSummarySettled = taskSessionKickoffIsSettled(events);
-    this.getSessionRuntime().restoreFromEvents(events);
-    return this.conversationHistory.length > 0;
   }
 
   /**
@@ -24970,7 +24454,8 @@ You are continuing a previous conversation. The context from the previous conver
       toolName === "run_applescript" ||
       // Commands on the person's GPU machine.
       toolName === "gpu_run_command" ||
-      toolName === "gpu_job_start"
+      toolName === "gpu_job_start" ||
+      toolName === "studio_job_start"
     );
   }
 
@@ -25919,7 +25404,9 @@ You are continuing a previous conversation. The context from the previous conver
     this.emitEvent("log", { message: "Analyzing task requirements..." });
 
     const prompt = this.getContractPrompt().toLowerCase();
-    const isLatexPdfTask = isLatexPdfRequestUtil(prompt);
+    // Advice on writing documents is of no use to a task that cannot write.
+    const canWrite = !this.isReadOnlyWorker();
+    const isLatexPdfTask = canWrite && isLatexPdfRequestUtil(prompt);
 
     // Exclusion patterns: code/development tasks should NOT trigger document hints
     const isCodeTask =
@@ -25963,7 +25450,8 @@ You are continuing a previous conversation. The context from the previous conver
       prompt.includes("as a docx") ||
       prompt.includes("in docx") ||
       prompt.includes("in pdf");
-    const isDocumentCreation = !isCodeTask && (hasDocCreationIntent || hasExplicitDocPhrase);
+    const isDocumentCreation =
+      canWrite && !isCodeTask && (hasDocCreationIntent || hasExplicitDocPhrase);
 
     let additionalContext = "";
     let taskType = "general";
@@ -25997,12 +25485,14 @@ You are continuing a previous conversation. The context from the previous conver
         }
 
         // Add document modification best practices
-        additionalContext += `DOCUMENT MODIFICATION BEST PRACTICES:
+        if (canWrite) {
+          additionalContext += `DOCUMENT MODIFICATION BEST PRACTICES:
 1. ALWAYS read the source document first to understand its structure
 2. Use copy_file to create a new version (e.g., v2.4) before editing
 3. Use edit_document with 'sourcePath' pointing to the copied file
 4. edit_document REQUIRES: sourcePath (string) and newContent (array of {type, text} blocks)
 5. DO NOT create new documents from scratch when modifying existing ones`;
+        }
       } else if (isDocumentCreation) {
         taskType = "document_creation";
 
@@ -26015,7 +25505,11 @@ You are continuing a previous conversation. The context from the previous conver
       }
 
       // Plans otherwise split matching files into "create the DOCX" and "export the PDF".
-      if (!isLatexPdfTask && requestsMatchingDocumentFormats(this.getContractPrompt())) {
+      if (
+        canWrite &&
+        !isLatexPdfTask &&
+        requestsMatchingDocumentFormats(this.getContractPrompt())
+      ) {
         additionalContext += `${additionalContext ? "\n\n" : ""}${MATCHING_DOCUMENT_FORMATS_PLAN_HINT}`;
       }
 
@@ -26047,6 +25541,9 @@ You are continuing a previous conversation. The context from the previous conver
     // Attached file names and their text are not a request for a project: "config.json" in the
     // attachment list matched the file pattern and paused a new session to ask for a folder.
     raw = userTypedWords(raw);
+    // Build adds "Fix what you find" for preview verification. It says nothing about
+    // whether the person asked to change an existing repository.
+    if (this.task?.agentConfig?.taskOrigin === "build") raw = buildWorkspaceRequest(raw);
 
     const text = raw.toLowerCase().trim();
 
@@ -28909,6 +28406,48 @@ You are continuing a previous conversation. The context from the previous conver
     return "artifact_write_required";
   }
 
+  /** The step runs an existing script or command and names no file that is still to be made. */
+  private onlyRunsScript(step: PlanStep): boolean {
+    const rest = restOfScriptRunStep(step.description);
+    if (rest === null) return false;
+    // A script that is not there yet has to be written before it can run.
+    if (!namedScriptFiles(step.description).every((file) => this.scriptMayExist(file)))
+      return false;
+    const restStep = { ...step, description: rest };
+    return (
+      this.extractStepPathCandidates(restStep).length === 0 ||
+      this.stepNamesOnlyExistingFiles(restStep)
+    );
+  }
+
+  /** False only when the script is surely missing. A step may name one in a subfolder by its name. */
+  private scriptMayExist(file: string): boolean {
+    const root = this.workspace?.path;
+    if (!root || file.startsWith("~")) return true;
+    const absolute = path.resolve(root, file);
+    if (!this.canReadWorkspacePath(absolute) || fs.existsSync(absolute)) return true;
+    if (path.isAbsolute(file)) return false;
+    const suffix = path.sep + path.normalize(file);
+    let entriesLeft = 2000;
+    const pending = [root];
+    for (let folder = pending.shift(); folder; folder = pending.shift()) {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(folder, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entriesLeft-- <= 0) return true;
+        const child = path.join(folder, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name !== "node_modules" && entry.name !== ".git") pending.push(child);
+        } else if (child.endsWith(suffix)) return true;
+      }
+    }
+    return false;
+  }
+
   /** Every file the step names already exists and is readable in the workspace. */
   private stepNamesOnlyExistingFiles(step: PlanStep): boolean {
     const candidates = this.extractStepPathCandidates(step);
@@ -28949,15 +28488,25 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   /**
-   * "Confirm /app/sqlite/sqlite3 exists" names a program, which has no file extension, so the
-   * artifact path patterns never see it. The step is about that file when every path it names
-   * this way exists and at least one is a non-empty file in the workspace.
+   * "Confirm /app/sqlite/sqlite3 exists" names a program without a file extension, and
+   * "/app/meeting.ics" a type the artifact path patterns don't list, so they never see it. The
+   * step is about that program when every one it names exists and at least one is a non-empty
+   * file in the workspace. A file of an unlisted type counts only when the check opens with it:
+   * later in the sentence it may be an input, or a file that should be gone.
    */
-  private stepReferencesExistingExtensionlessFile(step: PlanStep): boolean {
+  private stepReferencesExistingUnlistedFile(step: PlanStep): boolean {
     let namesWorkspaceFile = false;
-    for (const candidate of extractExtensionlessAbsolutePaths(step.description)) {
+    const subject = String(step.description || "").replace(
+      /^\s*verify\b:?\s*(?:(?:confirm|check|ensure|that)\s+)*["'`]?/i,
+      "",
+    );
+    const namesListedFile = extractArtifactPathCandidates(step.description).length > 0;
+    for (const candidate of extractUnlistedAbsolutePaths(step.description)) {
+      const hasExtension = path.posix.extname(candidate) !== "";
+      if (hasExtension && (namesListedFile || !subject.startsWith(candidate))) continue;
       if (!this.isPathInsideWorkspace(candidate) || !this.canReadWorkspacePath(candidate)) continue;
       const stat = fs.statSync(candidate, { throwIfNoEntry: false });
+      if (!stat && hasExtension) continue;
       if (!stat) return false;
       if (stat.isFile() && stat.size > 0) namesWorkspaceFile = true;
     }
@@ -30145,7 +29694,8 @@ You are continuing a previous conversation. The context from the previous conver
   private buildObservedMutationEvidence(params: {
     canonicalToolName: string;
     reportedPath: string;
-    thresholdMs: number;
+    /** When the work that may have written the file began. */
+    since: number;
     observedEventType?: string | null;
     observedEventTimestamp?: number | null;
     /** The step itself names this file, so it may live outside the workspace (/etc, /usr/local/bin). */
@@ -30167,11 +29717,13 @@ You are continuing a previous conversation. The context from the previous conver
     }
     if (!stats.isFile()) return null;
 
-    const mtimeAfterStepStart = stats.mtimeMs >= params.thresholdMs;
+    const mtimeAfterStepStart =
+      modifiedSince(stats.mtimeMs, params.since) &&
+      !this.isUnchangedSinceEarlierStep(resolvedReportedPath, stats);
     const observedEventAfterStart =
       typeof params.observedEventTimestamp === "number" &&
       Number.isFinite(params.observedEventTimestamp) &&
-      params.observedEventTimestamp >= params.thresholdMs;
+      params.observedEventTimestamp >= params.since;
     if (!mtimeAfterStepStart && !observedEventAfterStart) {
       return null;
     }
@@ -30193,8 +29745,24 @@ You are continuing a previous conversation. The context from the previous conver
       fs_exists: true,
       mtime_after_step_start: mtimeAfterStepStart || observedEventAfterStart,
       size_bytes: stats.size,
+      mtime_ms: stats.mtimeMs,
       observed_event_type: params.observedEventType || null,
     };
+  }
+
+  /**
+   * The file is as an earlier step left it. The clock alone can't tell when one step starts within
+   * the allowance of `modifiedSince` after another step's write.
+   */
+  private isUnchangedSinceEarlierStep(filename: string, stats: fs.Stats): boolean {
+    const key = this.normalizeArtifactPathForComparison(filename);
+    const entry = key ? this.ensureArtifactMutationLedger()[key] : undefined;
+    return (
+      entry !== undefined &&
+      entry.stepId !== this.currentStepId &&
+      entry.evidence.mtime_ms === stats.mtimeMs &&
+      entry.evidence.size_bytes === stats.size
+    );
   }
 
   private collectShellMutationTargetPaths(
@@ -30222,7 +29790,6 @@ You are continuing a previous conversation. The context from the previous conver
 
   private getWorkspaceMutationEventsSince(sinceTs: number, limit?: number): TaskEvent[] {
     try {
-      const threshold = Math.max(0, sinceTs - 1000);
       const events =
         this.daemon?.getWorkspaceMutationEvents?.(this.task.id, limit) ??
         this.daemon?.getTaskEvents?.(this.task.id, {
@@ -30248,7 +29815,7 @@ You are continuing a previous conversation. The context from the previous conver
             typeof event.timestamp === "number" && Number.isFinite(event.timestamp)
               ? event.timestamp
               : 0;
-          return eventTimestamp >= threshold;
+          return eventTimestamp >= sinceTs;
         })
         .sort((a: TaskEvent, b: TaskEvent) => {
           const aTs =
@@ -30284,7 +29851,7 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   /** A step may name a folder ("create the repository at /git/server"): find a file written in it. */
-  private findFreshFileInDeclaredFolder(target: string, thresholdMs: number): string | null {
+  private findFreshFileInDeclaredFolder(target: string, since: number): string | null {
     const folder = target && path.resolve(this.workspace.path, target);
     if (!folder || !this.canReadWorkspacePath(folder)) return null;
     let entriesLeft = 2000;
@@ -30300,7 +29867,13 @@ You are continuing a previous conversation. The context from the previous conver
           if (entry.isDirectory()) pending.push(child);
           else if (entry.isFile()) {
             const stats = fs.statSync(child);
-            if (stats.size > 0 && stats.mtimeMs >= thresholdMs) return child;
+            if (
+              stats.size > 0 &&
+              modifiedSince(stats.mtimeMs, since) &&
+              !this.isUnchangedSinceEarlierStep(child, stats)
+            ) {
+              return child;
+            }
           }
         }
       }
@@ -30323,12 +29896,11 @@ You are continuing a previous conversation. The context from the previous conver
   ): MutationEvidence | null {
     if (stepContract?.mode !== "mutation_required") return null;
     for (const targetPath of stepContract.targetPaths || []) {
-      const thresholdMs = Math.max(0, writtenSince - 1000);
       const target = String(targetPath || "").trim();
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
-        reportedPath: this.findFreshFileInDeclaredFolder(target, thresholdMs) ?? target,
-        thresholdMs,
+        reportedPath: this.findFreshFileInDeclaredFolder(target, writtenSince) ?? target,
+        since: writtenSince,
         declaredTarget: true,
       });
       if (evidence && !(commandFailed && !evidence.size_bytes)) return evidence;
@@ -30359,7 +29931,6 @@ You are continuing a previous conversation. The context from the previous conver
     );
     if (declaredTarget || !toolSuccess) return declaredTarget;
 
-    const thresholdMs = Math.max(0, mutationStartTs - 1000);
     const candidatePaths = this.collectShellMutationTargetPaths(opts.input, opts.stepContract);
     let scratchEvidence: MutationEvidence | null = null;
 
@@ -30367,7 +29938,7 @@ You are continuing a previous conversation. The context from the previous conver
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
         reportedPath: candidatePath,
-        thresholdMs,
+        since: mutationStartTs,
       });
       if (!evidence) continue;
       if (opts.stepContract && this.isAnalysisScratchMutation(evidence, opts.stepContract)) {
@@ -30385,7 +29956,7 @@ You are continuing a previous conversation. The context from the previous conver
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
         reportedPath,
-        thresholdMs,
+        since: mutationStartTs,
         observedEventType: eventType,
         observedEventTimestamp: eventTimestamp,
       });
@@ -30432,7 +30003,7 @@ You are continuing a previous conversation. The context from the previous conver
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
         reportedPath,
-        thresholdMs: Math.max(0, opts.startedAt - 1000),
+        since: opts.startedAt,
       });
       if (!evidence || this.isAnalysisScratchMutation(evidence, opts.stepContract)) continue;
       this.recordArtifactMutationLedgerEntry(evidence.reported_path, {
@@ -30652,7 +30223,7 @@ You are continuing a previous conversation. The context from the previous conver
         const evidence = this.buildObservedMutationEvidence({
           canonicalToolName,
           reportedPath: observed.reportedPath,
-          thresholdMs: Math.max(0, opts.stepStartedAt - 1000),
+          since: opts.stepStartedAt,
           observedEventType: observed.eventType,
           observedEventTimestamp: observed.eventTimestamp,
         });
@@ -30662,15 +30233,14 @@ You are continuing a previous conversation. The context from the previous conver
       // original operation admitted during this step can also prove delivery,
       // but only with tracked artifacts and current bytes matching native SHA.
       const operation = opts.result?.operation;
-      const threshold = Math.max(0, opts.stepStartedAt - 1000);
       const checkedAt = operation?.verificationResult?.checkedAt;
       if (
         typeof operation?.createdAt !== "number" ||
         !Number.isFinite(operation.createdAt) ||
-        operation.createdAt < threshold ||
+        operation.createdAt < opts.stepStartedAt ||
         typeof checkedAt !== "number" ||
         !Number.isFinite(checkedAt) ||
-        checkedAt < threshold
+        checkedAt < opts.stepStartedAt
       )
         return null;
       for (const filename of this.fileOperationTracker?.getCreatedFiles?.() || []) {
@@ -30687,7 +30257,7 @@ You are continuing a previous conversation. The context from the previous conver
         const evidence = this.buildObservedMutationEvidence({
           canonicalToolName,
           reportedPath: filename,
-          thresholdMs: threshold,
+          since: opts.stepStartedAt,
           observedEventType: "native_verified_delivery",
           observedEventTimestamp: checkedAt,
         });
@@ -30705,7 +30275,7 @@ You are continuing a previous conversation. The context from the previous conver
       return this.buildObservedMutationEvidence({
         canonicalToolName,
         reportedPath: file,
-        thresholdMs: Math.max(0, (opts.toolStartedAt ?? opts.stepStartedAt) - 1000),
+        since: opts.toolStartedAt ?? opts.stepStartedAt,
       });
     }
     if (!this.isFileMutationTool(canonicalToolName)) {
@@ -30737,12 +30307,14 @@ You are continuing a previous conversation. The context from the previous conver
     let fsExists = false;
     let mtimeAfterStepStart = false;
     let sizeBytes: number | null = null;
+    let mtimeMs: number | undefined;
     if (reportedPath && this.canReadWorkspacePath(reportedPath)) {
       try {
         const stats = fs.statSync(reportedPath);
         fsExists = true;
         sizeBytes = stats.isFile() ? stats.size : null;
-        mtimeAfterStepStart = stats.mtimeMs >= Math.max(0, opts.stepStartedAt - 1000);
+        mtimeMs = stats.mtimeMs;
+        mtimeAfterStepStart = modifiedSince(stats.mtimeMs, opts.stepStartedAt);
       } catch {
         fsExists = false;
       }
@@ -30787,6 +30359,7 @@ You are continuing a previous conversation. The context from the previous conver
       fs_exists: fsExists,
       mtime_after_step_start: mtimeAfterStepStart,
       size_bytes: sizeBytes,
+      mtime_ms: mtimeMs,
     };
   }
 
@@ -31425,6 +30998,7 @@ You are continuing a previous conversation. The context from the previous conver
     this.lastAssistantOutput = message;
     this.lastNonVerificationOutput = message;
     this.lastAssistantText = message;
+    this.recordTurnReply(message);
   }
 
   private updateGoalAgentConfig(agentConfig: AgentConfig): void {
@@ -33094,21 +32668,6 @@ ${this.formatGoalStatusMessage()}`;
     };
   }
 
-  private queryContainsSkillInvocationPhrase(query: string, phrase: string): boolean {
-    const normalizedQuery = this.normalizeSkillInvocationQuery(query);
-    const normalizedPhrase = this.normalizeSkillInvocationQuery(phrase);
-    if (!normalizedQuery || !normalizedPhrase) return false;
-
-    const pattern = normalizedPhrase
-      .split(" ")
-      .filter(Boolean)
-      .map((segment) => this.escapeSkillInvocationPattern(segment))
-      .join("\\s+");
-    if (!pattern) return false;
-
-    return new RegExp(`(?:^|[^a-z0-9])${pattern}(?:$|[^a-z0-9])`, "i").test(normalizedQuery);
-  }
-
   private matchesExplicitSkillInvocationTarget(
     normalizedQuery: string,
     phrase: string,
@@ -33290,34 +32849,6 @@ ${this.formatGoalStatusMessage()}`;
       queryPreview: this.normalizeSkillInvocationQuery(query).slice(0, 160),
     });
     return true;
-  }
-
-  private getAutoRoutableSkill(
-    skillId: string,
-    query: string,
-  ): { skill: Any; reason?: string } | null {
-    const normalizedSkillId = String(skillId || "").trim();
-    if (!normalizedSkillId) return null;
-
-    const skillLoader = this.getSkillLoader();
-    const currentSkill = skillLoader.getSkill(normalizedSkillId);
-    if (!currentSkill) {
-      return {
-        skill: null,
-        reason: `Skill '${normalizedSkillId}' is no longer loaded.`,
-      };
-    }
-
-    if (!skillLoader.matchesSkillRoutingQuery(currentSkill, query)) {
-      return {
-        skill: currentSkill,
-        reason:
-          `Skipped auto-routing to skill '${normalizedSkillId}' because the current task text ` +
-          "does not satisfy its routing keyword gate.",
-      };
-    }
-
-    return { skill: currentSkill };
   }
 
   private async maybeHandleHighConfidenceSkillRouting(): Promise<boolean> {
@@ -33666,34 +33197,6 @@ ${this.formatGoalStatusMessage()}`;
     return true;
   }
 
-  /**
-   * Check whether the prompt is conversational and should be handled as a friendly chat
-   * instead of full task execution.
-   */
-  private isCompanionPrompt(prompt: string): boolean {
-    const raw = String(prompt || "").trim();
-    if (!raw) return false;
-    const lower = raw.toLowerCase();
-
-    if (lower.startsWith("/")) return false;
-    if (raw.length > 240) return false;
-    if (
-      this.isRecoveryIntent(lower) ||
-      this.isCapabilityUpgradeIntent(lower) ||
-      this.isInternalAppOrToolChangeIntent(lower)
-    ) {
-      return false;
-    }
-    if (this.isLikelyTaskRequest(lower)) {
-      return false;
-    }
-    if (this.isCasualCompanionPrompt(lower)) {
-      return true;
-    }
-
-    return this.isLikelyCompanionTask(lower);
-  }
-
   private isCasualCompanionPrompt(lower: string): boolean {
     const compact = lower.trim().replace(/\s+/g, " ");
 
@@ -33765,15 +33268,6 @@ ${this.formatGoalStatusMessage()}`;
     ]);
 
     return words.every((word) => casualWordSet.has(word));
-  }
-
-  private isLikelyCompanionTask(lower: string): boolean {
-    const likelyTaskPhrases = [
-      /\b(?:can|could|would|please)\s+(?:you|i)\s+(?:create|make|build|edit|write|find|search|check|show|open|run|fix|update|remove|set|configure|install|deploy|schedule|remind|summarize|analyze|review|start|stop|execute|inspect|watch|fetch)\b/i,
-      /\b(?:can|could|would|please|i need)\s+(?:help|assist)\s+with\b.*\b(?:file|files|folder|folders|repo|repository|project|code|codebase|document|task|issue|bug|script|web\s*site|website|page|workflow|setting|plan)\b/i,
-      /\b(?:create|make|build|open|read|write|edit|find|search|check|fix|update|install|configure|set|enable|disable|schedule|remind|summarize|analyze|review|start|stop|watch|fetch)\b/i,
-    ];
-    return likelyTaskPhrases.some((pattern) => pattern.test(lower));
   }
 
   private isLikelyTaskRequest(lower: string): boolean {
@@ -34358,14 +33852,6 @@ ${this.formatGoalStatusMessage()}`;
     return this.responseDirectlyAddressesPrompt(candidate, this.buildCompletionContract());
   }
 
-  private shouldSuppressQuestionPause(): boolean {
-    const candidate = this.getBestFinalResponseCandidate();
-    if (!candidate) return false;
-    // Never suppress a pause when the candidate itself is a blocking question.
-    if (isAskingQuestion(candidate)) return false;
-    return this.responseDirectlyAddressesPrompt(candidate, this.buildCompletionContract());
-  }
-
   private shouldShortCircuitAfterAnswerFirst(): boolean {
     if (!this.shouldEmitAnswerFirst()) return false;
     if (!this.hasDirectAnswerReady()) return false;
@@ -34583,10 +34069,10 @@ ${this.formatGoalStatusMessage()}`;
 
   /**
    * A command cannot start in a folder that is gone, so a session without a folder of its own
-   * gets an empty one again. The Claude Code runner does this itself.
+   * gets an empty one again. The runner of a person's own program does this itself.
    */
   private restoreLostTemporaryFolder(): void {
-    if (!this.workspace?.isTemp || isClaudeCodeRuntime(this.task.agentConfig)) return;
+    if (!this.workspace?.isTemp || isPersonalRuntime(this.task.agentConfig)) return;
     if (!recreateMissingTempWorkspaceDirectorySync(this.workspace.path)) return;
     this.emitEvent("progress_update", {
       phase: "workspace",
@@ -34597,10 +34083,23 @@ ${this.formatGoalStatusMessage()}`;
     this.appendTaskContextNote("LOST FILES:", TEMP_FOLDER_LOST_NOTE);
   }
 
+  private assertStudioTurn(): void {
+    assertStudioDelivery(
+      this.task.agentConfig,
+      studioRoutes(LLMProviderFactory),
+      this.studioTurn === "automatic",
+    );
+  }
+
   async execute(): Promise<void> {
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
+      // The first task can wait in the daemon's queue long after Studio accepted it.
+      this.studioTurn = this.task.agentConfig?.studioInitialTurn;
+      if (this.studioTurn) this.assertStudioTurn();
       this.restoreLostTemporaryFolder();
+      this.appendTaskContextNote("BEFORE YOU START:", this.task.agentConfig?.startNote ?? "");
+      await this.toolRegistry?.refreshStudioSeat?.();
       await this.toolRegistry?.refreshUnreachableTools?.();
       await this.executeUnlocked();
     });
@@ -34864,7 +34363,9 @@ ${this.formatGoalStatusMessage()}`;
       }
 
       if (this.isAcpxExternalRuntimeTask()) {
-        await this.runSelectedAcpx("initial", () => this.executeWithAcpxRuntime(initialPrompt));
+        const startNote = this.task.agentConfig?.startNote;
+        const firstMessage = startNote ? `${initialPrompt}\n\n${startNote}` : initialPrompt;
+        await this.runSelectedAcpx("initial", () => this.executeWithAcpxRuntime(firstMessage));
         return;
       }
 
@@ -35372,7 +34873,10 @@ ${this.formatGoalStatusMessage()}`;
       const goalAgentConfig = this.applyGoalTerminalState(rawError, "failed");
       const committed = this.daemon.failTask(
         this.task.id,
-        formatProviderErrorForDisplay(rawError, { task: this.task }),
+        formatProviderErrorForDisplay(rawError, {
+          task: this.task,
+          providerReason: classifyProviderError(error).reason,
+        }),
         {
           expectedRunId: this.task.runId ?? this.task.id,
           ...(goalAgentConfig ? { agentConfig: goalAgentConfig } : {}),
@@ -35617,7 +35121,7 @@ PLANNING RULES:
 ${this.getPlanningStepCountRule()}
 - Use specific file names/paths when known.
 - For requests that specify literal file content, preserve the literal value exactly in the plan and write only that value; never use the task prompt, task context, or execution instructions as the file content.
-- ${shouldRequirePlanVerificationStep ? "Include one final verification step for non-trivial tasks. Verification steps MUST use only objective, machine-checkable criteria: file existence, section/keyword presence, structural requirements, format validity. NEVER use subjective quality criteria (e.g. 'clearly written', 'comprehensive', 'actionable', 'well-structured'). When the user names a condition to verify, keep it as they put it ('the total equals the approved number'); do not turn it into a check that the output describes the result correctly." + (gamePlanningFull ? ` ${GAME_PLANNING_VERIFICATION_CLAUSE}` : "") : "Skip dedicated verification steps unless the user explicitly asks for verification."}
+- ${shouldRequirePlanVerificationStep ? "Include one final verification step for non-trivial tasks. Verification steps MUST use only objective, machine-checkable criteria: file existence, section/keyword presence, structural requirements, format validity. NEVER use subjective quality criteria (e.g. 'clearly written', 'comprehensive', 'actionable', 'well-structured'). When the user names a condition to verify, keep it as they put it ('the total equals the approved number'); do not turn it into a check that the output describes the result correctly. Do not add a rule the user did not set about how the work is done, such as which sub-agent has to approve it." + (gamePlanningFull ? ` ${GAME_PLANNING_VERIFICATION_CLAUSE}` : "") : "Skip dedicated verification steps unless the user explicitly asks for verification."}
 - Avoid redundant review/verify steps and repeated file reads.
 - When the deliverable is a reply in chat (no files), the last non-verification step must produce the complete final answer; earlier step text is not shown to the user, so do not split the answer into one step per section.
 - If the plan needs user choices/preferences, include a concrete decision-collection step instead of vague free-text questioning.
@@ -37642,6 +37146,7 @@ Return ONLY a JSON object:
 
   private async executeStepUnified(step: PlanStep): Promise<void> {
     const verificationRewindAlreadyAttempted = (step as Any).__verificationRewindAttempted === true;
+    await this.toolRegistry?.refreshStudioSeat?.();
     await this.toolRegistry?.refreshUnreachableTools?.();
     // Planning uses the strong profile, but ordinary execution should prefer the
     // cheap/execution profile. Verification stays on strong when profile routing
@@ -38335,7 +37840,7 @@ Return ONLY a JSON object:
           artifactVerificationTargets,
           requiredArtifactExtensions,
         );
-        if (this.stepReferencesExistingExtensionlessFile(step)) {
+        if (this.stepReferencesExistingUnlistedFile(step)) {
           foundArtifactVerificationEvidence = true;
         }
         if (priorReadExtensions.size > 0) {
@@ -38436,6 +37941,7 @@ Return ONLY a JSON object:
       // that answers in text three times will not write on the next nudge either;
       // without a cap every remaining iteration became another model call.
       let textOnlyMutationNudgeCount = 0;
+      let scriptRunNudgeInjected = false;
       const expectsImageVerification = stepContract.verificationMode === "image_file";
       const imageVerificationSince =
         typeof this.task.createdAt === "number"
@@ -38483,6 +37989,7 @@ Return ONLY a JSON object:
       const toolLoopProgress = new ToolLoopProgressTracker();
       let firstWriteInvestigationTurns = 0;
       let firstWriteCommandTurns = 0;
+      let firstWriteSubAgentTurns = 0;
       let structuredInputEnforcementAttempts = 0;
       let autonomousDecisionRecoveryAttempts = 0;
       let verificationRewindAttempted = false;
@@ -38586,9 +38093,7 @@ Return ONLY a JSON object:
 
       const stepStartTime = Date.now();
       let stepToolCallCount = 0;
-      let stepHadWebSearchCall = false;
-      let stepWebSearchCallCount = 0;
-      let stepBudgetConstrainedByWebSearch = false;
+      const webToolLimits = this.createWebToolLimits(step.id);
       let iterStartTime = stepStartTime;
       let stepKernelSkipped = false;
       let stepKernelRetried = false;
@@ -39466,6 +38971,39 @@ Return ONLY a JSON object:
           }
           if (
             response.stopReason === "end_turn" &&
+            stepContract.runsScript &&
+            !requiredToolsAttempted.has("run_command") &&
+            !responseHasToolUse &&
+            !endsTurnToWait &&
+            !assistantAskedQuestion &&
+            !scriptRunNudgeInjected
+          ) {
+            // One reminder before the step fails: the script may have run in an earlier step, or
+            // the answer may be made up.
+            scriptRunNudgeInjected = true;
+            emptyResponseCount = appendAssistantResponseToConversationUtil(
+              messages,
+              response,
+              emptyResponseCount,
+            );
+            messages.push({
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: this.sanitizeFallbackInstruction(
+                    "This step is to run a script, and no command ran in it. Run the script now with run_command, " +
+                      "also when it ran in an earlier step, then report what it printed.",
+                  ),
+                },
+              ],
+            });
+            continueLoop = true;
+            state.messages = messages;
+            return { continueLoop, emptyResponseCount };
+          }
+          if (
+            response.stopReason === "end_turn" &&
             stepContract.requiresMutation &&
             !responseHasToolUse &&
             !endsTurnToWait &&
@@ -39656,6 +39194,7 @@ Return ONLY a JSON object:
             }
 
             if (limitedToolBatch.executableCalls.length > 0) {
+              webToolLimits.startBatch();
               const scheduledOutcome = await this.getToolScheduler().executeBatch({
                 calls: limitedToolBatch.executableCalls,
                 maxParallel:
@@ -40426,123 +39965,23 @@ Return ONLY a JSON object:
                     };
                   }
 
-                  if (content.name === "web_fetch") {
-                    const webFetchPolicyCheck = this.evaluateWebFetchPolicy(content.input);
-                    if (webFetchPolicyCheck.blocked) {
-                      const reason =
-                        webFetchPolicyCheck.reason ||
-                        "web_fetch blocked by current web search policy mode.";
-                      hadToolError = true;
-                      allToolErrorsInputDependent = false;
-                      toolErrors.add(content.name);
-                      recordToolFailureReason(`Tool ${content.name} failed: ${reason}`);
-                      this.emitEvent("tool_error", {
-                        tool: content.name,
-                        error: reason,
-                        blocked: true,
-                        failureClass: webFetchPolicyCheck.failureClass,
-                        scope: webFetchPolicyCheck.scope,
-                      });
-                      if (isExecutionToolCall) {
-                        this.executionToolLastError = reason;
-                      }
-                      return {
-                        status: "immediate" as const,
-                        call: scheduledCall,
-                        effectiveToolName: content.name,
-                        outcome: {
-                          toolResult: {
-                            type: "tool_result",
-                            tool_use_id: content.id,
-                            content: JSON.stringify({
-                              error: reason,
-                              blocked: true,
-                              reason: "web_fetch_policy_mode",
-                              failureClass: webFetchPolicyCheck.failureClass,
-                            }),
-                            is_error: true,
-                          },
-                        },
-                      };
-                    }
-                  }
-
-                  if (content.name === "web_search") {
-                    const webSearchBudgetCheck = this.evaluateWebSearchPolicyAndBudget(
-                      content.input,
-                      stepWebSearchCallCount,
+                  const blockedWebTool = webToolLimits.check(content);
+                  if (blockedWebTool) {
+                    hadToolError = true;
+                    allToolErrorsInputDependent = false;
+                    toolErrors.add(content.name);
+                    recordToolFailureReason(
+                      `Tool ${content.name} failed: ${blockedWebTool.reason}`,
                     );
-                    if (webSearchBudgetCheck.blocked) {
-                      const reason =
-                        webSearchBudgetCheck.reason || "web_search blocked by web search policy.";
-                      this.notCheckedLedger.recordBlocked("web_search", content.input, reason);
-                      hadToolError = true;
-                      allToolErrorsInputDependent = false;
-                      toolErrors.add(content.name);
-                      recordToolFailureReason(`Tool ${content.name} failed: ${reason}`);
-                      if (webSearchBudgetCheck.failureClass === "budget_exhausted") {
-                        stepBudgetConstrainedByWebSearch = true;
-                        this.emitEvent("log", {
-                          metric: "web_search_budget_hit",
-                          stepId: step.id,
-                          scope: webSearchBudgetCheck.scope,
-                          used: webSearchBudgetCheck.used,
-                          limit: webSearchBudgetCheck.limit,
-                          stepUsed: webSearchBudgetCheck.stepUsed,
-                          stepLimit: webSearchBudgetCheck.stepLimit,
-                        });
-                      }
-                      this.emitEvent("log", {
-                        metric: "web_search_budget_remaining",
-                        stepId: step.id,
-                        scope: webSearchBudgetCheck.scope || "task",
-                        remaining: webSearchBudgetCheck.remaining,
-                        limit: webSearchBudgetCheck.limit,
-                        used: webSearchBudgetCheck.used,
-                        stepRemaining: webSearchBudgetCheck.stepRemaining,
-                        stepLimit: webSearchBudgetCheck.stepLimit,
-                        stepUsed: webSearchBudgetCheck.stepUsed,
-                      });
-                      this.emitEvent("tool_error", {
-                        tool: content.name,
-                        error: reason,
-                        blocked: true,
-                        failureClass: webSearchBudgetCheck.failureClass,
-                        scope: webSearchBudgetCheck.scope,
-                      });
-                      if (isExecutionToolCall) {
-                        this.executionToolLastError = reason;
-                      }
-                      return {
-                        status: "immediate" as const,
-                        call: scheduledCall,
-                        effectiveToolName: content.name,
-                        outcome: {
-                          toolResult: {
-                            type: "tool_result",
-                            tool_use_id: content.id,
-                            content: JSON.stringify({
-                              error: reason,
-                              blocked: true,
-                              reason:
-                                webSearchBudgetCheck.failureClass === "budget_exhausted"
-                                  ? "web_search_budget_exhausted"
-                                  : "web_search_policy_mode",
-                              failureClass: webSearchBudgetCheck.failureClass,
-                              budget: {
-                                used: webSearchBudgetCheck.used,
-                                limit: webSearchBudgetCheck.limit,
-                                remaining: webSearchBudgetCheck.remaining,
-                                stepUsed: webSearchBudgetCheck.stepUsed,
-                                stepLimit: webSearchBudgetCheck.stepLimit,
-                                stepRemaining: webSearchBudgetCheck.stepRemaining,
-                              },
-                            }),
-                            is_error: true,
-                          },
-                        },
-                      };
+                    if (isExecutionToolCall) {
+                      this.executionToolLastError = blockedWebTool.reason;
                     }
+                    return {
+                      status: "immediate" as const,
+                      call: scheduledCall,
+                      effectiveToolName: content.name,
+                      outcome: { toolResult: blockedWebTool.toolResult },
+                    };
                   }
 
                   const schedulerSpec = this.getSchedulerSpecForTool(content.name, content.input);
@@ -40588,24 +40027,7 @@ Return ONLY a JSON object:
                           mutationAttempted = true;
                         }
                         this.totalToolCallCount++;
-                        if (content.name === "web_search") {
-                          this.webSearchToolCallCount++;
-                          stepHadWebSearchCall = true;
-                          stepWebSearchCallCount++;
-                          const taskLimit = this.getEffectiveWebSearchTaskLimit(content.input);
-                          const stepLimit = this.getEffectiveWebSearchStepLimit(content.input);
-                          this.emitEvent("log", {
-                            metric: "web_search_budget_remaining",
-                            stepId: step.id,
-                            scope: "task",
-                            remaining: Math.max(0, taskLimit - this.webSearchToolCallCount),
-                            used: this.webSearchToolCallCount,
-                            limit: taskLimit,
-                            stepRemaining: Math.max(0, stepLimit - stepWebSearchCallCount),
-                            stepUsed: stepWebSearchCallCount,
-                            stepLimit,
-                          });
-                        }
+                        webToolLimits.onDispatched(content);
                       },
                       run: async () => {
                         const toolExecStart = Date.now();
@@ -41170,6 +40592,13 @@ Return ONLY a JSON object:
                             currentStepTargetVerificationObserved = true;
                           }
                           if (stepContract.verificationMode === "artifact_file") {
+                            if (
+                              this.isReadOnlyWorker() &&
+                              stepContract.targetPaths.length === 0 &&
+                              inspectedExistingFile(content.name, result)
+                            ) {
+                              foundArtifactVerificationEvidence = true;
+                            }
                             const artifactEvidence = this.hasArtifactVerificationToolEvidence(
                               content.name,
                               content.input,
@@ -41212,6 +40641,9 @@ Return ONLY a JSON object:
                             const mutationAttemptObserved =
                               this.isFileMutationTool(content.name) || Boolean(evidence);
                             if (evidence) {
+                              if (canonicalizeToolNameUtil(content.name) === "run_command") {
+                                evidence.command = String(content.input?.command ?? "");
+                              }
                               mutationEvidence.push(evidence);
                               this.emitEvent("log", {
                                 metric: "mutation_evidence_recorded",
@@ -42111,6 +41543,11 @@ Return ONLY a JSON object:
             currentStepBrowserVerificationObserved:
               currentStepBrowserVerificationObservedForCheckpoint,
           });
+          const ownSubAgentRuns = hasRunningSubAgent(
+            this.unfinishedSubAgents,
+            askedSubAgents,
+            startedSubAgents,
+          );
           if (
             !stepFailed &&
             stepContract.requiresMutation &&
@@ -42122,7 +41559,11 @@ Return ONLY a JSON object:
               pendingRequiredMutationToolsAtCheckpoint.length > 0
                 ? hasRequiredMutationToolUseThisIteration || requiredMutationAttemptedForCheckpoint
                 : hasMutationToolUseThisIteration || mutationAttempted;
-            if (mutationAttemptedForStarvation || toolLoopProgress.turnInvestigated) {
+            if (
+              mutationAttemptedForStarvation ||
+              toolLoopProgress.turnInvestigated ||
+              ownSubAgentRuns
+            ) {
               mutationStarvationExploratoryStreak = 0;
             } else if (responseHasToolUse && exploratoryOnlyToolUseThisIteration) {
               mutationStarvationExploratoryStreak += 1;
@@ -42180,7 +41621,11 @@ Return ONLY a JSON object:
             this.isScaffoldCreateStep(step) ||
             descriptionHasWriteIntent(step.description || "") ||
             /\b(render)\b/i.test(step.description || "");
-          if (toolLoopProgress.turnInvestigated && !mutationSatisfiedForCheckpoint) {
+          if (ownSubAgentRuns && !mutationSatisfiedForCheckpoint) {
+            // The write may need the sub-agent's result, whatever the model does until it comes.
+            // The step's own turn limit still ends a step that never gets on.
+            firstWriteSubAgentTurns += 1;
+          } else if (toolLoopProgress.turnInvestigated && !mutationSatisfiedForCheckpoint) {
             firstWriteInvestigationTurns += 1;
           } else if (
             (awaitedSubAgents.length > 0 ||
@@ -42188,6 +41633,7 @@ Return ONLY a JSON object:
                 (toolName) =>
                   toolName === "run_command" ||
                   isGpuToolName(toolName) ||
+                  toolName === "studio_job_start" ||
                   SUB_AGENT_TOOLS.has(toolName),
               )) &&
             !mutationSatisfiedForCheckpoint
@@ -42198,7 +41644,9 @@ Return ONLY a JSON object:
             firstWriteCommandTurns += 1;
           }
           const investigationAllowance =
-            Math.min(firstWriteInvestigationTurns, 6) + Math.min(firstWriteCommandTurns, 12);
+            Math.min(firstWriteInvestigationTurns, 6) +
+            Math.min(firstWriteCommandTurns, 12) +
+            firstWriteSubAgentTurns;
           const firstWriteCheckpointEscalationIteration =
             (creationHeavyStep ? 3 : 2) + investigationAllowance;
           const firstWriteCheckpointFailIteration =
@@ -42695,12 +42143,21 @@ Return ONLY a JSON object:
         (decision) => decision.role !== "optional_output_inline",
       );
 
+      // A step told to run a script answers for what else it writes, not for the script's files.
+      const onlyItsScriptWrote =
+        mutationEvidence.length > 0 &&
+        mutationEvidence.every(
+          (evidence) =>
+            evidence.canonical_tool === "run_command" &&
+            !commandChangesFilesDirectly(evidence.command ?? ""),
+        ) &&
+        restOfScriptRunStep(step.description) !== null;
       if (
         !stepFailed &&
         !this.isVerificationStep(step) &&
         stepContract.mode === "analysis_only" &&
         this.shouldEnforceAnalysisOnlyMutationGuard(step) &&
-        (stepSucceededWithFileMutation || stepSucceededWithCanvasMutation)
+        ((stepSucceededWithFileMutation && !onlyItsScriptWrote) || stepSucceededWithCanvasMutation)
       ) {
         stepFailed = true;
         if (!lastFailureReason) {
@@ -43236,7 +42693,7 @@ Return ONLY a JSON object:
         });
       }
 
-      if (stepHadWebSearchCall) {
+      if (webToolLimits.searchCount > 0) {
         this.consecutiveSearchStepCount += 1;
       } else {
         this.consecutiveSearchStepCount = 0;
@@ -43263,7 +42720,7 @@ Return ONLY a JSON object:
         step.error = lastFailureReason;
         step.completedAt = Date.now();
         const budgetConstrainedStepFailure =
-          stepBudgetConstrainedByWebSearch ||
+          webToolLimits.hitSearchBudget ||
           /web_search (?:step )?budget exhausted/i.test(String(lastFailureReason || ""));
         if (budgetConstrainedStepFailure) {
           this.getBudgetConstrainedFailureStepIdSet().add(step.id);
@@ -43711,7 +43168,7 @@ Return ONLY a JSON object:
         this.buildObservedMutationEvidence({
           canonicalToolName: "run_command",
           reportedPath,
-          thresholdMs: since,
+          since,
           observedEventType: eventType,
           observedEventTimestamp: eventTimestamp,
         });
@@ -43843,7 +43300,7 @@ Return ONLY a JSON object:
     >,
   ): Promise<void> {
     try {
-      if (isClaudeCodeRuntime(this.task.agentConfig)) {
+      if (isPersonalRuntime(this.task.agentConfig)) {
         await this.runSelectedAcpx("follow_up", () => this.continueClaudeCodeTurn());
         return;
       }
@@ -44088,6 +43545,7 @@ Return ONLY a JSON object:
       String(guidanceMessage || "").trim() ||
       "The model exhausted its output budget before producing a usable answer.";
     this.emitEvent("assistant_message", { message });
+    this.recordTurnReply(message);
     return message;
   }
 
@@ -44872,8 +44330,12 @@ Return ONLY a JSON object:
         "Check the API key in Settings, then send your message again."
       );
     }
-    if (providerReason === "quota_exhausted" || providerReason === "rate_limited") {
-      return formatProviderErrorForDisplay(raw, { task: this.task });
+    if (
+      providerReason === "quota_exhausted" ||
+      providerReason === "usage_limit" ||
+      providerReason === "rate_limited"
+    ) {
+      return formatProviderErrorForDisplay(raw, { task: this.task, providerReason });
     }
 
     return (
@@ -45291,9 +44753,9 @@ Return ONLY a JSON object:
     selection: ReturnType<typeof LLMProviderFactory.resolveTaskModelSelection>,
   ): void {
     const modelOptions = taskModelOptionsFor(this.modelSelectionConfig(), selection);
-    const inClaudeCode = isClaudeCodeRuntime(this.task.agentConfig);
-    this.provider = inClaudeCode
-      ? createNoProvider(selection.providerType)
+    const inOwnProgram = isPersonalRuntime(this.task.agentConfig);
+    this.provider = inOwnProgram
+      ? createNoProvider(selection.providerType, personalRuntimeName(this.task.agentConfig))
       : LLMProviderFactory.createProvider({
           type: selection.providerType,
           model: selection.modelId,
@@ -45304,7 +44766,7 @@ Return ONLY a JSON object:
       model: selection.modelId,
       ...(modelOptions ? { modelOptions } : {}),
       // Without a key the client is never rebuilt from settings.
-      key: inClaudeCode
+      key: inOwnProgram
         ? undefined
         : readProviderConnectionKey(selection.providerType, selection.modelId),
     };
@@ -45326,15 +44788,18 @@ Return ONLY a JSON object:
     opts?: { requiresImageInput?: boolean },
   ): void {
     this.providerFailoverRequiresImageInput = opts?.requiresImageInput === true;
-    this.providerFailoverSelections = LLMProviderFactory.resolveProviderFailoverChain(
-      primarySelection,
-      this.modelSelectionConfig(),
-      {
-        forceProfile,
-        isVerificationTask: this.isVerificationTaskRoute(),
-        requiresImageInput: this.providerFailoverRequiresImageInput,
-      },
-    );
+    this.providerFailoverSelections =
+      this.task?.agentConfig?.secondOpinion?.patch || this.task?.agentConfig?.agentHandoff
+        ? [primarySelection]
+        : LLMProviderFactory.resolveProviderFailoverChain(
+            primarySelection,
+            this.modelSelectionConfig(),
+            {
+              forceProfile,
+              isVerificationTask: this.isVerificationTaskRoute(),
+              requiresImageInput: this.providerFailoverRequiresImageInput,
+            },
+          );
     this.providerFailoverIndex = 0;
     this.providerFailoverPreserveUntil = 0;
   }
@@ -45363,7 +44828,12 @@ Return ONLY a JSON object:
     const message = String(error?.message || "").toLowerCase();
     const errorCode = String(error?.code || error?.cause?.code || "").toLowerCase();
     const classifiedReason = classifyProviderError(error).reason;
-    if (error?.status === 429 || message.includes("rate limit") || message.includes("quota")) {
+    if (
+      error?.status === 429 ||
+      classifiedReason === "usage_limit" ||
+      message.includes("rate limit") ||
+      message.includes("quota")
+    ) {
       return "quota";
     }
     if (
@@ -45460,7 +44930,10 @@ Return ONLY a JSON object:
     const cooldownMs = Number.isFinite(cooldownSeconds)
       ? Math.max(0, Math.min(3600, Math.floor(cooldownSeconds))) * 1000
       : DEFAULT_FAILOVER_PRIMARY_RETRY_COOLDOWN_MS;
-    this.providerFailoverPreserveUntil = Date.now() + cooldownMs;
+    // A primary route at its plan's limit refuses every request until the stated reset.
+    const limitResetsAt =
+      this.providerFailoverIndex === 1 ? classifyProviderError(error).limitResetsAt : undefined;
+    this.providerFailoverPreserveUntil = Math.max(Date.now() + cooldownMs, limitResetsAt ?? 0);
     this.applyResolvedProviderSelection(nextSelection);
     this.emitRoutingState({
       routeReason,
@@ -45739,7 +45212,7 @@ Return ONLY a JSON object:
     if (this.isAcpxExternalRuntimeTask()) {
       this.nativeOutputCheck = undefined;
       const acceptsQueued =
-        isClaudeCodeRuntime(this.task.agentConfig) && options?.messageSource !== "agent";
+        isPersonalRuntime(this.task.agentConfig) && options?.messageSource !== "agent";
       if (options?.onAccepted && !acceptsQueued) {
         throw new Error(
           "Queued agent message delivery is unavailable for external ACP runtimes because they do not expose a durable prompt-acceptance boundary.",
@@ -45984,6 +45457,7 @@ Return ONLY a JSON object:
       // A new user message is a new request (the user may have fixed the
       // environment), so failures from earlier turns no longer block tools.
       this.crossStepToolFailures = new Map();
+      this.turnReplies = [];
     }
     const persistedTask = this.daemon.getTask(this.task.id);
     if (persistedTask) {
@@ -46003,6 +45477,17 @@ Return ONLY a JSON object:
       this.task.awaitingUserInputReasonCode.trim().length > 0
         ? this.task.awaitingUserInputReasonCode
         : this.lastAwaitingUserInputReasonCode;
+    // A queued or recovered Studio message can outlive the account that admitted it.
+    // The person's next explicit turn may use a plan, including after an automatic first turn.
+    const studioWake =
+      opts?.messageContext?.messageSource === "agent" &&
+      opts.messageContext.notificationKind === "studio";
+    this.studioTurn = studioWake
+      ? "automatic"
+      : this.task.agentConfig?.studioInitialTurn && this.task.agentConfig.modelPinned
+        ? "person"
+        : undefined;
+    if (this.studioTurn) this.assertStudioTurn();
     this.refreshProviderIfSettingsChanged();
     this.ensureProviderFailoverSelectionsContext(this.hasImageAttachments(images));
     const previousStatus = persistedTask?.status || this.task.status;
@@ -46030,12 +45515,14 @@ Return ONLY a JSON object:
     if (shouldStartNewCanvasSession && !recoveredFromTurnLimit) {
       this.csvArithmeticVerifier = undefined;
       this.csvReportEvidenceVerifier = undefined;
+      this.createdImageAnswer = null;
     }
     let resumeAttempted = false;
     let pausedForUserInput = false;
     this.waitingForUserInput = false;
     this.paused = false;
     this.lastUserMessage = message;
+    this.lastFollowUpText = opts?.messageContext?.typedText ?? message;
     // Every follow-up arrives here looking like a user message: automation and heartbeat
     // prompts, another agent's handoff, answer buttons and page code included. Only a message
     // its send path marked "user_typed" counts as the user's words for the admin lane.
@@ -46048,6 +45535,7 @@ Return ONLY a JSON object:
     // as "use write_file exactly once" must survive the user's reply.
     if (!recoveredFromTurnLimit && !shouldResumeAfterFollowup) {
       this.turnSuccessfulToolUsageCounts.clear();
+      this.webSearchCallsBeforeTurn = this.webSearchToolCallCount;
       this.finishHookGate?.startTurn(this.toolRegistry);
     } else if (shouldResumeAfterFollowup) {
       this.finishHookGate?.continueTurn();
@@ -46092,7 +45580,12 @@ Return ONLY a JSON object:
     }
     this.recordSubAgentEvent(opts?.messageContext, message);
     // Both the chat path and the task path below add this to the message the model sees.
-    const answerSurfaceNote = await this.takeAnswerSurfaceChanges();
+    const answerSurfaceNote = [
+      await this.takeAnswerSurfaceChanges(),
+      await this.takeConnectorScreenReports(),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     const modelHandoffNote =
       recoveredFromTurnLimit || opts?.transcriptAlreadyContainsMessage
         ? null
@@ -46118,8 +45611,15 @@ Return ONLY a JSON object:
       await this.bootstrapDebugRuntimeIfNeeded();
     }
 
+    await this.toolRegistry?.refreshStudioSeat?.();
+    // An agent of a film's crew can get other agents' messages with the person's click. Only the
+    // person's own words in them may answer what the session asked or change the task.
+    const personText = this.toolRegistry?.hasStudioSeat?.()
+      ? studioPersonText(opts?.messageContext?.typedText ?? message)
+      : null;
+
     if (this.lastPauseReason?.startsWith("shell_permission_")) {
-      const decision = this.classifyShellPermissionDecision(message);
+      const decision = this.classifyShellPermissionDecision(personText ?? message);
       if (decision === "continue_without_shell") {
         this.allowExecutionWithoutShell = true;
         executionMessage =
@@ -46199,7 +45699,7 @@ Return ONLY a JSON object:
         await notifyExecutionAccepted();
         await acceptFollowUp();
       }
-      const pendingOutcome = await this.handlePendingSkillParameterReply(message);
+      const pendingOutcome = await this.handlePendingSkillParameterReply(personText ?? message);
       if (pendingOutcome === "paused") {
         return;
       }
@@ -46241,13 +45741,7 @@ Return ONLY a JSON object:
     }
 
     if (shouldResumeAfterFollowup) {
-      // If we paused on a workspace preflight gate, treat any user response as acknowledgement.
-      // This prevents an infinite pause/resume loop when the user wants to proceed anyway.
-      if (this.lastPauseReason?.startsWith("workspace_")) {
-        this.workspacePreflightAcknowledged = true;
-      }
-      this.markRequiredDecisionAddressedByUserInput();
-      this.task.prompt = `${this.task.prompt}\n\nUSER UPDATE:\n${executionMessage}`;
+      this.takeUserAnswer(executionMessage, personText);
     }
     await this.toolRegistry?.refreshUnreachableTools?.();
     this.toolRegistry.setCanvasSessionCutoff(shouldStartNewCanvasSession ? Date.now() : null);
@@ -46591,6 +46085,8 @@ Return ONLY a JSON object:
 
       const followUpStartTime = Date.now();
       let followUpToolCallCount = 0;
+      // One follow-up turn is one step for the per-step search limit.
+      const webToolLimits = this.createWebToolLimits(this.currentStepId || "follow_up");
       let iterStartTime = followUpStartTime;
 
       logger.info(
@@ -46908,9 +46404,9 @@ Return ONLY a JSON object:
             return { continueLoop, emptyResponseCount };
           }
           if (maxTokensDecision.action === "exhausted") {
-            this.emitEvent("assistant_message", {
-              message: buildMaxTokensExhaustedNoticeUtil(response),
-            });
+            const notice = buildMaxTokensExhaustedNoticeUtil(response);
+            this.emitEvent("assistant_message", { message: notice });
+            this.recordTurnReply(notice);
             continueLoop = false;
             return { continueLoop, emptyResponseCount };
           }
@@ -47127,6 +46623,7 @@ Return ONLY a JSON object:
             }
 
             if (limitedToolBatch.executableCalls.length > 0) {
+              webToolLimits.startBatch();
               const scheduledOutcome = await this.getToolScheduler().executeBatch({
                 calls: limitedToolBatch.executableCalls,
                 maxParallel:
@@ -47671,6 +47168,16 @@ Return ONLY a JSON object:
                     };
                   }
 
+                  const blockedWebTool = webToolLimits.check(content);
+                  if (blockedWebTool) {
+                    return {
+                      status: "immediate" as const,
+                      call: scheduledCall,
+                      effectiveToolName: content.name,
+                      outcome: { toolResult: blockedWebTool.toolResult },
+                    };
+                  }
+
                   const schedulerSpec = this.getSchedulerSpecForTool(content.name, content.input);
                   let toolCorrelation: ToolBatchCorrelationMeta | null = null;
                   let dispatchedToolCallIndex = 0;
@@ -47703,6 +47210,7 @@ Return ONLY a JSON object:
                         );
                         this.emitToolLaneStarted(content.name, toolCorrelation);
                         followUpToolCallCount = followUpToolCallIndex;
+                        webToolLimits.onDispatched(content);
                       },
                       run: async () => {
                         const toolExecStart = Date.now();
@@ -48283,13 +47791,7 @@ Return ONLY a JSON object:
               // A denial is an explicit user decision, not a recoverable tool
               // failure. Stop this model turn before it can retry the same
               // command (or spend another turn asking for an equivalent one).
-              this.emitEvent("assistant_message", {
-                message: approvalBlockedForFollowUp.message,
-              });
-              messages.push({
-                role: "assistant",
-                content: [{ type: "text", text: approvalBlockedForFollowUp.message }],
-              });
+              this.replyInTurn(messages, approvalBlockedForFollowUp.message);
               hasProvidedTextResponse = true;
               continueLoop = false;
               wantsToEnd = true;
@@ -48372,13 +47874,7 @@ Return ONLY a JSON object:
                       "More tool retries were unlikely to help in this cycle."
                     : "I stopped this follow-up to prevent repeated tool-only looping. " +
                       "No additional reliable evidence could be gathered in this cycle.";
-                this.emitEvent("assistant_message", {
-                  message: forcedStopMessage,
-                });
-                messages.push({
-                  role: "assistant",
-                  content: [{ type: "text", text: forcedStopMessage }],
-                });
+                this.replyInTurn(messages, forcedStopMessage);
                 hasProvidedTextResponse = true;
                 continueLoop = false;
                 state.messages = messages;
@@ -48837,6 +48333,7 @@ Return ONLY a JSON object:
               });
               // The answer so far describes work that is about to change.
               hasProvidedTextResponse = false;
+              this.turnReplies = [];
               continueLoop = true;
               wantsToEnd = false;
             }
@@ -48916,13 +48413,7 @@ Return ONLY a JSON object:
             : "Execution did not complete because no command execution tool was used."
           : "Execution did not complete because the current access profile does not permit command tools. Switch to Ask for approval, Approve for me, or Full access and rerun to execute commands end-to-end.";
         unmetActions.push(blockerMessage);
-        this.emitEvent("assistant_message", {
-          message: blockerMessage,
-        });
-        messages.push({
-          role: "assistant",
-          content: [{ type: "text", text: blockerMessage }],
-        });
+        this.replyInTurn(messages, blockerMessage);
         if (shellDisabled) {
           this.waitingForUserInput = true;
           pausedForUserInput = true;
@@ -48934,13 +48425,7 @@ Return ONLY a JSON object:
           ? `Canvas action did not complete. The latest canvas blocker was: ${lastCanvasToolError}`
           : "Canvas action did not complete because no canvas tool was used.";
         unmetActions.push(blockerMessage);
-        this.emitEvent("assistant_message", {
-          message: blockerMessage,
-        });
-        messages.push({
-          role: "assistant",
-          content: [{ type: "text", text: blockerMessage }],
-        });
+        this.replyInTurn(messages, blockerMessage);
       }
 
       // Save updated conversation history
@@ -49223,7 +48708,9 @@ Return ONLY a JSON object:
    * Where a waiting message stands: "can_send" and "sending" are about adding it to the running
    * Claude Code turn, "steering" means CoWork's own agent reads it at its next step.
    */
-  queuedMessageState(messageId: string): "can_send" | "sending" | "steering" | "waiting" {
+  queuedMessageState(
+    messageId: string,
+  ): "can_send" | "can_steer" | "sending" | "steering" | "waiting" {
     if (this.sendingNow.has(messageId)) return "sending";
     if (this.steeringNext.has(messageId) && this.isRunning) return "sending";
     const runner = this.acpxRuntimeRunner;
@@ -49232,9 +48719,26 @@ Return ONLY a JSON object:
       (followUp) => followUp.messageId === messageId,
     );
     if (pending && this.isRunning && !this.task.agentConfig?.externalRuntime) {
-      return pending.waitForTurn || runtime.changesInteractionMode(pending)
-        ? "waiting"
-        : "steering";
+      if (runtime.changesInteractionMode(pending)) return "waiting";
+      if (!pending.waitForTurn) return "steering";
+      // Only a local human follow-up can be promoted. A change of interaction
+      // mode ahead of it prevents the native loop reaching it on this turn.
+      if (
+        pending.deliveryMode !== "follow_up" ||
+        pending.messageSource === "agent" ||
+        pending.surfaceOrigin ||
+        pending.senderTaskId ||
+        this.cancelled ||
+        this.shutdownRequested ||
+        this.wrapUpRequested ||
+        this.paused
+      )
+        return "waiting";
+      for (const queued of runtime.state.queues.pendingFollowUps) {
+        if (queued === pending) break;
+        if (!queued.waitForTurn && runtime.changesInteractionMode(queued)) return "waiting";
+      }
+      return "can_steer";
     }
     return pending &&
       this.isRunning &&
@@ -49279,7 +48783,7 @@ Return ONLY a JSON object:
    * Adds a waiting message to the running Claude Code turn. It leaves the queue only once Claude
    * Code has read it. If the turn ends before that, it starts as the next turn as usual.
    */
-  async sendQueuedMessageNow(messageId: string): Promise<void> {
+  async sendQueuedMessageNow(messageId: string, reviewedMessage?: string): Promise<void> {
     const state = this.queuedMessageState(messageId);
     if (state === "sending") return;
     const runner = this.acpxRuntimeRunner;
@@ -49295,7 +48799,11 @@ Return ONLY a JSON object:
       const images = await loadClaudeImages(find()?.images);
       // Read after the wait: the turn may have ended and taken the message meanwhile.
       const pending = find();
-      if (!pending || !this.isRunning) throw unavailable();
+      if (!pending || !this.isRunning || runner !== this.acpxRuntimeRunner) throw unavailable();
+      if (reviewedMessage !== undefined && pending.message !== reviewedMessage)
+        throw new Error("This queued message changed. Check the updated message and try again.");
+      if (!canAddToClaudeCodeTurn(this.task.id, pending) || runtime.changesInteractionMode(pending))
+        throw unavailable();
       const text = this.buildQuotedAssistantContextMessage(
         pending.message,
         pending.quotedAssistantMessage,
@@ -49320,7 +48828,7 @@ Return ONLY a JSON object:
     }
   }
 
-  /** Stop one command that Claude Code runs in this task. */
+  /** Stop one command that the outside program runs in this task. */
   async stopRuntimeCommand(commandId: string, force?: boolean): Promise<boolean> {
     const runner = this.acpxRuntimeRunner;
     return runner && "stopCommand" in runner ? runner.stopCommand(commandId, force) : false;

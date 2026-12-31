@@ -1,0 +1,257 @@
+/* The line under the message box, on Home and in Build: folder, branch and existing edits. The
+   buttons' own padding lines their icons up with the box's rounded corner. */
+.launch-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 8px;
+  padding: 0 6px;
+  color: var(--color-text-secondary);
+  font: 500 13px/1.45 var(--font-ui);
+  text-align: left;
+}
+
+.launch-line .launch-folder {
+  display: block;
+  position: relative;
+  min-width: 0;
+}
+
+.launch-line .existing-edits-open {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+}
+
+.launch-line .existing-edits-open:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+}
+
+.launch-line .existing-edits-open svg {
+  color: var(--color-text-muted);
+}
+
+.launch-line .repository-edits {
+  padding: 0 8px;
+}
+
+.launch-line-end {
+  margin-left: auto;
+}
+
+/* On while the next session is temporary; a click turns it off. */
+.launch-reminder {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text);
+  font: 500 12px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+.launch-reminder:hover {
+  background: var(--color-bg-hover);
+}
+
+.launch-reminder:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* What a new branch or a comparison still needs. Nothing shows for work in the folder itself. */
+.repository-launch {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 6px;
+  padding: 0 14px;
+  color: var(--color-text-secondary);
+  font: 400 12px/1.5 var(--font-ui);
+  text-align: left;
+}
+
+.repository-launch .repository-pair {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.repository-launch .repository-approach {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+}
+
+.repository-launch .repository-check {
+  display: flex;
+  flex: 1 1 240px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.repository-launch .repository-check > span {
+  flex-shrink: 0;
+}
+
+.repository-launch .repository-check input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg-primary);
+  color: var(--color-text);
+  font: 400 13px/1 var(--font-ui);
+}
+
+.repository-launch .repository-check input:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 0;
+}
+
+.repository-launch .repository-note {
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.repository-launch .repository-problem {
+  color: var(--color-text);
+  font-weight: 500;
+}
+
+.repository-launch .repository-note button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.repository-launch code {
+  color: var(--color-text);
+  font-size: inherit;
+}
+
+.repository-launch .model-label-text {
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repository-launch svg {
+  flex-shrink: 0;
+}
+
+/* Modern and Terminal: Ask, Do or Plan sits in the box as quietly as the access picker. */
+.composer-mode-wrap {
+  position: relative;
+}
+
+.composer-mode-wrap .input-status-mode {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.composer-mode-wrap .input-status-mode:is(:hover, [aria-expanded="true"]) {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+}
+
+.composer-mode-wrap + .overflow-menu-container .overflow-menu-btn {
+  height: 32px;
+  border-color: transparent;
+}
+
+.composer-mode-wrap + .overflow-menu-container .overflow-menu-btn:is(:hover, .active) {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+}
+
+/* In a narrow window the access button keeps its shield and gives up its words, so the box's
+   controls stay on one row. */
+@container (max-width: 640px) {
+  .welcome-input-footer .permission-access-btn > :not(:first-child) {
+    display: none;
+  }
+}
+
+/* Keep the prompt and checkout in view on a short or zoomed repository start. */
+html.visual-terminal .main-body.welcome-view:has(.repository-start) {
+  justify-content: safe center;
+  align-items: safe center;
+  overflow-y: auto;
+  padding-block: 22px;
+}
+
+html.visual-terminal .welcome-content.repository-start {
+  min-width: 0;
+  max-width: 736px;
+  container-type: inline-size;
+}
+
+.repository-terminal-heading {
+  margin-bottom: 20px;
+  text-align: left;
+  color: var(--color-text);
+}
+
+.repository-terminal-heading h1 {
+  font-size: 24px;
+  margin: 0 0 6px;
+}
+
+.repository-terminal-heading p,
+.repository-placeholder {
+  font: 400 13px/1.5 var(--font-ui);
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.repository-placeholder {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.welcome-content .welcome-input-footer {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+.welcome-content .input-right-actions {
+  margin-left: auto;
+  max-width: 100%;
+}
+
+.welcome-content.repository-start .model-label-text {
+  max-width: min(168px, 26cqi);
+}

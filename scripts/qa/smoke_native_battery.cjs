@@ -6,6 +6,8 @@ const path = require("node:path");
 const http = require("node:http");
 const net = require("node:net");
 const { spawn } = require("node:child_process");
+
+require("./qa-temp.mjs").useQaTemp();
 const runtimeRoot = path.resolve(__dirname, "../..");
 const batteryRoot = runtimeRoot;
 if (process.platform === "win32")

@@ -79,6 +79,12 @@ export interface ToolPolicyPipelineOptions {
    * `approval: "never"` profiles.
    */
   inlineApprovalAvailable?: boolean;
+  /**
+   * The caller shows its card in an `approval: "never"` profile as well: another program asks
+   * for the call there, not CoWork's own agent. It needs a person who can answer, never turns
+   * an ask into an allow, and lifts no denial.
+   */
+  asksInFullAccess?: boolean;
 }
 
 export interface ToolPolicyPipelineResult {
@@ -175,7 +181,9 @@ export async function evaluateToolPolicyPipeline(
     isExplicitExportConsentRequest(opts.toolName, resolvedPermissionApprovalType);
   const canRequestApproval =
     (!approvalPromptsDisabled() || opts.inlineApprovalAvailable === true) &&
-    (opts.workspace.permissions.accessApprovalPolicy !== "never" || interactiveExportConsent);
+    (opts.workspace.permissions.accessApprovalPolicy !== "never" ||
+      interactiveExportConsent ||
+      (opts.asksInFullAccess === true && opts.inlineApprovalAvailable === true));
 
   if (opts.deniedTools?.has(opts.toolName)) {
     trace.add("task_restrictions", "deny", "tool denied by task restrictions");

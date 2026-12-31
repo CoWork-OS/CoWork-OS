@@ -22,12 +22,14 @@ describe("formatUsageCost and formatUsageTokens", () => {
     expect(formatUsageCost(0.4)).toBe("$0.40");
     expect(formatUsageCost(0.005)).toBe("$0.005");
     expect(formatUsageCost(0.00012)).toBe("$0.0001");
+    expect(formatUsageCost(12_345.6)).toBe("$12,346");
   });
 
   it("shortens token counts", () => {
     expect(formatUsageTokens(950)).toBe("950");
     expect(formatUsageTokens(10_500)).toBe("10.5K");
     expect(formatUsageTokens(2_400_000)).toBe("2.4M");
+    expect(formatUsageTokens(7_370_000_000)).toBe("7.4B");
   });
 });
 

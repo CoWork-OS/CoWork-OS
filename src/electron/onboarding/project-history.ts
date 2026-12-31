@@ -153,6 +153,15 @@ async function repositoryOf(
   folder: string,
   home: string,
 ): Promise<{ root: string; remote?: string }> {
+  const { root, config } = await readRepository(folder, home);
+  return { root, remote: config === undefined ? undefined : originOf(config) };
+}
+
+/** A folder's repository and its Git settings, read without starting Git in that folder. */
+export async function readRepository(
+  folder: string,
+  home: string,
+): Promise<{ root: string; config?: string }> {
   for (let dir = folder; ; dir = path.dirname(dir)) {
     // Someone may keep their whole home folder in git; it isn't the project.
     if (isPathInside(dir, home) || path.dirname(dir) === dir) return { root: folder };
@@ -176,7 +185,7 @@ async function repositoryOf(
     const config = await readPart(path.join(gitDir, "config"), MAX_GIT_CONFIG_BYTES, "start").catch(
       () => "",
     );
-    return { root, remote: originOf(config) };
+    return { root, config };
   }
 }
 

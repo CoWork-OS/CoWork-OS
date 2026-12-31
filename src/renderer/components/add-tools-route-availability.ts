@@ -1,6 +1,7 @@
 export type AddToolsRouteAvailability = {
   kind: "available" | "read_only" | "unavailable";
   message: string;
+  /** Replaces the entry's own action where this browser can't do that. */
   action: string;
 };
 
@@ -10,7 +11,7 @@ export function getAddToolsRouteAvailability(
   hasMethods: (...methods: string[]) => boolean,
 ): AddToolsRouteAvailability {
   if (!isBrowserHost) {
-    return { kind: "available", message: "", action: "Open setup" };
+    return { kind: "available", message: "", action: "" };
   }
 
   switch (tab) {
@@ -83,7 +84,7 @@ export function getAddToolsRouteAvailability(
         "previewMCPServerUpdate",
         "updateMCPServerFromRegistry",
       )
-        ? { kind: "available", message: "", action: "Open setup" }
+        ? { kind: "available", message: "", action: "" }
         : {
             kind: "unavailable",
             message: "MCP server management is unavailable on this browser host.",
@@ -91,7 +92,7 @@ export function getAddToolsRouteAvailability(
           };
     case "tools":
       return hasMethods("getBuiltinToolsSettings", "saveBuiltinToolsSettings")
-        ? { kind: "available", message: "", action: "Open setup" }
+        ? { kind: "available", message: "", action: "" }
         : {
             kind: "unavailable",
             message: "Built-in tool settings are unavailable on this browser host.",
@@ -101,7 +102,7 @@ export function getAddToolsRouteAvailability(
       return {
         kind: "unavailable",
         message: "Channel and system settings are available in the desktop app.",
-        action: "Desktop setup required",
+        action: "In the desktop app",
       };
   }
 }

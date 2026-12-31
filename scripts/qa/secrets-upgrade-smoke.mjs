@@ -48,6 +48,9 @@ import {
   detectBaselineMode,
   secretsUpgradeChecks,
 } from "./secrets-upgrade-smoke-checks.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const { values: options } = parseArgs({

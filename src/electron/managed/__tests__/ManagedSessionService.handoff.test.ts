@@ -166,6 +166,191 @@ describeWithSqlite("ManagedSessionService handoff packages", () => {
     return { workspace, environment, agent, session, task };
   }
 
+  async function localDestination() {
+    const source = await sourceSession();
+    const exported = await service.exportHandoff({ sessionId: source.session.id });
+    const target = insertWorkspace("desktop");
+    const environment = await service.createEnvironment({
+      name: "Local",
+      config: { workspaceId: target.id, enableShell: false },
+    });
+    const folder = path.join(target.path, ".cowork/handoffs", exported.packageId);
+    fs.cpSync(exported.packageDir, folder, { recursive: true });
+    const review = {
+      action: "review" as const,
+      environmentId: environment.id,
+      packageId: exported.packageId,
+      agentId: source.agent.id,
+    };
+    const approve = vi.fn(async () => true);
+    const preview = async () => {
+      const state = await service.desktopHandoffs.receive(3, review, approve);
+      if (state.state !== "review") throw new Error("Missing review");
+      return {
+        state,
+        accept: {
+          action: "accept" as const,
+          approved: true as const,
+          reviewId: state.reviewId,
+          reviewDigest: state.review.reviewDigest,
+        },
+      };
+    };
+    return { source, exported, target, folder, review, approve, preview, environment };
+  }
+
+  it("previews only local packages, restores once and recovers the original receipt after restart", async () => {
+    const { source, exported, target, review, approve, preview } = await localDestination();
+    const original = path.join(source.workspace.path, "report.md");
+    const destination = path.join(target.path, "report.md");
+    const starts = daemon.startTask.mock.calls.length;
+    await expect(
+      service.desktopHandoffs.receive(
+        3,
+        { action: "inbox", environmentId: review.environmentId },
+        approve,
+      ),
+    ).resolves.toMatchObject({ state: "inbox", packages: [exported.packageId] });
+    const { state, accept } = await preview();
+    expect(state.review.manifestChecksum).toBe(exported.manifestChecksum);
+    expect(state.context).toContain("Report in EUR");
+    expect(state.review.verification).toBe("rerun-required");
+    expect(fs.existsSync(destination)).toBe(false);
+    expect(daemon.startTask).toHaveBeenCalledTimes(starts);
+    expect(approve).not.toHaveBeenCalled();
+    const result = await service.desktopHandoffs.receive(3, accept, approve);
+    expect(result).toMatchObject({
+      state: "received",
+      previous: false,
+      receipt: {
+        status: "received",
+        manifestChecksum: exported.manifestChecksum,
+        reviewDigest: accept.reviewDigest,
+      },
+    });
+    expect(result).not.toHaveProperty("session");
+    expect(result).not.toHaveProperty("context");
+    expect(fs.readFileSync(destination)).toEqual(fs.readFileSync(original));
+    const restarted = new ManagedSessionService(db, daemon);
+    const previous = await restarted.desktopHandoffs.receive(4, review, approve);
+    expect(previous).toEqual({ ...result, previous: true });
+    if (previous.state !== "received") throw new Error("Missing destination receipt");
+    await expect(
+      restarted.desktopHandoffs.receive(
+        4,
+        {
+          action: "receipt",
+          taskId: previous.receipt.taskId,
+        },
+        approve,
+      ),
+    ).resolves.toEqual(previous);
+    await expect(
+      restarted.desktopHandoffs.receive(
+        4,
+        {
+          action: "receipt",
+          taskId: source.task.id,
+        },
+        approve,
+      ),
+    ).rejects.toThrow("No matching handoff");
+    fs.renameSync(
+      path.join(target.path, ".cowork/handoffs", exported.packageId),
+      path.join(tmpDir, "retired-package"),
+    );
+    await expect(
+      restarted.desktopHandoffs.receive(
+        4,
+        { action: "inbox", environmentId: review.environmentId },
+        approve,
+      ),
+    ).resolves.toMatchObject({ packages: [], receipts: [previous] });
+    await expect(
+      restarted.desktopHandoffs.receive(
+        4,
+        { action: "inbox", environmentId: source.environment.id },
+        approve,
+      ),
+    ).resolves.toMatchObject({ receipts: [] });
+    expect(approve).toHaveBeenCalledTimes(1);
+    expect(daemon.startTask).toHaveBeenCalledTimes(starts + 1);
+  });
+
+  it("binds approval to one window and digest, consumes canceled tickets and refuses stale plans", async () => {
+    const { target, approve, preview } = await localDestination();
+    const starts = daemon.startTask.mock.calls.length;
+    const api = service.desktopHandoffs;
+    const { accept } = await preview();
+    await expect(api.receive(7, accept, approve)).rejects.toThrow("no longer available");
+    await expect(
+      api.receive(3, { ...accept, reviewDigest: "0".repeat(64) }, approve),
+    ).rejects.toThrow("no longer available");
+    expect(approve).not.toHaveBeenCalled();
+    await expect(api.receive(3, accept, async () => false)).resolves.toEqual({ state: "canceled" });
+    await expect(api.receive(3, accept, approve)).rejects.toThrow("no longer available");
+    const another = await preview();
+    const destination = path.join(target.path, "report.md");
+    fs.writeFileSync(destination, "Keep this.");
+    await expect(api.receive(3, another.accept, approve)).rejects.toThrow("changed");
+    expect(fs.readFileSync(destination, "utf8")).toBe("Keep this.");
+    expect(fs.existsSync(path.join(target.path, "data/figures.csv"))).toBe(false);
+    expect(daemon.startTask).toHaveBeenCalledTimes(starts);
+  });
+
+  it("expires reviews even during a native confirmation and rejects archived destinations", async () => {
+    const { preview, environment, review, approve, target } = await localDestination();
+    const { accept, state } = await preview();
+    const now = vi.spyOn(Date, "now");
+    await expect(
+      service.desktopHandoffs.receive(3, accept, async () => {
+        now.mockReturnValue(state.expiresAt);
+        return true;
+      }),
+    ).rejects.toThrow("expired");
+    now.mockRestore();
+    await service.archiveEnvironment(environment.id);
+    await expect(service.desktopHandoffs.receive(3, review, approve)).rejects.toThrow(
+      "active local",
+    );
+    expect(fs.existsSync(path.join(target.path, "report.md"))).toBe(false);
+  });
+
+  it("rejects a mismatched package folder and skips unsupported or binary documents", async () => {
+    const { preview, folder, target, review, approve } = await localDestination();
+    const manifest = path.join(folder, "manifest.json");
+    const { checksum: _old, ...body } = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    fs.writeFileSync(
+      manifest,
+      JSON.stringify(sealHandoffManifest({ ...body, packageId: "handoff-other-folder" })),
+    );
+    await expect(service.desktopHandoffs.receive(3, review, approve)).rejects.toThrow(
+      "folder name",
+    );
+    for (const [file, text] of [
+      ["unexpected.js", "ordinary text"],
+      ["binary.txt", "a\0b"],
+    ]) {
+      fs.writeFileSync(path.join(folder, "artifacts", file), text);
+      body.artifacts.push({
+        path: file,
+        sha256: sha256(text),
+        size: Buffer.byteLength(text),
+        mimeType: "text/plain",
+        revision: 1,
+        copied: true,
+      });
+    }
+    fs.writeFileSync(manifest, JSON.stringify(sealHandoffManifest(body)));
+    const { state, accept } = await preview();
+    expect(state.skipped).toHaveLength(2);
+    await expect(service.desktopHandoffs.receive(3, accept, approve)).resolves.toMatchObject({
+      receipt: { status: "partial" },
+    });
+    expect(fs.existsSync(path.join(target.path, "unexpected.js"))).toBe(false);
+    expect(fs.existsSync(path.join(target.path, "binary.txt"))).toBe(false);
+  });
+
   it("exports a redacted, checksummed package with verified file copies", async () => {
     const { workspace, session } = await sourceSession();
 
@@ -193,6 +378,15 @@ describeWithSqlite("ManagedSessionService handoff packages", () => {
       ]),
     );
     expect(result.artifactsCopied).toBe(2);
+    expect(result.manifestChecksum).toBe(manifest.checksum);
+    expect(result.sourceWorkspaceId).toBe(workspace.id);
+    expect(result.sourceTaskId).toBe(session.backingTaskId);
+    expect(result.files.map((file) => file.path).sort()).toEqual(["data/figures.csv", "report.md"]);
+    for (const file of result.files) {
+      const bytes = fs.readFileSync(path.join(result.packageDir, "artifacts", file.path));
+      expect(file.size).toBe(bytes.length);
+      expect(file.sha256).toBe(sha256(bytes));
+    }
     expect(manifestText).not.toContain("ghp_");
     expect(manifestText.toLowerCase()).not.toContain("bearer abcdefghijklmnop");
     expect(result.packageDir.startsWith(fs.realpathSync(workspace.path))).toBe(true);
@@ -225,6 +419,97 @@ describeWithSqlite("ManagedSessionService handoff packages", () => {
     expect(fs.existsSync(path.join(result.packageDir, "artifacts/report.md"))).toBe(false);
   });
 
+  it("refuses a stale file plan, retains the original, receipts the destination and expires source checks", async () => {
+    const source = await sourceSession();
+    const exported = await service.exportHandoff({ sessionId: source.session.id });
+    const target = insertWorkspace("other-computer");
+    const environment = await service.createEnvironment({
+      name: "Second device",
+      config: { workspaceId: target.id },
+    });
+    const copiedDir = path.join(target.path, ".cowork/handoffs", exported.packageId);
+    fs.cpSync(exported.packageDir, copiedDir, { recursive: true });
+    const request = { manifestPath: copiedDir, environmentId: environment.id };
+    const starts = daemon.startTask.mock.calls.length;
+    const preview = await service.importHandoff({ ...request, dryRun: true });
+    expect(preview.receipt).toBeUndefined();
+    expect(preview.review).toMatchObject({
+      sourceWorkspaceId: source.workspace.id,
+      sourceTaskId: source.session.backingTaskId,
+      destination: { workspaceId: target.id, environmentId: environment.id },
+      manifestChecksum: exported.manifestChecksum,
+      verification: "rerun-required",
+    });
+    expect(preview.review.files.every((file) => !file.alreadyPresent)).toBe(true);
+    const original = path.join(source.workspace.path, "report.md");
+    const destination = path.join(target.path, "report.md");
+    expect(fs.existsSync(destination)).toBe(false);
+    fs.writeFileSync(destination, "Keep this local copy");
+    await expect(
+      service.importHandoff({ ...request, expectedReviewDigest: preview.review.reviewDigest }),
+    ).rejects.toThrow(/changed/);
+    expect(fs.readFileSync(destination, "utf8")).toBe("Keep this local copy");
+    expect(fs.existsSync(path.join(target.path, "data/figures.csv"))).toBe(false);
+    fs.unlinkSync(destination);
+
+    // A package can be re-sealed by anyone. Never inherit a source test result as current.
+    const copiedManifest = path.join(copiedDir, "manifest.json");
+    const { checksum: _previous, ...body } = JSON.parse(fs.readFileSync(copiedManifest, "utf8"));
+    body.contract = {
+      id: "original-goal",
+      version: 1,
+      objective: "Validate the report",
+      status: "satisfied",
+      requirements: [
+        {
+          id: "test-1",
+          kind: "verification",
+          description: "Test passed here",
+          required: true,
+          status: "satisfied",
+        },
+      ],
+    };
+    fs.writeFileSync(copiedManifest, JSON.stringify(sealHandoffManifest(body)));
+    await expect(
+      service.importHandoff({ ...request, expectedReviewDigest: preview.review.reviewDigest }),
+    ).rejects.toThrow(/changed/);
+    expect(daemon.startTask.mock.calls.length).toBe(starts);
+    expect(fs.existsSync(destination)).toBe(false);
+    const fresh = await service.importHandoff({ ...request, dryRun: true });
+    const imported = await service.importHandoff({
+      ...request,
+      expectedReviewDigest: fresh.review.reviewDigest,
+    });
+    expect(imported.receipt).toMatchObject({
+      status: "received",
+      sessionId: imported.session!.id,
+      taskId: imported.session!.backingTaskId,
+      manifestChecksum: fresh.review.manifestChecksum,
+      reviewDigest: fresh.review.reviewDigest,
+    });
+    const events = await service.listSessionEvents(imported.session!.id);
+    expect(events.find((event) => event.type === "handoff.imported")?.payload).toMatchObject({
+      receipt: imported.receipt,
+      review: imported.review,
+    });
+    const task = taskRepo.findById(imported.session!.backingTaskId!)!;
+    expect(task.prompt).toContain("Rerun the relevant checks here");
+    expect(contracts.getForTask(task.id)!.aggregate.constraints).toContainEqual(
+      expect.objectContaining({
+        key: "handoff-requirement:test-1",
+        status: "active",
+        metadata: expect.objectContaining({ sourceRequirementStatus: "satisfied" }),
+      }),
+    );
+    expect(fs.readFileSync(original, "utf8")).toBe("# Q3\nRevenue up.\n");
+    expect(fs.readFileSync(destination, "utf8")).toBe(fs.readFileSync(original, "utf8"));
+    expect(await service.getSession(source.session.id)).toBeDefined();
+    expect(JSON.parse(fs.readFileSync(exported.manifestPath, "utf8")).checksum).toBe(
+      exported.manifestChecksum,
+    );
+  });
+
   it("imports into a new session: seeds decisions, re-asks approvals, skips a tampered copy", async () => {
     const source = await sourceSession();
     const exported = await service.exportHandoff({ sessionId: source.session.id });
@@ -245,6 +530,7 @@ describeWithSqlite("ManagedSessionService handoff packages", () => {
     });
 
     expect(imported.restoredPaths).toEqual(["report.md"]);
+    expect(imported.receipt?.status).toBe("partial");
     expect(imported.skipped).toEqual([
       expect.stringContaining("data/figures.csv: checksum mismatch"),
     ]);

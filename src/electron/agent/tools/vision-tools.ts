@@ -22,7 +22,10 @@ import { getOpenAISiwcClientId } from "../llm/openai-siwc-oauth";
 import { downscaleImage } from "./image-utils";
 import { createLogger } from "../../utils/logger";
 import { buildSensitiveSourceRefForPath } from "../security/export-permission-context";
-import { assertWorkspaceReadableFileAccessWithApproval } from "../../security/access-profile-paths";
+import {
+  assertWorkspaceReadableFileAccessWithApproval,
+  FileInputError,
+} from "../../security/access-profile-paths";
 import { evaluateNetworkPolicy } from "../../security/network-policy";
 import { visualAnalysisMayUseNetwork } from "../../security/visual-analysis-network";
 import { resolveSecretValue } from "../../security/secret-references/resolver";
@@ -137,8 +140,13 @@ export class VisionTools {
     }
   }
 
-  private async resolveReadablePath(inputPath: string): Promise<string | null> {
-    if (this.workspace.permissions.read === false) return null;
+  /** The path to read, or why it cannot be read. `kind` names the file in that message. */
+  private async resolveReadablePath(
+    inputPath: string,
+    kind: "Image" | "PDF",
+  ): Promise<{ path: string } | { error: string }> {
+    const outsideAccess = { error: `${kind} path is outside the active access profile boundary` };
+    if (this.workspace.permissions.read === false) return outsideAccess;
     try {
       const daemon = this.daemon as unknown as {
         requestApproval?: (
@@ -153,7 +161,7 @@ export class VisionTools {
           operation: "read" | "write" | "delete",
         ) => boolean;
       };
-      return await assertWorkspaceReadableFileAccessWithApproval(
+      const readablePath = await assertWorkspaceReadableFileAccessWithApproval(
         this.workspace,
         inputPath,
         "vision input",
@@ -177,9 +185,16 @@ export class VisionTools {
             : {}),
         },
       );
-    } catch {
-      // Let the caller produce the normal not-found/permission response.
-      return null;
+      return { path: readablePath };
+    } catch (error) {
+      // A missing file is not an access problem: nobody has to change the access for it.
+      if (!(error instanceof FileInputError)) return outsideAccess;
+      return {
+        error:
+          error.problem === "missing"
+            ? `${kind} not found: ${inputPath}`
+            : `Not a file: ${inputPath}`,
+      };
     }
   }
 
@@ -430,13 +445,9 @@ export class VisionTools {
       return { success: false, error: 'Missing required "path"' };
     }
 
-    const absPath = await this.resolveReadablePath(relPath);
-    if (!absPath) {
-      return {
-        success: false,
-        error: "Image path is outside the active access profile boundary",
-      };
-    }
+    const readable = await this.resolveReadablePath(relPath, "Image");
+    if ("error" in readable) return { success: false, error: readable.error };
+    const absPath = readable.path;
 
     let stat;
     try {
@@ -839,13 +850,9 @@ export class VisionTools {
       };
     }
 
-    const absPath = await this.resolveReadablePath(relPath);
-    if (!absPath) {
-      return {
-        success: false,
-        error: "PDF path is outside the active access profile boundary",
-      };
-    }
+    const readable = await this.resolveReadablePath(relPath, "PDF");
+    if ("error" in readable) return { success: false, error: readable.error };
+    const absPath = readable.path;
 
     let pdfStat;
     try {

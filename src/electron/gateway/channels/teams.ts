@@ -102,7 +102,6 @@ export class TeamsAdapter implements ChannelAdapter {
   private server: http.Server | null = null;
   private _status: ChannelStatus = "disconnected";
   private _botUsername?: string;
-  private _botId?: string;
   private messageHandlers: MessageHandler[] = [];
   private errorHandlers: ErrorHandler[] = [];
   private statusHandlers: StatusHandler[] = [];
@@ -604,7 +603,6 @@ export class TeamsAdapter implements ChannelAdapter {
 
     this.adapter = null;
     this._botUsername = undefined;
-    this._botId = undefined;
     this.deduplicationCache.destroy();
     this.conversationReferences.clear();
     this.setStatus("disconnected");

@@ -2,6 +2,8 @@ import type { ComponentType } from "react";
 import {
   ContactRound,
   AppWindow,
+  Bot,
+  PanelsTopLeft,
   GitBranch,
   Hammer,
   House,
@@ -10,9 +12,7 @@ import {
   Library,
   ListChecks,
   Monitor,
-  Puzzle,
   Users,
-  UsersRound,
   Workflow,
 } from "lucide-react";
 import { hasHostCapability, hasHostMethods } from "../../host/browser-capabilities";
@@ -29,9 +29,9 @@ export type SidebarDestinationId =
   | "devices"
   | "missionControl"
   | "build"
+  | "studio"
   | "projectPlan"
-  | "personalApps"
-  | "addTools";
+  | "personalApps";
 
 /** The two lists the sidebar panel switches between (Devices swaps in its own panel by view). */
 export type SidebarPanelTab = "sessions" | "bots";
@@ -45,7 +45,7 @@ export interface SidebarDestination {
   id: SidebarDestinationId;
   label: string;
   icon: ComponentType<{ size?: number; strokeWidth?: number }>;
-  /** `rail` items are always on the rail; `more` items live in the More menu and can be pinned. */
+  /** `rail` items are always on the rail; `more` items join it when pinned from the More menu. */
   placement: "rail" | "more";
   /** App views that mark this destination as the current one. */
   views: readonly string[];
@@ -57,21 +57,23 @@ export interface SidebarDestination {
 }
 
 const calmOnly = ({ isCalm }: SidebarDestinationContext) => isCalm;
+const desktopOrCalm = ({ isCalm, isBrowserHost }: SidebarDestinationContext) =>
+  !isBrowserHost || isCalm;
 const notCalm = ({ isCalm }: SidebarDestinationContext) => !isCalm;
 
 export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   { id: "home", label: "Home", icon: House, placement: "rail", views: ["main", "home"] },
   {
-    // Every session grouped by project; styled for the Calm theme, like Library and Build.
+    // Keep desktop workflows reachable when switching appearance.
     id: "work",
     label: "Work",
     icon: Layers,
     placement: "rail",
     views: ["work"],
-    isVisible: calmOnly,
+    isVisible: desktopOrCalm,
   },
   {
-    // Agents, schedules, automations and devices as teammates; Calm only, like Work.
+    // Agents, schedules, automations and devices as teammates.
     // In Calm the Devices view opens from Team's device cards, so Team owns it.
     id: "team",
     label: "Team",
@@ -91,7 +93,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
   {
     id: "agents",
     label: "Bots",
-    icon: UsersRound,
+    icon: Bot,
     placement: "rail",
     views: ["agents"],
     panel: "bots",
@@ -106,14 +108,13 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     hostMethods: ["listRoutines"],
   },
   {
-    // The Library and Build views are only styled for the Calm theme.
     id: "library",
     label: "Library",
     icon: Library,
     placement: "rail",
     views: ["library"],
     hostMethods: ["listBrowserWorkspaceFiles", "listBrowserTaskArtifacts"],
-    isVisible: calmOnly,
+    isVisible: desktopOrCalm,
   },
   {
     id: "gitChanges",
@@ -122,6 +123,23 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     placement: "rail",
     views: ["git"],
     isVisible: ({ isBrowserHost }) => isBrowserHost && hasHostCapability("git.read"),
+  },
+  {
+    id: "build",
+    label: "Build",
+    icon: Hammer,
+    placement: "rail",
+    views: ["build"],
+    isVisible: desktopOrCalm,
+  },
+  {
+    // Shared projects, agents, Linux jobs and review.
+    id: "studio",
+    label: "Studio",
+    icon: PanelsTopLeft,
+    placement: "rail",
+    views: ["studio"],
+    isVisible: ({ isBrowserHost }) => !isBrowserHost,
   },
   {
     id: "devices",
@@ -143,14 +161,6 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     hostMethods: ["getAgentRoles", "listMissionControlItems"],
   },
   {
-    id: "build",
-    label: "Build",
-    icon: Hammer,
-    placement: "more",
-    views: ["build"],
-    isVisible: calmOnly,
-  },
-  {
     // A folder's project: its goal, plan, the work running for it and what it delivered.
     // Named apart from the sidebar's project folders, which are plain workspaces.
     id: "projectPlan",
@@ -159,7 +169,7 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     placement: "more",
     views: ["project"],
     hostMethods: ["getWorkspaceProject", "getWorkspaceProjectOverview"],
-    isVisible: calmOnly,
+    isVisible: desktopOrCalm,
   },
   {
     id: "personalApps",
@@ -168,14 +178,6 @@ export const SIDEBAR_DESTINATIONS: readonly SidebarDestination[] = [
     placement: "more",
     views: ["personalApps"],
     isVisible: ({ isBrowserHost }) => !isBrowserHost,
-  },
-  {
-    id: "addTools",
-    label: "Add tools",
-    icon: Puzzle,
-    placement: "more",
-    views: [],
-    hostMethods: ["listPluginPacks"],
   },
 ];
 
@@ -215,14 +217,15 @@ export function getActiveSidebarDestination(
 }
 
 export interface SidebarRailLayout {
+  /** What the rail shows, top to bottom: the fixed items and the pinned ones. */
   rail: SidebarDestination[];
-  pinned: SidebarDestination[];
+  /** What the More menu lists, pinned or not. */
   more: SidebarDestination[];
 }
 
 /**
- * `railOrder` is the user's order for the fixed rail items; items it doesn't
- * name (new destinations, say) keep their default order after the ones it does.
+ * `railOrder` is the user's order for the rail. Items it doesn't name (new destinations or
+ * pins, say) come after the ones it does: fixed items first, then pins in pin order.
  */
 export function getSidebarRailLayout(
   context: SidebarDestinationContext,
@@ -240,24 +243,25 @@ export function getSidebarRailLayout(
     const index = railOrder.indexOf(id);
     return index === -1 ? railOrder.length : index;
   };
-  const rail = visible
-    .filter((destination) => destination.placement === "rail")
+  const fixed = visible.filter((destination) => destination.placement === "rail");
+  const rail = [...fixed, ...pinned]
     .map((destination, index) => ({ destination, index }))
     .sort((a, b) => rank(a.destination.id) - rank(b.destination.id) || a.index - b.index)
     .map(({ destination }) => destination);
-  return { rail, pinned, more };
+  return { rail, more };
 }
 
 /**
- * Whether `railOrder` puts the fixed items in anything but the theme's default
- * order. Moving items back where they started doesn't count.
+ * Whether `railOrder` puts the rail in anything but the theme's default order.
+ * Moving items back where they started doesn't count.
  */
 export function isCustomSidebarRailOrder(
   context: SidebarDestinationContext,
+  pinnedIds: readonly SidebarDestinationId[],
   railOrder: readonly SidebarDestinationId[],
 ): boolean {
-  const ordered = getSidebarRailLayout(context, [], railOrder).rail;
-  const defaults = getSidebarRailLayout(context, []).rail;
+  const ordered = getSidebarRailLayout(context, pinnedIds, railOrder).rail;
+  const defaults = getSidebarRailLayout(context, pinnedIds).rail;
   return ordered.some((destination, index) => destination.id !== defaults[index]?.id);
 }
 
@@ -265,7 +269,7 @@ export function isCustomSidebarRailOrder(
 export const SIDEBAR_RAIL_SHORTCUT_LIMIT = 9;
 
 export function getSidebarRailShortcutTargets(layout: SidebarRailLayout): SidebarDestination[] {
-  return [...layout.rail, ...layout.pinned].slice(0, SIDEBAR_RAIL_SHORTCUT_LIMIT);
+  return layout.rail.slice(0, SIDEBAR_RAIL_SHORTCUT_LIMIT);
 }
 
 /** Moves `id` next to `targetId`; returns the list unchanged when either is missing. */
@@ -297,17 +301,13 @@ export function shiftSidebarDestination(
 export const SIDEBAR_RAIL_STORAGE_KEY = "cowork.sidebar.rail.v1";
 export const DEFAULT_PINNED_SIDEBAR_DESTINATIONS: readonly SidebarDestinationId[] = ["devices"];
 
-function isPlacedDestinationId(
-  value: unknown,
-  placement: SidebarDestination["placement"],
-): value is SidebarDestinationId {
-  return (
-    typeof value === "string" &&
-    DESTINATIONS_BY_ID.get(value as SidebarDestinationId)?.placement === placement
-  );
+function findDestination(value: unknown): SidebarDestination | undefined {
+  return typeof value === "string"
+    ? DESTINATIONS_BY_ID.get(value as SidebarDestinationId)
+    : undefined;
 }
 
-/** The stored rail preferences: pins, and the user's order for the fixed items. */
+/** The stored rail preferences: pins, and the user's order for the rail. */
 interface StoredRailPreferences {
   pinned?: unknown;
   order?: unknown;
@@ -348,7 +348,7 @@ export function readPinnedSidebarDestinations(
 ): SidebarDestinationId[] {
   const pinned = readRailPreferences(storage)?.pinned;
   if (!Array.isArray(pinned)) return [...DEFAULT_PINNED_SIDEBAR_DESTINATIONS];
-  return [...new Set(pinned.filter((id) => isPlacedDestinationId(id, "more")))];
+  return [...new Set(pinned.filter((id) => findDestination(id)?.placement === "more"))];
 }
 
 export function writePinnedSidebarDestinations(
@@ -358,13 +358,13 @@ export function writePinnedSidebarDestinations(
   writeRailPreference("pinned", pinnedIds, storage);
 }
 
-/** The user's order for the fixed rail items; empty until they reorder. */
+/** The user's order for the rail; empty until they reorder. */
 export function readSidebarRailOrder(
   storage: Pick<Storage, "getItem"> | undefined = globalThis.localStorage,
 ): SidebarDestinationId[] {
   const order = readRailPreferences(storage)?.order;
   if (!Array.isArray(order)) return [];
-  return [...new Set(order.filter((id) => isPlacedDestinationId(id, "rail")))];
+  return [...new Set(order.filter((id) => findDestination(id)))];
 }
 
 /** Pass an empty list to go back to the default order. */

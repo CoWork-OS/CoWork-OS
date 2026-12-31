@@ -178,7 +178,6 @@ function messageFingerprint(message: LLMMessage | undefined): string {
 export class DurableContextService {
   private static dbOverride: Database.Database | null | undefined;
   private static pendingEvents: ConversationEventInput[] = [];
-  private static droppedEvents = 0;
   private static flushTimer: ReturnType<typeof setTimeout> | null = null;
   private static flushing: Promise<void> | null = null;
   private static conversation: {
@@ -205,7 +204,6 @@ export class DurableContextService {
     this.conversation = null;
     this.recordedHistory.clear();
     this.pendingEvents = [];
-    this.droppedEvents = 0;
     if (this.flushTimer) clearTimeout(this.flushTimer);
     this.flushTimer = null;
   }
@@ -242,10 +240,7 @@ export class DurableContextService {
         return;
       const text = extractConversationEventText(params.type, params.payload);
       if (!text) return;
-      if (this.pendingEvents.length >= INDEX_MAX_PENDING) {
-        this.droppedEvents += 1;
-        return;
-      }
+      if (this.pendingEvents.length >= INDEX_MAX_PENDING) return;
       this.pendingEvents.push({
         workspaceId: params.workspaceId,
         taskId: params.taskId,

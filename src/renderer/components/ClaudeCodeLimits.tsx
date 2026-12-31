@@ -16,6 +16,9 @@ import { usePageVisible } from "../hooks/usePageVisible";
 import { useDismissable } from "./calm/useDismissable";
 import "./claude-code.css";
 
+/** Measurements by users, collected in Claude Code's own issue tracker. */
+const CLAUDE_P_LIMIT_REPORT = "https://github.com/anthropics/claude-code/issues/97074";
+
 export function ClaudeCodeLimitsView({
   limits,
   busy,
@@ -130,6 +133,20 @@ export function ClaudeCodeLimitsView({
             : ""}
           . Your use since then is not included. The figures cover all your use, also outside
           CoWork.
+        </p>
+      )}
+      {limits.state === "available" && (
+        <p className="settings-description">
+          Your 5-hour limit can run out sooner here than in a terminal. CoWork starts Claude Code
+          with <code>claude -p</code>, and people who compared the two measured about 1.5 to 2 times
+          the use for the same work. Anthropic hasn't confirmed or explained it.{" "}
+          <button
+            type="button"
+            className="claude-code-link"
+            onClick={() => void window.electronAPI.openExternal(CLAUDE_P_LIMIT_REPORT)}
+          >
+            Read the report
+          </button>
         </p>
       )}
       {limits.failedAt !== undefined && !limits.stopped && (

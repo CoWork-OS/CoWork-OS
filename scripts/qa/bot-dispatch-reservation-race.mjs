@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { Worker } from "node:worker_threads";
 import { createHash } from "node:crypto";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 const require = createRequire(import.meta.url);
 const Database = require("better-sqlite3");
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");

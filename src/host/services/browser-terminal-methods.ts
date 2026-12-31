@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
-import type { ShellSessionInfo, Task, Workspace } from "../../shared/types";
+import type { ShellSessionInfo, Task, TerminalCheckout, Workspace } from "../../shared/types";
+import { matchesTerminalCheckout, needsWorktree } from "../../electron/terminal/terminal-checkout";
 import { isTempWorkspaceId } from "../../shared/types";
 import { normalizeTerminalAttachInput } from "../../electron/terminal/terminal-input-policy";
 import type { TerminalPtyManager } from "../../electron/terminal/TerminalPtyManager";
@@ -86,6 +87,7 @@ interface TerminalWorkspaceSources {
   getTask(taskId: string): Promise<Task | null>;
   /** Must apply the same effective shell policy used by the desktop terminal. */
   assertShellAllowed(workspace: Workspace, task: Task): Promise<void> | void;
+  resolveCheckout?(workspace: Workspace, task: Task): Promise<TerminalCheckout>;
   terminal: Pick<
     TerminalPtyManager,
     | "createTab"
@@ -144,10 +146,13 @@ export class BrowserTerminalAttachmentService {
         handler: async (context, rawParams) => {
           const request = rawParams as TerminalScopeRequest;
           const { workspace, task } = await this.authorize(context, request, true);
+          const checkout = await this.checkout(workspace, task);
           const workspaceTabs = this.sources.terminal.listTabs(workspace.id);
           this.pruneTabOwners(workspace.id, new Set(workspaceTabs.map((tab) => tab.id)));
-          const tabs = workspaceTabs.filter((tab) =>
-            this.hasTabOwner(tab.id, workspace.id, task.id),
+          const tabs = workspaceTabs.filter(
+            (tab) =>
+              this.hasTabOwner(tab.id, workspace.id, task.id) &&
+              (!checkout || matchesTerminalCheckout(tab, checkout)),
           );
           return {
             workspaceId: workspace.id,
@@ -180,11 +185,14 @@ export class BrowserTerminalAttachmentService {
           const request = rawParams as OpenRequest;
           await this.authorize(context, request, true);
           return this.executeMutation(context, "terminal.open", request, async () => {
-            const { workspace } = await this.authorize(context, request, true);
+            const { workspace, task } = await this.authorize(context, request, true);
+            const checkout = await this.checkout(workspace, task);
+            const cwd = checkout?.root ?? workspace.path;
             const tab = this.sources.terminal.createTab({
               workspaceId: workspace.id,
-              workspacePath: workspace.path,
-              cwd: workspace.path,
+              workspacePath: cwd,
+              cwd,
+              ...(checkout ? { checkout } : {}),
               ...(request.title ? { title: request.title } : {}),
             });
             this.tabOwners.set(tab.id, { workspaceId: workspace.id, taskId: request.taskId });
@@ -302,10 +310,28 @@ export class BrowserTerminalAttachmentService {
     this.cleanupTimer = null;
   }
 
+  private async checkout(workspace: Workspace, task: Task): Promise<TerminalCheckout | undefined> {
+    if (!this.sources.resolveCheckout) {
+      if (needsWorktree(task) || task.agentConfig?.secondOpinion) {
+        throw forbidden("This host cannot verify the task’s worktree.");
+      }
+      return undefined;
+    }
+    try {
+      return await this.sources.resolveCheckout(workspace, task);
+    } catch {
+      throw forbidden("The terminal checkout is unavailable. Restore it or select another task.");
+    }
+  }
+
   private async attach(context: WebRequestContext, request: AttachRequest): Promise<AttachResult> {
     const { workspace, task } = await this.authorize(context, request, true);
     this.requireTabOwner(request.tabId, workspace.id, task.id);
     const tab = this.findTab(workspace.id, request.tabId);
+    const checkout = await this.checkout(workspace, task);
+    if (checkout && !matchesTerminalCheckout(tab, checkout)) {
+      throw forbidden("This terminal tab belongs to a different checkout.");
+    }
     const state = this.getOutputState(workspace.id, tab.id);
     this.startCleanupTimer();
     this.pruneAttachments(state);

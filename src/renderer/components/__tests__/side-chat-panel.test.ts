@@ -26,6 +26,32 @@ function taskEvent(overrides: Partial<TaskEvent>): TaskEvent {
 }
 
 describe("SideChatPanel", () => {
+  it("shows parent context and only offers a reply after the side chat answers", () => {
+    const render = (events: TaskEvent[]) =>
+      renderToStaticMarkup(
+        React.createElement(SideChatPanel, {
+          parentTask: { ...baseTask, id: "parent", title: "Sales review" },
+          sideTask: baseTask,
+          events,
+          onSendMessage: () => undefined,
+          onClose: () => undefined,
+          onAddToChat: () => undefined,
+        }),
+      );
+    const parent = taskEvent({ payload: { message: "Parent reply", forkedFromTaskId: "parent" } });
+    const answer = taskEvent({ id: "answer", payload: { message: "Side reply" } });
+    const question = taskEvent({
+      id: "question",
+      type: "user_message",
+      payload: { message: "Why?" },
+    });
+    expect(render([parent])).toContain("Context from <span>Sales review</span>");
+    expect(render([parent])).toMatch(/side-chat-add[^>]*disabled/);
+    expect(render([answer])).toContain("Add to chat");
+    expect(render([answer])).not.toMatch(/side-chat-add[^>]*disabled/);
+    expect(render([answer, question])).toMatch(/side-chat-add[^>]*disabled/);
+  });
+
   it("hides forked parent transcript events from the visible sidechat conversation", () => {
     const markup = renderToStaticMarkup(
       React.createElement(SideChatPanel, {

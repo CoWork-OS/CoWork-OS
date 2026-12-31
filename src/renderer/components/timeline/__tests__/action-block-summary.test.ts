@@ -173,6 +173,65 @@ describe("buildActionBlockSummary", () => {
     expect(summary.activityPhrase).toBe("Read files");
   });
 
+  describe("a command that waits for approval", () => {
+    const call = (id: string, tool: string, timestamp: number) =>
+      event(id, "tool_call", timestamp, { tool, toolUseId: id, input: { command: "check" } });
+    const spreadsheet = [
+      call("sheet", "create_spreadsheet", 1000),
+      event("sheet-done", "tool_result", 1100, {
+        tool: "create_spreadsheet",
+        toolUseId: "sheet",
+        result: { success: true },
+      }),
+    ];
+    const command = call("command", "run_command", 1200);
+    const asked = [
+      event("ask", "assistant_message", 1300, { message: "I need your decision." }),
+      event("request", "input_request_created", 1310, {
+        request: { id: "request-1", questions: [{ id: "approval_decision" }] },
+      }),
+    ];
+    const allowed = event("allowed", "input_request_resolved", 1400, { requestId: "request-1" });
+
+    it("is not described as run", () => {
+      const summary = buildActionBlockSummary(
+        [...spreadsheet, command],
+        [...spreadsheet, command, ...asked],
+      );
+      expect(summary.activityPhrase).toBe("Created a spreadsheet");
+      expect(summary.summary).toBe("Created a spreadsheet");
+      expect(summary.toolCallCount).toBe(1);
+    });
+
+    it("is described as waiting when nothing else happened", () => {
+      const summary = buildActionBlockSummary([command], [command, ...asked]);
+      expect(summary.activityPhrase).toBe("Waiting for approval");
+      expect(summary.summary).toBe("Waiting for approval");
+    });
+
+    it("does not change the row of an earlier call that was blocked", () => {
+      const inBatch = (entry: TaskEvent, groupId: string) => ({
+        ...entry,
+        payload: { ...(entry.payload as object), groupId },
+      });
+      const blocked = inBatch(call("blocked", "run_command", 900), "batch-1");
+      const said = event("said", "assistant_message", 950, { message: "Next." });
+      const summary = buildActionBlockSummary(
+        [blocked],
+        [blocked, said, inBatch(command, "batch-2"), ...asked],
+      );
+      expect(summary.activityPhrase).toBe("Ran a command");
+    });
+
+    it("is described as run once it was allowed", () => {
+      const summary = buildActionBlockSummary(
+        [...spreadsheet, command],
+        [...spreadsheet, command, ...asked, allowed],
+      );
+      expect(summary.activityPhrase).toBe("Ran a command, created a spreadsheet");
+    });
+  });
+
   it("falls back to Worked when a block has no classified activity", () => {
     const summary = buildActionBlockSummary([
       event("step", "step_started", 1000, { step: { description: "Plan" } }),

@@ -27,6 +27,8 @@ vi.mock("../../agent/claude-code/settings", () => ({
     needsNewConsent: () => false,
     getNewSession: () => ({ chosen: false }),
     setNewSession: vi.fn(),
+    sharesTools: () => false,
+    setSharesTools: vi.fn(),
     enable: vi.fn(() => {
       store.enabled = true;
     }),
@@ -120,12 +122,29 @@ describe("Claude Code IPC", () => {
   });
 
   it("sends a waiting message now only for a window that may manage its session", async () => {
-    const input = { taskId: "11111111-2222-4333-8444-555555555555", id: "message-1" };
+    const input = {
+      taskId: "11111111-2222-4333-8444-555555555555",
+      id: "message-1",
+      expectedRevision: 0,
+    };
     await call(CHANNELS.SEND_QUEUED_NOW, input);
     expect(sendQueuedNow).toHaveBeenCalledExactlyOnceWith(input);
     sendQueuedNow.mockClear();
+    const next = { ...input, delivery: "next_step" };
+    await call(CHANNELS.SEND_QUEUED_NOW, next);
+    expect(sendQueuedNow).toHaveBeenCalledExactlyOnceWith(next);
+    sendQueuedNow.mockClear();
     // The text is never taken from the window: only the waiting message itself is sent.
-    for (const raw of [{ ...input, message: "Other" }, { ...input, id: " " }, { id: "x" }]) {
+    for (const raw of [
+      { ...input, message: "Other" },
+      { ...input, delivery: "force" },
+      { ...input, id: " " },
+      { id: "x" },
+      { taskId: input.taskId, id: input.id },
+      { ...input, expectedRevision: -1 },
+      { ...input, expectedRevision: 1.5 },
+      { ...input, expectedRevision: Number.MAX_SAFE_INTEGER + 1 },
+    ]) {
       await expect(call(CHANNELS.SEND_QUEUED_NOW, raw)).rejects.toThrow();
     }
     authorizeTask.mockRejectedValueOnce(new Error("Not allowed"));
@@ -152,6 +171,15 @@ describe("Claude Code IPC", () => {
       await expect(call(CHANNELS.SET_NEW_SESSION, raw)).rejects.toThrow();
     }
     expect(ClaudeCodeSettingsManager.setNewSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("shares connectors and skills only on a plain yes or no", async () => {
+    await call(CHANNELS.SET_SHARES_TOOLS, { sharesTools: true });
+    expect(ClaudeCodeSettingsManager.setSharesTools).toHaveBeenCalledWith(true);
+    for (const raw of [undefined, {}, { sharesTools: "yes" }, { sharesTools: true, a: 1 }]) {
+      await expect(call(CHANNELS.SET_SHARES_TOOLS, raw)).rejects.toThrow();
+    }
+    expect(ClaudeCodeSettingsManager.setSharesTools).toHaveBeenCalledTimes(1);
   });
 
   it("turns on only with the accepted notice and refuses unknown fields", async () => {
@@ -242,6 +270,7 @@ describe("Claude Code IPC", () => {
       "limits",
       "newSession",
       "noticeChanged",
+      "sharesTools",
       "status",
     ]);
     expect(Object.keys(state.status).sort()).toEqual([

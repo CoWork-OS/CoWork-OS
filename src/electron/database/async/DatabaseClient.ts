@@ -150,6 +150,8 @@ export class DatabaseClient {
   private restarts = 0;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private drainWaiter: (() => void) | null = null;
+  /** The least any request may wait while `withMinimumDeadline` runs. */
+  private minimumDeadlineMs = 0;
 
   private constructor(options: DatabaseClientOptions) {
     this.options = {
@@ -207,6 +209,19 @@ export class DatabaseClient {
     return this.executeCommand(command, args, options) as Promise<DatabaseCommandResult<Name>>;
   }
 
+  /**
+   * Let requests sent during `run` wait at least `deadlineMs`: for a known long hold of the
+   * write lock (VACUUM), when a write must wait rather than be rejected. One hold at a time.
+   */
+  async withMinimumDeadline<T>(deadlineMs: number, run: () => Promise<T>): Promise<T> {
+    this.minimumDeadlineMs = deadlineMs;
+    try {
+      return await run();
+    } finally {
+      this.minimumDeadlineMs = 0;
+    }
+  }
+
   /** Untyped variant for commands registered outside `DATABASE_COMMANDS` (tests). */
   executeCommand(
     command: string,
@@ -223,7 +238,7 @@ export class DatabaseClient {
       });
     }
     const kind = this.commandKinds.get(command);
-    if (kind === "write" && this.options.readonly) {
+    if (kind && kind !== "read" && this.options.readonly) {
       return fail({
         code: "invalid_request",
         message: `${command} is a write command; this client is a read-only reader`,
@@ -256,7 +271,10 @@ export class DatabaseClient {
 
     const deadlineMs =
       options.deadlineMs ??
-      (kind === "write" ? this.options.writeDeadlineMs : this.options.readDeadlineMs);
+      Math.max(
+        this.minimumDeadlineMs,
+        kind === "read" ? this.options.readDeadlineMs : this.options.writeDeadlineMs,
+      );
     // The deadline starts now, so time spent waiting on the host counts toward it.
     const deadlineAt = Date.now() + deadlineMs;
 
@@ -424,7 +442,7 @@ export class DatabaseClient {
       this.settle(requestId, {
         code: "reply_timeout",
         message: `No reply for ${command} within ${deadlineMs + this.options.replyGraceMs} ms`,
-        outcome: kind === "write" ? "unknown" : "not_committed",
+        outcome: kind === "read" ? "not_committed" : "unknown",
       });
     }, remainingMs + this.options.replyGraceMs);
     timer.unref?.();
@@ -631,7 +649,7 @@ export class DatabaseClient {
       this.settle(requestId, {
         code,
         message,
-        outcome: request.kind === "write" ? writeOutcome : "not_committed",
+        outcome: request.kind === "read" ? "not_committed" : writeOutcome,
       });
     }
   }

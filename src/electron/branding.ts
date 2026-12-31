@@ -18,6 +18,8 @@ export function getApplicationInternalName(argv: string[] = process.argv): strin
   return requestedLegacyName || LEGACY_MAC_SAFE_STORAGE_APP_NAME;
 }
 
+const LIGHT_ICON = "build/icon-light.png";
+
 function iconCandidates(): string[] {
   if (process.platform === "win32") {
     return ["build/icon.ico", "build/icon.png"];
@@ -43,9 +45,13 @@ export function applyApplicationIdentity(): void {
   }
 }
 
-export function getDesktopIconPath(): string | undefined {
+export type IconTheme = "light" | "dark";
+
+/** The dark tile is the default; `light` picks the light one where it exists. */
+export function getDesktopIconPath(theme: IconTheme = "dark"): string | undefined {
+  const candidates = theme === "light" ? [LIGHT_ICON, ...iconCandidates()] : iconCandidates();
   for (const root of appResourceRoots()) {
-    for (const candidate of iconCandidates()) {
+    for (const candidate of candidates) {
       const resolved = path.join(root, candidate);
       if (fs.existsSync(resolved)) {
         return resolved;
@@ -55,8 +61,20 @@ export function getDesktopIconPath(): string | undefined {
   return undefined;
 }
 
-export function getDesktopIconImage(): NativeImage | undefined {
-  const iconPath = getDesktopIconPath();
+/**
+ * Whether the running Mac bundle carries the icon catalog. macOS then switches the Dock icon
+ * between light, dark and tinted itself, and setting a Dock image would pin one of them.
+ */
+export function bundleSwitchesIconAppearance(): boolean {
+  return (
+    process.platform === "darwin" &&
+    Boolean(process.resourcesPath) &&
+    fs.existsSync(path.join(process.resourcesPath, "Assets.car"))
+  );
+}
+
+export function getDesktopIconImage(theme: IconTheme = "dark"): NativeImage | undefined {
+  const iconPath = getDesktopIconPath(theme);
   if (!iconPath) {
     return undefined;
   }

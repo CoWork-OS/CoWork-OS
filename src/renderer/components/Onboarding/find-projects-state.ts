@@ -28,6 +28,7 @@ export function describeUsage(usage: AgentHistoryUsage, now: number): string {
   const count = usage.sessionsLastWeek;
   const parts = [`${count.toLocaleString()} session${count === 1 ? "" : "s"} in the last 7 days`];
   for (const limit of usage.limits ?? []) {
+    if (limit.resetsAt !== undefined && limit.resetsAt <= now) continue;
     parts.push(
       `${limitName(limit.windowMinutes)} ${Math.round(limit.percent)}% used (${formatLimitAge(limit.recordedAt, now)})`,
     );

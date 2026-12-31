@@ -140,6 +140,11 @@ export interface MCPServerConfig {
    * each of its tools; a call that can change something asks for approval with them shown.
    */
   rules?: string;
+  /**
+   * False when the person turned this connector's screens off (Settings > Integrations): its
+   * tools then answer in text only.
+   */
+  showScreens?: boolean;
 
   // Metadata
   version?: string;
@@ -197,6 +202,7 @@ export interface MCPResource {
   name: string;
   description?: string;
   mimeType?: string;
+  _meta?: Record<string, unknown>;
 }
 
 // MCP Prompt (for servers that provide prompts)
@@ -272,6 +278,7 @@ export interface MCPResourceReadResult {
     text?: string;
     blob?: string;
     mimeType?: string;
+    _meta?: Record<string, unknown>;
   }>;
 }
 
@@ -297,6 +304,8 @@ export interface MCPCallResult {
   /** MCP 2025-06-18: machine-readable result matching the tool's outputSchema. */
   structuredContent?: unknown;
   isError?: boolean;
+  /** For the client, not the model: a connector's screen reads it with the result. */
+  _meta?: Record<string, unknown>;
 }
 
 /** Configuration and connection state displayed by the task composer. */
@@ -409,6 +418,8 @@ export interface MCPToolCallOptions {
    * for tools that advertise it; the answer is `structuredContent.status === "preview"`.
    */
   preview?: boolean;
+  /** A connector's own screen makes the call: the only way to a tool meant for screens alone. */
+  fromScreen?: boolean;
   onElicitation?: (request: MCPElicitationRequest) => Promise<MCPElicitationResult>;
   signal?: AbortSignal;
 }

@@ -270,8 +270,10 @@ function liveWatchArgs(options: LiveWatchOptions): string[] {
     ...excludedPids.flatMap((pid) => ["--exclude-pid", String(pid)]),
     ...(options.inputTag === undefined
       ? []
-      : (assertIntegerInRange("inputTag", options.inputTag, LIVE_INPUT_TAG_RANGE),
-        ["--input-tag", String(options.inputTag)])),
+      : (
+          assertIntegerInRange("inputTag", options.inputTag, LIVE_INPUT_TAG_RANGE),
+          ["--input-tag", String(options.inputTag)]
+        )),
   ];
 }
 

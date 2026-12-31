@@ -126,6 +126,7 @@ describe("Claude Code plan limits", () => {
     expect(markup).toContain("Extra usage is on");
     expect(markup).toContain("25% of this month");
     expect(markup).toContain("4 minutes ago, at ");
+    expect(markup).toContain("can run out sooner here than in a terminal");
     expect(markup).toContain("Your use since then is not included");
     expect(markup).toContain("also outside CoWork");
   });
@@ -410,6 +411,7 @@ describe("Claude Code in the composer", () => {
     const panel = (session?: { error: string }) =>
       renderToStaticMarkup(
         createElement(ClaudeCodeQuickPanel, {
+          favorites: createElement("button", null, "Use favorite Gateway"),
           claudeCode: {
             chosen: true,
             problem: null,
@@ -424,6 +426,8 @@ describe("Claude Code in the composer", () => {
         }),
       );
     expect(panel()).toContain("Use Model A instead of Claude Code");
+    expect(panel()).toContain("Use favorite Gateway");
+    expect(panel({ error: "" })).toContain("Use favorite Gateway");
     expect(panel({ error: "" })).not.toContain("Model A");
   });
 

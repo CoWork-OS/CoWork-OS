@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import "./image-lightbox.css";
 import { ImagePinLayer } from "./ImageComments/ImagePinLayer";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import { ImageCommentsPanel } from "./ImageComments/ImageCommentsPanel";
 import { useImageVersions } from "./ImageComments/useImageVersions";
 import "./ImageComments/image-comments.css";
@@ -492,8 +493,8 @@ export function ImageLightbox({
               type="button"
               className="image-lightbox-btn"
               onClick={onShowInFinder}
-              title="Show in Finder"
-              aria-label="Show in Finder"
+              title={showInFileManagerLabel()}
+              aria-label={showInFileManagerLabel()}
             >
               <FolderOpen size={16} />
             </button>

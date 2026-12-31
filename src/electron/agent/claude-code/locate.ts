@@ -36,7 +36,7 @@ export function knownWorkspaceRoots(): Promise<string[]> {
   return workspaceRoots();
 }
 
-function isExecutableFile(file: string, platform: NodeJS.Platform): boolean {
+export function isExecutableFile(file: string, platform: NodeJS.Platform): boolean {
   try {
     if (!fs.statSync(file).isFile()) return false;
     if (platform !== "win32") fs.accessSync(file, fs.constants.X_OK);
@@ -46,7 +46,7 @@ function isExecutableFile(file: string, platform: NodeJS.Platform): boolean {
   }
 }
 
-function realpathOr(file: string): string {
+export function realpathOr(file: string): string {
   try {
     return fs.realpathSync(file);
   } catch {
@@ -54,7 +54,7 @@ function realpathOr(file: string): string {
   }
 }
 
-function isExcluded(file: string, roots: readonly string[]): boolean {
+export function isExcluded(file: string, roots: readonly string[]): boolean {
   // Both spellings: a link in the workspace, and a link to a file in the workspace.
   const spellings = [
     path.resolve(file),
@@ -72,25 +72,33 @@ export function locateClaude(options: LocateOptions = {}): ClaudeLauncher | null
   return locateProgram("claude", options);
 }
 
-/** Finds a program the person installed, under the rules above. */
-export function locateProgram(name: string, options: LocateOptions = {}): ClaudeLauncher | null {
+/** Where installed programs are looked for, and which folders they are never taken from. */
+export function programSearch(options: LocateOptions = {}): { dirs: string[]; roots: string[] } {
   const env = options.env ?? process.env;
   const homedir = options.homedir ?? os.homedir();
+  const windows = (options.platform ?? process.platform) === "win32";
+  return {
+    // The home folder may itself be the workspace; excluding it would exclude every normal install.
+    roots: (options.excludedRoots ?? []).filter(
+      (root) => root && !isPathInside(realpathOr(root), realpathOr(homedir)),
+    ),
+    dirs: [
+      ...String(env.PATH || env.Path || "")
+        .split(windows ? ";" : path.delimiter)
+        // A relative PATH entry resolves against the workspace.
+        .filter((dir) => dir && path.isAbsolute(dir)),
+      path.join(homedir, ".local", "bin"),
+      ...(windows ? [] : ["/opt/homebrew/bin", "/usr/local/bin"]),
+      ...(options.extraDirs ?? []),
+    ],
+  };
+}
+
+/** Finds a program the person installed, under the rules above. */
+export function locateProgram(name: string, options: LocateOptions = {}): ClaudeLauncher | null {
   const platform = options.platform ?? process.platform;
   const windows = platform === "win32";
-  // The home folder may itself be the workspace; excluding it would exclude every normal install.
-  const roots = (options.excludedRoots ?? []).filter(
-    (root) => root && !isPathInside(realpathOr(root), realpathOr(homedir)),
-  );
-  const dirs = [
-    ...String(env.PATH || env.Path || "")
-      .split(windows ? ";" : path.delimiter)
-      // A relative PATH entry resolves against the workspace.
-      .filter((dir) => dir && path.isAbsolute(dir)),
-    path.join(homedir, ".local", "bin"),
-    ...(windows ? [] : ["/opt/homebrew/bin", "/usr/local/bin"]),
-    ...(options.extraDirs ?? []),
-  ];
+  const { dirs, roots } = programSearch(options);
   const usable = (file: string) =>
     isExecutableFile(file, platform) && !isExcluded(file, roots) ? file : null;
 

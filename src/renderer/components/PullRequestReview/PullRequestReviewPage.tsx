@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { ArrowLeft, ExternalLink, RefreshCw } from "lucide-react";
+import { hostWords, itemName, itemPlace } from "../../../shared/code-host";
 import {
   parsePullRequestUrl,
   pullRequestHeadline,
@@ -25,7 +26,7 @@ import { ReviewContext } from "./review-context";
 import { When } from "./ThreadCard";
 import "./pull-request-review.css";
 
-/** GitHub works out whether a pull request merges cleanly only when asked. */
+/** The host works out whether a pull request merges cleanly only when asked. */
 const ASK_AGAIN_MS = 4_000;
 const ASK_AGAIN_TIMES = 5;
 const CHECKS_MS = 45_000;
@@ -68,6 +69,7 @@ export function PullRequestReviewPage({
   const focusNext = useRef<string | null>(null);
   const pr = parsePullRequestUrl(target.url);
   const { tab } = view;
+  const words = hostWords(pr);
 
   useEffect(() => {
     if (mayRestoreFocus()) back.current?.focus({ preventScroll: true });
@@ -131,15 +133,15 @@ export function PullRequestReviewPage({
   const showDraft = (draft: PlacedDraft) => show(draft.path, draft.id);
   const account = page?.account ?? "";
   const context = useMemo(
-    () => ({ target, account, focusNext, reload: () => loadPullRequest(target) }),
-    [target, account],
+    () => ({ target, account, words, focusNext, reload: () => loadPullRequest(target) }),
+    [target, account, words],
   );
   const refresh = () =>
     void loadPullRequest(target).then(() => {
       // The notice or question that held the button can be gone now.
       if (document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
     });
-  const openOnGitHub = () => void window.electronAPI?.openExternal?.(target.url);
+  const openThere = () => void window.electronAPI?.openExternal?.(target.url);
   const session = page && sessionLabel(page);
   return (
     <ReviewContext.Provider value={context}>
@@ -159,13 +161,13 @@ export function PullRequestReviewPage({
                 {session}
               </button>
             )}
-            <button type="button" className="prr-button" onClick={openOnGitHub}>
-              Open on GitHub <ExternalLink size={13} aria-hidden="true" />
+            <button type="button" className="prr-button" onClick={openThere}>
+              Open on {words.name} <ExternalLink size={13} aria-hidden="true" />
             </button>
             <button
               type="button"
               className="prr-button icon"
-              aria-label="Refresh from GitHub"
+              aria-label={`Refresh from ${words.name}`}
               title={
                 fetchedAt
                   ? `Updated ${new Date(fetchedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`
@@ -185,7 +187,7 @@ export function PullRequestReviewPage({
 
         <header className="prr-head">
           <h1 ref={heading} tabIndex={-1} dir="auto">
-            {page?.status.title || (pr ? `Pull request #${pr.number}` : "Pull request")}
+            {page?.status.title || (pr ? itemName(pr) : "Pull request")}
           </h1>
           <p className="prr-meta">
             {page && (
@@ -193,11 +195,7 @@ export function PullRequestReviewPage({
                 {pullRequestHeadline(page.status)}
               </span>
             )}
-            {pr && (
-              <span>
-                {pr.owner}/{pr.repo} #{pr.number}
-              </span>
-            )}
+            {pr && <span>{itemPlace(pr)}</span>}
             {page && (
               <>
                 <span>
@@ -236,7 +234,7 @@ export function PullRequestReviewPage({
         )}
         {newer && (
           <div role="status" className="prr-notice">
-            <span>A newer commit is on GitHub. Your comments are kept.</span>
+            <span>A newer commit is on {words.name}. Your comments are kept.</span>
             <button type="button" className="prr-button" aria-disabled={loading} onClick={refresh}>
               Show it
             </button>
@@ -244,7 +242,7 @@ export function PullRequestReviewPage({
         )}
         {!page && !problem && (
           <p role="status" className="work-view-empty">
-            Reading this pull request…
+            Reading this {words.item}…
           </p>
         )}
 

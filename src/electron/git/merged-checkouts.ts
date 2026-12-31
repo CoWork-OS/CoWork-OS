@@ -133,6 +133,8 @@ export class MergedCheckouts {
     const order = (info: WorktreeInfo) => this.seen.get(info.taskId) ?? 0;
     open.sort((a, b) => order(a) - order(b));
     this.round++;
+    /** Hosts that gave no answer: without `gh` or a sign-in the next request gets none either. */
+    const silent = new Set<string | undefined>();
     for (const { taskId } of open.slice(0, SESSIONS_PER_SWEEP)) {
       this.seen.set(taskId, this.round);
       let refs: PullRequestRef[];
@@ -143,9 +145,9 @@ export class MergedCheckouts {
         continue;
       }
       for (const ref of refs) {
+        if (silent.has(ref.host)) continue;
         const result = await reader.read(ref);
-        // Without `gh` or a sign-in the next one gives no answer either.
-        if (!result.ok && result.reason !== "not_found") return;
+        if (!result.ok && result.reason !== "not_found") silent.add(ref.host);
         if (result.ok && result.status.state === "merged") {
           const closed = await this.settle(taskId, result.status);
           if (closed?.state === "removed") break;

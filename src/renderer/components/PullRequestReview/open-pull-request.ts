@@ -5,7 +5,7 @@ import { ownSessionId } from "../../state/session-windows-store";
 const eventName = "cowork:open-pull-request";
 let requested: PullRequestTarget | null = null;
 
-/** Only the app's main window reads pull requests. Elsewhere their links lead to GitHub. */
+/** Only the app's main window reads pull requests. Elsewhere their links lead to the web. */
 export const canReviewPullRequests = (): boolean =>
   ownSessionId === null &&
   hasHostMethods("readPullRequest", "readPullRequestFiles") &&

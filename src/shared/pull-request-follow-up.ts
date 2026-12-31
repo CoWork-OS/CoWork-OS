@@ -1,12 +1,18 @@
 /**
  * Following up on pull requests a session opened: spotting them in the session's own tool
  * results, summarizing their GitHub status, and the fixed follow-up messages of the Repair menu.
+ * What GitLab answers about a merge request is read in gitlab-merge-request.ts.
  * Pure functions only: shared by the main process and the renderer.
  */
+import { itemName, type OnHost } from "./code-host";
 
-export interface PullRequestRef {
-  /** Canonical URL, `https://github.com/<owner>/<repo>/pull/<number>`. */
+export interface PullRequestRef extends OnHost {
+  /**
+   * Canonical URL, `https://github.com/<owner>/<repo>/pull/<number>` or
+   * `https://gitlab.com/<owner>/<repo>/-/merge_requests/<number>`.
+   */
   url: string;
+  /** On GitLab a group and its subgroups, with slashes between them. */
   owner: string;
   repo: string;
   number: number;
@@ -22,6 +28,9 @@ export type PullRequestBlocker =
   | "changes_requested"
   | "review_required"
   | "behind"
+  | "unresolved_threads"
+  /** Another rule of the project, which only the host's own page explains. */
+  | "project_rule"
   | "draft";
 
 export interface PullRequestChecks {
@@ -90,10 +99,10 @@ export type PullRequestRepairKind =
 
 /** How many pull requests one session lists. */
 export const MAX_SESSION_PULL_REQUESTS = 10;
-const MAX_CHECK_NAMES = 8;
-const MAX_TITLE_CHARS = 200;
-const MAX_BRANCH_CHARS = 200;
-const MAX_CHECK_NAME_CHARS = 80;
+export const MAX_CHECK_NAMES = 8;
+export const MAX_TITLE_CHARS = 200;
+export const MAX_BRANCH_CHARS = 200;
+export const MAX_CHECK_NAME_CHARS = 80;
 
 /** The fields `gh pr view --json` is asked for. */
 export const GH_PR_VIEW_FIELDS = [
@@ -125,31 +134,57 @@ const PR_URL_IN_TEXT = new RegExp(
   "g",
 );
 
-/** Parses a GitHub pull request URL; anything else (another host, a sub-page, a query) is null. */
+/** A project on gitlab.com is in a group, and that can be in up to twenty others. */
+const GITLAB_NAME = "[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}";
+const GITLAB_PATH = `(${GITLAB_NAME}(?:/${GITLAB_NAME}){0,20})/(${GITLAB_NAME})`;
+const MR_URL = `https://gitlab\\.com/${GITLAB_PATH}/-/merge_requests/([1-9][0-9]{0,8})`;
+const MR_URL_EXACT = new RegExp(`^${MR_URL}$`);
+const MR_URL_IN_TEXT = new RegExp(`${MR_URL}(?![0-9A-Za-z_/-])`, "g");
+
+/**
+ * Parses the URL of a pull request on github.com or a merge request on gitlab.com; anything else
+ * (another host, a sub-page, a query) is null.
+ */
 export function parsePullRequestUrl(value: unknown): PullRequestRef | null {
   if (typeof value !== "string" || value.length > 300) return null;
-  const match = PR_URL_EXACT.exec(value.trim());
-  if (!match) return null;
-  return toPullRequestRef(match[1], match[2], Number(match[3]));
+  const url = value.trim();
+  const match = PR_URL_EXACT.exec(url);
+  if (match) return toPullRequestRef(match[1], match[2], Number(match[3]));
+  const onGitLab = MR_URL_EXACT.exec(url);
+  return onGitLab && toPullRequestRef(onGitLab[1], onGitLab[2], Number(onGitLab[3]), "gitlab");
 }
 
-/** A pull request of a repository, or null for a name or number GitHub can't have given out. */
+/** A pull request of a repository, or null for a name or number no host can have given out. */
 export function toPullRequestRef(
   owner: string,
   repo: string,
   number: number,
+  host?: OnHost["host"],
 ): PullRequestRef | null {
   if (repo.endsWith(".git") || owner.includes("..") || repo.includes("..")) return null;
   if (!Number.isSafeInteger(number) || number < 1) return null;
-  return { url: `https://github.com/${owner}/${repo}/pull/${number}`, owner, repo, number };
+  return host === "gitlab"
+    ? {
+        host,
+        url: `https://gitlab.com/${owner}/${repo}/-/merge_requests/${number}`,
+        owner,
+        repo,
+        number,
+      }
+    : { url: `https://github.com/${owner}/${repo}/pull/${number}`, owner, repo, number };
 }
 
 /** Pull request URLs in a piece of text, each once, in order. */
 export function pullRequestUrlsIn(text: string): PullRequestRef[] {
   const out: PullRequestRef[] = [];
   const seen = new Set<string>();
-  for (const match of text.slice(0, 200_000).matchAll(PR_URL_IN_TEXT)) {
-    const ref = toPullRequestRef(match[1], match[2], Number(match[3]));
+  const read = text.slice(0, 200_000);
+  const found = [
+    ...[...read.matchAll(PR_URL_IN_TEXT)].map((match) => ({ match, host: undefined })),
+    ...[...read.matchAll(MR_URL_IN_TEXT)].map((match) => ({ match, host: "gitlab" as const })),
+  ].sort((a, b) => a.match.index - b.match.index);
+  for (const { match, host } of found) {
+    const ref = toPullRequestRef(match[1], match[2], Number(match[3]), host);
     if (!ref || seen.has(ref.url.toLowerCase())) continue;
     seen.add(ref.url.toLowerCase());
     out.push(ref);
@@ -157,23 +192,30 @@ export function pullRequestUrlsIn(text: string): PullRequestRef[] {
   return out;
 }
 
+const ENV = "^\\s*(?:[A-Za-z_][A-Za-z0-9_]*=\\S*\\s+)*(?:\\S*/)?";
+const CREATE_COMMANDS = [
+  new RegExp(`${ENV}gh\\s+pr\\s+create(?:\\s|$)`),
+  new RegExp(`${ENV}glab\\s+mr\\s+(?:create|new)(?:\\s|$)`),
+  // GitLab also opens one for a push that asks for it.
+  new RegExp(`${ENV}git\\s(?:.*\\s)?push\\s(?:.*[\\s=])?merge_request\\.create(?:\\s|$)`),
+];
+
 /**
- * True for a shell command that runs `gh pr create` as one of its commands (after `;`, `&&`,
- * `||`, `|` or a new line). Text inside quotes doesn't count, so `echo "gh pr create"` isn't one.
+ * True for a shell command that runs `gh pr create`, or GitLab's `glab mr create`, as one of its
+ * commands (after `;`, `&&`, `||`, `|` or a new line). Text inside quotes doesn't count, so
+ * `echo "gh pr create"` isn't one.
  */
 export function isPullRequestCreateCommand(command: unknown): boolean {
   if (typeof command !== "string" || command.length > 20_000) return false;
   const unquoted = command.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""');
   return unquoted
     .split(/\n|;|&&|\|\||\|/)
-    .some((segment) =>
-      /^\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:\S*\/)?gh\s+pr\s+create(?:\s|$)/.test(segment),
-    );
+    .some((segment) => CREATE_COMMANDS.some((create) => create.test(segment)));
 }
 
-/** True for a connector tool that opens a pull request, such as GitHub's `create_pull_request`. */
+/** True for a connector tool that opens one, such as GitHub's `create_pull_request`. */
 export function isPullRequestCreateTool(toolName: unknown): boolean {
-  return typeof toolName === "string" && /(^|[_.:-])create_pull_request$/i.test(toolName);
+  return typeof toolName === "string" && /(^|[_.:-])create_(?:pull|merge)_request$/i.test(toolName);
 }
 
 function textOf(value: unknown, depth = 0): string {
@@ -440,6 +482,8 @@ const BLOCKER_TEXT: Record<PullRequestBlocker, string> = {
   changes_requested: "Changes requested",
   review_required: "Waiting for review",
   behind: "Behind the base branch",
+  unresolved_threads: "Threads not resolved",
+  project_rule: "A project rule blocks it",
   draft: "Draft",
 };
 
@@ -510,6 +554,7 @@ export const REPAIR_LABELS: Record<PullRequestRepairKind, string> = {
  * as tool output.
  */
 export function repairMessage(kind: PullRequestRepairKind, pr: PullRequestRef): string {
+  if (pr.host === "gitlab") return gitLabRepairMessage(kind, pr);
   const which = `pull request #${pr.number} (${pr.url})`;
   switch (kind) {
     case "failing_checks":
@@ -520,6 +565,21 @@ export function repairMessage(kind: PullRequestRepairKind, pr: PullRequestRef): 
       return `Pull request #${pr.number} (${pr.url}) has review comments. Read them (for example with \`gh pr view ${pr.number} --comments\` and the review threads), make the changes they ask for where they're right, push to the same branch, and tell me what you changed and anything you disagreed with.`;
     case "conflicts":
       return `Pull request #${pr.number} (${pr.url}) is out of date with its base branch or has merge conflicts. Bring the base branch into it, resolve any conflicts keeping both sides' intent, run the tests, and push to the same branch.`;
+  }
+}
+
+function gitLabRepairMessage(kind: PullRequestRepairKind, pr: PullRequestRef): string {
+  const name = itemName(pr);
+  const which = `${name.charAt(0).toLowerCase()}${name.slice(1)} (${pr.url})`;
+  switch (kind) {
+    case "failing_checks":
+      return `Jobs are failing in the pipeline of ${which}. Look at the failing jobs and their logs (for example with \`glab ci get\` and \`glab ci trace <job>\`), fix the cause, and push the fix to the same branch.`;
+    case "cancelled_checks":
+      return `Jobs were cancelled in the pipeline of ${which}. Verify the current head commit and its latest pipeline, then retry only the jobs that are still cancelled on that commit. Report the retry links or explain why a retry was unavailable.`;
+    case "review_comments":
+      return `${name} (${pr.url}) has review comments. Read them (for example with \`glab mr view ${pr.number} --comments\` and the open threads), make the changes they ask for where they're right, push to the same branch, and tell me what you changed and anything you disagreed with.`;
+    case "conflicts":
+      return `${name} (${pr.url}) is out of date with its target branch or has merge conflicts. Bring the target branch into it, resolve any conflicts keeping both sides' intent, run the tests, and push to the same branch.`;
   }
 }
 

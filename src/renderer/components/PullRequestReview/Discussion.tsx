@@ -1,4 +1,5 @@
 import { Check, CircleDashed, CircleSlash, ExternalLink, X } from "lucide-react";
+import { hostWords } from "../../../shared/code-host";
 import { visibleText } from "../../../shared/pull-request-follow-up";
 import type {
   PullRequestCheck,
@@ -25,7 +26,7 @@ const CHECK_TEXT: Record<PullRequestCheck["outcome"], string> = {
 };
 const CHECK_ICONS = { failed: X, cancelled: CircleSlash, pending: CircleDashed, passed: Check };
 
-const openOnGitHub = (url: string) => void window.electronAPI?.openExternal?.(url);
+const openAddress = (url: string) => void window.electronAPI?.openExternal?.(url);
 
 function CheckList({ checks }: { checks: readonly PullRequestCheck[] }) {
   return (
@@ -41,7 +42,7 @@ function CheckList({ checks }: { checks: readonly PullRequestCheck[] }) {
                 type="button"
                 className="prr-link"
                 title={check.url}
-                onClick={() => openOnGitHub(check.url!)}
+                onClick={() => openAddress(check.url!)}
               >
                 {check.name}
               </button>
@@ -57,6 +58,7 @@ function CheckList({ checks }: { checks: readonly PullRequestCheck[] }) {
 }
 
 function Checks({ page }: { page: PullRequestPage }) {
+  const { name } = hostWords(page.status);
   const passed = page.checks.filter((check) => check.outcome === "passed");
   const others = page.checks.filter((check) => check.outcome !== "passed");
   return (
@@ -73,7 +75,9 @@ function Checks({ page }: { page: PullRequestPage }) {
         </details>
       )}
       {page.leftOut.checks > 0 && (
-        <p className="prr-quiet">{page.leftOut.checks} more checks are only on GitHub.</p>
+        <p className="prr-quiet">
+          {page.leftOut.checks} more checks are only on {name}.
+        </p>
       )}
     </section>
   );
@@ -113,6 +117,7 @@ export function Discussion({
   onShowThread: (thread: PullRequestThread) => void;
 }) {
   const { entries, leftOut } = page;
+  const { name } = hostWords(page.status);
   return (
     <div className="prr-discussion">
       <section className="prr-section" aria-labelledby="prr-description">
@@ -129,13 +134,9 @@ export function Discussion({
         {leftOut.entries > 0 && (
           <p className="prr-quiet">
             {leftOut.entries === 1 ? "1 older entry is" : `${leftOut.entries} older entries are`}{" "}
-            only on GitHub.
-            <button
-              type="button"
-              className="prr-link"
-              onClick={() => openOnGitHub(page.status.url)}
-            >
-              Open on GitHub <ExternalLink size={12} aria-hidden="true" />
+            only on {name}.
+            <button type="button" className="prr-link" onClick={() => openAddress(page.status.url)}>
+              Open on {name} <ExternalLink size={12} aria-hidden="true" />
             </button>
           </p>
         )}

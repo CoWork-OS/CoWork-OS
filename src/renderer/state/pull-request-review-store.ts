@@ -15,7 +15,7 @@ export interface PullRequestSnapshot {
   /** Why the last reading failed. What was read before stays on screen. */
   problem?: string;
   filesProblem?: string;
-  /** A newer commit than the one shown is on GitHub. */
+  /** A newer commit than the one shown arrived. */
   newer: boolean;
 }
 

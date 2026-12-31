@@ -17,7 +17,7 @@ export function PullRequestMerge({
   /** The session that opened it. Without one, `onMerge` merges it. */
   taskId?: string;
   status: PullRequestStatus;
-  /** The GitHub account shown around it. Without one, it is read before the second question. */
+  /** The account shown around it. Without one, it is read before the second question. */
   account?: string;
   onMerge?: (headSha: string) => Promise<PullRequestMergeResult>;
   /** Merged, or refused for something the shown status doesn't say yet. */
@@ -57,7 +57,7 @@ export function PullRequestMerge({
     if (account === undefined) {
       setReading(true);
       try {
-        setActive(await window.electronAPI.getGitHubAccount());
+        setActive(await window.electronAPI.getPullRequestAccount(status.url));
       } catch (error) {
         setMessage(ipcErrorMessage(error));
         return;

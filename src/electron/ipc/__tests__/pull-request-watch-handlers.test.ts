@@ -25,6 +25,13 @@ vi.mock("../../git/pull-request-watch-service", () => ({
   },
 }));
 
+const { gitHubAccount, gitLabAccount } = vi.hoisted(() => ({
+  gitHubAccount: vi.fn(async () => ({ account: "sam" })),
+  gitLabAccount: vi.fn(async () => "sam-on-gitlab"),
+}));
+vi.mock("../../git/pull-request-status", () => ({ activeAccount: gitHubAccount, runGh: vi.fn() }));
+vi.mock("../../git/gitlab", () => ({ gitLabAccount, runGlab: vi.fn() }));
+
 const taskId = randomUUID();
 const url = "https://github.com/acme/widgets/pull/42";
 const headSha = "a".repeat(40);
@@ -77,6 +84,23 @@ describe("pull request watch IPC", () => {
     expect(service.watch).not.toHaveBeenCalled();
     expect(service.unwatch).not.toHaveBeenCalled();
     expect(service.merge).not.toHaveBeenCalled();
+  });
+
+  it("names the account of the host the pull request is on, and asks no other host", async () => {
+    expect(await send(names.ACCOUNT, { url })).toBe("sam");
+    expect(gitLabAccount).not.toHaveBeenCalled();
+    const onGitLab = "https://gitlab.com/acme/widgets/-/merge_requests/42";
+    expect(await send(names.ACCOUNT, { url: onGitLab })).toBe("sam-on-gitlab");
+    expect(gitHubAccount).toHaveBeenCalledTimes(1);
+    for (const input of [
+      undefined,
+      {},
+      { url: "https://gitlab.example.com/a/b/-/merge_requests/1" },
+    ])
+      await expect(send(names.ACCOUNT, input)).rejects.toThrow();
+    gitLabAccount.mockResolvedValueOnce("");
+    await expect(send(names.ACCOUNT, { url: onGitLab })).rejects.toThrow("GitLab account");
+    expect(gitLabAccount).toHaveBeenCalledTimes(2);
   });
 
   it("takes no merge without the exact commit, and nothing it doesn't know", async () => {

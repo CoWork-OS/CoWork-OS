@@ -1,11 +1,14 @@
 import { createContext, useCallback, useContext, useRef, useState, type RefObject } from "react";
 import type { PullRequestSendResult, PullRequestTarget } from "../../../shared/pull-request-review";
+import type { HostWords } from "../../../shared/code-host";
 import { ipcErrorMessage } from "../../utils/ipc-error-message";
 
 /** What the parts of one pull request's page share. */
 export interface ReviewContextValue {
   target: PullRequestTarget;
-  /** The GitHub account that what is sent goes out as. */
+  /** What things are called where the pull request is. */
+  words: HostWords;
+  /** The account that what is sent goes out as. */
   account: string;
   /** Reads the pull request again, after something was sent. */
   reload: () => Promise<void>;
@@ -21,7 +24,7 @@ export function useReview(): ReviewContextValue {
   return value;
 }
 
-/** One request to GitHub at a time, and what came of it. */
+/** One request at a time, and what came of it. */
 export function useSend() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");

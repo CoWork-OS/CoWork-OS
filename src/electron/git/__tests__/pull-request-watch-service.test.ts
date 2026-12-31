@@ -233,6 +233,41 @@ describe("merging", () => {
     ]);
   });
 
+  it("merges on GitLab the way the project says, as the account that was shown", async () => {
+    const pr: PullRequestRef = {
+      url: "https://gitlab.com/acme/widgets/-/merge_requests/42",
+      host: "gitlab",
+      owner: "acme",
+      repo: "widgets",
+      number: 42,
+    };
+    const status = { ...reading(), status: { ...(reading() as { status: object }).status, ...pr } };
+    let username = "kim";
+    const runGlab = vi.fn(async (args: string[], _options?: { input?: string }) => ({
+      code: 0,
+      stdout: args.includes("graphql")
+        ? JSON.stringify({ data: { currentUser: { username } } })
+        : "",
+      stderr: "",
+    }));
+    const t = setup({ runGlab, readOpened: vi.fn(async () => status as PullRequestStatusResult) });
+    t.deps.read.mockResolvedValue({
+      ...status,
+      status: { ...status.status, state: "merged" },
+    } as PullRequestStatusResult);
+    expect(await t.service.merge("task-1", pr.url, HEAD, "sam")).toEqual({
+      merged: false,
+      message: "The active GitLab account is now kim, not sam. Nothing was merged.",
+    });
+    expect(runGlab).toHaveBeenCalledTimes(1);
+    username = "sam";
+    expect(await t.service.merge("task-1", pr.url, HEAD, "sam")).toEqual({ merged: true });
+    const [args, options] = runGlab.mock.calls.at(-1)!;
+    expect(args).toContain("projects/acme%2Fwidgets/merge_requests/42/merge");
+    expect(JSON.parse(options!.input!)).toEqual({ sha: HEAD });
+    expect(t.deps.runGh).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["a newer commit", { headRefOid: "b".repeat(40) }, "newer commit"],
     ["failing checks", FAILING, "Checks failing"],

@@ -11,12 +11,24 @@ import {
   type GitHubProjectWork,
   type GitHubWork,
 } from "../../shared/github-work";
+import { hostWords, onSameHost, repositoryKey } from "../../shared/code-host";
+import {
+  GITLAB_WORK_QUERY,
+  gitLabAccountIn,
+  readGitLabAnswer,
+} from "../../shared/gitlab-merge-request";
 import { MAX_PROJECT_REPOSITORIES } from "../../shared/project-repositories";
-import { toPullRequestRef, type PullRequestRef } from "../../shared/pull-request-follow-up";
+import {
+  parsePullRequestUrl,
+  toPullRequestRef,
+  type PullRequestRef,
+} from "../../shared/pull-request-follow-up";
 import { accountIn } from "../../shared/pull-request-review";
 import type { Workspace } from "../../shared/types";
 import type { GitHubSessionRow } from "../database/github-sessions-sql";
 import { describeRemote, readRepository } from "../onboarding/project-history";
+import { askGitLab, glabProblem } from "./gitlab";
+import type { HostCliOutput } from "./host-cli";
 import { listRepositoryFolders } from "./project-repositories";
 import { ghProblem, type RunGh } from "./pull-request-status";
 
@@ -29,10 +41,13 @@ const CONCURRENCY = 4;
 const NAME = /^[A-Za-z0-9][\w.-]{0,99}$/;
 
 /**
- * The repository on github.com whose pull requests and issues belong to a checkout: the one `gh`
- * was told to use, else `upstream` (the checkout is of a fork), else `origin`.
+ * The repository on github.com or gitlab.com whose pull requests and issues belong to a checkout:
+ * the one `gh` or `glab` was told to use, else `upstream` (the checkout is of a fork), else
+ * `origin`.
  */
-export function gitHubRepositoryOf(config: string): { owner: string; repo: string } | null {
+export function gitHubRepositoryOf(
+  config: string,
+): Pick<GitHubProject, "owner" | "repo" | "host"> | null {
   const remotes = new Map<string, { url?: string; resolved?: string }>();
   let current: { url?: string; resolved?: string } | undefined;
   for (const line of config.split("\n")) {
@@ -43,33 +58,39 @@ export function gitHubRepositoryOf(config: string): { owner: string; repo: strin
       if (name) remotes.set(name, (current = remotes.get(name) ?? {}));
       continue;
     }
-    const entry = /^\s*(url|gh-resolved)\s*=\s*(\S+)\s*$/.exec(line);
+    const entry = /^\s*(url|gh-resolved|glab-resolved)\s*=\s*(\S+)\s*$/.exec(line);
     if (!current || !entry) continue;
     if (entry[1] === "url") current.url ??= entry[2];
-    else current.resolved = entry[2];
+    else if (entry[1] === "gh-resolved" || entry[2] === "base") current.resolved = entry[2];
   }
   const parse = (address: string | undefined) => {
     // An SSH alias such as github.com-work is how people keep two accounts apart.
+    const onGitLab = /^(?:altssh\.)?gitlab\.com(?:-[\w-]+)?\/(.+)$/i.exec(address ?? "");
+    if (onGitLab)
+      return parsePullRequestUrl(`https://gitlab.com/${onGitLab[1]}/-/merge_requests/1`);
     const match = /^github\.com(?:-[\w-]+)?\/([^/]+)\/([^/]+)$/i.exec(address ?? "");
     if (!match || !NAME.test(match[1]) || !NAME.test(match[2])) return null;
     return toPullRequestRef(match[1], match[2], 1);
   };
   const chosen = [...remotes.values()].find((remote) => remote.resolved);
-  const candidates = [
-    chosen?.resolved && chosen.resolved !== "base" ? `github.com/${chosen.resolved}` : undefined,
-    ...[chosen, remotes.get("upstream"), remotes.get("origin")].map(
-      (remote) => remote?.url && describeRemote(remote.url),
-    ),
-  ];
-  for (const candidate of candidates) {
-    const found = parse(candidate);
-    if (found) return { owner: found.owner, repo: found.repo };
-  }
-  return null;
+  const at = (remote: { url?: string } | undefined) =>
+    remote?.url ? parse(describeRemote(remote.url)) : null;
+  const [upstream, origin] = [at(remotes.get("upstream")), at(remotes.get("origin"))];
+  // A fork is on the host of what it was forked from. An upstream elsewhere is only copied from.
+  const forkedFrom = origin && upstream?.host !== origin.host ? null : upstream;
+  const named =
+    chosen?.resolved && chosen.resolved !== "base" ? parse(`github.com/${chosen.resolved}`) : null;
+  const found = named ?? at(chosen) ?? forkedFrom ?? origin;
+  return found && { ...onSameHost(found), owner: found.owner, repo: found.repo };
 }
 
-const repositoryKey = (project: Pick<GitHubProject, "owner" | "repo">) =>
-  `${project.owner}/${project.repo}`.toLowerCase();
+interface Answer {
+  list: ReturnType<typeof readGitHubAnswer>;
+  account: string;
+  out: HostCliOutput;
+  /** Why there is no list, where the command's own words don't say it. */
+  reason?: ReturnType<typeof ghProblem>;
+}
 
 /** Which session is on which item: by the address in its request, or by its own branch. */
 function sessionsByItem(
@@ -98,7 +119,7 @@ function sessionsByItem(
   return { byItem, byBranch };
 }
 
-/** Open pull requests and issues of the person's projects, read with their own `gh` sign-in. */
+/** Open pull requests and issues of the person's projects, read with their own sign-ins. */
 export class GitHubWorkReader {
   private readonly cache = new Map<string, GitHubProjectWork>();
   private readonly asked = new Map<string, number>();
@@ -110,6 +131,8 @@ export class GitHubWorkReader {
       workspaces(): Promise<Workspace[]> | Workspace[];
       sessions(): Promise<GitHubSessionRow[]> | GitHubSessionRow[];
       run: RunGh;
+      /** GitLab's CLI. Without it GitLab projects say that it is missing. */
+      runGlab?: RunGh;
       configOf?: (folder: string) => Promise<string | undefined>;
       now?: () => number;
     },
@@ -178,7 +201,7 @@ export class GitHubWorkReader {
     return { projects: [...projects.values()], repositoriesOf };
   }
 
-  /** The projects that have a repository on GitHub. Reads their Git settings, asks nobody. */
+  /** The projects that have a repository on GitHub or GitLab. Reads their Git settings, asks nobody. */
   async projects(): Promise<GitHubProject[]> {
     return (await this.repositories()).projects;
   }
@@ -253,10 +276,7 @@ export class GitHubWorkReader {
     return { ...work, folder: undefined, ...project };
   }
 
-  private async ask(
-    project: GitHubProject,
-    before: GitHubProjectWork | undefined,
-  ): Promise<GitHubProjectWork> {
+  private async askGitHub(project: GitHubProject): Promise<Answer> {
     const { owner, repo } = project;
     const out = await this.deps.run([
       "api",
@@ -272,16 +292,36 @@ export class GitHubWorkReader {
       "-f",
       `asked=repo:${owner}/${repo} is:pr is:open review-requested:@me`,
     ]);
-    let answer: ReturnType<typeof readGitHubAnswer> = null;
-    let account = "";
     try {
       // `gh` also fails when only a part, such as the search, was refused. The rest still counts.
       const parsed: unknown = JSON.parse(out.stdout);
-      account = accountIn(parsed);
-      answer = readGitHubAnswer(parsed, project);
+      return { list: readGitHubAnswer(parsed, project), account: accountIn(parsed), out };
     } catch {
-      answer = null;
+      return { list: null, account: "", out };
     }
+  }
+
+  private async askGitLab(project: GitHubProject): Promise<Answer> {
+    const missing: RunGh = async () => ({ code: null, stdout: "", stderr: "", missing: true });
+    const { data, out, ok } = await askGitLab(this.deps.runGlab ?? missing, GITLAB_WORK_QUERY, {
+      path: `${project.owner}/${project.repo}`,
+    });
+    const account = gitLabAccountIn(data);
+    // A public project is shown to anyone; without a sign-in nothing says what waits for whom.
+    if (ok && !account) return { list: null, account, out, reason: "gh_signed_out" };
+    const reason = ok ? "not_found" : glabProblem(out);
+    return { list: readGitLabAnswer(data, project), account, out, reason };
+  }
+
+  private async ask(
+    project: GitHubProject,
+    before: GitHubProjectWork | undefined,
+  ): Promise<GitHubProjectWork> {
+    const { name } = hostWords(project);
+    const asked = await (project.host === "gitlab"
+      ? this.askGitLab(project)
+      : this.askGitHub(project));
+    const { list: answer, account } = asked;
     const key = repositoryKey(project);
     const now = this.now();
     let work: GitHubProjectWork;
@@ -293,17 +333,17 @@ export class GitHubWorkReader {
         ...list,
         readAt: now,
         ...(incomplete
-          ? { error: "GitHub refused a part of this list, so something may be missing." }
+          ? { error: `${name} refused a part of this list, so something may be missing.` }
           : {}),
       };
     } else {
-      const reason = ghProblem(out);
+      const reason = asked.reason ?? ghProblem(asked.out);
       if (reason === "gh_missing" || reason === "gh_signed_out")
-        this.problems.set(key, PROBLEMS[reason]);
+        this.problems.set(key, (project.host === "gitlab" ? GITLAB_PROBLEMS : PROBLEMS)[reason]);
       const error =
         reason === "not_found"
-          ? `${account ? `The GitHub account ${account}` : "Your GitHub account"} can't see this repository.`
-          : ERRORS[reason];
+          ? `${account ? `The ${name} account ${account}` : `Your ${name} account`} can't see this repository.`
+          : errorText(reason, name);
       work = {
         ...(before ?? { items: [], openPullRequests: 0, openIssues: 0, readAt: 0 }),
         ...project,
@@ -322,9 +362,26 @@ const PROBLEMS = {
   gh_signed_out: "Run `gh auth login` in a terminal to see your open pull requests and issues.",
 };
 
-const ERRORS: Record<Exclude<ReturnType<typeof ghProblem>, "not_found">, string> = {
-  gh_missing: "The GitHub CLI isn't installed.",
-  gh_signed_out: "The GitHub CLI isn't signed in.",
-  rate_limited: "GitHub's hourly limit is reached. Try again later.",
-  failed: "GitHub didn't answer.",
+const GITLAB_PROBLEMS = {
+  gh_missing:
+    "Install the GitLab CLI (`glab`) and run `glab auth login --hostname gitlab.com` to see your open merge requests.",
+  gh_signed_out:
+    "Run `glab auth login --hostname gitlab.com` in a terminal to see your open merge requests.",
 };
+
+function errorText(reason: Exclude<ReturnType<typeof ghProblem>, "not_found">, name: string) {
+  switch (reason) {
+    case "gh_missing":
+      return `The ${name} CLI isn't installed.`;
+    case "gh_signed_out":
+      return name === "GitHub"
+        ? "The GitHub CLI isn't signed in."
+        : "The GitLab CLI isn't signed in. Run `glab auth login --hostname gitlab.com` in a terminal.";
+    case "rate_limited":
+      return name === "GitHub"
+        ? "GitHub's hourly limit is reached. Try again later."
+        : `${name}'s limit for requests is reached. Try again later.`;
+    case "failed":
+      return `${name} didn't answer.`;
+  }
+}

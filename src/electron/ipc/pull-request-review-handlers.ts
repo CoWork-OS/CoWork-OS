@@ -8,6 +8,9 @@ import {
   PULL_REQUEST_REVIEW_CHANNELS as C,
 } from "../../shared/pull-request-review";
 import type { PullRequestMergeResult } from "../../shared/pull-request-watch";
+import { repositoryKey } from "../../shared/code-host";
+import { runGlab } from "../git/gitlab";
+import { GitLabReviewService } from "../git/gitlab-review";
 import { PullRequestReviewService } from "../git/pull-request-review";
 import { runGh } from "../git/pull-request-status";
 import { RATE_LIMIT_CONFIGS, rateLimiter } from "../utils/rate-limiter";
@@ -50,7 +53,7 @@ const resolve = target.extend({ threadId, resolved: z.boolean() });
  * pull request by its address; whether it may be read, its id and its lines are looked up here.
  */
 export function setupPullRequestReviewHandlers(deps: {
-  projects(): Promise<Pick<GitHubProject, "owner" | "repo">[]>;
+  projects(): Promise<Pick<GitHubProject, "owner" | "repo" | "host">[]>;
   /** Whether a session opened this pull request, from its own events. */
   opened(taskId: string, pr: PullRequestRef): Promise<boolean>;
   /** Sessions that may have opened it. */
@@ -68,7 +71,9 @@ export function setupPullRequestReviewHandlers(deps: {
     capability: "view" | "manage",
   ): Promise<unknown>;
 }): void {
-  const service = new PullRequestReviewService({ run: runGh });
+  const onGitHub = new PullRequestReviewService({ run: runGh });
+  const onGitLab = new GitLabReviewService({ run: runGlab });
+  const serviceFor = (pr: PullRequestRef) => (pr.host === "gitlab" ? onGitLab : onGitHub);
 
   /** One of the person's projects, or a pull request that a session of theirs opened. */
   async function permitted(
@@ -77,10 +82,8 @@ export function setupPullRequestReviewHandlers(deps: {
   ): Promise<PullRequestRef> {
     const pr = parsePullRequestUrl(url);
     if (!pr) throw new Error("Invalid pull request URL");
-    const repository = (one: Pick<GitHubProject, "owner" | "repo">) =>
-      `${one.owner}/${one.repo}`.toLowerCase();
-    if ((await deps.projects()).some((project) => repository(project) === repository(pr)))
-      return pr;
+    const repository = repositoryKey(pr);
+    if ((await deps.projects()).some((project) => repositoryKey(project) === repository)) return pr;
     if (taskId) {
       await deps.authorizeTask(event, taskId, "manage");
       if (await deps.opened(taskId, pr)) return pr;
@@ -91,7 +94,7 @@ export function setupPullRequestReviewHandlers(deps: {
   /** The session that opened it still has a say in its merge, whoever asks for it. */
   async function openerOf(pr: PullRequestRef, taskId?: string): Promise<string | null> {
     const asked = new Set(taskId ? [taskId] : []);
-    for (const id of await deps.sessionsOn(pr, service.headBranch(pr))) asked.add(id);
+    for (const id of await deps.sessionsOn(pr, serviceFor(pr).headBranch(pr))) asked.add(id);
     for (const id of [...asked].slice(0, MAX_OPENERS_ASKED))
       if (await deps.opened(id, pr)) return id;
     return null;
@@ -111,15 +114,17 @@ export function setupPullRequestReviewHandlers(deps: {
     });
   }
 
-  handle(C.READ, target, (pr) => service.read(pr));
-  handle(C.FILES, atCommit, (pr, input) => service.files(pr, input.headSha));
+  handle(C.READ, target, (pr) => serviceFor(pr).read(pr));
+  handle(C.FILES, atCommit, (pr, input) => serviceFor(pr).files(pr, input.headSha));
   handle(C.SUBMIT, review, (pr, { headSha, event, body, comments, account }) =>
-    service.submit(pr, { headSha, event, body, comments }, account),
+    serviceFor(pr).submit(pr, { headSha, event, body, comments }, account),
   );
   handle(C.REPLY, reply, (pr, input) =>
-    service.reply(pr, input.threadId, input.body, input.account),
+    serviceFor(pr).reply(pr, input.threadId, input.body, input.account),
   );
-  handle(C.RESOLVE, resolve, (pr, input) => service.resolve(pr, input.threadId, input.resolved));
+  handle(C.RESOLVE, resolve, (pr, input) =>
+    serviceFor(pr).resolve(pr, input.threadId, input.resolved),
+  );
   handle(C.MERGE, merge, async (pr, input) =>
     deps.merge(await openerOf(pr, input.taskId), pr.url, input.headSha, input.account),
   );

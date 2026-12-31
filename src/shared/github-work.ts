@@ -2,7 +2,13 @@
  * Open pull requests and issues of the person's own projects, and the message that starts a
  * session on one. Pure functions only: shared by the main process and the renderer.
  */
-import { describeBlocker, toPullRequestRef, visibleText } from "./pull-request-follow-up";
+import { hostWords, repositoryKey, type OnHost } from "./code-host";
+import {
+  describeBlocker,
+  parsePullRequestUrl,
+  toPullRequestRef,
+  visibleText,
+} from "./pull-request-follow-up";
 
 export const GITHUB_WORK_CHANNELS = {
   PROJECTS: "github-work:projects",
@@ -16,7 +22,8 @@ export const MAX_GITHUB_PROJECTS = 12;
 /** Repositories asked about in all: one folder can hold several. */
 export const MAX_GITHUB_REPOSITORIES = 24;
 
-export interface GitHubProject {
+/** A project on GitHub or, with `host`, on GitLab. */
+export interface GitHubProject extends OnHost {
   owner: string;
   repo: string;
   /** The folder a session on this repository starts in. */
@@ -28,7 +35,7 @@ export interface GitHubProject {
 
 export type GitHubItemKind = "pull_request" | "issue";
 
-export interface GitHubItem {
+export interface GitHubItem extends OnHost {
   kind: GitHubItemKind;
   owner: string;
   repo: string;
@@ -183,19 +190,33 @@ export function readGitHubAnswer(
 
 const ITEM_URL =
   /https:\/\/github\.com\/([A-Za-z0-9][\w.-]{0,99})\/([A-Za-z0-9][\w.-]{0,99})\/(?:pull|issues)\/([1-9]\d{0,8})(?!\d)/g;
+/** A merge request's address, also with one of its tabs or a comment behind it. */
+const MERGE_REQUEST_URL =
+  /https:\/\/gitlab\.com\/[\w./-]{3,250}?\/-\/merge_requests\/[1-9]\d{0,8}(?!\d)/g;
 
 /** How a project is called in the list: with its owner only when two repositories share a name. */
 export function gitHubProjectLabel(
-  project: Pick<GitHubProject, "owner" | "repo">,
-  projects: readonly Pick<GitHubProject, "owner" | "repo">[],
+  project: Pick<GitHubProject, "owner" | "repo" | "host">,
+  projects: readonly Pick<GitHubProject, "owner" | "repo" | "host">[],
 ): string {
   const same = projects.filter(({ repo }) => repo.toLowerCase() === project.repo.toLowerCase());
-  return same.length > 1 ? `${project.owner}/${project.repo}` : project.repo;
+  if (same.length < 2) return project.repo;
+  const full = `${project.owner}/${project.repo}`;
+  const elsewhere = same.some(
+    (one) =>
+      one.host !== project.host && `${one.owner}/${one.repo}`.toLowerCase() === full.toLowerCase(),
+  );
+  return elsewhere ? `${full} (${hostWords(project).name})` : full;
 }
 
-/** One key per pull request or issue. GitHub numbers both in one row, so the kind adds nothing. */
-export function gitHubItemKey(item: Pick<GitHubItem, "owner" | "repo" | "number">): string {
-  return `${item.owner}/${item.repo}#${item.number}`.toLowerCase();
+/**
+ * One key per pull request or issue. GitHub numbers both in one row, so the kind adds nothing;
+ * of GitLab only merge requests are listed.
+ */
+export function gitHubItemKey(
+  item: Pick<GitHubItem, "owner" | "repo" | "number" | "host">,
+): string {
+  return `${repositoryKey(item)}${hostWords(item).mark}${item.number}`;
 }
 
 /** The pull requests and issues a text names by their address, each once. */
@@ -203,6 +224,10 @@ export function gitHubItemsIn(text: string): string[] {
   const keys = new Set<string>();
   for (const [, owner, repo, number] of text.slice(0, 20_000).matchAll(ITEM_URL))
     keys.add(gitHubItemKey({ owner, repo, number: Number(number) }));
+  for (const [url] of text.slice(0, 20_000).matchAll(MERGE_REQUEST_URL)) {
+    const mergeRequest = parsePullRequestUrl(url);
+    if (mergeRequest) keys.add(gitHubItemKey(mergeRequest));
+  }
   return [...keys];
 }
 
@@ -233,6 +258,10 @@ export function gitHubStartMessage(item: GitHubItem, folder?: string): string {
     folder && /^[\p{L}\p{N}_.@+/-]{1,100}$/u.test(folder)
       ? `, whose repository is in \`${folder}\``
       : "";
+  if (item.host === "gitlab")
+    return item.mine
+      ? `Continue my merge request !${number} (${url})${where}. Check it out with \`glab\`, read its comments, reviews and pipeline, and tell me what still stands between it and merging. Then fix that, test it, and push to the same branch.`
+      : `Review merge request !${number} (${url})${where}. Read its description, discussion and changes with \`glab\`. Tell me what it does, the problems you found, the most serious first, and whether you would merge it. Don't post anything on GitLab.`;
   switch (gitHubItemAction(item)) {
     case "Start":
       return `Work on issue #${number} (${url})${where}. Read it and its comments with \`gh\` first. Then make the change, test it, and show me the result before you open a pull request.`;

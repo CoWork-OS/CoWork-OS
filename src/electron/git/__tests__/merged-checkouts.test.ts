@@ -194,11 +194,11 @@ describe.skipIf(!nativeSqliteAvailable)("after a merge on GitHub", { timeout: 30
       Date.now(),
     )!;
   }
-  const checkouts = (read = vi.fn()) =>
+  const checkouts = (read = vi.fn(), opened = [PR]) =>
     new MergedCheckouts({
       manager,
       reader: { read, hasCommit: async (_ref, commit) => prCommits.includes(commit) },
-      pullRequests: { list: async () => [PR] },
+      pullRequests: { list: async () => opened },
       usedBy: async () => user,
       workspaceIds: async () => ["ws"],
     });
@@ -311,6 +311,23 @@ describe.skipIf(!nativeSqliteAvailable)("after a merge on GitHub", { timeout: 30
     expect(open()).toBe(true);
     const status = merged();
     await checkouts(vi.fn(async () => ({ ok: true as const, status }))).sweep();
+    expect(open()).toBe(false);
+  });
+
+  it("still looks on GitHub when GitLab can't be asked", async () => {
+    const status = merged();
+    const onGitLab = {
+      ...PR,
+      host: "gitlab" as const,
+      url: "https://gitlab.com/acme/orders/-/merge_requests/1",
+    };
+    const read = vi.fn(async (ref: PullRequestRef) =>
+      ref.host === "gitlab"
+        ? { ok: false as const, reason: "gh_missing" as const, message: "" }
+        : { ok: true as const, status },
+    );
+    await checkouts(read, [onGitLab, { ...onGitLab, number: 2 }, PR]).sweep();
+    expect(read).toHaveBeenCalledTimes(2);
     expect(open()).toBe(false);
   });
 

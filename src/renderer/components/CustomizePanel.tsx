@@ -322,7 +322,11 @@ export function CustomizePanel({
             onChange={(e) => setSearchQuery(e.target.value)}
           />
           {searchQuery && (
-            <button className="cp-search-clear" onClick={() => setSearchQuery("")}>
+            <button
+              className="cp-search-clear"
+              onClick={() => setSearchQuery("")}
+              aria-label="Clear search"
+            >
               &times;
             </button>
           )}

@@ -8,6 +8,7 @@
 import { execFile, exec } from "child_process";
 import { promisify } from "util";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 
 const execFileAsync = promisify(execFile);
@@ -61,7 +62,7 @@ const MACOS_TAILSCALE_PATHS = [
   "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
   "/usr/local/bin/tailscale",
   "/opt/homebrew/bin/tailscale",
-  path.join(process.env.HOME || "", "Applications/Tailscale.app/Contents/MacOS/Tailscale"),
+  path.join(os.homedir(), "Applications/Tailscale.app/Contents/MacOS/Tailscale"),
 ];
 
 /**

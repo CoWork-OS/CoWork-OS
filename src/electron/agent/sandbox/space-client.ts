@@ -1,7 +1,7 @@
+import { toCancelSafeWebStream } from "../../security/pinned-fetch";
 import { BoundedOutputBuffer } from "./bounded-output";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
 
 export type SpaceRecord = Record<string, unknown>;
@@ -287,9 +287,7 @@ function directRequest(
           if ([204, 205, 304].includes(status)) incoming.resume();
           resolve(
             new Response(
-              [204, 205, 304].includes(status)
-                ? null
-                : (Readable.toWeb(incoming) as ReadableStream<Uint8Array>),
+              [204, 205, 304].includes(status) ? null : toCancelSafeWebStream(incoming),
               { status, headers },
             ),
           );

@@ -22,7 +22,7 @@ export type ErrorCategory =
   | "user_correction"
   | "unknown";
 
-export interface PlaybookCaptureOptions {}
+export type PlaybookCaptureOptions = Record<string, never>;
 
 export type PlaybookCaptureResult =
   | {

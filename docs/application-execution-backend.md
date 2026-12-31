@@ -116,7 +116,7 @@ npm run qa:application-execution:smoke
 npm run qa:application-execution:smoke:daemon
 npm run qa:harness
 npm run type-check
-npm run lint:async-sqlite
+npm run lint:promises
 ```
 
 The conformance suite requires real SQLite and includes a real database worker, an older-profile upgrade/reopen, file/non-file outcomes, competing dispatch, decisions and revisions, unknown effects, cooperative/lost cancellation, shutdown, limits, scope checks, and stale evidence. Its loopback HTTP server commits a change then destroys the response; recovery must read back the original account/operation and show one write. It binds explicitly to `127.0.0.1`.

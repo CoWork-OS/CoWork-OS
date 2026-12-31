@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BackgroundGroups, stopCommand } from "../process";
 
@@ -77,5 +77,19 @@ describe.skipIf(process.platform === "win32")("stopping one command", () => {
     await groups.end();
     await gone(mine.pid!);
     expect(() => process.kill(later.pid!, 0)).not.toThrow();
+  });
+
+  it("ends a group whose start Linux reports two seconds early", async () => {
+    const groups = new BackgroundGroups();
+    const mine = run("sleep 46; true", true);
+    await groups.remember(process.pid);
+    // Counted from what the system reports, which on Linux may already be early.
+    const reported = execFileSync("ps", ["-o", "lstart=", "-p", String(mine.pid)], {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
+    });
+    Object.assign(groups, { startedAt: Date.parse(reported) + 2_000 });
+    await groups.end();
+    await gone(mine.pid!);
   });
 });

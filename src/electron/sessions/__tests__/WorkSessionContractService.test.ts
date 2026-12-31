@@ -1049,4 +1049,27 @@ describeWithSqlite("WorkSessionContractService", () => {
       }),
     ]);
   });
+
+  it("answers a carried-over wait only when its task ends", () => {
+    const task = createTask();
+    service.ensureForTask(task);
+    service.beginWait(task.id, {
+      kind: "approval",
+      requestId: "handoff:wait-1",
+      reason: "Carried over from the earlier session",
+      payload: { importedFromHandoff: { waitId: "wait-1" } },
+    });
+    const carriedOver = () =>
+      service
+        .getForTask(task.id)!
+        .aggregate.waitStates.find((wait) => wait.requestId === "handoff:wait-1");
+
+    // An approval without an id belongs to the new session, not to the carried-over request.
+    expect(service.resolveWait(task.id, "approval", undefined)).toBeUndefined();
+    service.recordTaskEvent(task.id, addEvent(task.id, "event-resumed", "task_resumed", {}));
+    expect(carriedOver()).toMatchObject({ status: "pending" });
+
+    service.recordTaskEvent(task.id, addEvent(task.id, "event-completed", "task_completed", {}));
+    expect(carriedOver()).toMatchObject({ status: "cancelled" });
+  });
 });

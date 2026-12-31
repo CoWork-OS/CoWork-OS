@@ -5,7 +5,30 @@
     "no-explicit-any": "warn",
     "no-empty": ["error", { "allowEmptyCatch": true }],
     "no-control-regex": "off",
-    "no-require-imports": "warn"
+    "no-require-imports": "warn",
+    "typescript/no-empty-object-type": "error"
   },
+  "overrides": [
+    {
+      "files": ["src/renderer/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["pdfjs-dist/legacy/**"],
+                "message": "Import pdfjs-dist: the legacy build is too large for a renderer bundle."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/**/__tests__/**", "src/**/*.test.*"],
+      "rules": { "no-restricted-imports": "off" }
+    }
+  ],
   "ignorePatterns": ["dist", "node_modules", ".tmp", "tmp", "connectors/**/dist"]
 }

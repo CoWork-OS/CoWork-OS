@@ -150,6 +150,9 @@ test("rejects corrupted package bytes and unsafe outer archive entries", async (
     writeFileSync(corrupted, Buffer.concat([readFileSync(tgz), Buffer.from("corrupt")]));
     writeFileSync(join(dir, "manifest.json"), JSON.stringify(expected));
     assert.throws(() => readBundle(dir, { tag: "v1.2.3", sha: "a".repeat(40) }), /checksum/);
+    // Bytes that don't match must never reach tar, which would report its own error first.
+    writeFileSync(corrupted, "not an archive");
+    assert.throws(() => readBundle(dir, { tag: "v1.2.3", sha: "a".repeat(40) }), /checksum/);
     const payload = join(dir, "payload");
     mkdirSync(payload);
     writeFileSync(join(payload, "manifest.json"), "{}");

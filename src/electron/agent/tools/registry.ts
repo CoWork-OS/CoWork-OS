@@ -17971,8 +17971,9 @@ ${skillDescriptions}`;
     await agentRoleRepo.updateHeartbeatConfig(role.id, config);
 
     // Notify the HeartbeatService singleton to cancel or reschedule
-    // oxlint-disable-next-line typescript/no-require-imports
-    const { getHeartbeatService } = require("../../agents/HeartbeatService");
+    const { getHeartbeatService } =
+      // oxlint-disable-next-line typescript/no-require-imports
+      require("../../agents/HeartbeatService") as typeof import("../../agents/HeartbeatService");
     const heartbeatService = getHeartbeatService();
     if (heartbeatService) {
       heartbeatService.updateAgentConfig(role.id, config);

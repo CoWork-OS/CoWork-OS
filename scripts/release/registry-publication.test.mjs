@@ -740,3 +740,11 @@ test("npm publishes through GitHub OIDC when the job can mint a token", () => {
   // GitHub Packages keeps using its token even when OIDC is available.
   assert.equal(publishAuthMode(github, "gh-token", oidc), "token");
 });
+
+test("an untrusted download host is named in the error", async () => {
+  const packument = matchingPackument(entry, "https://mirror.example/cowork-os.tgz");
+  await assert.rejects(
+    inspectRegistry(entry, { fetchImpl: registryFetch(packument) }),
+    /untrusted host: mirror\.example/,
+  );
+});

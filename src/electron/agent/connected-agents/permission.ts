@@ -73,6 +73,12 @@ async function decideCommand(
   return approved ? YES : NOT_APPROVED;
 }
 
+/**
+ * OpenCode 2 has tools that make and remove worktrees. They name only a folder, and "wants to
+ * change this folder" would not say that one of them deletes it.
+ */
+const OPENCODE_TOOL = /^opencode_\w+$/;
+
 async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Promise<AgentVerdict> {
   if (call.paths.length > MAX_PATHS) return no("it names too many files at once");
   const root = deps.workspace.path;
@@ -105,6 +111,9 @@ async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Prom
   const files = [...new Set(places.map((access) => access.path))];
   // A move without its other end does not say what it does.
   if (call.kind === "move" && files.length < 2) return decideUnknown(call, deps, files);
+  if (call.kind === "other" && OPENCODE_TOOL.test(call.title)) {
+    return decideUnknown(call, deps, files);
+  }
 
   const verb = reads
     ? "read"

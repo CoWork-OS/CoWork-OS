@@ -1,9 +1,11 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../shared/types";
+import { showLanguage } from "../../i18n/language";
 import {
   WorkspaceFileDeletionControl,
+  WorkspaceFileDeletionSettings,
   saveWorkspaceFileDeletion,
 } from "../WorkspaceFileDeletionSettings";
 
@@ -28,6 +30,11 @@ const render = (props: Partial<React.ComponentProps<typeof WorkspaceFileDeletion
   );
 
 describe("WorkspaceFileDeletionControl", () => {
+  afterEach(async () => {
+    await showLanguage("en");
+    vi.unstubAllGlobals();
+  });
+
   it("shows the saved value and the protections that still apply", () => {
     const off = render({ allowed: false });
     expect(off).toContain('aria-label="Allow file deletion in Old project"');
@@ -53,6 +60,27 @@ describe("WorkspaceFileDeletionControl", () => {
     expect(html).toMatch(/disabled=""/);
     expect(html).toContain('role="status"');
     expect(html).toContain("File deletion allowed.");
+  });
+
+  it("translates every string in the test language while keeping interpolated values", async () => {
+    vi.stubGlobal("window", { coworkBrowserHost: false });
+    await showLanguage("en-XA");
+
+    const off = render({ allowed: false, readOnly: true });
+    expect(off).toContain('aria-label="[Állöw fílé délétíöñ íñ Old project');
+    expect(off).toContain(".git áñd .cowork/policy");
+    expect(off).not.toContain("Allow file deletion in");
+    expect(off).not.toContain("can&#x27;t delete files");
+    expect(off).not.toContain("stay protected either way");
+    expect(off).not.toContain("Changes apply to running tasks right away.");
+    expect(off).not.toContain("Change file deletion in the desktop app");
+
+    const on = render({ allowed: true });
+    expect(on).not.toContain("may delete, move, and replace files");
+
+    const empty = renderToStaticMarkup(React.createElement(WorkspaceFileDeletionSettings));
+    expect(empty).toContain("[Šéléçt á šávéd wörkšpáçé");
+    expect(empty).not.toContain("Select a saved workspace");
   });
 });
 

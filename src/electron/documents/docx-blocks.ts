@@ -34,35 +34,24 @@ function extractTextRuns(xml: string): string {
   return parts.join("").replace(/\s+/g, " ").trim();
 }
 
-function parseTableRows(tableXml: string): string[][] {
-  const rows: string[][] = [];
-  const rowRegex = /<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g;
-  let rowMatch: RegExpExecArray | null;
-  while ((rowMatch = rowRegex.exec(tableXml)) !== null) {
-    const rowXml = rowMatch[1];
-    const cells: string[] = [];
-    const cellRegex = /<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/g;
-    let cellMatch: RegExpExecArray | null;
-    while ((cellMatch = cellRegex.exec(rowXml)) !== null) {
-      cells.push(extractTextRuns(cellMatch[1]));
-    }
-    rows.push(cells);
-  }
-  return rows;
+interface DocxElement {
+  name: string;
+  xml: string;
+  start: number;
+  end: number;
 }
 
-function parseTopLevelElements(
-  bodyXml: string,
-): Array<{ kind: "paragraph" | "table"; xml: string; start: number; end: number }> {
-  const elements: Array<{ kind: "paragraph" | "table"; xml: string; start: number; end: number }> =
-    [];
-  // Depth is tracked so that a table keeps the paragraphs and tables inside it, and an empty
-  // `<w:p/>` (which Word writes for blank lines) does not run on into the element after it.
-  const tagRegex = /<(\/?)w:(p|tbl)(?=[\s/>])[^>]*>/g;
+/**
+ * The elements with one of these names (such as "p|tbl") that are not inside another of them.
+ * Depth is tracked so that a table keeps the paragraphs and tables inside it, and an empty
+ * `<w:p/>` (which Word writes for blank lines) does not run on into the element after it.
+ */
+export function findTopLevelElements(xml: string, names: string): DocxElement[] {
+  const elements: DocxElement[] = [];
+  const tagRegex = new RegExp(`<(/?)w:(${names})(?=[\\s/>])[^>]*>`, "g");
   let depth = 0;
   let start = 0;
-  let match: RegExpExecArray | null;
-  while ((match = tagRegex.exec(bodyXml)) !== null) {
+  for (const match of xml.matchAll(tagRegex)) {
     if (match[0].endsWith("/>")) continue;
     if (!match[1]) {
       if (depth === 0) start = match.index;
@@ -73,14 +62,16 @@ function parseTopLevelElements(
     if (depth > 0) continue;
     depth = 0;
     const end = match.index + match[0].length;
-    elements.push({
-      kind: match[2] === "tbl" ? "table" : "paragraph",
-      xml: bodyXml.slice(start, end),
-      start,
-      end,
-    });
+    elements.push({ name: match[2], xml: xml.slice(start, end), start, end });
   }
   return elements;
+}
+
+/** A table inside a cell counts as text of that cell. */
+function parseTableRows(tableXml: string): string[][] {
+  return findTopLevelElements(tableXml, "tr").map((row) =>
+    findTopLevelElements(row.xml, "tc").map((cell) => extractTextRuns(cell.xml)),
+  );
 }
 
 export function parseDocxBlocksFromXml(xmlContent: string): ParsedDocxBlock[] {
@@ -91,11 +82,11 @@ export function parseDocxBlocksFromXml(xmlContent: string): ParsedDocxBlock[] {
 
   const bodyXml = bodyMatch[1];
   const bodyOffset = bodyMatch.index + bodyMatch[0].indexOf(bodyXml);
-  const elements = parseTopLevelElements(bodyXml);
+  const elements = findTopLevelElements(bodyXml, "p|tbl");
 
   return elements
     .map((element, index): ParsedDocxBlock | null => {
-      if (element.kind === "table") {
+      if (element.name === "tbl") {
         const rows = parseTableRows(element.xml);
         const text = rows
           .map((row) => row.join(" | "))

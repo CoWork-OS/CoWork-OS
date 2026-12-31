@@ -2,7 +2,11 @@ import { loadDocumentArchive, readDocumentArchiveBuffer } from "../security/docu
 import * as fs from "fs/promises";
 import type { Paragraph, Table, TextRun } from "docx";
 import type { EditableDocumentBlock, EditableDocumentRun } from "../../shared/document-preview";
-import { DOCX_TEXT_NODE, parseDocxBlocksFromXml } from "../documents/docx-blocks";
+import {
+  DOCX_TEXT_NODE,
+  findTopLevelElements,
+  parseDocxBlocksFromXml,
+} from "../documents/docx-blocks";
 
 function textFromRuns(runs: EditableDocumentRun[] | undefined, fallback = ""): string {
   const text = runs?.map((run) => run.text).join("") ?? "";
@@ -189,16 +193,26 @@ function replaceTextRunsInXml(xml: string, text: string): string {
   });
 }
 
-function replaceTableCellsInXml(xml: string, rows: string[][]): string {
-  let rowIndex = 0;
-  return xml.replace(/<w:tr\b[^>]*>[\s\S]*?<\/w:tr>/g, (rowXml) => {
-    const row = rows[rowIndex++] || [];
-    let cellIndex = 0;
-    return rowXml.replace(/<w:tc\b[^>]*>[\s\S]*?<\/w:tc>/g, (cellXml) => {
-      const text = row[cellIndex++] || "";
-      return replaceTextRunsInXml(cellXml, text);
-    });
+function replaceTopLevelElements(
+  xml: string,
+  name: string,
+  replace: (elementXml: string, index: number) => string,
+): string {
+  let next = "";
+  let cursor = 0;
+  findTopLevelElements(xml, name).forEach((element, index) => {
+    next += xml.slice(cursor, element.start) + replace(element.xml, index);
+    cursor = element.end;
   });
+  return next + xml.slice(cursor);
+}
+
+function replaceTableCellsInXml(xml: string, rows: string[][]): string {
+  return replaceTopLevelElements(xml, "tr", (rowXml, rowIndex) =>
+    replaceTopLevelElements(rowXml, "tc", (cellXml, cellIndex) =>
+      replaceTextRunsInXml(cellXml, rows[rowIndex]?.[cellIndex] || ""),
+    ),
+  );
 }
 
 function createParagraphXml(block: EditableDocumentBlock): string {

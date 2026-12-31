@@ -198,6 +198,20 @@ describe("document writer", () => {
     expect(saved).toBe("<w:p/>" + table + p("End"));
   });
 
+  it("shows and saves the cells after a table inside a cell", async () => {
+    const inner = `<w:tbl>${row(p("In 1"), p("In 2"))}${row(p("In 3"))}</w:tbl>`;
+    const body = `<w:tbl>${row(p("Out ") + inner + "<w:p/>", p("Right"))}${row(p("Below"), p("Last"))}</w:tbl>`;
+    const rows = [
+      ["Out In 1In 2In 3", "Right"],
+      ["Below", "Last"],
+    ];
+    const saved = await saveEdited(body, ([table]) => {
+      expect(table.rows).toEqual(rows);
+      return [{ ...table, rows: [[rows[0][0], "Changed"], rows[1]] }];
+    });
+    expect(saved).toBe(body.replace("Right", "Changed"));
+  });
+
   it("adds a last paragraph outside the section settings of an earlier one", async () => {
     const section =
       "<w:p><w:pPr><w:sectPr/></w:pPr><w:r><w:t>Section one</w:t></w:r></w:p>" + p("Section two");

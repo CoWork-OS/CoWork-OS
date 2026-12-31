@@ -115,6 +115,35 @@ describe("Linux desktop state", () => {
     expect(client.stop).toHaveBeenCalledTimes(1);
   });
 
+  it("checks again for the next task when a stop cut off the running check", async () => {
+    let cutOff = (_error: Error) => {};
+    const answers = [() => new Promise((_resolve, reject) => (cutOff = reject)), () => ok(HEALTHY)];
+    const { provider, client, call } = setup({ health_report: () => answers.shift()!() });
+    const first = provider.getDesktopState();
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith("health_report", {}));
+    provider.stop();
+    const next = provider.getDesktopState();
+    cutOff(new Error("Computer use was stopped."));
+    await expect(first).resolves.toMatchObject({ kind: "unavailable" });
+    await expect(next).resolves.toMatchObject({ kind: "ready" });
+    // The stop itself and the end of the second check, not the end of the first.
+    expect(client.stop).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts no driver for a check that was stopped before it", async () => {
+    let found = (_path: string) => {};
+    const { provider, client } = setup(
+      {},
+      { DISPLAY: ":0" },
+      () => new Promise((resolve) => (found = resolve)),
+    );
+    const checking = provider.getDesktopState();
+    provider.stop();
+    found("/driver");
+    await checking;
+    expect(client.start).not.toHaveBeenCalled();
+  });
+
   it("starts nothing without a desktop", async () => {
     const { provider, client } = setup({}, {});
     await expect(provider.ensureReadyWithInteractivePermissions()).rejects.toThrow(

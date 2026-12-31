@@ -335,18 +335,21 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
 
   /** Checks the desktop. The driver is stopped again when no task is using it. */
   async getDesktopState(): Promise<LinuxDesktopState> {
-    this.checking ??= this.checkDesktop().finally(() => {
-      this.checking = null;
+    if (this.checking) return await this.checking;
+    const checking = this.checkDesktop().finally(() => {
+      if (this.checking === checking) this.checking = null;
     });
-    return await this.checking;
+    this.checking = checking;
+    return await checking;
   }
 
   private async checkDesktop(): Promise<LinuxDesktopState> {
-    const { session } = this;
+    const { session, stops } = this;
     if (session === "none") return NO_DESKTOP;
     const wasRunning = this.client.isRunning();
     try {
       await this.driverPath();
+      this.assertNotStopped(stops);
       await this.client.start();
       const { data } = await this.client.call("health_report", {});
       const checks = (Array.isArray(data.checks) ? data.checks : [])
@@ -364,7 +367,11 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
         fix: "Check again. If it stays like this, sign out and in again.",
       };
     } finally {
-      if (!wasRunning && !ComputerUseSessionManager.getInstance().getActiveTaskId()) this.stop();
+      // After a stop, a driver that runs now belongs to a newer check or task.
+      const cutOff = stops !== this.stops;
+      if (!wasRunning && !cutOff && !ComputerUseSessionManager.getInstance().getActiveTaskId()) {
+        this.stop();
+      }
     }
   }
 
@@ -395,9 +402,17 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
   stop(): void {
     this.stops += 1;
     this.state = null;
+    // A check that was cut off says nothing about the desktop, so nobody else may wait for it.
+    this.checking = null;
     this.chosenText.clear();
     this.pids.clear();
     this.client.stop();
+  }
+
+  private assertNotStopped(stops: number): void {
+    if (stops !== this.stops) {
+      throw new HelperCommandError("Computer use was stopped.", "computer_use_stopped");
+    }
   }
 
   /**
@@ -407,9 +422,7 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
   private async inTurn<T>(run: () => Promise<T>): Promise<T> {
     const { stops } = this;
     const mine = this.turn.then(async () => {
-      if (stops !== this.stops) {
-        throw new HelperCommandError("Computer use was stopped.", "computer_use_stopped");
-      }
+      this.assertNotStopped(stops);
       return await run();
     });
     this.turn = mine.catch(() => undefined);

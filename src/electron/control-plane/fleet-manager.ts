@@ -30,6 +30,8 @@ export interface FleetConnectionManagerCallbacks {
     payload: unknown;
     status: RemoteGatewayStatus;
   }) => void;
+  /** The saved devices changed, from this app or the browser app. */
+  onDevicesChanged?: () => void;
   onTunnelStateChange?: (params: {
     deviceId: string;
     status: SSHTunnelStatus;
@@ -216,6 +218,7 @@ export class FleetConnectionManager {
       if (device) entry.device = device;
       else this.removeDevice(deviceId);
     }
+    this.callbacks.onDevicesChanged?.();
   }
 
   /** Try every computer that is waiting for its next try now, for example because it is viewed. */

@@ -83,7 +83,7 @@ export class CoWorkHostProvider {
       });
     }
 
-    const tasks = await this.deps.taskRepo.findAll(25, 0);
+    const tasks = await this.deps.taskRepo.findAll(25, 0, { localOnly: true });
     for (const task of tasks) {
       resources.push(
         {
@@ -132,7 +132,7 @@ export class CoWorkHostProvider {
     }
 
     if (parsed.hostname === "tasks" && pathSegments.length === 0) {
-      return toJsonResource(uri, await this.deps.taskRepo.findAll(100, 0));
+      return toJsonResource(uri, await this.deps.taskRepo.findAll(100, 0, { localOnly: true }));
     }
     if (parsed.hostname === "tasks" && pathSegments.length === 1) {
       const task = await this.deps.taskRepo.findById(pathSegments[0]);

@@ -13,6 +13,7 @@ import { groupCommandsByInsertIndex } from "./command-placement";
 import { SaveTaskAsSkillDialog } from "./SaveTaskAsSkillDialog";
 import { NoticeActions, NoticeMessage, TaskNotice } from "../TaskNotice/TaskNotice";
 import type { TaskStatusNotice } from "../TaskStatusStrip";
+import type { RemoteSessionView } from "./remote-session-view";
 import { GoalEvidencePanel } from "./GoalEvidencePanel";
 import { canSaveCompletedTaskAsSkill } from "../../../shared/completed-task-skill";
 import { TaskComputerPanel } from "../TaskComputerPanel";
@@ -57,7 +58,7 @@ import {
   X,
   MessageSquare,
 } from "lucide-react";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import {
   memo,
   startTransition,
@@ -837,7 +838,9 @@ interface MainContentProps {
   onLoadMoreTimelineHistory?: (options?: { loadAll?: boolean }) => void | Promise<void>;
   onLoadTaskEventDetail?: (eventId: string, taskId: string) => void | Promise<void>;
   onReleaseTaskEventDetail?: (eventId: string, taskId: string) => void;
-  remoteSession?: { deviceId: string; deviceName: string } | null;
+  remoteSession?: RemoteSessionView | null;
+  /** What the open session of a paired computer asks for, when it isn't a question. */
+  remoteApprovalCard?: ReactNode;
   replayControls?: ReplayControls;
   /** The right panel already lists changed files and outputs; the status drawer skips them. */
   rightPanelOpen?: boolean;
@@ -983,6 +986,7 @@ function MainContentComponent({
   onLoadTaskEventDetail,
   onReleaseTaskEventDetail,
   remoteSession = null,
+  remoteApprovalCard = null,
   replayControls,
   headerPlacement = "inline",
   rightPanelOpen = false,
@@ -2740,9 +2744,11 @@ function MainContentComponent({
 
   const workingSubAgents = useMemo(() => countWorkingSubAgents(childTasks), [childTasks]);
 
+  // What a computer that can't be reached last did says nothing about now.
+  const remoteOffline = remoteSession?.offline === true;
   const isTaskWorking = useMemo(
-    () => isTaskActivelyWorking(task, events, hasActiveChildren),
-    [task, events, hasActiveChildren],
+    () => !remoteOffline && isTaskActivelyWorking(task, events, hasActiveChildren),
+    [task, events, hasActiveChildren, remoteOffline],
   );
   // A turn that waits for an answer goes on after it, so the feed keeps it open.
   const isTurnOpen = useMemo(
@@ -2973,8 +2979,14 @@ function MainContentComponent({
   );
   const sessionHeaderStatus = useMemo(
     () =>
-      getSessionHeaderStatus({ task, childTasks, queueLabel: attentionLabel, isBotConversation }),
-    [attentionLabel, childTasks, isBotConversation, task],
+      getSessionHeaderStatus({
+        // What it did when it was last reached says nothing about now.
+        task: remoteOffline ? undefined : task,
+        childTasks,
+        queueLabel: attentionLabel,
+        isBotConversation,
+      }),
+    [attentionLabel, childTasks, isBotConversation, remoteOffline, task],
   );
   const defaultTranscriptMode = onReturnToLatestMessages
     ? "inspect"
@@ -8238,6 +8250,7 @@ function MainContentComponent({
     inputRequest &&
     (inputRequest.taskId === task.id ||
       // The view that passes the request has checked that it belongs to this task's helpers.
+      Boolean(remoteSession) ||
       isPermissionCard(inputRequest) ||
       childTasks.some(
         (child) =>
@@ -8258,7 +8271,7 @@ function MainContentComponent({
     effectivePauseMessage === getAssistantOrCompletionText(lastAssistantMessage),
   );
   const showTaskStrip =
-    taskStatusStripEnabled && !isBotConversation && taskStatusStripModel.visible;
+    taskStatusStripEnabled && !isBotConversation && !remoteOffline && taskStatusStripModel.visible;
   // An ordinary pause already has the assistant's explanation and a reply field.
   // Keep the remaining action beside its status. Specific recovery steps get their own banner.
   const pauseInStrip =
@@ -9469,6 +9482,17 @@ function MainContentComponent({
       ? () => requestAgentHandoff({ taskId: task.id, leaving: programOfTask(task.agentConfig) })
       : undefined;
   const statusNotice = ((): TaskStatusNotice | undefined => {
+    if (remoteSession?.answerElsewhere && !hasActiveStructuredInputRequest && !remoteApprovalCard) {
+      return {
+        tone: "warning",
+        message: (
+          <NoticeMessage
+            title={task.terminalStatus === "awaiting_approval" ? "Needs approval" : "Needs you"}
+            detail={`Answer this on ${remoteSession.deviceName}.`}
+          />
+        ),
+      };
+    }
     // A plan that is used up for now is a wait, not a failure.
     if (usageLimitWait && !isTaskWorking && !remoteSession && !isReplayMode && !needsReconcile) {
       return {
@@ -9544,10 +9568,12 @@ function MainContentComponent({
     }
     if (
       task.status === "blocked" &&
+      !remoteOffline &&
       (isBotHandoffWaiting ||
-        remoteSession ||
         isReplayMode ||
-        (!hasActiveStructuredInputRequest && !needsReconcile))
+        (!hasActiveStructuredInputRequest &&
+          !remoteApprovalCard &&
+          (remoteSession || !needsReconcile)))
     ) {
       const awaitingApproval = task.terminalStatus === "awaiting_approval";
       return {
@@ -10761,8 +10787,16 @@ function MainContentComponent({
           {remoteSession && (
             <TaskNotice tone="info" icon={<Monitor />}>
               <NoticeMessage
-                title="Remote session view"
-                detail={`You are inspecting the live task history from ${remoteSession.deviceName}, not the current device.`}
+                title={
+                  remoteOffline
+                    ? `${remoteSession.deviceName} is offline`
+                    : `On ${remoteSession.deviceName}`
+                }
+                detail={
+                  remoteOffline
+                    ? "This is what it last showed here."
+                    : "This session runs on that computer, with its files, tools and permissions."
+                }
               />
             </TaskNotice>
           )}
@@ -10903,6 +10937,12 @@ function MainContentComponent({
                 if (outputPath) openFileInPanel(outputPath);
               }}
             />
+          </div>
+        )}
+        {remoteApprovalCard && !hasActiveStructuredInputRequest && (
+          <div className="input-request-stage">
+            {!showTaskStrip && <NeedsInputStatus label={NEEDS_INPUT_LABEL} />}
+            {remoteApprovalCard}
           </div>
         )}
         {hasActiveStructuredInputRequest &&
@@ -11513,11 +11553,10 @@ function getMainContentInputRequestsSignature(inputRequests: InputRequest[] | un
     .join("|");
 }
 
-function getRemoteSessionSignature(
-  remoteSession: { deviceId: string; deviceName: string } | null | undefined,
-): string {
+function getRemoteSessionSignature(remoteSession: RemoteSessionView | null | undefined): string {
   if (!remoteSession) return "none";
-  return `${remoteSession.deviceId}:${remoteSession.deviceName}`;
+  const { deviceId, deviceName, offline, answerElsewhere } = remoteSession;
+  return `${deviceId}:${deviceName}:${Boolean(offline)}:${Boolean(answerElsewhere)}`;
 }
 
 function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps): boolean {
@@ -11578,6 +11617,7 @@ function areMainContentPropsEqual(prev: MainContentProps, next: MainContentProps
     prev.onReleaseTaskEventDetail === next.onReleaseTaskEventDetail &&
     getRemoteSessionSignature(prev.remoteSession) ===
       getRemoteSessionSignature(next.remoteSession) &&
+    prev.remoteApprovalCard === next.remoteApprovalCard &&
     prev.replayControls === next.replayControls &&
     prev.onOpenSpreadsheetArtifact === next.onOpenSpreadsheetArtifact &&
     prev.onOpenDocumentArtifact === next.onOpenDocumentArtifact &&

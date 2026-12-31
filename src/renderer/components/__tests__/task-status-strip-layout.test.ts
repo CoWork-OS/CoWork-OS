@@ -50,8 +50,9 @@ describe("TaskStatusStrip rollout and accessibility styles", () => {
   it("renders the wrapper only while the strip shows, clear of the composer", () => {
     // Left empty, the wrapper's margin would leave a gap above the composer.
     expect(css).toMatch(/\.composer-status-strip \{[^}]*margin: 0 auto 10px;/);
+    // While a paired computer is offline, what its session last did is not its state now.
     expect(mainContent).toMatch(
-      /const showTaskStrip =\s*taskStatusStripEnabled && !isBotConversation && taskStatusStripModel\.visible;/,
+      /const showTaskStrip =\s*taskStatusStripEnabled && !isBotConversation && !remoteOffline && taskStatusStripModel\.visible;/,
     );
     expect(mainContent).toMatch(
       /showTaskStrip && \(\s*<div\s+className=\{`composer-status-strip\$\{/,

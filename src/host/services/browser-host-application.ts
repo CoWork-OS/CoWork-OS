@@ -247,7 +247,7 @@ export function createBrowserHostApplication(
       db: options.db,
       resolveWorkspace: resolveBrowserWorkspace,
       getRecentTask: async (workspaceId) =>
-        (await taskRepository.findByWorkspace(workspaceId, 1))[0] ?? null,
+        (await taskRepository.findByWorkspace(workspaceId, 1, 0, { localOnly: true }))[0] ?? null,
       getTask: async (taskId) => (await taskRepository.findById(taskId)) ?? null,
       loadMemoryUsedTimeline: async (workspaceId, taskId) => {
         const task = await taskRepository.findById(taskId);

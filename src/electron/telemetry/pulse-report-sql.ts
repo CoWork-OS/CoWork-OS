@@ -1,5 +1,6 @@
 import { classifyRunOutcome, type RunSnapshot } from "../../shared/run-outcome";
 import type Database from "better-sqlite3";
+import { localTasksSql } from "../database/local-tasks-sql";
 
 /** One UTC day's raw Pulse aggregates; the service turns them into the daily package. */
 export interface PulseDayAggregates {
@@ -72,11 +73,13 @@ export class PulseReportStore {
     const sampleClause = taskColumns.has("source")
       ? "AND COALESCE(source, 'manual') <> 'sample'"
       : "";
+    // A paired computer reports its own sessions.
+    const localClause = taskColumns.has("target_node_id") ? `AND ${localTasksSql()}` : "";
     const sessionExpr = taskColumns.has("session_id") ? "COALESCE(session_id, id)" : "id";
     const created = this.db
       .prepare(
         `SELECT COUNT(*) AS tasks_started, COUNT(DISTINCT ${sessionExpr}) AS sessions_started
-       FROM tasks WHERE created_at >= ? AND created_at < ? ${rootClause} ${evalClause} ${sampleClause}`,
+       FROM tasks WHERE created_at >= ? AND created_at < ? ${rootClause} ${evalClause} ${sampleClause} ${localClause}`,
       )
       .get(start, end) as Record<string, number>;
     // Older databases may predate any subset of the result fields. Group locally and
@@ -90,7 +93,7 @@ export class PulseReportStore {
           ${optionalColumn("outcome_reason")} AS outcomeReason,
           ${optionalColumn("provider_stop")} AS providerStop,
           COUNT(*) AS count, SUM(COALESCE(${optionalColumn("last_run_duration_ms")}, 0)) AS duration
-         FROM tasks WHERE completed_at >= ? AND completed_at < ? ${rootClause} ${evalClause} ${sampleClause}
+         FROM tasks WHERE completed_at >= ? AND completed_at < ? ${rootClause} ${evalClause} ${sampleClause} ${localClause}
          GROUP BY status, terminalStatus, failureClass, verificationVerdict, outcomeReason, providerStop`,
       )
       .all(start, end) as Array<RunSnapshot & { count: number; duration: number }>;

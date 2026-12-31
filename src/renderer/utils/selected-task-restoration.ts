@@ -1,3 +1,4 @@
+import { isLocalTaskNode } from "../../shared/attention";
 import type { Task } from "../../shared/types";
 
 export const SELECTED_TASK_STORAGE_PREFIX = "cowork.selectedTask";
@@ -50,7 +51,10 @@ export function canRestoreSelectedTask(
   task: Task | null | undefined,
   workspaceId: string,
 ): boolean {
-  return Boolean(task?.id && task.workspaceId === workspaceId);
+  // One of a paired computer opens from that computer, which isn't connected yet at start.
+  return Boolean(
+    task?.id && task.workspaceId === workspaceId && isLocalTaskNode(task.targetNodeId),
+  );
 }
 
 /**

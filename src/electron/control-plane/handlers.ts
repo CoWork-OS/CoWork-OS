@@ -82,7 +82,10 @@ import type { DatabaseManager } from "../database/schema";
 import type { ChannelGateway } from "../gateway";
 import type { RoutineService } from "../routines/service";
 import { TaskEventRepository, TaskStore } from "../database/repositories";
-import { readRemoteTaskEvent, upsertRemoteShadowTask } from "./remote-task-shadow";
+import type { AttentionDevice } from "../../shared/attention";
+import { setupRemoteSessionHandlers } from "../ipc/remote-session-handlers";
+import { readTaskSnapshot, taskListingFields } from "./task-snapshot";
+import { RemoteSessions, waitingSessionNotice } from "./remote-sessions";
 import { SearchProviderFactory } from "../agent/search";
 import { configureLlmFromControlPlaneParams, getControlPlaneLlmStatus } from "./llm-configure";
 import { checkTailscaleAvailability, getExposureStatus } from "../tailscale";
@@ -164,6 +167,17 @@ export interface ControlPlaneMethodDeps {
   dbManager: DatabaseManager;
   channelGateway?: ChannelGateway;
   getRoutineService?: () => RoutineService | null;
+  /** What sessions of paired computers change for the person at this one. */
+  onRemoteSessions?: {
+    /** What waits for them, or whether it can be reached, changed. */
+    changed(): void;
+    waiting(
+      taskId: string,
+      kind: "approval" | "question",
+      notice: { title: string; message: string },
+    ): void;
+    settled(taskId: string): void;
+  };
 }
 
 let controlPlaneDeps: ControlPlaneMethodDeps | null = null;
@@ -574,63 +588,6 @@ export async function findManagedRemoteDeviceByNodeId(
   return match;
 }
 
-async function getDefaultLocalWorkspaceId(db: Any): Promise<string | undefined> {
-  const workspaceRepo = new WorkspaceRepository(db);
-  return (await workspaceRepo.findAll())[0]?.id;
-}
-
-/** Normalize path for cross-machine comparison (trim, unify slashes, remove trailing slash). */
-function normalizePathForMatch(p: string): string {
-  return (
-    path
-      .normalize(
-        String(p || "")
-          .trim()
-          .replace(/\\/g, "/"),
-      )
-      .replace(/\/+$/, "") || ""
-  );
-}
-
-/** Case-insensitive path equality for cross-platform workspace matching (macOS/Windows). */
-function pathsMatch(a: string, b: string): boolean {
-  const na = normalizePathForMatch(a);
-  const nb = normalizePathForMatch(b);
-  if (na === nb) return true;
-  if (process.platform === "darwin" || process.platform === "win32") {
-    return na.toLowerCase() === nb.toLowerCase();
-  }
-  return false;
-}
-
-/**
- * Resolve the local workspace ID for a remote task by matching remote workspace path to a local workspace.
- * Falls back to the default (most recently used) local workspace when no path match is found.
- */
-async function resolveLocalWorkspaceIdForRemoteTask(
-  db: Any,
-  remoteWorkspaces: Array<{ id?: string; path?: string }>,
-  remoteTask: { workspaceId?: string },
-  fallbackWorkspaceId: string | undefined,
-): Promise<string | undefined> {
-  const workspaceRepo = new WorkspaceRepository(db);
-  const remoteWorkspaceId = remoteTask?.workspaceId;
-  if (!remoteWorkspaceId) return fallbackWorkspaceId;
-
-  const remoteWorkspace = remoteWorkspaces.find((w) => w.id === remoteWorkspaceId);
-  const remotePath = remoteWorkspace?.path;
-  if (!remotePath || typeof remotePath !== "string") return fallbackWorkspaceId;
-
-  const normalizedRemote = normalizePathForMatch(remotePath);
-  if (!normalizedRemote) return fallbackWorkspaceId;
-
-  const localWorkspaces = (await workspaceRepo.findAll()).filter(
-    (w) => !w.isTemp && !isTempWorkspaceId(w.id),
-  );
-  const match = localWorkspaces.find((w) => pathsMatch(w.path, remotePath));
-  return match?.id ?? fallbackWorkspaceId;
-}
-
 function isActiveTaskStatus(status?: string): boolean {
   return !!status && ACTIVE_TASK_STATUSES.has(status);
 }
@@ -685,7 +642,7 @@ async function getLocalConfigSnapshot(): Promise<Any> {
   const allWorkspaces = (await workspaceRepo.findAll()).filter(
     (workspace) => !workspace.isTemp && !isTempWorkspaceId(workspace.id),
   );
-  const allLocalTasks = (await taskRepo.findAll(250, 0)).filter(
+  const allLocalTasks = (await taskRepo.findAll(250, 0, { localOnly: true })).filter(
     (task) => !task.targetNodeId || isLocalManagedDeviceIdentifier(task.targetNodeId),
   );
   const byStatus = allLocalTasks.reduce(
@@ -775,70 +732,8 @@ async function getLocalStorageSummary(db: Any): Promise<{
   };
 }
 
-const REMOTE_TASK_SYNC_LIMIT = 200;
-
-async function syncRemoteShadowTasksForNode(nodeId: string): Promise<void> {
-  if (!controlPlaneDeps?.dbManager) return;
-  const remoteDevice = await findManagedRemoteDeviceByNodeId(nodeId);
-  if (!remoteDevice) return;
-
-  const fleetManager = getFleetConnectionManager();
-  const remoteClient = fleetManager?.getClient(remoteDevice.id);
-  const status = fleetManager?.getStatus(remoteDevice.id);
-  if (!remoteClient || status?.state !== "connected") return;
-
-  const db = controlPlaneDeps.dbManager.getDatabase();
-  const fallbackWorkspaceId = await getDefaultLocalWorkspaceId(db);
-  if (!fallbackWorkspaceId) return;
-
-  try {
-    const [taskRes, workspaceRes] = await Promise.all([
-      remoteClient.request(Methods.TASK_LIST, { limit: REMOTE_TASK_SYNC_LIMIT, offset: 0 }),
-      remoteClient.request(Methods.WORKSPACE_LIST, undefined, 5000),
-    ]);
-    const remoteTasks = Array.isArray((taskRes as Any)?.tasks) ? (taskRes as Any).tasks : [];
-    const remoteWorkspaces = Array.isArray((workspaceRes as Any)?.workspaces)
-      ? (workspaceRes as Any).workspaces
-      : [];
-    const repo = new TaskRepository(db);
-    const targetNodeId = remoteDevice.taskNodeId || `remote-gateway:${remoteDevice.id}`;
-    const targetNodeAliases = await getManagedRemoteNodeAliases(remoteDevice);
-    const remoteTaskIds: string[] = [];
-    let oldestFetchedCreatedAt: number | undefined;
-    for (const remoteTask of remoteTasks) {
-      if (typeof remoteTask?.id === "string" && remoteTask.id.trim()) {
-        remoteTaskIds.push(remoteTask.id.trim());
-      }
-      if (typeof remoteTask?.createdAt === "number" && Number.isFinite(remoteTask.createdAt)) {
-        oldestFetchedCreatedAt =
-          oldestFetchedCreatedAt === undefined
-            ? remoteTask.createdAt
-            : Math.min(oldestFetchedCreatedAt, remoteTask.createdAt);
-      }
-      const workspaceId = await resolveLocalWorkspaceIdForRemoteTask(
-        db,
-        remoteWorkspaces,
-        remoteTask,
-        fallbackWorkspaceId,
-      );
-      if (workspaceId) {
-        await upsertRemoteShadowTask(db, workspaceId, targetNodeId, remoteTask);
-      }
-    }
-
-    // Only prune rows that are guaranteed to be covered by the first page of remote tasks.
-    if (remoteTasks.length === 0) {
-      await repo.pruneByTargetNodeIds(targetNodeAliases, []);
-    } else if (oldestFetchedCreatedAt !== undefined) {
-      await repo.pruneByTargetNodeIds(targetNodeAliases, remoteTaskIds, oldestFetchedCreatedAt);
-    }
-  } catch (error) {
-    console.warn(`[ControlPlane] Failed to sync remote task list for ${remoteDevice.id}:`, error);
-  }
-}
-
 async function listLocalDeviceTasks(taskRepo: TaskRepository, limit = 50): Promise<Task[]> {
-  return (await taskRepo.findAll(Math.max(limit * 3, limit), 0))
+  return (await taskRepo.findAll(Math.max(limit * 3, limit), 0, { localOnly: true }))
     .filter((task) => !task.targetNodeId || isLocalManagedDeviceIdentifier(task.targetNodeId))
     .slice(0, limit);
 }
@@ -852,9 +747,10 @@ async function listTasksForNode(nodeId: string): Promise<Task[]> {
     return listLocalDeviceTasks(taskRepo, 50);
   }
 
-  await syncRemoteShadowTasksForNode(nodeId);
   const remoteDevice = await findManagedRemoteDeviceByNodeId(nodeId);
   if (!remoteDevice) return [];
+  if (getFleetConnectionManager()?.getStatus(remoteDevice.id).state === "connected")
+    await remoteSessions?.sync.sync(remoteDevice.id);
   const aliases = await getManagedRemoteNodeAliases(remoteDevice);
   return taskRepo.findByTargetNodeIds(aliases, 50);
 }
@@ -1151,22 +1047,6 @@ async function buildRemoteManagedDeviceSummary(
         ? (accountResult.value as Any).accounts
         : [];
     }
-
-    if (db) {
-      const fallbackWorkspaceId = await getDefaultLocalWorkspaceId(db);
-      const targetNodeId = device.taskNodeId || `remote-gateway:${device.id}`;
-      for (const task of taskSnapshot) {
-        const workspaceId = await resolveLocalWorkspaceIdForRemoteTask(
-          db,
-          workspaces,
-          task,
-          fallbackWorkspaceId,
-        );
-        if (workspaceId) {
-          await upsertRemoteShadowTask(db, workspaceId, targetNodeId, task);
-        }
-      }
-    }
   }
 
   const total =
@@ -1297,27 +1177,41 @@ async function listManagedDevicesForRenderer(): Promise<ManagedDevice[]> {
   return [local, ...remotes];
 }
 
-async function forwardRemoteTaskEvent(deviceId: string, payload: unknown): Promise<void> {
-  if (!controlPlaneDeps?.dbManager) return;
-  const device = listStoredManagedDevices().find((d) => d.id === deviceId);
-  if (!device) return;
-  try {
-    const db = controlPlaneDeps.dbManager.getDatabase();
-    const event = await readRemoteTaskEvent(
-      db,
-      device.taskNodeId || `remote-gateway:${device.id}`,
-      payload as Parameters<typeof readRemoteTaskEvent>[2],
-      async (taskId) => {
-        const client = getFleetConnectionManager()?.getClient(deviceId);
-        const response = await client?.request<{ task?: Task }>(Methods.TASK_GET, { taskId }, 5000);
-        return response?.task;
-      },
-    );
-    if (event && mainWindowRef && !mainWindowRef.isDestroyed())
-      mainWindowRef.webContents.send(IPC_CHANNELS.TASK_EVENT, { ...event, deviceId });
-  } catch (error) {
-    console.error("[RemoteGateway] Failed to refresh remote task:", error);
-  }
+let remoteSessions: RemoteSessions | null = null;
+
+function startRemoteSessions(deps: ControlPlaneMethodDeps): RemoteSessions {
+  remoteSessions?.stop();
+  remoteSessions = new RemoteSessions({
+    getDatabase: () => deps.dbManager.getDatabase(),
+    listDevices: listStoredManagedDevices,
+    nodeAliases: getManagedRemoteNodeAliases,
+    getStatus: (deviceId) => getFleetConnectionManager()?.getStatus(deviceId),
+    request: async (deviceId, method, params, timeoutMs) => {
+      const client = getFleetConnectionManager()?.getClient(deviceId);
+      if (!client) throw new Error("This computer can't be reached now.");
+      return client.request(method, params, timeoutMs);
+    },
+    send: (channel, payload) => {
+      if (mainWindowRef && !mainWindowRef.isDestroyed())
+        mainWindowRef.webContents.send(channel, payload);
+    },
+    onAttentionChanged: () => deps.onRemoteSessions?.changed(),
+    onWaiting: (session) =>
+      deps.onRemoteSessions?.waiting(session.taskId, session.kind, waitingSessionNotice(session)),
+    onSettled: (taskId) => deps.onRemoteSessions?.settled(taskId),
+  });
+  return remoteSessions;
+}
+
+/** The paired computers as the "needs you" queue has to know them. */
+export function listAttentionDevices(): AttentionDevice[] {
+  return listStoredManagedDevices().map((device) => ({
+    id: device.id,
+    name: device.name,
+    taskNodeId: device.taskNodeId,
+    clientId: device.clientId,
+    offline: getFleetConnectionManager()?.getStatus(device.id).state !== "connected",
+  }));
 }
 
 function ensureFleetManager() {
@@ -1332,6 +1226,7 @@ function ensureFleetManager() {
           status,
         });
       }
+      remoteSessions?.onConnectionChanged(deviceId);
     },
     onEvent: ({ deviceId, event, payload, status }) => {
       if (mainWindowRef && !mainWindowRef.isDestroyed()) {
@@ -1345,11 +1240,10 @@ function ensureFleetManager() {
         });
       }
       if (event === Events.TASK_EVENT) {
-        // Forwarding reads the task through the async storage facade; the listener stays
-        // synchronous, as before.
-        void forwardRemoteTaskEvent(deviceId, payload).catch(() => undefined);
+        void remoteSessions?.onTaskEvent(deviceId, payload);
       }
     },
+    onDevicesChanged: () => void remoteSessions?.onDevicesChanged(),
     onTunnelStateChange: ({ deviceId, status, error }) => {
       if (mainWindowRef && !mainWindowRef.isDestroyed()) {
         mainWindowRef.webContents.send(IPC_CHANNELS.REMOTE_GATEWAY_EVENT, {
@@ -1895,6 +1789,7 @@ function sanitizeTaskListParams(params: unknown): {
   limit: number;
   offset: number;
   workspaceId?: string;
+  includeArchived: boolean;
 } {
   const p = parameterRecord(params);
   const rawLimit =
@@ -1904,7 +1799,12 @@ function sanitizeTaskListParams(params: unknown): {
   const limit = Math.min(Math.max(rawLimit, 1), 500);
   const offset = Math.max(rawOffset, 0);
   const workspaceId = typeof p.workspaceId === "string" ? p.workspaceId.trim() : "";
-  return { limit, offset, ...(workspaceId ? { workspaceId } : {}) };
+  return {
+    limit,
+    offset,
+    includeArchived: p.includeArchived !== false,
+    ...(workspaceId ? { workspaceId } : {}),
+  };
 }
 
 function sanitizeApprovalListParams(params: unknown): {
@@ -3060,6 +2960,7 @@ export function registerTaskAndWorkspaceMethods(
     priority: task.priority,
     labels: task.labels,
     dueDate: task.dueDate,
+    ...taskListingFields(task),
   });
 
   const redactChannelForRead = (
@@ -3577,7 +3478,7 @@ export function registerTaskAndWorkspaceMethods(
   server.registerMethod(Methods.TASK_GET, async (client, params) => {
     requireScope(client, "read");
     const { taskId } = sanitizeTaskIdParams(params);
-    const task = await taskRepo.findById(taskId);
+    const task = await readTaskSnapshot(db, taskId);
     if (!task) {
       throw { code: ErrorCodes.INVALID_PARAMS, message: `Task not found: ${taskId}` };
     }
@@ -3586,11 +3487,13 @@ export function registerTaskAndWorkspaceMethods(
 
   server.registerMethod(Methods.TASK_LIST, async (client, params) => {
     requireScope(client, "read");
-    const { limit, offset, workspaceId } = sanitizeTaskListParams(params);
+    const { limit, offset, workspaceId, includeArchived } = sanitizeTaskListParams(params);
+    // Sessions of computers paired with this one are theirs to list.
+    const localOnly = true;
 
     if (workspaceId) {
-      const total = await taskRepo.countByWorkspace(workspaceId);
-      const tasks = await taskRepo.findByWorkspace(workspaceId, limit, offset);
+      const total = await taskRepo.countByWorkspace(workspaceId, { localOnly });
+      const tasks = await taskRepo.findByWorkspace(workspaceId, limit, offset, { localOnly });
       return {
         tasks: isAdminClient(client) ? tasks : tasks.map(redactTaskForRead),
         total,
@@ -3599,7 +3502,10 @@ export function registerTaskAndWorkspaceMethods(
       };
     }
 
-    const tasks = await taskRepo.findAll(limit, offset);
+    const tasks = await taskRepo.findAll(limit, offset, {
+      localOnly,
+      includeArchivedSessions: includeArchived,
+    });
     return { tasks: isAdminClient(client) ? tasks : tasks.map(redactTaskForRead), limit, offset };
   });
 
@@ -4100,6 +4006,7 @@ export function setupControlPlaneHandlers(
   // Initialize settings managers
   ControlPlaneSettingsManager.initialize();
   TailscaleSettingsManager.initialize();
+  if (deps) setupRemoteSessionHandlers(startRemoteSessions(deps), () => mainWindowRef);
   ensureFleetManager();
 
   runCoordinator?.close();
@@ -5033,10 +4940,8 @@ export function setupControlPlaneHandlers(
             error:
               "Remote task identity is unconfirmed. Check the original device before retrying.",
           };
-        const stored = await upsertRemoteShadowTask(
-          db,
-          localWorkspaceId,
-          remoteDevice.taskNodeId || `remote-gateway:${remoteDevice.id}`,
+        const row = await remoteSessions?.sync.add(
+          remoteDevice.id,
           {
             ...remoteTask,
             id,
@@ -5044,8 +4949,9 @@ export function setupControlPlaneHandlers(
             prompt: params.prompt,
             title: remoteTask?.title || params.prompt.slice(0, 80),
           },
+          localWorkspaceId,
         );
-        if (stored === "unrelated")
+        if (!row)
           return {
             ok: false,
             error: "Remote task could not be linked. Check the original device before retrying.",
@@ -5150,6 +5056,8 @@ export async function shutdownControlPlane(): Promise<void> {
   shutdownSSHTunnelManager();
 
   // Shutdown fleet-managed remote clients
+  remoteSessions?.stop();
+  remoteSessions = null;
   shutdownFleetConnectionManager();
 
   // Shutdown ACP registry

@@ -339,6 +339,28 @@ describe("AttentionService", () => {
     expect(snapshot.items[0].place.label).toBe("Another device");
   });
 
+  it("counts a paired computer's session once, and only while it can be answered", async () => {
+    const node = "remote-gateway:mini";
+    const waiting = { status: "blocked", terminalStatus: "awaiting_approval" } as const;
+    const recent = [
+      task("root", { targetNodeId: node, title: "Release" }),
+      task("child", { targetNodeId: node, parentTaskId: "root", ...waiting }),
+    ];
+    const items = async (offline: boolean) =>
+      (
+        await new AttentionService(
+          sources({
+            listRecentTasks: async () => recent,
+            listDevices: async () => [{ id: "mini", name: "Mac mini", taskNodeId: node, offline }],
+          }),
+        ).snapshot()
+      ).items;
+    expect(await items(false)).toMatchObject([
+      { taskId: "root", title: "Release", place: { label: "Mac mini" } },
+    ]);
+    expect(await items(true)).toEqual([]);
+  });
+
   it("lists undoable memory changes as handled work, and reports a failing read", async () => {
     const change = (id: string, overrides = {}) => ({
       id,

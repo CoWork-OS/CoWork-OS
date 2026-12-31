@@ -68,6 +68,12 @@ export interface AttentionSetupDeps extends AttentionIpcDeps {
 }
 
 let sharedService: Pick<AttentionService, "snapshot"> | null = null;
+let sharedSignal: (() => void) | null = null;
+
+/** Something outside the daemon's events changed the queue, as on a paired computer. */
+export function notifyAttentionChanged(): void {
+  sharedSignal?.();
+}
 
 /** The queue the desktop app serves, so the browser host on the same profile can read it. */
 export function getAttentionService(): Pick<AttentionService, "snapshot"> | null {
@@ -88,5 +94,6 @@ export function setupAttentionHandlers(deps: AttentionSetupDeps): { notifyChange
     sendToSessionViews(deps.getMainWindow(), IPC_CHANNELS.ATTENTION_CHANGED);
   });
   for (const event of ATTENTION_DAEMON_EVENTS) deps.events.on(event, signal.trigger);
+  sharedSignal = signal.trigger;
   return { notifyChanged: signal.trigger };
 }

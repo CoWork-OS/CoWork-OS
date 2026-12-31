@@ -9037,7 +9037,9 @@ ${status.queuedCount > 0 ? `Queued task IDs: ${status.queuedTaskIds.join(", ")}`
     }
 
     // Find the last task for this session's workspace that failed or was cancelled
-    const tasks = await this.taskRepo.findByWorkspace(session!.workspaceId!);
+    const tasks = await this.taskRepo.findByWorkspace(session!.workspaceId!, undefined, undefined, {
+      localOnly: true,
+    });
     const lastFailedTask = tasks
       .filter((t: Task) => t.status === "failed" || t.status === "cancelled")
       .sort(
@@ -9085,7 +9087,9 @@ ${status.queuedCount > 0 ? `Queued task IDs: ${status.queuedTaskIds.join(", ")}`
       session = await this.sessionRepo.findById(sessionId);
     }
 
-    const tasks = await this.taskRepo.findByWorkspace(session!.workspaceId!);
+    const tasks = await this.taskRepo.findByWorkspace(session!.workspaceId!, undefined, undefined, {
+      localOnly: true,
+    });
     const recentTasks = tasks
       .sort((a: Task, b: Task) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
       .slice(0, 10);

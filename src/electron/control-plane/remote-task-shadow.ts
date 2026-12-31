@@ -3,35 +3,43 @@ import { getTaskEventStatus } from "../../shared/task-event-status-map";
 import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
 import type { Task, TaskEvent } from "../../shared/types";
 import { invalidateTaskRowReads } from "../database/repositories";
-import { TaskRepository } from "../database/repository-facades";
 import { controlPlaneStatements } from "./control-plane-statement-port";
+import type { RemoteShadowResult } from "./control-plane-sql";
 
-/** Only task.get, task.list or an acknowledged task.create can supply a shadow. */
-export async function upsertRemoteShadowTask(
+/**
+ * Store sessions as the computer they run on reports them. Only task.get, task.list or an
+ * acknowledged task.create can supply one. Results come back in the order of the sessions.
+ */
+export async function storeRemoteSessions(
   db: Database.Database,
-  workspaceId: string,
   nodeId: string,
-  task: Partial<Task>,
-) {
-  if (!task?.id) return "unrelated";
-  const saved = await controlPlaneStatements(db).unit("controlPlane_syncRemoteShadow", [
-    workspaceId,
+  sessions: Array<{ workspaceId: string; task: Partial<Task> }>,
+): Promise<RemoteShadowResult[]> {
+  if (sessions.length === 0) return [];
+  const results = (await controlPlaneStatements(db).unit("controlPlane_syncRemoteShadows", [
     nodeId,
-    {
-      id: task.id,
-      title: task.title,
-      prompt: task.prompt,
-      status: task.status,
-      ...taskRunSummaryFields(task),
-      error: task.error,
-      completedAt: task.completedAt,
-      createdAt: task.createdAt,
-      updatedAt: task.updatedAt,
-    },
+    sessions.map(({ workspaceId, task }) => ({
+      workspaceId,
+      task: {
+        id: task.id,
+        title: task.title,
+        prompt: task.prompt,
+        status: task.status,
+        ...taskRunSummaryFields(task),
+        error: task.error,
+        completedAt: task.completedAt,
+        createdAt: task.createdAt,
+        updatedAt: task.updatedAt,
+        parentTaskId: task.parentTaskId,
+        source: task.source,
+        // The rest of its settings only mean something on that computer.
+        ...(task.agentConfig?.botConversation ? { agentConfig: { botConversation: true } } : {}),
+      },
+    })),
     Date.now(),
-  ]);
-  if (saved === "stored") invalidateTaskRowReads(db);
-  return saved;
+  ])) as RemoteShadowResult[];
+  if (results.some(({ result }) => result === "stored")) invalidateTaskRowReads(db);
+  return results;
 }
 
 const LIFECYCLE_EVENTS = new Set([
@@ -48,29 +56,22 @@ const LIFECYCLE_EVENTS = new Set([
   "follow_up_completed",
 ]);
 
-/** Timeline events also carry statuses for steps, tools and approvals. A real
- * lifecycle event wakes a snapshot read, and even it cannot replace a newer run. */
-export async function readRemoteTaskEvent(
-  db: Database.Database,
-  nodeId: string,
-  event: TaskEvent,
-  loadTask: (taskId: string) => Promise<Task | undefined>,
-): Promise<TaskEvent | undefined> {
-  if (!event?.taskId || typeof event.type !== "string") return;
-  const repo = new TaskRepository(db);
-  const existing = await repo.findById(event.taskId);
-  if (!existing || existing.targetNodeId !== nodeId) return;
+/** The type an event had before it was put into a timeline envelope. */
+export function remoteEventType(event: TaskEvent): string {
   const legacy = event.legacyType ?? event.payload?.legacyType;
-  const type =
-    event.type.startsWith("timeline_") && typeof legacy === "string" ? legacy : event.type;
-  if (!LIFECYCLE_EVENTS.has(type)) return event;
-  const task = await loadTask(event.taskId);
-  if (!task || task.id !== event.taskId) return;
-  const stored = await upsertRemoteShadowTask(db, existing.workspaceId, nodeId, task);
-  if (stored !== "stored") return;
+  return event.type.startsWith("timeline_") && typeof legacy === "string" ? legacy : event.type;
+}
+
+/** Timeline events also carry statuses for steps, tools and approvals; only these tell of the run. */
+export function isRemoteLifecycleEvent(event: TaskEvent): boolean {
+  return LIFECYCLE_EVENTS.has(remoteEventType(event));
+}
+
+/** A lifecycle event with the state its session really has, which can be a newer run already. */
+export function withCurrentRun(event: TaskEvent, task: Task): TaskEvent {
   const run = { status: task.status, ...taskRunSummaryFields(task), completedAt: task.completedAt };
   if (
-    getTaskEventStatus(type, event.payload) !== task.status ||
+    getTaskEventStatus(remoteEventType(event), event.payload) !== task.status ||
     (event.payload?.runId && event.payload.runId !== task.runId) ||
     (event.payload?.runRevision !== undefined && event.payload.runRevision !== task.runRevision)
   ) {

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The final check, and any other helper that can only read, is no longer failed for not producing a file. Its own instructions mention file types such as PowerPoint, and it quotes the request it checks, so CoWork could demand a presentation from it that nobody had asked for. A task that asks for a presentation must still deliver one, and a check that cannot find the file still fails.
 - A task that has its work reviewed by a sub-agent, corrects it and has it checked again no longer fails on the way. A reviewer, which can only read, is told to report at once instead of waiting for the next version, and the task starts a new one for the second look. A step no longer fails for a file it can't write until its sub-agent is done, a picture that does not exist yet is reported as missing instead of as an access problem, and the final check no longer fails a task for a rule that only the plan had added, such as which reviewer approves. A reviewer that finds a fault in the final version still counts.
 
 ## [0.5.70]

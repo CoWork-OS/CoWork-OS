@@ -7,6 +7,8 @@
  * - Continuing never changes the model. Sending the conversation elsewhere is the person's choice.
  */
 
+import { isClaudeCodeRuntime } from "./claude-code-runtime";
+import { isPersonalRuntime, personalRuntimeName } from "./connected-agents";
 import { formatUsageLimitNoticeMessage } from "./runtime-notice-message";
 import type { Task } from "./types";
 
@@ -31,6 +33,11 @@ export const USAGE_LIMIT_TEXT =
 /** Plans that aren't a model provider's own name. */
 export const CHATGPT_PLAN = "chatgpt";
 export const CLAUDE_CODE_PLAN = "claude-code";
+const AGENT_PLAN = "agent:";
+/** The account behind an agent the person added, by the name they see. */
+export const agentPlan = (name: string): string => `${AGENT_PLAN}${name}`;
+export const agentOfPlan = (provider: string): string | undefined =>
+  provider.startsWith(AGENT_PLAN) ? provider.slice(AGENT_PLAN.length) : undefined;
 
 /** Resets are often rounded to a minute, and a request that comes too early is refused again. */
 export const AFTER_RESET_MS = 60_000;
@@ -49,7 +56,7 @@ export const MAX_USAGE_LIMITS = 200;
 
 /** What the main process learned from the refused request. */
 export interface UsageLimitHit {
-  /** A provider type, CHATGPT_PLAN or CLAUDE_CODE_PLAN. */
+  /** A provider type, CHATGPT_PLAN, CLAUDE_CODE_PLAN or an agentPlan. */
   provider: string;
   modelKey?: string;
   /** When it resets. Missing when the provider didn't say. */
@@ -126,7 +133,7 @@ export function limitReached(input: {
 }
 
 /**
- * Whether the person moved the session to another model since it was refused. Only their own
+ * Whether the person moved the session to another model or program since it was refused. Only their own
  * choice for this conversation counts; without one, the default may be written differently.
  */
 export function choseAnotherModel(
@@ -134,7 +141,14 @@ export function choseAnotherModel(
   wait: UsageLimitWait,
 ): boolean {
   const config = task?.agentConfig;
-  if (!config?.modelPinned || wait.provider === CLAUDE_CODE_PLAN) return false;
+  // In the person's own program, that program counts and not a model picked earlier.
+  if (isPersonalRuntime(config))
+    return (
+      wait.provider !==
+      (isClaudeCodeRuntime(config) ? CLAUDE_CODE_PLAN : agentPlan(personalRuntimeName(config)))
+    );
+  if (!config?.modelPinned) return false;
+  if (wait.provider === CLAUDE_CODE_PLAN || agentOfPlan(wait.provider) !== undefined) return true;
   const refused = wait.provider === CHATGPT_PLAN ? "openai" : wait.provider;
   return (
     (config.providerType !== undefined && config.providerType !== refused) ||

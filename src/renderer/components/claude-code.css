@@ -319,3 +319,13 @@
 .claude-code-ring-fill {
   stroke-linecap: round;
 }
+
+.claude-code-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

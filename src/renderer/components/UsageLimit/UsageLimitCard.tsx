@@ -111,6 +111,7 @@ export function UsageLimitCard({
   askable,
   switchedTo,
   onChooseModel,
+  onContinueWith,
 }: {
   wait: UsageLimitWait;
   /** False when the session's agent only takes messages the person sends. */
@@ -119,6 +120,11 @@ export function UsageLimitCard({
   switchedTo?: string;
   /** Opens this session's model picker; missing when it has none. */
   onChooseModel?: () => void;
+  /**
+   * Opens the review that continues this work with another agent or model. For sessions in the
+   * person's own program, which have no picker of CoWork's models here.
+   */
+  onContinueWith?: () => void;
 }) {
   const now = useNow();
   const { always } = useUsageLimits();
@@ -156,10 +162,20 @@ export function UsageLimitCard({
             {switchedTo ? "Continue now" : "Continue"}
           </button>
         )}
+        {onContinueWith && !switchedTo && (
+          <button
+            type="button"
+            className={canGoOnNow || next ? "notice-btn" : "notice-btn primary"}
+            disabled={busy}
+            onClick={onContinueWith}
+          >
+            Continue with…
+          </button>
+        )}
         {!next && !switchedTo && resetAhead && (
           <button
             type="button"
-            className="notice-btn primary"
+            className={onContinueWith ? "notice-btn" : "notice-btn primary"}
             disabled={busy}
             onClick={() => waitUntil()}
           >

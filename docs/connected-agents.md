@@ -107,7 +107,7 @@ CoWork's suggested replies, automatic titles and icons, and the watchdog's progr
 ## Limits
 
 - A message you send while the agent works waits until the turn is done.
-- CoWork shows no plan limits or context size for an agent.
+- CoWork shows no plan limits or context size for an agent. When an agent's error says that a usage limit was reached, the session offers [**Continue with…**](providers.md#when-a-plans-usage-limit-is-reached).
 - The agent keeps its own history. Deleting a session in CoWork does not delete it there, and a check can leave an empty conversation behind when the agent can't delete one.
 - Agents that an agent of CoWork starts by itself still use [acpx](acp-acpx-integration.md).
 

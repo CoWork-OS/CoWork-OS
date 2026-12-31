@@ -1,6 +1,11 @@
 import { getModelAccessDescriptor } from "./model-access";
 import type { LLMProviderType } from "./types";
-import { CHATGPT_PLAN, CLAUDE_CODE_PLAN, type UsageLimitWait } from "./usage-limit-wait";
+import {
+  agentOfPlan,
+  CHATGPT_PLAN,
+  CLAUDE_CODE_PLAN,
+  type UsageLimitWait,
+} from "./usage-limit-wait";
 
 /** "3:40 PM" today, "Mon 9:00 AM" this week, "Jan 4, 9:00 AM" later. Local time. */
 export function formatLimitTime(at: number, now = Date.now(), locale?: string): string {
@@ -31,6 +36,8 @@ export function formatWait(ms: number): string {
 export function planName(provider: string): string {
   if (provider === CHATGPT_PLAN) return "ChatGPT";
   if (provider === CLAUDE_CODE_PLAN) return "Claude Code";
+  const agent = agentOfPlan(provider);
+  if (agent !== undefined) return agent;
   return getModelAccessDescriptor(provider as LLMProviderType).name;
 }
 

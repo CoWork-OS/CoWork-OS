@@ -238,7 +238,7 @@ Without a fallback, a session that reaches its plan's usage limit stops at once 
 
 It is off until you ask for it in a session. To do it for all of them, turn on **Settings > AI & Models > Continue sessions after a usage limit resets**; it applies when the provider states a time. The session waits its turn when several are due, stops trying after three refusals in a row, and isn't started if CoWork opens more than 12 hours after the chosen time: you get a notification instead. Access settings and approvals stay as they are, so a request for your approval still waits for you.
 
-A session in Claude Code, or in an agent you added, runs only on messages you send yourself. There the card offers **Remind me when it resets** instead. An account that is out of credits has no reset to wait for, and CoWork says to check billing.
+A session in Claude Code, or in an agent you added, runs only on messages you send yourself. There the card offers **Remind me when it resets** instead, and **Continue with…**. That opens a review where you choose another agent or model, see what goes along and approve it. It creates a new session, keeps the original, and sends nothing until you send a message. CoWork never switches by itself. For an added agent the card appears only when the agent's error says that a usage limit was reached. An account that is out of credits has no reset to wait for, and CoWork says to check billing.
 
 ---
 

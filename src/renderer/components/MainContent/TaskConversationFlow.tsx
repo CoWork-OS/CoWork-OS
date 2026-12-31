@@ -4735,7 +4735,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   return conversationFlow;
 }, areTaskConversationFlowPropsEqual);
 
-function areTaskConversationFlowPropsEqual(
+/** The chat is drawn again only when one of these changes. List every new value it shows. */
+export function areTaskConversationFlowPropsEqual(
   prev: TaskConversationFlowProps,
   next: TaskConversationFlowProps,
 ): boolean {
@@ -4764,6 +4765,8 @@ function areTaskConversationFlowPropsEqual(
     prev.currentStep?.description === next.currentStep?.description &&
     prev.eventTitleMarkdownComponents === next.eventTitleMarkdownComponents &&
     prev.events === next.events &&
+    prev.shownSkillDraftIds === next.shownSkillDraftIds &&
+    prev.suggestedTasksEnabled === next.suggestedTasksEnabled &&
     prev.disclosureIntents === next.disclosureIntents &&
     prev.toggleDisclosureIntent === next.toggleDisclosureIntent &&
     prev.isChatTask === next.isChatTask &&

@@ -75,8 +75,9 @@ function opBytes(op: TimelineWriteOp): number {
  * shutdown, which commits everything) loses accepted non-milestone rows that neither side
  * committed yet. That is normally the batch in flight (`maxBatchOps`) and the rows of the
  * last `collectMs`; it can reach the high-water mark (`highWaterOps` rows or
- * `highWaterBytes`) when the worker falls behind, after which the host commits new rows itself. Milestones never fall in this window, and
- * an interrupted task resumes from the rows that were committed.
+ * `highWaterBytes`) when the worker falls behind, after which the host commits new rows
+ * itself. Milestones never fall in this window, and an interrupted task resumes from the
+ * rows that were committed.
  */
 export class TimelineWriter implements PendingTimelineWrites {
   private readonly options: typeof DEFAULTS & Pick<TimelineWriterOptions, "onEventsCommitted">;

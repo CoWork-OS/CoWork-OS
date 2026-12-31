@@ -34,6 +34,10 @@ function extractTextRuns(xml: string): string {
   return parts.join("").replace(/\s+/g, " ").trim();
 }
 
+const BLOCK_TAGS = /<(\/?)w:(p|tbl)(?=[\s/>])[^>]*>/g;
+export const DOCX_ROW_TAGS = /<(\/?)w:(tr)(?=[\s/>])[^>]*>/g;
+export const DOCX_CELL_TAGS = /<(\/?)w:(tc)(?=[\s/>])[^>]*>/g;
+
 interface DocxElement {
   name: string;
   xml: string;
@@ -42,16 +46,15 @@ interface DocxElement {
 }
 
 /**
- * The elements with one of these names (such as "p|tbl") that are not inside another of them.
+ * The elements with these tags that are not inside another of them.
  * Depth is tracked so that a table keeps the paragraphs and tables inside it, and an empty
  * `<w:p/>` (which Word writes for blank lines) does not run on into the element after it.
  */
-export function findTopLevelElements(xml: string, names: string): DocxElement[] {
+export function findTopLevelElements(xml: string, tags: RegExp): DocxElement[] {
   const elements: DocxElement[] = [];
-  const tagRegex = new RegExp(`<(/?)w:(${names})(?=[\\s/>])[^>]*>`, "g");
   let depth = 0;
   let start = 0;
-  for (const match of xml.matchAll(tagRegex)) {
+  for (const match of xml.matchAll(tags)) {
     if (match[0].endsWith("/>")) continue;
     if (!match[1]) {
       if (depth === 0) start = match.index;
@@ -69,8 +72,8 @@ export function findTopLevelElements(xml: string, names: string): DocxElement[] 
 
 /** A table inside a cell counts as text of that cell. */
 function parseTableRows(tableXml: string): string[][] {
-  return findTopLevelElements(tableXml, "tr").map((row) =>
-    findTopLevelElements(row.xml, "tc").map((cell) => extractTextRuns(cell.xml)),
+  return findTopLevelElements(tableXml, DOCX_ROW_TAGS).map((row) =>
+    findTopLevelElements(row.xml, DOCX_CELL_TAGS).map((cell) => extractTextRuns(cell.xml)),
   );
 }
 
@@ -82,7 +85,7 @@ export function parseDocxBlocksFromXml(xmlContent: string): ParsedDocxBlock[] {
 
   const bodyXml = bodyMatch[1];
   const bodyOffset = bodyMatch.index + bodyMatch[0].indexOf(bodyXml);
-  const elements = findTopLevelElements(bodyXml, "p|tbl");
+  const elements = findTopLevelElements(bodyXml, BLOCK_TAGS);
 
   return elements
     .map((element, index): ParsedDocxBlock | null => {

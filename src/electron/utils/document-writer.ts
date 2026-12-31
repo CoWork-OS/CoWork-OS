@@ -3,6 +3,8 @@ import * as fs from "fs/promises";
 import type { Paragraph, Table, TextRun } from "docx";
 import type { EditableDocumentBlock, EditableDocumentRun } from "../../shared/document-preview";
 import {
+  DOCX_CELL_TAGS,
+  DOCX_ROW_TAGS,
   DOCX_TEXT_NODE,
   findTopLevelElements,
   parseDocxBlocksFromXml,
@@ -195,12 +197,12 @@ function replaceTextRunsInXml(xml: string, text: string): string {
 
 function replaceTopLevelElements(
   xml: string,
-  name: string,
+  tags: RegExp,
   replace: (elementXml: string, index: number) => string,
 ): string {
   let next = "";
   let cursor = 0;
-  findTopLevelElements(xml, name).forEach((element, index) => {
+  findTopLevelElements(xml, tags).forEach((element, index) => {
     next += xml.slice(cursor, element.start) + replace(element.xml, index);
     cursor = element.end;
   });
@@ -208,8 +210,8 @@ function replaceTopLevelElements(
 }
 
 function replaceTableCellsInXml(xml: string, rows: string[][]): string {
-  return replaceTopLevelElements(xml, "tr", (rowXml, rowIndex) =>
-    replaceTopLevelElements(rowXml, "tc", (cellXml, cellIndex) =>
+  return replaceTopLevelElements(xml, DOCX_ROW_TAGS, (rowXml, rowIndex) =>
+    replaceTopLevelElements(rowXml, DOCX_CELL_TAGS, (cellXml, cellIndex) =>
       replaceTextRunsInXml(cellXml, rows[rowIndex]?.[cellIndex] || ""),
     ),
   );

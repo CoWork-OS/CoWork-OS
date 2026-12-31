@@ -73,7 +73,7 @@ const SOURCES: Record<string, readonly string[]> = {
   "automations:scheduled": ["ScheduledTasksSettings.tsx"],
   "automations:triggers": ["EventTriggersPanel.tsx", "EventGate/EventGateSettings.tsx"],
   "automations:hooks": ["HooksSettings.tsx"],
-  "automations:queue": ["QueueSettings.tsx", "WatchdogSettingsSection.tsx"],
+  "automations:queue": ["../i18n/en/queue.ts"],
   "automations:subconscious": ["SubconsciousSettingsPanel.tsx"],
   system: [
     'Settings.tsx#case "system":',

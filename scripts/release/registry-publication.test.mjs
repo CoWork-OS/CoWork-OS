@@ -11,6 +11,9 @@ import {
   redactPublishOutput,
   runCli,
 } from "./registry-publication.mjs";
+import { useQaTemp } from "../qa/qa-temp.mjs";
+
+useQaTemp();
 
 const bytes = Buffer.from("bundle");
 const otherBytes = Buffer.from("different bundle");

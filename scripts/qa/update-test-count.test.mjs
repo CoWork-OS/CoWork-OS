@@ -13,6 +13,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { TEST_COUNT_FILES, readStatedCounts } from "../update-test-count.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = resolve(import.meta.dirname, "../..");
 const script = "scripts/update-test-count.mjs";
@@ -26,8 +29,10 @@ function project(t, stated) {
     writeFileSync(resolve(directory, file), text);
   };
   for (const file of TEST_COUNT_FILES) write(file, `Before · ${stated} automated tests · after\n`);
-  mkdirSync(resolve(directory, "scripts"), { recursive: true });
-  copyFileSync(resolve(root, script), resolve(directory, script));
+  mkdirSync(resolve(directory, "scripts/qa"), { recursive: true });
+  for (const file of [script, "scripts/qa/qa-temp.mjs"]) {
+    copyFileSync(resolve(root, file), resolve(directory, file));
+  }
   return {
     write,
     read: (file) => readFileSync(resolve(directory, file), "utf8"),

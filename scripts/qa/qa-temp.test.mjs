@@ -7,7 +7,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { QA_TEMP_NAME, qaTempFolder } from "./qa-temp.mjs";
 
-const qa = fileURLToPath(new URL("./", import.meta.url));
+const root = fileURLToPath(new URL("../../", import.meta.url));
 let base;
 let checkout;
 const git = (...args) => execFileSync("git", ["-C", checkout, ...args], { stdio: "ignore" });
@@ -46,27 +46,52 @@ test("other systems, CI and a copy without git keep the system's folder", (t) =>
 test("removes only old runs", () => {
   const folder = onMac(checkout);
   const old = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000);
-  for (const name of ["cowork-old", "cowork-new", "other-old"]) {
+  for (const name of ["cowork-old", "cowork-new", "other-old", "other-new"]) {
     fs.mkdirSync(path.join(folder, name));
     if (name.endsWith("old")) fs.utimesSync(path.join(folder, name), old, old);
   }
   onMac(checkout);
-  assert.deepEqual(fs.readdirSync(folder).sort(), ["cowork-new", "other-old"]);
+  assert.deepEqual(fs.readdirSync(folder).sort(), ["cowork-new", "other-new"]);
 });
 
-test("every script with throwaway files uses the folder", () => {
-  const scripts = path.dirname(qa.replace(/\/$/, ""));
-  const missing = fs
-    .readdirSync(scripts, { recursive: true })
-    .map((name) => name.replaceAll(path.sep, "/"))
-    .filter((name) => /^(qa\/.*|[^/]*smoke[^/]*)\.(mjs|cjs)$/.test(name))
-    .filter((name) => !name.includes(".test.") && name !== "qa/qa-temp.mjs")
+test("a git hook's GIT_DIR doesn't choose the folder", (t) => {
+  const other = path.join(base, "hook", "other");
+  execFileSync("git", ["init", "-q", other]);
+  const before = process.env.GIT_DIR;
+  t.after(() => {
+    if (before === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = before;
+  });
+  process.env.GIT_DIR = path.join(other, ".git");
+  assert.equal(onMac(checkout), path.join(base, "projects", QA_TEMP_NAME));
+});
+
+test("every test and script with throwaway files uses the folder", () => {
+  // These prepare and publish a release, which only CI does.
+  const ciOnly = [
+    "scripts/release/package-bundle.mjs",
+    "scripts/release/registry-publication.mjs",
+    "scripts/prepare_macos_signing_ci.mjs",
+  ];
+  const missing = ["scripts", "tests"]
+    .flatMap((folder) =>
+      fs
+        .readdirSync(path.join(root, folder), { recursive: true })
+        .map((name) => `${folder}/${name.replaceAll(path.sep, "/")}`),
+    )
+    .filter((name) => /\.(mjs|cjs)$/.test(name) && !/\/qa-temp\./.test(name))
+    .filter((name) => !ciOnly.includes(name))
     .filter((name) => {
-      const source = fs.readFileSync(path.join(scripts, name), "utf8");
+      const source = fs.readFileSync(path.join(root, name), "utf8");
       // A steps file (one with a default export) runs inside drive-desktop.mjs, which calls it.
       if (/^export default /m.test(source)) return false;
       const makesFolder = /mkdtemp/.test(source) && /\btmpdir\(\)/.test(source);
       return makesFolder && !/useQaTemp\(\);$/m.test(source);
     });
   assert.deepEqual(missing, [], "Call useQaTemp() from qa-temp.mjs before making a folder");
+});
+
+test("Vitest uses the folder, also on CI's Macs", () => {
+  const config = fs.readFileSync(path.join(root, "vitest.config.mts"), "utf8");
+  assert.match(config, /^useQaTemp\(\{ ci: false \}\);$/m);
 });

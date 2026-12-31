@@ -1,5 +1,10 @@
 import os from "node:os";
 import { defineConfig } from "vitest/config";
+import { useQaTemp } from "./scripts/qa/qa-temp.mjs";
+
+// The workers inherit TMPDIR. CI's Macs use the folder too, so that a test that fails only there
+// fails in CI.
+useQaTemp({ ci: false });
 
 // CI stays at 4 workers to keep the full suite within its native-resource and shared-state
 // limits. Elsewhere use half the cores, from 4 up to 8: on a 16-core Mac, 8 workers took about

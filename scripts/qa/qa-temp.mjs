@@ -1,6 +1,6 @@
-// The temporary folder of QA runs that start real programs on a throwaway home folder.
+// The temporary folder of tests, QA runs and builds on a Mac.
 //
-// Such a run writes small scripts and starts them seconds later. In the system's temporary folder
+// Many of them start real programs on a throwaway home folder. Such a run writes small scripts and starts them seconds later. In the system's temporary folder
 // that looks like malware to antivirus software: Microsoft Defender interrupted a Mac's owner to
 // ask for one of these files. So on a Mac they go in a folder beside the main checkout, which an
 // exclusion for the projects folder already covers. Nothing here changes the antivirus software.
@@ -28,7 +28,12 @@ export function qaTempFolder({
     const gitFolder = execFileSync(
       "git",
       ["-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+      // A git hook sets GIT_DIR, which would win over -C.
+      {
+        encoding: "utf8",
+        env: { ...process.env, GIT_DIR: undefined, GIT_COMMON_DIR: undefined },
+        stdio: ["ignore", "pipe", "ignore"],
+      },
     ).trim();
     const folder = path.join(path.dirname(path.dirname(gitFolder)), QA_TEMP_NAME);
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -44,17 +49,16 @@ export function qaTempFolder({
 }
 
 /** Makes this process, and every program it starts with its TMPDIR, use that folder. */
-export function useQaTemp() {
-  process.env.TMPDIR = qaTempFolder();
+export function useQaTemp(options) {
+  process.env.TMPDIR = qaTempFolder(options);
 }
 
 /** A killed run can't clean up after itself, and macOS only clears its own temporary folder. */
 function removeOldRuns(folder) {
   for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !entry.name.startsWith("cowork-")) continue;
     const run = path.join(folder, entry.name);
     try {
-      if (Date.now() - fs.statSync(run).mtimeMs < KEEP_MS) continue;
+      if (Date.now() - fs.lstatSync(run).mtimeMs < KEEP_MS) continue;
       fs.rmSync(run, { recursive: true, force: true });
     } catch {
       // Another run may be removing it too.

@@ -6,6 +6,8 @@ const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 
+require("./qa-temp.mjs").useQaTemp();
+
 const script = path.join(__dirname, "run_human_battery.cjs");
 
 function run(args, env) {

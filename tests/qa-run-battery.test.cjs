@@ -8,6 +8,8 @@ const test = require("node:test");
 const JSZip = require("jszip");
 const { WebSocketServer } = require("ws");
 
+require("../scripts/qa/qa-temp.mjs").useQaTemp();
+
 const { PDFDocument } = require("pdf-lib");
 const {
   BoundedControlPlaneClient,

@@ -6,6 +6,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { useQaTemp } from "../qa/qa-temp.mjs";
+
+useQaTemp();
 
 // Unit tests for scripts/install-windows.ps1. The script is dot-sourced with
 // COWORK_INSTALL_SOURCE_ONLY=1 so its functions can be exercised on any

@@ -11,6 +11,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { useQaTemp } from "./qa/qa-temp.mjs";
+
+useQaTemp();
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 

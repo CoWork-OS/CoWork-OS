@@ -113,7 +113,7 @@ export class PactTools {
       {
         name: "pact_discover",
         description:
-          "Use when the user wants something done with a specific business (an order, booking, account, delivery or support question) to check whether that business has its own PACT agent CoWork can talk to. Give the business's own domain or the agent card URL the user supplied; never guess a business. Returns an opaque business_id, the permissions the business can ask for, and whether to use PACT or another route. Discovery sends nothing about the user.",
+          "Use when the user wants something done with a specific business (an order, booking, account, delivery or support question) to check whether that business has its own PACT agent CoWork OS can talk to. Give the business's own domain or the agent card URL the user supplied; never guess a business. Returns an opaque business_id, the permissions the business can ask for, and whether to use PACT or another route. Discovery sends nothing about the user.",
         input_schema: {
           type: "object",
           properties: {
@@ -137,7 +137,7 @@ export class PactTools {
       {
         name: "pact_send_message",
         description:
-          "Use to send one message to a business's PACT agent (from pact_discover) and get its reply. Write the message yourself from only the facts the business needs for this request (order number, dates); never paste the conversation, files, memory, credentials or card numbers. Set effect to 'inspect' for questions and lookups, 'change' for anything that changes the account (cancel, rebook, refund, update), or 'unknown'. List required_scopes from the business's permissions when the request needs account access. CoWork asks the user for approval and for sign-in on the business's own page when needed. If the result is outcome_unknown, do not retry another way; pass reconcile_operation_id later instead.",
+          "Use to send one message to a business's PACT agent (from pact_discover) and get its reply. Write the message yourself from only the facts the business needs for this request (order number, dates); never paste the conversation, files, memory, credentials or card numbers. Set effect to 'inspect' for questions and lookups, 'change' for anything that changes the account (cancel, rebook, refund, update), or 'unknown'. List required_scopes from the business's permissions when the request needs account access. CoWork OS asks the user for approval and for sign-in on the business's own page when needed. If the result is outcome_unknown, do not retry another way; pass reconcile_operation_id later instead.",
         input_schema: {
           type: "object",
           properties: {
@@ -187,7 +187,7 @@ export class PactTools {
       {
         name: "pact_get_conversation",
         description:
-          "Use to review an earlier PACT conversation with a business: the messages CoWork sent, the replies, and whether each reply carried verified evidence (a signed receipt). It is also where to find the operation_id of a request whose outcome is unknown, before passing it to pact_send_message as reconcile_operation_id.",
+          "Use to review an earlier PACT conversation with a business: the messages CoWork OS sent, the replies, and whether each reply carried verified evidence (a signed receipt). It is also where to find the operation_id of a request whose outcome is unknown, before passing it to pact_send_message as reconcile_operation_id.",
         input_schema: {
           type: "object",
           properties: {

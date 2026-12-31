@@ -1182,8 +1182,8 @@ export default function AutomationStudioPanel({
               <span className="studio-section-index">01</span>
               <h3>Describe the outcome</h3>
               <p>
-                CoWork creates an editable draft. It stays off until validation and scope review are
-                complete.
+                CoWork OS creates an editable draft. It stays off until validation and scope review
+                are complete.
               </p>
             </div>
             <div className="studio-prompt-input">
@@ -1793,7 +1793,7 @@ export default function AutomationStudioPanel({
                         <span>
                           <small>{node.kind}</small>
                           <strong>{node.name}</strong>
-                          <em>{operation?.provider || "CoWork"}</em>
+                          <em>{operation?.provider || "CoWork OS"}</em>
                           {incomingEdge?.sourcePort === "true" && (
                             <b className="studio-branch-label branch-true">Yes branch</b>
                           )}

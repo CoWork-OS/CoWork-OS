@@ -77,7 +77,7 @@ function generateSkillId(description: string): string {
  */
 function generatePromptTemplate(candidate: PromotionCandidate): string {
   const lines = [
-    `You are performing a task pattern that CoWork observed completing successfully ${candidate.executionCount} times.`,
+    `You are performing a task pattern that CoWork OS observed completing successfully ${candidate.executionCount} times.`,
     ``,
     `Task pattern: ${candidate.pattern}`,
     ``,

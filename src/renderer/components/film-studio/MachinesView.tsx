@@ -318,9 +318,9 @@ export function MachinesView({
           title={`Remove ${added.name} from the list?`}
           message={
             (added.runningJobs > 0
-              ? "CoWork can no longer follow its jobs or bring their files back. "
+              ? "CoWork OS can no longer follow its jobs or bring their files back. "
               : "") +
-            "CoWork forgets its address and settings. If the machine still runs at its provider, it goes on costing money until you end it there."
+            "CoWork OS forgets its address and settings. If the machine still runs at its provider, it goes on costing money until you end it there."
           }
           confirmLabel="Remove"
           danger
@@ -439,7 +439,7 @@ function RenderList({
           {onNew
             ? !movie
               ? "Run a command on a Linux machine, follow the log and retrieve files here."
-              : "None yet. A render goes on when CoWork is closed, and its frames come back to the shot."
+              : "None yet. A render goes on when CoWork OS is closed, and its frames come back to the shot."
             : "None in the last day. Open a project to start one."}
         </p>
       ) : (
@@ -722,7 +722,7 @@ function MonthLimitDialog({
     <Dialog
       size="sm"
       title="Monthly limit"
-      description="CoWork rents no machine that could pass it. It ends none that already runs."
+      description="CoWork OS rents no machine that could pass it. It ends none that already runs."
       onClose={onClose}
       onSubmit={() => void save()}
       footer={

@@ -10,7 +10,7 @@ export class MachineActivity {
   async write<T>(machineId: string, work: () => Promise<T>): Promise<T> {
     if (this.checking.has(machineId)) {
       throw new Error(
-        "CoWork is checking this machine before shutdown. Try again if it stays open.",
+        "CoWork OS is checking this machine before shutdown. Try again if it stays open.",
       );
     }
     this.writers.set(machineId, (this.writers.get(machineId) ?? 0) + 1);

@@ -175,7 +175,7 @@ export class RpcConnection {
           id,
           error: {
             code: known ? error.code : -32603,
-            message: known ? error.message : "CoWork could not answer this request.",
+            message: known ? error.message : "CoWork OS could not answer this request.",
           },
         });
       }

@@ -12,13 +12,13 @@ metadata:
 This CoWork OS bundled port is based on the upstream Hermes Agent `unbroker` skill:
 https://github.com/NousResearch/hermes-agent/tree/main/optional-skills/security/unbroker
 
-CoWork runtime mapping:
+CoWork OS runtime mapping:
 
-- Treat `terminal` as CoWork's shell/run_command capability.
-- Treat `web_extract` as CoWork web search, fetch, or extraction tools.
-- Treat `browser_*` as the available CoWork browser automation tools.
-- Treat `delegate_task` as CoWork multi-agent orchestration when available.
-- Treat `cronjob` as CoWork scheduling/automation.
+- Treat `terminal` as CoWork OS's shell/run_command capability.
+- Treat `web_extract` as CoWork OS web search, fetch, or extraction tools.
+- Treat `browser_*` as the available CoWork OS browser automation tools.
+- Treat `delegate_task` as CoWork OS multi-agent orchestration when available.
+- Treat `cronjob` as CoWork OS scheduling/automation.
 - The Python engine stores data under `$PDD_DATA_DIR` when set. Otherwise it prefers
   `$COWORK_HOME/unbroker`, then `$COWORK_USER_DATA_DIR/unbroker`, then the upstream legacy
   `$HERMES_HOME/unbroker` / `~/.hermes/unbroker` path.
@@ -36,7 +36,7 @@ person controls.
 The Python CLI (`scripts/pdd.py`) owns the deterministic state - config, dossiers + consent, the
 broker database, tier planning, the ledger, drafts, reports, **email sending (SMTP), verification-link
 polling (IMAP), and the autonomous action queue (`next`)**. You (the agent) do the scanning,
-form-driving, parallel work, and scheduling with the matching CoWork tools.
+form-driving, parallel work, and scheduling with the matching CoWork OS tools.
 
 ## Autonomy contract
 
@@ -103,7 +103,7 @@ Before running any command, read [references/operations.md](references/operation
    `confirm_first` in `assisted` mode.
 
 4. **Scanning (when `next` says so).** For `fanout_scan`: run `$PDD fanout <subject>` and **spawn one
-   CoWork subagent per `batch`, in parallel when multi-agent tools are available, passing that batch's ready-made `brief`** - do
+   CoWork OS subagent per `batch`, in parallel when multi-agent tools are available, passing that batch's ready-made `brief`** - do
    not scan all brokers yourself sequentially. For `scan_inline`: scan the few brokers yourself.
    Either way, each broker gets **every** `search_vectors` entry via the `references/methods.md`
    ladder (web extraction -> `site:` probe -> browser automation -> stealth-capable browser/scraping), a 404 is INCONCLUSIVE
@@ -127,7 +127,7 @@ Before running any command, read [references/operations.md](references/operation
      record declares; `next` picks the kind from residency - never claim CCPA/GDPR for someone who
      can't). In **browser** mode it returns a recipient-locked `compose` payload: compose a new
      message to `compose.to` with `compose.subject`/`compose.body` exactly in the operator's webmail
-     via CoWork browser tools and send (no password); in **programmatic** mode it SMTP-sends. `next` also
+     via CoWork OS browser tools and send (no password); in **programmatic** mode it SMTP-sends. `next` also
      routes human-gated forms (phone-callback/gov-ID) through a broker's deletion email when one
      exists - the **rescue lane** (verified Whitepages pattern). Draft-only falls back to
      `render-email` + a digest entry.
@@ -146,9 +146,9 @@ Before running any command, read [references/operations.md](references/operation
    verifying re-scan shows the listing gone - never off the submission flow's own confirmation page.
 7. **Wrap up (once per run).** When `next` returns no actions: present `$PDD tasks <subject>` (the
    consolidated human digest) if non-empty, then `$PDD status <subject>`; if the Sheets tracker is
-   on, append `$PDD report <subject> --sheets` rows via CoWork's Google Sheets/Workspace capability.
+   on, append `$PDD report <subject> --sheets` rows via CoWork OS's Google Sheets/Workspace capability.
 8. **Schedule the next wake-up.** `next` returns `next_wake_at` (earliest due re-check). Create ONE
-   CoWork scheduled automation that re-runs this skill's loop for the subject (a prompt like: _"run the
+   CoWork OS scheduled automation that re-runs this skill's loop for the subject (a prompt like: _"run the
    unbroker loop for <subject_id>: `$PDD next` and execute all actions"_). Processing
    windows, verification polls, and reappearance sweeps all flow through the same queue, so the case
    keeps advancing with zero human attention.
@@ -159,7 +159,7 @@ Apply the safety and recovery rules in [references/operations.md](references/ope
 
 ## Verification
 
-- In a CoWork source checkout, run `python3 -m unittest discover -s tests -v` from
+- In a CoWork OS source checkout, run `python3 -m unittest discover -s tests -v` from
   `resources/skills/unbroker` for the hermetic CLI smoke tests. Test sources are
   excluded from installed packages. The upstream Hermes test harness is not bundled;
   these tests cover consent, subject isolation and ledger transitions, not email/browser integration.

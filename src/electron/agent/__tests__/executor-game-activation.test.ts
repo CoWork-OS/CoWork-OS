@@ -298,11 +298,12 @@ describe("TaskExecutor game brief section", () => {
     executor.buildUnresolvedTestCommandNote = () => "";
     executor.notCheckedLedgerState = { render: () => "Not checked:\n- sound" };
     executor.toolRegistry = {
-      takePaidGenerationFooter: () => "Paid generation in this task (recorded by CoWork):\n- one",
+      takePaidGenerationFooter: () =>
+        "Paid generation in this task (recorded by CoWork OS):\n- one",
     };
     const text = executor.appendCompletionFooters("Done.", "");
     expect(text).toBe(
-      "Done.\n\nNot checked:\n- sound\n\nPaid generation in this task (recorded by CoWork):\n- one",
+      "Done.\n\nNot checked:\n- sound\n\nPaid generation in this task (recorded by CoWork OS):\n- one",
     );
   });
 });

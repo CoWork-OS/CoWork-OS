@@ -123,7 +123,7 @@ export async function captureFrontWindow(deps: WindowCaptureDeps): Promise<Windo
       ok: false,
       reason: "screen_recording",
       message:
-        "CoWork needs Screen Recording permission to capture a window. Turn it on in System Settings > Privacy & Security > Screen & System Audio Recording, then try again.",
+        "CoWork OS needs Screen Recording permission to capture a window. Turn it on in System Settings > Privacy & Security > Screen & System Audio Recording, then try again.",
     };
   }
   const front = await deps.resolveFrontmost().catch(() => null);
@@ -148,7 +148,7 @@ export async function captureFrontWindow(deps: WindowCaptureDeps): Promise<Windo
       ok: false,
       reason: noPictures ? "screen_recording" : "not_found",
       message: noPictures
-        ? "macOS gave CoWork no picture of the window. Check that CoWork has Screen Recording permission in System Settings > Privacy & Security > Screen & System Audio Recording, then try again."
+        ? "macOS gave CoWork OS no picture of the window. Check that CoWork OS has Screen Recording permission in System Settings > Privacy & Security > Screen & System Audio Recording, then try again."
         : "Could not find the window in front to capture.",
     };
   }

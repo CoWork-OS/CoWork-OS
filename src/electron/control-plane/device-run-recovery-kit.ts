@@ -45,7 +45,7 @@ export const nativeKitDialogs: KitDialogs = {
         : "Trust this kit and register this desktop?",
       detail:
         (save
-          ? "Anyone with both files and bucket access can manage assignments and read this run’s saved files. Use separate secure locations outside CoWork. Keep the unlock file offline."
+          ? "Anyone with both files and bucket access can manage assignments and read this run’s saved files. Use separate secure locations outside CoWork OS. Keep the unlock file offline."
           : "Use only a kit from the trusted run owner. This run can send work to your paired devices and this desktop can take over automatically.") +
         "\n\nRun " +
         runId +
@@ -73,7 +73,7 @@ export const nativeKitDialogs: KitDialogs = {
         const result = await dialog.showSaveDialog({
           title,
           filters,
-          defaultPath: "CoWork." + filters[0].extensions[0],
+          defaultPath: "CoWork OS." + filters[0].extensions[0],
           properties: ["createDirectory", "dontAddToRecent"],
         });
         return result.canceled ? undefined : result.filePath;

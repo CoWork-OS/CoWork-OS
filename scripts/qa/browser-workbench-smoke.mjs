@@ -558,7 +558,7 @@ try {
   });
 
   await step(
-    "alert and confirm are shown in the tab once CoWork's debugger is attached",
+    "alert and confirm are shown in the tab once CoWork OS's debugger is attached",
     async () => {
       await main.getByRole("tab", { name: /Fixture 1$/ }).click();
       const first = await guestFor("/page?n=1");
@@ -623,13 +623,13 @@ try {
     },
   );
 
-  await step("a CoWork approval is answered over the tab instead of a dialog", async () => {
+  await step("a CoWork OS approval is answered over the tab instead of a dialog", async () => {
     await main.getByRole("tab", { name: /Fixture 1$/ }).click();
     const approval = {
       id: "qa-approval-1",
       taskId: task.id,
       type: "network_access",
-      description: "Allow CoWork to use 127.0.0.1?",
+      description: "Allow CoWork OS to use 127.0.0.1?",
       details: { kind: "browser_use_domain_access", origin: site, browserSessionId: "default" },
       status: "pending",
       requestedAt: Date.now(),
@@ -924,7 +924,7 @@ try {
 
   await step("the new tab page offers an ask box, ideas and recent sites", async () => {
     await main.getByRole("button", { name: "New tab", exact: true }).click();
-    await main.getByLabel("Ask CoWork").waitFor({ timeout: 5000 });
+    await main.getByLabel("Ask CoWork OS").waitFor({ timeout: 5000 });
     await main.locator(".browser-newtab-idea").first().waitFor();
     await main.locator(".browser-newtab-site").first().waitFor();
     await main.screenshot({ path: path.join(outputDir, "new-tab.png") });
@@ -964,7 +964,7 @@ try {
   );
 
   await step(
-    "a click on the page while CoWork drives asks to take over; Take over pauses, Resume continues",
+    "a click on the page while CoWork OS drives asks to take over; Take over pauses, Resume continues",
     async () => {
       const service = (fn, input) =>
         desktop.evaluate(
@@ -977,7 +977,7 @@ try {
       await service((svc, i) => svc.beginDriving(i.taskId, "default", "browser_click"), {
         taskId: task.id,
       });
-      await main.getByText(/CoWork is using this tab/).waitFor({ timeout: 5000 });
+      await main.getByText(/CoWork OS is using this tab/).waitFor({ timeout: 5000 });
       if (engine === "native") {
         // A click on the page from the user: main stops it and the take-over bar asks.
         await desktop.evaluate(({ webContents }) => {
@@ -997,7 +997,7 @@ try {
         await main
           .locator(".browser-workbench-driving-shield")
           .click({ position: { x: 60, y: 60 } });
-        await main.getByText("CoWork is controlling this tab.").waitFor({ timeout: 5000 });
+        await main.getByText("CoWork OS is controlling this tab.").waitFor({ timeout: 5000 });
         await main
           .locator(".browser-workbench-driving-takeover")
           .getByRole("button", { name: "Take over" })
@@ -1006,27 +1006,27 @@ try {
       await waitFor(
         async () =>
           service((svc, i) => svc.isPausedByUser(i.taskId, "default"), { taskId: task.id }),
-        "CoWork to be paused",
+        "CoWork OS to be paused",
       );
       await main.getByText(/You have control/).waitFor({ timeout: 5000 });
-      await main.getByRole("button", { name: "Resume CoWork" }).click();
+      await main.getByRole("button", { name: "Resume CoWork OS" }).click();
       await waitFor(
         async () =>
           !(await service((svc, i) => svc.isPausedByUser(i.taskId, "default"), {
             taskId: task.id,
           })),
-        "CoWork to resume",
+        "CoWork OS to resume",
       );
       await service((svc, i) => svc.endDriving(i.taskId, "default"), { taskId: task.id });
       await waitFor(
-        async () => (await main.getByText(/CoWork is using this tab/).count()) === 0,
+        async () => (await main.getByText(/CoWork OS is using this tab/).count()) === 0,
         "the banner to clear",
       );
     },
   );
 
   await step(
-    "a sign-in page CoWork lands on shows the hand-back banner; Done dismisses it",
+    "a sign-in page CoWork OS lands on shows the hand-back banner; Done dismisses it",
     async () => {
       await desktop.evaluate(
         (_, input) =>
@@ -1186,7 +1186,7 @@ try {
   );
 
   if (engine === "native") {
-    await step("CoWork's cursor is drawn inside a native page", async () => {
+    await step("CoWork OS's cursor is drawn inside a native page", async () => {
       await main.getByRole("tab", { name: /Fixture 1$/ }).click();
       const first = await guestFor("/page?n=1");
       await desktop.evaluate(

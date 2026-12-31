@@ -115,7 +115,7 @@ export function DefinitionPreview({ definition }: { definition: PersonalAppDefin
                     {action.type === "gmail_draft"
                       ? "Gmail draft · review required"
                       : action.type === "reminder"
-                        ? "one-time CoWork reminder"
+                        ? "one-time CoWork OS reminder"
                         : "local text"}
                   </small>
                 </span>

@@ -355,7 +355,7 @@ describe("the shim for programs that speak over standard input", () => {
     await vi.waitFor(() => expect(lines).toHaveLength(2), 10_000);
     expect(lines[1]).toMatchObject({
       id: 2,
-      error: { message: expect.stringContaining("CoWork") },
+      error: { message: expect.stringContaining("CoWork OS") },
     });
     expect(JSON.stringify(lines) + errors).not.toContain(access.http.token);
   });

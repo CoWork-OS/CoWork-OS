@@ -58,7 +58,7 @@ function createSmallWindowExecutor(): Any {
   });
   executor.contextManager = new ContextManager("qwen3:8b", { contextWindowLimit: () => 16_384 });
   // About the size of the execution system prompt in the report (4.3K estimated tokens).
-  executor.systemPrompt = "You are CoWork. ".repeat(1_074);
+  executor.systemPrompt = "You are CoWork OS. ".repeat(1_074);
   return executor;
 }
 

@@ -347,7 +347,7 @@ export class GpuMachineTools {
       {
         name: "gpu_job_start",
         description:
-          "Start a long bash command on a GPU machine that keeps running after this call, even when CoWork " +
+          "Start a long bash command on a GPU machine that keeps running after this call, even when CoWork OS " +
           "closes. Use for renders, simulations, training and long builds. Returns a job_id. The machine costs " +
           "money by the hour: try the command on something small with gpu_run_command first, set max_hours " +
           "close to what the job needs, and make it print progress.",

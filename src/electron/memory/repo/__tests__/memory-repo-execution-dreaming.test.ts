@@ -57,9 +57,9 @@ function files(): Map<string, string> {
     ["me.md", "# About me\n\n- Prefers short answers [by: user; kind: preference]\n"],
     [
       "workspaces/billing.md",
-      "# Billing\n\n- CoWork workspace [by: user; workspace: ws-billing]\n",
+      "# Billing\n\n- CoWork OS workspace [by: user; workspace: ws-billing]\n",
     ],
-    ["workspaces/other.md", "# Other\n\n- CoWork workspace [by: user; workspace: ws-other]\n"],
+    ["workspaces/other.md", "# Other\n\n- CoWork OS workspace [by: user; workspace: ws-other]\n"],
   ]);
 }
 
@@ -229,7 +229,7 @@ describe("execution-backed dream lessons", () => {
     const changed = files();
     changed.set(
       "workspaces/billing.md",
-      "# Reassigned\n\n- CoWork workspace [by: user; workspace: ws-other]\n",
+      "# Reassigned\n\n- CoWork OS workspace [by: user; workspace: ws-other]\n",
     );
 
     const result = applyDreamOperations({

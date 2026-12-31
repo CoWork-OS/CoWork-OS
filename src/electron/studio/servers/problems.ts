@@ -62,14 +62,14 @@ export function explain(
     case "limit": {
       const until = resetsAt ? ` It resets at ${new Date(resetsAt).toLocaleString()}.` : "";
       const words = !until && detail ? ` ${program} says: ${detail}` : "";
-      return `The account "${place.account}" has reached its usage limit.${until}${words} CoWork did not switch to another account. Hand the messages over again after the reset.`;
+      return `The account "${place.account}" has reached its usage limit.${until}${words} CoWork OS did not switch to another account. Hand the messages over again after the reset.`;
     }
     case "session_gone":
       return `${SESSION_GONE} Hand the messages over again to start a new one; the messages of the project are still here.`;
     case "other_account":
       return `${OTHER_ACCOUNT} Hand the messages over again to start a new one with "${place.account}"; the messages of the project are still here.`;
     case "not_installed":
-      return `${program} is not installed on ${place.machine}, or CoWork can't find it there. Install it on the server, then check the account in Studio > Machines.`;
+      return `${program} is not installed on ${place.machine}, or CoWork OS can't find it there. Install it on the server, then check the account in Studio > Machines.`;
     default:
       return detail
         ? `${program} reported a problem: ${detail}`

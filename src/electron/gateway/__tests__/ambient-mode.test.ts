@@ -186,14 +186,14 @@ describe("Chat transcript outgoing_user formatting", () => {
   }
 
   it('labels outgoing_user as "Me"', () => {
-    expect(formatSpeaker("outgoing_user", "CoWork")).toBe("Me");
+    expect(formatSpeaker("outgoing_user", "CoWork OS")).toBe("Me");
   });
 
   it("labels outgoing as agent name", () => {
-    expect(formatSpeaker("outgoing", "CoWork")).toBe("CoWork");
+    expect(formatSpeaker("outgoing", "CoWork OS")).toBe("CoWork OS");
   });
 
   it('labels incoming as "User"', () => {
-    expect(formatSpeaker("incoming", "CoWork")).toBe("User");
+    expect(formatSpeaker("incoming", "CoWork OS")).toBe("User");
   });
 });

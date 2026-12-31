@@ -638,7 +638,7 @@ export class ClaudeCodeRunner {
       if (checked.refusal !== null) return { decision: "deny", reason: checked.refusal };
       // The person changed the access during the turn, or auto mode is not running after all.
       if (currentAccess() !== "auto" || event.permissionMode !== "auto") {
-        return { decision: "ask", reason: "The user decides this in CoWork." };
+        return { decision: "ask", reason: "The user decides this in CoWork OS." };
       }
       if (event.toolUseId) allow(event.toolUseId);
       return { decision: null, updatedInput: checked.input };
@@ -1126,7 +1126,7 @@ export class ClaudeCodeRunner {
       // Nothing may happen in the conversation before the checks have been seen in place.
       if (!started) return fail(claudeCodeErrors.unsafeStart("it began without reporting them"));
       if (options.checksMissing()) {
-        return fail(claudeCodeErrors.unsafeStart("CoWork's own checks are not running"));
+        return fail(claudeCodeErrors.unsafeStart("CoWork OS's own checks are not running"));
       }
       progress.clear();
       if (message.type === "assistant") onAssistant(message);
@@ -1181,7 +1181,7 @@ export class ClaudeCodeRunner {
             return fail(
               new ClaudeCodeError(
                 "crashed",
-                "Claude Code sent more output than CoWork accepts, so CoWork ended it.",
+                "Claude Code sent more output than CoWork OS accepts, so CoWork OS ended it.",
               ),
             );
           }

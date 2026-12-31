@@ -503,7 +503,7 @@ export function BoxSettings() {
             onChange={(e) => updateBrainSettings({ syncIntervalMinutes: Number(e.target.value) })}
           />
           <p className="settings-hint">
-            Minimum 5 minutes; the first run starts after CoWork connects to Box MCP.
+            Minimum 5 minutes; the first run starts after CoWork OS connects to Box MCP.
           </p>
         </div>
 

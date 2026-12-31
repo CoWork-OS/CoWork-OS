@@ -21,7 +21,7 @@ const appMacOS = join(appContents, "MacOS");
 const appExecutable = join(appMacOS, executableName);
 const bundleIdentifier =
   process.env.COWORK_LOCATION_HELPER_BUNDLE_IDENTIFIER || "com.cowork-os.location-helper";
-const appName = "CoWork Location Helper";
+const appName = "CoWork OS Location Helper";
 const pkgInfo = "APPL????\n";
 const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

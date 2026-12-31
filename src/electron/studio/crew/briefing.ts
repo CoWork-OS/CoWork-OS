@@ -156,7 +156,7 @@ function toolLines(input: BriefingInput): string[] {
     : "No GPU machine is open to the crew; ask the director when you need one.";
   if (input.onServer) {
     return [
-      "Tools: you reach the crew with the shell command `studio`. Besides those above: `studio send @light 'text'`, `studio wait 120` (only when you cannot go on without an answer), `studio release shot:s3`, `studio job status`. `studio --help` explains all of them. If it says that CoWork is not connected, go on with your work; a message you send is kept and delivered later.",
+      "Tools: you reach the crew with the shell command `studio`. Besides those above: `studio send @light 'text'`, `studio wait 120` (only when you cannot go on without an answer), `studio release shot:s3`, `studio job status`. `studio --help` explains all of them. If it says that CoWork OS is not connected, go on with your work; a message you send is kept and delivered later.",
       machines,
     ];
   }
@@ -173,7 +173,7 @@ export function buildBriefing(input: BriefingInput): string {
   const length = total > 0 ? `, ${formatFrameTime(total, film.fps)} long` : "";
   const write = (brief: string) =>
     [
-      `You are @${input.handle} in the crew of the film "${oneLine(film.name, 80)}". Several agents in different programs work on it and talk through one channel, CoWork Studio. The director is the person the film belongs to.`,
+      `You are @${input.handle} in the crew of the film "${oneLine(film.name, 80)}". Several agents in different programs work on it and talk through one channel, CoWork OS Studio. The director is the person the film belongs to.`,
       `Your job: ${clipText(input.role, ROLE_LENGTH) || "what the director asks you to do."}`,
       "",
       `Film: ${film.width} x ${film.height}, ${film.fps} fps${length}.`,
@@ -209,7 +209,7 @@ function projectBriefing(input: BriefingInput): string {
     input.items?.filter((item) => item.ownerSeatId === input.seatId && item.status !== "done") ??
     [];
   const instructions = [
-    `You are @${handle} on the ${STUDIO_PROFILES[project.kind ?? "general"].label.toLowerCase()} project "${oneLine(project.name, 80)}" in CoWork Studio. The human project owner is addressed as "director" in this channel.`,
+    `You are @${handle} on the ${STUDIO_PROFILES[project.kind ?? "general"].label.toLowerCase()} project "${oneLine(project.name, 80)}" in CoWork OS Studio. The human project owner is addressed as "director" in this channel.`,
     "Your role: " + (clipText(input.role, ROLE_LENGTH) || "follow the owner's brief."),
     onServer
       ? "Work in the current project folder on this Linux server. Local changes are separate. Name the files that must be retrieved."

@@ -106,7 +106,7 @@ export function resolveBusinessRoute(input: {
   if (!input.providerReady) {
     return fallback(
       "provider_not_ready",
-      "CoWork is not yet registered with this business's PACT provider.",
+      "CoWork OS is not yet registered with this business's PACT provider.",
     );
   }
   return { route: "pact", reason: "supported" };

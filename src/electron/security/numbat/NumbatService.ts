@@ -489,7 +489,7 @@ export class NumbatService {
     const policy = this.cachedPolicy;
     if (policy.ruleProfile === "recommended") {
       const recommended = this.recommendedRulesDir();
-      if (!recommended) throw new Error("CoWork recommended Numbat rules are missing");
+      if (!recommended) throw new Error("CoWork OS recommended Numbat rules are missing");
       args.push("--rules-dir", recommended);
     } else if (policy.ruleProfile === "custom") {
       this.validateRuleDirectories(policy.customRuleDirs);
@@ -506,7 +506,7 @@ export class NumbatService {
     const policy = this.cachedPolicy;
     if (policy.ruleProfile === "recommended") {
       const recommended = this.recommendedRulesDir();
-      if (!recommended) throw new Error("CoWork recommended Numbat rules are missing");
+      if (!recommended) throw new Error("CoWork OS recommended Numbat rules are missing");
       args.push("--rules-dir", recommended);
     } else if (policy.ruleProfile === "custom") {
       this.validateRuleDirectories(policy.customRuleDirs);
@@ -558,7 +558,7 @@ export class NumbatService {
     const policy = this.cachedPolicy;
     if (policy.ruleProfile === "recommended") {
       const recommended = this.recommendedRulesDir();
-      if (!recommended) throw new Error("CoWork recommended Numbat rules are missing");
+      if (!recommended) throw new Error("CoWork OS recommended Numbat rules are missing");
       args.push("--rules-dir", recommended);
     } else if (policy.ruleProfile === "custom") {
       this.validateRuleDirectories(policy.customRuleDirs);
@@ -663,7 +663,7 @@ export class NumbatService {
     }
     const recommendedRulesDir = this.recommendedRulesDir();
     if (policy.ruleProfile === "recommended" && !recommendedRulesDir) {
-      throw new Error("CoWork recommended Numbat rules are missing");
+      throw new Error("CoWork OS recommended Numbat rules are missing");
     }
     return await invokeNumbatHook({
       binary,

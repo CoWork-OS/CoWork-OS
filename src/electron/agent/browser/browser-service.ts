@@ -1575,7 +1575,7 @@ export class BrowserService {
       return {
         success: false,
         error:
-          "This tab was already open in the attached browser before CoWork connected; close it in the browser itself.",
+          "This tab was already open in the attached browser before CoWork OS connected; close it in the browser itself.",
       };
     }
     this.explicitlyClosedTabs.add(tabId);

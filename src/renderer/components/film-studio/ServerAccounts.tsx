@@ -109,7 +109,7 @@ export function ServerAccounts({
                         },
                         {
                           id: "remove",
-                          label: "Remove from CoWork…",
+                          label: "Remove from CoWork OS…",
                           icon: Trash2,
                           danger: true,
                           separated: true,
@@ -131,7 +131,7 @@ export function ServerAccounts({
       {removing && (
         <ConfirmDialog
           title={`Remove ${removing.label}?`}
-          message={`CoWork forgets it. The sign-in itself stays on ${removing.machineName}; sign out there if you want to end it.`}
+          message={`CoWork OS forgets it. The sign-in itself stays on ${removing.machineName}; sign out there if you want to end it.`}
           confirmLabel="Remove"
           danger
           onConfirm={() => {

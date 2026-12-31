@@ -269,7 +269,7 @@ export class ShadeformProvider implements CloudProvider {
       if (error instanceof ProviderError && error.kind === "conflict") {
         throw new ProviderError(
           "conflict",
-          "Shadeform can't end a machine while it is being set up. CoWork keeps trying.",
+          "Shadeform can't end a machine while it is being set up. CoWork OS keeps trying.",
         );
       }
       throw error;

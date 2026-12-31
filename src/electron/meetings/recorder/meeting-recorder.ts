@@ -45,7 +45,7 @@ export const RECORDER_MESSAGES = {
   notesStarted: "Writing notes in a new session",
   noProvider: "Set up speech-to-text in Settings > Voice first.",
   microphoneBlocked:
-    "CoWork can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone.",
+    "CoWork OS can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone.",
   noMicrophone: "No microphone found.",
   nothingRecorded: "Nothing was recorded.",
   saveFailed: "The meeting couldn't be saved. What was recorded is kept and saved next time.",

@@ -270,7 +270,7 @@ const END_MESSAGES: Record<Exclude<LiveEndReason, "error" | "cap">, string> = {
   idle: "The live session ended after a quiet while.",
   window_gone: "The window closed, so the live session ended.",
   provider_closed: "The voice connection closed, so the live session ended.",
-  app_quit: "CoWork quit, so the live session ended.",
+  app_quit: "CoWork OS quit, so the live session ended.",
 };
 
 function clip(text: string, max: number): string {
@@ -645,7 +645,7 @@ class LiveSession {
     this.checkNotEnding();
     const task = await this.deps.taskRepo.create({
       title: `Live · ${clip(target.appName, 60)}`,
-      prompt: `Live session in ${clip(target.appName, 60)}: CoWork worked in this app while you talked.`,
+      prompt: `Live session in ${clip(target.appName, 60)}: CoWork OS worked in this app while you talked.`,
       workspaceId,
       // Owned by this controller and never queued: no executor picks it up.
       status: "executing",
@@ -1165,7 +1165,7 @@ class LiveSession {
 
   private recentSpeech(): string {
     return this.transcript
-      .map((line) => `${line.role === "user" ? "Person" : "CoWork"}: ${line.text}`)
+      .map((line) => `${line.role === "user" ? "Person" : "CoWork OS"}: ${line.text}`)
       .join("\n");
   }
 
@@ -1299,7 +1299,7 @@ class LiveSession {
             id: LIVE_DECISION_QUESTIONS.addressed,
             kind: "yesno",
             question:
-              "Is the person's latest speech meant for CoWork, the assistant working in their app, rather than for someone else in the room or on a call?",
+              "Is the person's latest speech meant for CoWork OS, the assistant working in their app, rather than for someone else in the room or on a call?",
           },
         ],
         { timeoutMs: ADDRESSED_TIMEOUT_MS, signal: this.abort.signal },
@@ -1448,7 +1448,8 @@ class LiveSession {
       const found = this.view.lookup(id.id);
       if (!found.ok) return found;
       if (found.row.enabled === false) return { ok: false, error: "That element is disabled." };
-      if (found.row.secure) return { ok: false, error: "Secure fields can't be filled by CoWork." };
+      if (found.row.secure)
+        return { ok: false, error: "Secure fields can't be filled by CoWork OS." };
       return { ok: true, row: found.row, rect: rowRect(found.row) };
     }
     if (call.name === "click" || call.name === "scroll") {
@@ -1619,7 +1620,7 @@ class LiveSession {
       };
     const row = matches[0] as LiveAxRow;
     if (row.enabled === false) return { ok: false, error: "That element is disabled." };
-    if (row.secure) return { ok: false, error: "Secure fields can't be filled by CoWork." };
+    if (row.secure) return { ok: false, error: "Secure fields can't be filled by CoWork OS." };
     return { ok: true, row, rect: rowRect(row) };
   }
 
@@ -1832,7 +1833,7 @@ class LiveSession {
             ok: false,
             interrupted: true,
             error:
-              "The person used the mouse or keyboard part way through, so CoWork stopped (a drag was released where it had got to). Look at this view, tell the person if that left something half done, and carry on only if the request still needs it.",
+              "The person used the mouse or keyboard part way through, so CoWork OS stopped (a drag was released where it had got to). Look at this view, tell the person if that left something half done, and carry on only if the request still needs it.",
             ...this.view.summary(),
           });
         }
@@ -1928,7 +1929,7 @@ class LiveSession {
         ok: false,
         error:
           this.takeover === "declined"
-            ? "The person didn't allow their mouse and keyboard, so CoWork can't switch apps. Say so; they can start a live session in that app."
+            ? "The person didn't allow their mouse and keyboard, so CoWork OS can't switch apps. Say so; they can start a live session in that app."
             : "Switching apps is off in Settings. Say so; they can start a live session in that app.",
       };
     let result: Record<string, unknown> | undefined;
@@ -1949,11 +1950,11 @@ class LiveSession {
           return {
             ok: false,
             error:
-              "The person didn't allow their mouse and keyboard, so CoWork can't switch apps. Say so; they can start a live session in that app.",
+              "The person didn't allow their mouse and keyboard, so CoWork OS can't switch apps. Say so; they can start a live session in that app.",
           };
         }
         if (failure.code === "refused_target")
-          return { ok: false, error: `CoWork doesn't work in ${clip(name, 80)}.` };
+          return { ok: false, error: `CoWork OS doesn't work in ${clip(name, 80)}.` };
         if (failure.code === "app_not_found")
           return { ok: false, error: `No app called ${clip(name, 80)} is installed.` };
         if (failure.reason === "person_input" && pauses < PERSON_PAUSE_RETRIES) {
@@ -1979,7 +1980,7 @@ class LiveSession {
     )
       return {
         ok: false,
-        error: `${appName} is in front but has no window CoWork can work in yet. Ask the person to open one, or try again.`,
+        error: `${appName} is in front but has no window CoWork OS can work in yet. Ask the person to open one, or try again.`,
       };
     const from = this.target;
     try {
@@ -1993,7 +1994,7 @@ class LiveSession {
           : {}),
       });
     } catch (error) {
-      void this.end("error", `CoWork couldn't watch ${appName}'s window.`);
+      void this.end("error", `CoWork OS couldn't watch ${appName}'s window.`);
       return { ok: false, error: clip(errorText(error), 200) };
     }
     this.audit({ kind: "live_app_switched", from: from.bundleId, to: bundleId });
@@ -2128,9 +2129,9 @@ class LiveSession {
       id: approval.id,
       kind: "approval",
       title: this.askingForMouse
-        ? "Let CoWork use your mouse and keyboard for this session?"
-        : `Allow CoWork to work in ${clip(this.target.appName, 60)}?`,
-      detail: clip(question.question || "CoWork needs your permission to continue.", 400),
+        ? "Let CoWork OS use your mouse and keyboard for this session?"
+        : `Allow CoWork OS to work in ${clip(this.target.appName, 60)}?`,
+      detail: clip(question.question || "CoWork OS needs your permission to continue.", 400),
     }).then((choice) => this.answerApproval(approval, choice));
   }
 
@@ -2260,7 +2261,7 @@ class LiveSession {
       id: `draft-${proposalId}`,
       kind: "task_draft",
       title: `Suggested task: ${clip(title, 80)}`,
-      prompt: "Open it in CoWork to read all of it and start it there.",
+      prompt: "Open it in CoWork OS to read all of it and start it there.",
     }).then((choice) => {
       if (choice === "start") this.deps.openTaskInMainWindow?.(taskId);
       else if (choice === "dismiss")
@@ -2271,7 +2272,7 @@ class LiveSession {
     return {
       ok: true,
       status: "suggested",
-      note: "The person reads the whole task in CoWork and starts it there if they want it.",
+      note: "The person reads the whole task in CoWork OS and starts it there if they want it.",
     };
   }
 
@@ -2421,7 +2422,7 @@ class LiveSession {
 function watchErrorMessage(code: string | undefined, message: string | undefined): string {
   const text = `${code ?? ""} ${message ?? ""}`;
   if (/permission/i.test(text))
-    return "Allow Screen Recording for CoWork in System Settings, then try again.";
+    return "Allow Screen Recording for CoWork OS in System Settings, then try again.";
   if (
     /not_on_screen|offscreen|off_screen|on screen|onscreen|not visible|window_not_found/i.test(text)
   )
@@ -2491,7 +2492,7 @@ export class LiveSessionController implements LiveSessionHost {
   }
 
   async start(): Promise<void> {
-    if (this.disposed) throw new LiveSessionStartError("failed", "CoWork is quitting.");
+    if (this.disposed) throw new LiveSessionStartError("failed", "CoWork OS is quitting.");
     if (this.startPromise || (this.session && !this.session.ended))
       throw new LiveSessionStartError("busy", "A live session is already running.");
     const run = this.startSession();
@@ -2559,18 +2560,18 @@ export class LiveSessionController implements LiveSessionHost {
       if (!asked)
         throw new LiveSessionStartError(
           "microphone",
-          "Allow microphone access for CoWork in System Settings > Privacy & Security.",
+          "Allow microphone access for CoWork OS in System Settings > Privacy & Security.",
         );
     }
     if (!permissions.screenRecording)
       throw new LiveSessionStartError(
         "screen_recording",
-        "Allow Screen Recording for CoWork in System Settings > Privacy & Security.",
+        "Allow Screen Recording for CoWork OS in System Settings > Privacy & Security.",
       );
     if (!permissions.accessibility)
       throw new LiveSessionStartError(
         "accessibility",
-        "Allow Accessibility for CoWork in System Settings > Privacy & Security.",
+        "Allow Accessibility for CoWork OS in System Settings > Privacy & Security.",
       );
 
     const credentials = await this.env.loadCredentials();
@@ -2630,10 +2631,13 @@ export class LiveSessionController implements LiveSessionHost {
     if (front.pid === this.env.ownPid || (bundleId && this.env.ownBundleIds.includes(bundleId)))
       throw new LiveSessionStartError(
         "target",
-        "Bring the app you want to work in to the front, then start the live session. CoWork can't run a live session on itself.",
+        "Bring the app you want to work in to the front, then start the live session. CoWork OS can't run a live session on itself.",
       );
     if (!bundleId)
-      throw new LiveSessionStartError("target", "CoWork can't work in this app. Try another app.");
+      throw new LiveSessionStartError(
+        "target",
+        "CoWork OS can't work in this app. Try another app.",
+      );
     const refused = refusedLiveTarget(bundleId);
     if (refused) throw new LiveSessionStartError("target", refused);
     if (!front.windowId)
@@ -2740,20 +2744,20 @@ export class LiveSessionController implements LiveSessionHost {
               ok: false,
               hint:
                 permissions.microphone === "not-determined"
-                  ? "CoWork will ask for the microphone when a session starts."
-                  : "Allow microphone access for CoWork in System Settings > Privacy & Security.",
+                  ? "CoWork OS will ask for the microphone when a session starts."
+                  : "Allow microphone access for CoWork OS in System Settings > Privacy & Security.",
             },
       screenRecording: permissions.screenRecording
         ? { ok: true }
         : {
             ok: false,
-            hint: "Allow Screen Recording for CoWork in System Settings > Privacy & Security.",
+            hint: "Allow Screen Recording for CoWork OS in System Settings > Privacy & Security.",
           },
       accessibility: permissions.accessibility
         ? { ok: true }
         : {
             ok: false,
-            hint: "Allow Accessibility for CoWork in System Settings > Privacy & Security.",
+            hint: "Allow Accessibility for CoWork OS in System Settings > Privacy & Security.",
           },
       realtimeKey,
       realtimePriced,

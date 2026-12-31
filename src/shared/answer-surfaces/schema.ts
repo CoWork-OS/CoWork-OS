@@ -1023,7 +1023,7 @@ export function parseAnswerSurfaceSource(source: string): AnswerSurfaceParseResu
     raw = rest;
   }
   if (version > ANSWER_SURFACE_SCHEMA_VERSION) {
-    return { ok: false, error: "This interactive answer needs a newer version of CoWork" };
+    return { ok: false, error: "This interactive answer needs a newer version of CoWork OS" };
   }
   const parsed = nodeSchema.safeParse(raw);
   if (!parsed.success) return { ok: false, error: formatIssues(parsed.error) };

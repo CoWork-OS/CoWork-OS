@@ -509,25 +509,25 @@ describe("EmailConfig", () => {
       smtpHost: "smtp.example.com",
       smtpPort: 465,
       smtpSecure: true,
-      displayName: "CoWork Bot",
+      displayName: "CoWork OS Bot",
       mailbox: "INBOX",
       pollInterval: 60000,
       markAsRead: true,
       responsePrefix: "[Bot]",
       deduplicationEnabled: false,
       allowedSenders: ["admin@company.com", "user@company.com"],
-      subjectFilter: "[CoWork]",
+      subjectFilter: "[CoWork OS]",
     };
 
     expect(config.imapPort).toBe(993);
     expect(config.smtpPort).toBe(465);
-    expect(config.displayName).toBe("CoWork Bot");
+    expect(config.displayName).toBe("CoWork OS Bot");
     expect(config.pollInterval).toBe(60000);
     expect(config.markAsRead).toBe(true);
     expect(config.responsePrefix).toBe("[Bot]");
     expect(config.deduplicationEnabled).toBe(false);
     expect(config.allowedSenders).toHaveLength(2);
-    expect(config.subjectFilter).toBe("[CoWork]");
+    expect(config.subjectFilter).toBe("[CoWork OS]");
   });
 });
 
@@ -659,10 +659,10 @@ describe("EmailAdapter edge cases", () => {
     it("should accept config with subjectFilter", () => {
       const adapterWithSubject = new EmailAdapter({
         ...defaultConfig,
-        subjectFilter: "[CoWork]",
+        subjectFilter: "[CoWork OS]",
       });
       const config = (adapterWithSubject as Any).config;
-      expect(config.subjectFilter).toBe("[CoWork]");
+      expect(config.subjectFilter).toBe("[CoWork OS]");
     });
 
     it("should handle empty subject filter", () => {

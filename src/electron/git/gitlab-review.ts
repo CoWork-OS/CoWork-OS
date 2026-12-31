@@ -94,7 +94,7 @@ const REFRESH_FIRST = fail("refused", "Refresh this merge request, then try agai
 const unclear = (what: string) =>
   fail(
     "unclear",
-    `GitLab didn't answer, so CoWork can't tell whether your ${what} arrived. Look on GitLab before you send it again.`,
+    `GitLab didn't answer, so CoWork OS can't tell whether your ${what} arrived. Look on GitLab before you send it again.`,
   );
 
 const keyOf = (pr: PullRequestRef) => pr.url.toLowerCase();

@@ -97,7 +97,7 @@ export async function invokeNumbatHook(
   fs.mkdirSync(path.dirname(input.stateDb), { recursive: true, mode: 0o700 });
   const payload = JSON.stringify(input.payload);
   if (Buffer.byteLength(payload, "utf8") > 512 * 1024) {
-    throw new Error("CoWork Numbat hook payload exceeds the local safety limit");
+    throw new Error("CoWork OS Numbat hook payload exceeds the local safety limit");
   }
 
   return await new Promise<AgentSecurityHookResponse>((resolve, reject) => {

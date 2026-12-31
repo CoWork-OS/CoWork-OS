@@ -58,7 +58,7 @@ export const LIVE_CHOICE_LABELS: Readonly<Record<LivePillChoice, string>> = {
   deny: "Deny",
   do_it: "Do it",
   cancel: "Cancel",
-  start: "Open in CoWork",
+  start: "Open in CoWork OS",
   dismiss: "Dismiss",
 };
 

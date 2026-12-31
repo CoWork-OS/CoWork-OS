@@ -33,7 +33,7 @@ const GLOBAL_PLACE = "From any app";
 export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   { title: GLOBAL_PLACE, places: [GLOBAL_PLACE], named: GLOBAL_PLACE },
   {
-    title: "Anywhere in CoWork",
+    title: "Anywhere in CoWork OS",
     places: [
       "Anywhere",
       "Anywhere, with two or more tabs open",

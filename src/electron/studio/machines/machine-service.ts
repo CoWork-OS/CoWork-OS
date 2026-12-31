@@ -295,12 +295,12 @@ export class MachineService implements MachinePort, StudioPart {
     const others = jobs - turns.length - this.openJobsOn(machineId).length;
     if (others > 0) {
       const name = others === 1 ? "Another command" : `${others} other commands`;
-      active.push({ id: "commands", name: `${name} that CoWork started there` });
+      active.push({ id: "commands", name: `${name} that CoWork OS started there` });
     }
     const busy = gpus.filter((gpu) => (gpu.utilization ?? 0) >= BUSY_PERCENT).length;
     if (busy > 0 && jobs === 0) {
       const name = busy === 1 ? "Work on 1 card" : `Work on ${busy} cards`;
-      active.push({ id: "cards", name: `${name} that CoWork did not start` });
+      active.push({ id: "cards", name: `${name} that CoWork OS did not start` });
     }
     return active;
   }
@@ -717,7 +717,7 @@ export class MachineService implements MachinePort, StudioPart {
     if (isOver(job.state)) {
       if (!this.tracker.goesOn(jobId)) return;
       throw new Error(
-        "The command is over, but workers it started still draw. CoWork can't reach them: end them on the machine.",
+        "The command is over, but workers it started still draw. CoWork OS can't reach them: end them on the machine.",
       );
     }
     const machine = this.requireMachine(job.machineId);

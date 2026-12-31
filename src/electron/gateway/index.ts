@@ -187,7 +187,7 @@ export class ChannelGateway {
       if (PersonalityManager.isInitialized()) {
         const settings = PersonalityManager.loadSettings();
         return {
-          agentName: settings.agentName || "CoWork",
+          agentName: settings.agentName || "CoWork OS",
           userName: settings.relationship?.userName,
           personality: settings.activePersonality || "professional",
           persona: settings.activePersona,
@@ -2333,7 +2333,7 @@ export class ChannelGateway {
         return;
       }
       throw new Error(
-        "Outlook sync test failed: reconnect the Outlook email channel so CoWork can request Microsoft Graph Mail.ReadWrite access.",
+        "Outlook sync test failed: reconnect the Outlook email channel so CoWork OS can request Microsoft Graph Mail.ReadWrite access.",
       );
     }
 

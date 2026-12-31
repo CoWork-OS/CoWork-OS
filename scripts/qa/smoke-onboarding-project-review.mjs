@@ -61,7 +61,7 @@ try {
   await page.getByText(/Claude Code · Ask for approval/).waitFor();
   assert.deepEqual(await page.evaluate(() => window.projectCalls), []);
   const text = "Write a project brief.\nKeep this formatting.";
-  for (const action of ["Retry task", "Explore CoWork"]) {
+  for (const action of ["Retry task", "Explore CoWork OS"]) {
     await page.goto(origin + "/lost");
     await prompt.fill(text);
     await button("Start task").dblclick();
@@ -81,7 +81,7 @@ try {
   await button("Start task").click();
   await button("Cancel task").click();
   await page.keyboard.press("F8");
-  await button("Explore CoWork").click();
+  await button("Explore CoWork OS").click();
   await page.getByText("explore attempts 0, submissions 0", { exact: true }).waitFor();
 
   // Without AI access the request stays on the page, which opens the ways to connect some.

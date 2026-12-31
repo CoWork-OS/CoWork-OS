@@ -232,7 +232,8 @@ const UI_COPY: Record<UiCopyKey, string> = {
   workingStateHistoryDeleteConfirm: "Delete this history entry?",
   workingStateHistoryFilesLabel: "Files:",
   mcpEmptyTitle: "No MCP servers configured.",
-  mcpEmptyHint: 'Click "Add Server" to connect to an MCP server and extend CoWork\'s capabilities.',
+  mcpEmptyHint:
+    'Click "Add Server" to connect to an MCP server and extend CoWork OS\'s capabilities.',
   scheduledNoWorkspaces: "No workspaces available",
   taskBoardLoading: "Loading task board...",
   taskBoardTitle: "Task Board",
@@ -337,7 +338,7 @@ const PERSONA_UI_OVERRIDES: Partial<Record<PersonaId, Partial<Record<UiCopyKey, 
     workingStateHistoryFilesLabel: "Files:",
     mcpEmptyTitle: "No MCP servers configured.",
     mcpEmptyHint:
-      'Click "Add Server" to connect to an MCP server and extend CoWork\'s capabilities.',
+      'Click "Add Server" to connect to an MCP server and extend CoWork OS\'s capabilities.',
     scheduledNoWorkspaces: "No workspaces available",
     taskBoardLoading: "Getting the board ready...",
     taskBoardTitle: "Task board",

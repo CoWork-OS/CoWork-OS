@@ -174,7 +174,7 @@ export function RemoteFilePicker({
           ) : error ? (
             <div className="remote-file-picker-error">
               {error.includes("Unknown method") || error.includes("file.listDirectory")
-                ? "File selection requires the remote device to be updated. Please update CoWork on the remote device (e.g. Mac Mini) to the latest version, then try again."
+                ? "File selection requires the remote device to be updated. Please update CoWork OS on the remote device (e.g. Mac Mini) to the latest version, then try again."
                 : error}
             </div>
           ) : (

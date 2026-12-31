@@ -12,10 +12,10 @@ export function CommandSandboxText({ status }: { status: CommandSandboxStatus })
         <strong>
           Outside Full access, shell commands on this computer go to a Docker container.
         </strong>{" "}
-        It takes only folders CoWork can read but not change, so in other sessions commands are
+        It takes only folders CoWork OS can read but not change, so in other sessions commands are
         refused.{" "}
         {status.unsandboxedAllowed
-          ? "With Docker stopped, CoWork asks before each command instead, and an approved command runs with your full user permissions."
+          ? "With Docker stopped, CoWork OS asks before each command instead, and an approved command runs with your full user permissions."
           : "Your administrator doesn't allow commands without a sandbox."}
       </p>
     );
@@ -24,8 +24,8 @@ export function CommandSandboxText({ status }: { status: CommandSandboxStatus })
     <p className="settings-hint warning">
       <strong>No sandbox for shell commands on this computer.</strong>{" "}
       {status.unsandboxedAllowed
-        ? "Outside Full access, CoWork asks before each command, an approved command runs with your full user permissions, and unattended tasks can't run commands."
-        : "Your administrator doesn't allow commands without one, so CoWork refuses them outside Full access."}
+        ? "Outside Full access, CoWork OS asks before each command, an approved command runs with your full user permissions, and unattended tasks can't run commands."
+        : "Your administrator doesn't allow commands without one, so CoWork OS refuses them outside Full access."}
     </p>
   );
 }

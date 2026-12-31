@@ -522,7 +522,7 @@ export function SlackSettings({ onStatusChange }: SlackSettingsProps) {
               Slack API Apps
             </a>
           </li>
-          <li>Create a new app for each workspace you want CoWork to join.</li>
+          <li>Create a new app for each workspace you want CoWork OS to join.</li>
           <li>Enable Socket Mode and create an app token with `connections:write`.</li>
           <li>
             Add `app_mentions:read`, `chat:write`, `im:history`, `im:read`, `im:write`,

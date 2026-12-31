@@ -115,7 +115,7 @@ export function renderMeetingMarkdown(input: MeetingMarkdownInput): string {
   }
   if (input.recordings?.length) {
     lines.push(
-      `- **Recordings:** ${input.recordings.length} available (not downloaded; fetch from CoWork when needed)`,
+      `- **Recordings:** ${input.recordings.length} available (not downloaded; fetch from CoWork OS when needed)`,
     );
   }
   lines.push("", "## Transcript", "");

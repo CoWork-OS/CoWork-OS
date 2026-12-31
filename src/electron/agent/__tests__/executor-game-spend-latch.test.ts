@@ -148,7 +148,7 @@ describe("game spend latch in child tasks", () => {
 
 describe("paid generation receipts on failure and cancellation", () => {
   const FOOTER =
-    "Paid generation in this task (recorded by CoWork):\n- generate_image (image): ran.";
+    "Paid generation in this task (recorded by CoWork OS):\n- generate_image (image): ran.";
 
   function stopExecutor(): Any {
     const executor = makeExecutor(tempWorkspace());

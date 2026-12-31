@@ -128,7 +128,7 @@ export class ConnectedAgentsStore {
   static add(added: ConnectedAgentProgram | { name: string; launch: RegistryLaunch }): SavedAgent {
     const agents = this.list();
     if (agents.length >= MAX_CONNECTED_AGENTS) {
-      throw new Error(`CoWork keeps up to ${MAX_CONNECTED_AGENTS} agents. Remove one first.`);
+      throw new Error(`CoWork OS keeps up to ${MAX_CONNECTED_AGENTS} agents. Remove one first.`);
     }
     const known = typeof added === "string";
     const label = known
@@ -247,7 +247,7 @@ export class ConnectedAgentsStore {
 
   private static store(changes: StoredSettings): void {
     if (!SecureSettingsRepository.isInitialized()) {
-      throw new Error("Settings storage is not available. Restart CoWork and try again.");
+      throw new Error("Settings storage is not available. Restart CoWork OS and try again.");
     }
     const repository = SecureSettingsRepository.getInstance();
     const stored = repository.loadWithStatus<StoredSettings>(CATEGORY);

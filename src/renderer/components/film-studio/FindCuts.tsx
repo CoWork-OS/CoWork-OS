@@ -72,7 +72,7 @@ export function FindCutsDialog({
       {loading && <LoadingNote>Looking for videos…</LoadingNote>}
       {data?.length === 0 && (
         <EmptyState title="No videos yet">
-          CoWork looks for video files in the film's folder.
+          CoWork OS looks for video files in the film's folder.
         </EmptyState>
       )}
       {files.length > 0 && (

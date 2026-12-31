@@ -56,7 +56,7 @@ const submissionSchema = z.strictObject({
     .min(1)
     .max(MAX_SOURCE_BYTES)
     .describe(
-      'Lean proof term only, for example "by\n  intro x\n  rfl". CoWork supplies the theorem declaration and import Statement.',
+      'Lean proof term only, for example "by\n  intro x\n  rfl". CoWork OS supplies the theorem declaration and import Statement.',
     ),
   imports: z
     .array(z.string().regex(/^(?:Mathlib|Std|Init|Lean)(?:\.[A-Za-z][A-Za-z0-9_]*)*$/))

@@ -304,7 +304,7 @@ export async function registryAgentToAdd(
     (entry) => entry !== null,
   );
   if (found.length === 0) {
-    throw new Error("This agent isn't in the registry, or CoWork can't start it here.");
+    throw new Error("This agent isn't in the registry, or CoWork OS can't start it here.");
   }
   const installed = found.filter(({ launch }) => launch);
   if (installed.length === 0) throw new Error("This agent isn't installed on this computer.");

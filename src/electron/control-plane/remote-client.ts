@@ -131,7 +131,7 @@ export class RemoteGatewayClient {
       autoReconnect: true,
       reconnectIntervalMs: 5000,
       maxReconnectAttempts: 10,
-      deviceName: "CoWork Remote Client",
+      deviceName: "CoWork OS Remote Client",
       ...options,
     };
   }

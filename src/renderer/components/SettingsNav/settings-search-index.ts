@@ -192,7 +192,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     {
       title: "Turn on Claude Code",
       keywords: ["enable", "disable", "sign in", "sign out", "switch account"],
-      anchor: "What CoWork reads, asks and refuses",
+      anchor: "What CoWork OS reads, asks and refuses",
     },
   ]),
   ...at({ tab: "aimodels", sub: "agents" }, [
@@ -293,7 +293,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
 
   ...at({ tab: "memory" }, [
     {
-      title: "What CoWork knows",
+      title: "What CoWork OS knows",
       keywords: ["saved facts", "forget", "delete a memory", "edit a memory"],
     },
     { title: "Use memory", keywords: ["turn off memory", "remember"], innerTab: "Settings" },
@@ -377,7 +377,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     {
       title: "Import External Skill",
       keywords: ["skill.md", "github skill", "install from url"],
-      anchor: "CoWork Registry",
+      anchor: "CoWork OS Registry",
     },
   ]),
   ...at({ tab: "tools" }, [
@@ -436,13 +436,13 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
       keywords: ["default browser", "system browser", "external links"],
     },
     {
-      title: "Identify CoWork as an agent",
+      title: "Identify CoWork OS as an agent",
       keywords: ["user agent", "web bot auth", "signed requests"],
     },
     { title: "Save your downloads to", keywords: ["download folder", "download location"] },
-    { title: "File uploads by CoWork", keywords: ["attach files", "allow uploads"] },
+    { title: "File uploads by CoWork OS", keywords: ["attach files", "allow uploads"] },
     {
-      title: "What CoWork may do on each site",
+      title: "What CoWork OS may do on each site",
       keywords: ["block a website", "allowed sites", "site rules"],
     },
     { title: "Developer mode", keywords: ["devtools", "inspect element", "page scripts"] },

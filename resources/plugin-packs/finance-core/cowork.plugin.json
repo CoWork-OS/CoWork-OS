@@ -36,7 +36,7 @@
     {
       "id": "finance-xlsx-author",
       "name": "XLSX Artifact Authoring",
-      "description": "Specify reviewable finance workbook artifacts for CoWork's spreadsheet viewer.",
+      "description": "Specify reviewable finance workbook artifacts for CoWork OS's spreadsheet viewer.",
       "icon": "🧮",
       "category": "Finance",
       "prompt": "Author a reviewable finance workbook artifact. Required tabs: Inputs, one or more Calculation tabs, Checks, and Source Ledger or a linked source-ledger artifact. Keep assumptions explicit, formulas inspectable, and checks visible. Include a short artifact manifest listing tabs, purpose, key formulas, source links, and required review checkpoints.",
@@ -45,7 +45,7 @@
     {
       "id": "finance-pptx-author",
       "name": "PPTX Deck Authoring",
-      "description": "Draft finance presentation artifacts for CoWork's presentation viewer.",
+      "description": "Draft finance presentation artifacts for CoWork OS's presentation viewer.",
       "icon": "📽️",
       "category": "Finance",
       "prompt": "Draft a finance presentation artifact. Create an executive storyline, slide-by-slide outline, data exhibits, source references, and speaker notes. Keep every chart claim tied to the source ledger. Mark all content as draft for human review and stop before external distribution.",

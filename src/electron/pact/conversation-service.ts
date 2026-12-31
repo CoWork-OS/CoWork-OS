@@ -36,7 +36,7 @@ const MAX_RATE_LIMIT_RETRIES = 3;
 export const MAX_CONTEXT_ATTEMPTS = 3;
 
 export const PACT_INTRODUCTION_TEXT =
-  "Hello. I am CoWork, a personal assistant acting for one of your customers. Their request follows in my next message.";
+  "Hello. I am CoWork OS, a personal assistant acting for one of your customers. Their request follows in my next message.";
 
 export function bodyDigest(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
@@ -197,7 +197,7 @@ export class PactConversationService {
           : {
               kind: "failed",
               reason: "conversation_busy",
-              detail: "Another CoWork runtime is sending to this business right now",
+              detail: "Another CoWork OS runtime is sending to this business right now",
             };
       }
     }
@@ -459,7 +459,7 @@ export class PactConversationService {
           message,
           input,
           "identity_rejected",
-          "The business did not accept CoWork's identity",
+          "The business did not accept CoWork OS's identity",
         );
       }
       if (error.status === 404) {

@@ -967,7 +967,7 @@ export function RoutineSettingsPanel({
             <div style={{ display: "grid", gap: 12 }}>
               <RoutineCheckbox
                 checked={form.outputTaskOnly}
-                label="Create a task and keep results in CoWork"
+                label="Create a task and keep results in CoWork OS"
                 onChange={(checked) => setForm({ ...form, outputTaskOnly: checked })}
               />
               <RoutineCheckbox
@@ -1390,13 +1390,13 @@ export function RoutineSettingsPanel({
           >
             <strong>Where and when this routine runs</strong>
             <span>
-              The routine definition stays in this CoWork profile. The selected execution target (
-              {form.executionTargetKind.replace(/_/g, " ")}) controls where work is sent; it does
+              The routine definition stays in this CoWork OS profile. The selected execution target
+              ({form.executionTargetKind.replace(/_/g, " ")}) controls where work is sent; it does
               not move the scheduler.
             </span>
             <span>
               {cronStatus?.scheduler
-                ? `This ${cronStatus.scheduler.runnerKind === "daemon" ? "daemon" : cronStatus.scheduler.runnerKind === "desktop" ? "desktop app" : "CoWork process"}${cronStatus.scheduler.runnerHost ? ` on ${cronStatus.scheduler.runnerHost}` : ""} currently reports the scheduler as ${cronStatus.scheduler.state === "running" ? "running" : cronStatus.scheduler.state === "disabled" ? "disabled" : cronStatus.scheduler.state === "not_started" ? "not started" : "unavailable"} (observed ${new Date(cronStatus.scheduler.observedAtMs).toLocaleTimeString()} ${cronStatus.scheduler.timeZone}).`
+                ? `This ${cronStatus.scheduler.runnerKind === "daemon" ? "daemon" : cronStatus.scheduler.runnerKind === "desktop" ? "desktop app" : "CoWork OS process"}${cronStatus.scheduler.runnerHost ? ` on ${cronStatus.scheduler.runnerHost}` : ""} currently reports the scheduler as ${cronStatus.scheduler.state === "running" ? "running" : cronStatus.scheduler.state === "disabled" ? "disabled" : cronStatus.scheduler.state === "not_started" ? "not started" : "unavailable"} (observed ${new Date(cronStatus.scheduler.observedAtMs).toLocaleTimeString()} ${cronStatus.scheduler.timeZone}).`
                 : "The current process could not report scheduler availability."}{" "}
               Another desktop or daemon using this profile is not detected here, and this status
               cannot promise future uptime. The scheduler host must remain awake and its process

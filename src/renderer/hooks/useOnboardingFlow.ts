@@ -88,7 +88,7 @@ const SCRIPT = {
   confirm_name: (name: string) =>
     name
       ? `${name}. Great choice. I'll carry that into every conversation.`
-      : "I'll go by CoWork. Ready when you are.",
+      : "I'll go by CoWork OS. Ready when you are.",
   ask_assistant_traits: "What kind of assistant do you want me to be? Pick what fits.",
   confirm_assistant_traits:
     "Good. I have the shape of the role now. Let me understand who I'm working with.",
@@ -169,11 +169,11 @@ const SCRIPT = {
   llm_error: "That didn't connect. Want to try another key?",
   recap_intro: (name: string) => `Quick recap${name ? `, ${name}` : ""}, before we begin.`,
   final_try_prompt: (name: string) =>
-    `${name || "CoWork"} is ready. Give me one quick prompt by voice or text.`,
+    `${name || "CoWork OS"} is ready. Give me one quick prompt by voice or text.`,
   completion: (name: string) =>
     `All set${name ? `, ${name}` : ""}. Tell me what you want done, or just talk with me.`,
   save_error:
-    "I couldn't save your onboarding setup cleanly. Review the recap and try entering CoWork again.",
+    "I couldn't save your onboarding setup cleanly. Review the recap and try entering CoWork OS again.",
 };
 
 interface UseOnboardingOptions {
@@ -876,7 +876,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
     const trimmedName = name.trim();
     setData((d) => ({
       ...d,
-      assistantName: trimmedName || "CoWork",
+      assistantName: trimmedName || "CoWork OS",
     }));
     setState("confirm_name");
     setCurrentText(SCRIPT.confirm_name(trimmedName));
@@ -2049,7 +2049,7 @@ export function useOnboardingFlow({ onComplete, workspaceId }: UseOnboardingOpti
 
   // Save onboarding choices to settings
   const saveOnboardingSettings = useCallback(async (): Promise<OnboardingSaveResult> => {
-    const name = data.assistantName || "CoWork";
+    const name = data.assistantName || "CoWork OS";
     const responseStyle = deriveResponseStylePreferences(data);
     const activePersona = deriveOnboardingPersona(data);
     const activePersonality = deriveOnboardingPersonalityPreset(data);

@@ -244,7 +244,7 @@ export function MemoryForAgentsCard(props: MemoryForAgentsCardProps) {
             </button>
           </div>
           <p className="settings-form-hint">
-            Copy it now. It is not shown again; CoWork keeps only a fingerprint of it.
+            Copy it now. It is not shown again; CoWork OS keeps only a fingerprint of it.
           </p>
           <button type="button" className="settings-button small" onClick={() => setRevealed(null)}>
             Done

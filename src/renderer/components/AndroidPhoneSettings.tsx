@@ -41,7 +41,7 @@ export function AndroidPhoneSettings() {
       </p>
       <p className="settings-description">
         Connect by USB, enable USB debugging and approve this computer on the phone. An offline or
-        unauthorized device cannot be controlled. Select a device below; CoWork never substitutes
+        unauthorized device cannot be controlled. Select a device below; CoWork OS never substitutes
         another phone.
       </p>
       {(error || status?.error) && (
@@ -125,7 +125,7 @@ export function AndroidPhoneSettings() {
       </div>
       <p className="settings-description">
         Stop disables phone control and interrupts local work; an action may already have reached
-        the phone. CoWork keeps uncertain actions for reconciliation and does not repeat them.
+        the phone. CoWork OS keeps uncertain actions for reconciliation and does not repeat them.
         Enable control again to continue.
       </p>
     </section>

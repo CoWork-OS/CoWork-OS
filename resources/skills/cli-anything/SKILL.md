@@ -24,7 +24,7 @@ app, but scripted, repeatable and verifiable.
 - Prefer a harness over `native_app` UI control for that work. Use `native_app` only when
   the user asks to operate or watch the app's window, or the harness lacks the operation.
 - Do not use when the task forbids scripting, for Photoshop (use the local Photoshop
-  route), or when CoWork's built-in document tools already cover a plain DOCX/XLSX/PPTX
+  route), or when CoWork OS's built-in document tools already cover a plain DOCX/XLSX/PPTX
   request that does not name one of these apps.
 
 ## 1. Find installed harnesses
@@ -54,7 +54,7 @@ uv tool install --python 3.11 \
 | Kdenlive / Shotcut | `kdenlive` / `shotcut` | `cli-anything-kdenlive` / `cli-anything-shotcut` | melt |
 | Krita, FreeCAD, MuseScore, OBS Studio, Zotero, Calibre | same name (`obs-studio`) | `cli-anything-<dir>` | the app |
 
-Keep uv's default bin directory (`~/.local/bin`). CoWork's sandboxed shell only puts
+Keep uv's default bin directory (`~/.local/bin`). CoWork OS's sandboxed shell only puts
 standard locations on PATH (`~/.local/bin`, Homebrew, `bin` directories in your home folder).
 A harness installed anywhere else gives "command not found" in run_command.
 

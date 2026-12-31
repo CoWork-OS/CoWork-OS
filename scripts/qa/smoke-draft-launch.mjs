@@ -96,7 +96,7 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
         const main = BrowserWindow.getAllWindows().find((win) =>
           win.webContents.getURL().includes("/renderer/index.html"),
         );
-        if (!main) throw new Error("Missing CoWork window");
+        if (!main) throw new Error("Missing CoWork OS window");
         main.webContents.setZoomFactor(1.2);
       });
     }

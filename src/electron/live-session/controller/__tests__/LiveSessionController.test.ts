@@ -51,9 +51,9 @@ describe("starting a live session", () => {
       { settings: { realtime: { provider: "openai", model: "gpt-unknown-live" } } },
       /no reviewed price/,
     ],
-    ["CoWork in front (pid)", { frontmost: { pid: 1 } }, /can't run a live session on itself/],
+    ["CoWork OS in front (pid)", { frontmost: { pid: 1 } }, /can't run a live session on itself/],
     [
-      "CoWork in front (bundle id)",
+      "CoWork OS in front (bundle id)",
       { frontmost: { bundleId: "com.github.Electron" } },
       /can't run a live session on itself/,
     ],
@@ -913,7 +913,7 @@ describe("the person's input wins", () => {
     expectReleased(q);
     expect(q.daemon.completeTask).toHaveBeenCalledWith(
       "task-1",
-      expect.stringMatching(/CoWork quit/),
+      expect.stringMatching(/CoWork OS quit/),
     );
   });
 });
@@ -1232,7 +1232,7 @@ describe("using the person's mouse", () => {
           {
             id: "approval_decision",
             header: "Approval",
-            question: "Let CoWork use your mouse and keyboard for this live session?",
+            question: "Let CoWork OS use your mouse and keyboard for this live session?",
             options: [{ label: "Deny" }, { label: "Allow once" }],
           },
         ],
@@ -1247,7 +1247,7 @@ describe("using the person's mouse", () => {
     const prompt = await h.pill.waitForPrompt("approval");
     expect(prompt).toMatchObject({
       id: "req-mouse",
-      title: "Let CoWork use your mouse and keyboard for this session?",
+      title: "Let CoWork OS use your mouse and keyboard for this session?",
     });
     h.pill.act({ type: "answer", promptId: "req-mouse", choice: "allow" });
     await until(() => h.daemon.respondToInputRequest.mock.calls.length === 1);
@@ -1355,7 +1355,7 @@ describe("using the person's mouse", () => {
     });
     expect(await h.adapter.call("open_app", { name: "Terminal" })).toMatchObject({
       ok: false,
-      error: "CoWork doesn't work in Terminal.",
+      error: "CoWork OS doesn't work in Terminal.",
     });
     expect(await h.adapter.call("open_app", { name: "Nope" })).toMatchObject({
       ok: false,

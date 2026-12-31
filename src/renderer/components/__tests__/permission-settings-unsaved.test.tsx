@@ -19,7 +19,7 @@ const SAVED: PermissionSettingsData = {
     {
       id: "custom_workspace",
       label: "Custom workspace",
-      description: "A named CoWork access profile.",
+      description: "A named CoWork OS access profile.",
       sandbox: "read-only",
       approval: "on-request",
       reviewer: "user",
@@ -42,7 +42,7 @@ const EDITED: PermissionSettingsData = {
     {
       id: "desk-test",
       label: "Desk test",
-      description: "A named CoWork access profile.",
+      description: "A named CoWork OS access profile.",
       sandbox: "workspace-write",
       approval: "never",
       reviewer: "none",

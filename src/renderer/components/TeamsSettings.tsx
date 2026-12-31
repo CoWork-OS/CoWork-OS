@@ -259,7 +259,7 @@ export function TeamsSettings({ onStatusChange }: TeamsSettingsProps) {
             <input
               type="text"
               className="settings-input"
-              placeholder="My CoWork Bot"
+              placeholder="My CoWork OS Bot"
               value={channelName}
               onChange={(e) => setChannelName(e.target.value)}
             />

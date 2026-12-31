@@ -72,7 +72,7 @@ export function accountFromInput(
   const before = id ? accounts.find((account) => account.id === id) : undefined;
   if (id && !before) throw new Error("This sign-in was removed.");
   if (!before && accounts.length >= STUDIO_LIMITS.serverAccounts) {
-    throw new Error(`CoWork keeps up to ${STUDIO_LIMITS.serverAccounts} sign-ins on servers.`);
+    throw new Error(`CoWork OS keeps up to ${STUDIO_LIMITS.serverAccounts} sign-ins on servers.`);
   }
   const same = accounts.find(
     (account) =>
@@ -179,7 +179,7 @@ export async function checkProgram(
     return {
       error:
         data.problem === "python"
-          ? `Install python3 on ${machine.name}. CoWork needs it to work with programs there.`
+          ? `Install python3 on ${machine.name}. CoWork OS needs it to work with programs there.`
           : `The program could not be checked on ${machine.name}.`,
     };
   }

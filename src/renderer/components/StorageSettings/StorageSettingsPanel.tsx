@@ -104,7 +104,7 @@ export function StorageSettingsPanel() {
     const onlyCopies = targets.filter((copy) => copy.onlyCopy);
     const onlyCopyNote =
       onlyCopies.length > 0
-        ? ` ${onlyCopies.length === 1 ? `"${onlyCopies[0].name}" is` : `${onlyCopies.length} of them are`} the only copy of memory CoWork retired in an upgrade.`
+        ? ` ${onlyCopies.length === 1 ? `"${onlyCopies[0].name}" is` : `${onlyCopies.length} of them are`} the only copy of memory CoWork OS retired in an upgrade.`
         : "";
     if (
       !window.confirm(
@@ -149,8 +149,8 @@ export function StorageSettingsPanel() {
     <div className="storage-settings settings-section">
       <h3>Storage</h3>
       <p className="settings-description">
-        What CoWork keeps on this computer, in its profile folder. Your workspaces' own files aren't
-        counted here.
+        What CoWork OS keeps on this computer, in its profile folder. Your workspaces' own files
+        aren't counted here.
       </p>
 
       <div className="storage-summary">

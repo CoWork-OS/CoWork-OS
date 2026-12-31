@@ -123,7 +123,7 @@ const TEXT: Record<ErrorCategory, { title: string; detail: string; steps: ErrorN
     steps: ["retry", "status_page", "switch_model"],
   },
   network: {
-    title: "CoWork couldn't reach the model provider",
+    title: "CoWork OS couldn't reach the model provider",
     detail:
       "Check your internet connection, VPN or proxy. A local model server may not be running.",
     steps: ["retry", "open_providers"],
@@ -151,7 +151,7 @@ const TEXT: Record<ErrorCategory, { title: string; detail: string; steps: ErrorN
   },
   unfinished: {
     title: "The task didn't finish",
-    detail: "CoWork couldn't confirm the work was done. Check the result before trying again.",
+    detail: "CoWork OS couldn't confirm the work was done. Check the result before trying again.",
     steps: ["retry", "diagnostics"],
   },
   unverified: {
@@ -162,11 +162,11 @@ const TEXT: Record<ErrorCategory, { title: string; detail: string; steps: ErrorN
   check_timeout: {
     title: "The final check ran out of time",
     detail:
-      "CoWork couldn't confirm the result, but the files may be fine. Look at them yourself, or have them checked again.",
+      "CoWork OS couldn't confirm the result, but the files may be fine. Look at them yourself, or have them checked again.",
     steps: ["check_again", "diagnostics"],
   },
   task_timeout: {
-    title: "The task reached CoWork's time limit",
+    title: "The task reached CoWork OS's time limit",
     detail:
       "Ask it to continue from where it stopped. You can raise the limit in Settings > Automations > Task Queue.",
     steps: ["retry", "diagnostics"],
@@ -183,7 +183,7 @@ const TEXT: Record<ErrorCategory, { title: string; detail: string; steps: ErrorN
     steps: ["retry", "diagnostics"],
   },
   machine_unreachable: {
-    title: "CoWork couldn't reach the GPU machine",
+    title: "CoWork OS couldn't reach the GPU machine",
     detail:
       "Check that the machine is on, and that its address in Settings is still right. Then try again.",
     steps: ["retry", "diagnostics"],

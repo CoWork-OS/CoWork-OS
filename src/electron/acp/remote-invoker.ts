@@ -158,7 +158,7 @@ export class RemoteAgentInvoker {
       // Fail closed: the card still holds credentials that could not be moved to secure
       // storage yet. Sending without them would call the agent unauthenticated.
       throw new Error(
-        `Credentials for remote agent ${agent.id} are waiting to move to secure storage; check that secure storage is available and restart CoWork`,
+        `Credentials for remote agent ${agent.id} are waiting to move to secure storage; check that secure storage is available and restart CoWork OS`,
       );
     }
     return headers;

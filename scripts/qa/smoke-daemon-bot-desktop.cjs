@@ -315,7 +315,7 @@ async function useInBrowserApp(bot, origin, code) {
     await takeOverAndHandBack(page, bot, bot.name, shot);
     assert.ok(
       sockets.every((url) => url.origin === origin.replace("http", "ws")),
-      "The page talks to CoWork's own address only.",
+      "The page talks to CoWork OS's own address only.",
     );
     await useHelperScreen(page, shot);
 

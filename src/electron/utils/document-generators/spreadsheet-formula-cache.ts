@@ -284,7 +284,7 @@ export function describeFormulaCacheRestore(
   }
   if (result.uncached.length > 0) {
     notes.push(
-      `${result.uncached.length} formula cell(s) still have no saved result because CoWork cannot ` +
+      `${result.uncached.length} formula cell(s) still have no saved result because CoWork OS cannot ` +
         `evaluate them (${listCells(result.uncached.map((entry) => `${entry.sheet}!${entry.address}`))}); ` +
         "Excel calculates them on open",
     );

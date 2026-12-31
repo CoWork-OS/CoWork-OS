@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatAgentNoticeMessage,
   formatProcessNoticeMessage,
+  formatUsageLimitNoticeMessage,
   leadParagraph,
   parseRuntimeNoticeMessage,
   runtimeNoticeDisplayText,
@@ -16,6 +17,16 @@ const agent = (over: Partial<Parameters<typeof formatAgentNoticeMessage>[0]> = {
     report: "The frame is ready.\n\n## Files\n\n- scene.py",
     ...over,
   });
+
+describe("notices saved by a version that used the short product name", () => {
+  it("shows them like new ones", () => {
+    const now = formatUsageLimitNoticeMessage("Claude Code");
+    const before = now.replace("CoWork OS sent this", "CoWork sent this");
+    expect(before).not.toBe(now);
+    expect(parseRuntimeNoticeMessage(before)).toEqual(parseRuntimeNoticeMessage(now));
+    expect(parseRuntimeNoticeMessage(before)).not.toBeNull();
+  });
+});
 
 describe("agent notices", () => {
   it("shows the opening of the report and keeps the rest as details", () => {

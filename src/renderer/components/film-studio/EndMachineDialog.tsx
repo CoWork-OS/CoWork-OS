@@ -85,7 +85,7 @@ export function EndMachineDialog({ rental, version, actions, onClose }: EndMachi
       {reading && <LoadingNote>Counting what is not saved…</LoadingNote>}
       {error && (
         <InlineError onRetry={() => void refresh()} retryLabel={reading ? "Trying…" : "Try again"}>
-          CoWork can't tell what is on the machine now. {error}
+          CoWork OS can't tell what is on the machine now. {error}
         </InlineError>
       )}
       {!reading && review && <EndReview review={review} rental={rental} />}
@@ -149,21 +149,21 @@ export function EndReview({ review, rental }: { review: StudioEndReview; rental:
       {review.runningJobs.length === 0 && review.unsaved.length === 0 && (
         <p>
           {isProject
-            ? "CoWork found no running jobs or unsaved project files."
+            ? "CoWork OS found no running jobs or unsaved project files."
             : rental.state === "unknown" || !rental.machineId
-              ? "CoWork has started no render on it."
-              : "No render runs, and all frames CoWork knows of are here and identical."}
+              ? "CoWork OS has started no render on it."
+              : "No render runs, and all frames CoWork OS knows of are here and identical."}
         </p>
       )}
       <p>
         {cloud} erases the machine with everything on its disk: caches, logs, installed programs and
-        files CoWork did not bring back. Files on this computer stay.
+        files CoWork OS did not bring back. Files on this computer stay.
       </p>
       <p>
         {rentalPriceUnknown(rental)
           ? `The hourly price is unknown. Charges can continue until ${cloud} confirms the end.`
           : rental.state === "unknown"
-            ? `${cloud} gave no clear answer to the request, so it may be costing you money already. CoWork ends the machine as soon as it finds it.`
+            ? `${cloud} gave no clear answer to the request, so it may be costing you money already. CoWork OS ends the machine as soon as it finds it.`
             : `It has cost ${formatUsd(review.costUsd)} so far. It stops costing money when ${cloud} confirms the end.`}
       </p>
     </>

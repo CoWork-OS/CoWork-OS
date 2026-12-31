@@ -114,7 +114,7 @@ export function quitConfirmationText(
     return {
       message: "Quit without knowing whether a rented machine is open?",
       detail:
-        "CoWork can't read its list of rented machines. One that is still open goes on costing money after you quit; your provider's page shows it." +
+        "CoWork OS can't read its list of rented machines. One that is still open goes on costing money after you quit; your provider's page shows it." +
         (workingTaskCount > 0 ? ` ${tasks}` : ""),
     };
   }

@@ -227,7 +227,7 @@ export function TurnChangesReview({
           </div>
         )}
         <p className="tcr-footer">
-          Only changes made with CoWork's file tools are listed. The agent is told what you put
+          Only changes made with CoWork OS's file tools are listed. The agent is told what you put
           back.
         </p>
       </div>

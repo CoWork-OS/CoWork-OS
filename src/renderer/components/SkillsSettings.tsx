@@ -217,7 +217,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
           </div>
           <p className="form-hint">
             External directories are loaded read-only. Managed installs still go to the main CoWork
-            skills folder and take precedence over these shared paths.
+            OS skills folder and take precedence over these shared paths.
           </p>
           {externalSkillDirectories.length > 0 && (
             <div className="parameters-list">

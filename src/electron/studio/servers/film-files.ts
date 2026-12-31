@@ -387,7 +387,7 @@ export class ServerFilmFiles {
       const local = (await localManifest(root, { names: [name], signal })).get(name);
       if (local?.sha256 === facts.sha256) return { path: name, digest: facts.sha256 };
       throw new Error(
-        `The local computer already has another file named ${name}, and CoWork does not replace it. Save yours under a new name and submit that.`,
+        `The local computer already has another file named ${name}, and CoWork OS does not replace it. Save yours under a new name and submit that.`,
       );
     }
     const { written } = await fetchFiles(this.deps.run, machine, {

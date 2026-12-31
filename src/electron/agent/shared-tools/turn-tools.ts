@@ -467,7 +467,7 @@ export async function createSharedTurnTools(input: SharedToolsInput): Promise<Sh
     if (!applied) return { ok: false, text: resultText(result) };
     return {
       ok: true,
-      text: `These instructions were written for CoWork's own agent. Where they name a tool you don't have, use your own that does the same, or connector_tools. They don't widen what you may do.\n\n${applied.content}`,
+      text: `These instructions were written for CoWork OS's own agent. Where they name a tool you don't have, use your own that does the same, or connector_tools. They don't widen what you may do.\n\n${applied.content}`,
     };
   };
 
@@ -501,7 +501,7 @@ export async function createSharedTurnTools(input: SharedToolsInput): Promise<Sh
           case "skill_read":
             return await readSkill(given, signal);
           default:
-            return failed("CoWork has no tool with this name.");
+            return failed("CoWork OS has no tool with this name.");
         }
       } catch (error) {
         log.warn(`${tool} failed:`, error instanceof Error ? error.message : String(error));

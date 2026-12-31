@@ -534,7 +534,7 @@ export function BuiltinToolsSettings() {
                     <div className="builtin-tool-advanced-text">
                       <div className="builtin-tool-advanced-label">Codex runtime</div>
                       <div className="builtin-tool-advanced-hint">
-                        Native uses CoWork&apos;s current shell path. ACP routes explicit Codex
+                        Native uses CoWork OS&apos;s current shell path. ACP routes explicit Codex
                         child tasks through acpx with structured session output.
                       </div>
                     </div>

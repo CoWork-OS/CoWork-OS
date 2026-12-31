@@ -740,7 +740,7 @@ export class AcpxRuntimeRunner {
             settled = true;
             reject(
               new AcpxRuntimeUnavailableError(
-                `acpx is not installed and CoWork could not launch it via npx acpx@${ACPX_PINNED_VERSION}`,
+                `acpx is not installed and CoWork OS could not launch it via npx acpx@${ACPX_PINNED_VERSION}`,
               ),
             );
             return;

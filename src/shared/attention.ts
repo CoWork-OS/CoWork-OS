@@ -684,7 +684,7 @@ export function attentionMailReplyOffer(now: number, context: AttentionTaskConte
     state: "Suggested",
     title: "Draft replies to mail that needs you?",
     detail:
-      "CoWork can draft up to 3 replies a day to threads waiting on you. Your AI provider " +
+      "CoWork OS can draft up to 3 replies a day to threads waiting on you. Your AI provider " +
       "reads those threads to write them. Nothing is sent until you press Send.",
     createdAt: now,
     urgent: false,

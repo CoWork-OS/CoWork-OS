@@ -769,9 +769,9 @@ describe("dialogs", () => {
           />,
         ),
       );
-    const cards = { id: "cards", name: "Work on 1 card that CoWork did not start" };
+    const cards = { id: "cards", name: "Work on 1 card that CoWork OS did not start" };
     const alone = review({ runningJobs: [cards] });
-    expect(alone).toMatch(/Still at work Work on 1 card that CoWork did not start/);
+    expect(alone).toMatch(/Still at work Work on 1 card that CoWork OS did not start/);
     expect(alone).not.toMatch(/render still|renders still|No render runs/);
     const jobs = ["a", "b"].map((id) => ({ id, name: `render ${id}` }));
     expect(review({ runningJobs: [...jobs, cards] })).toMatch(
@@ -791,7 +791,7 @@ describe("dialogs", () => {
     expect(lost).not.toMatch(/checked|frame/i);
     const unknown = {
       id: "files",
-      name: "The files on the machine; CoWork can't look",
+      name: "The files on the machine; CoWork OS can't look",
       missing: 0,
     };
     expect(review({ unsaved: [unknown] })).toContain("Files not compared The files on");
@@ -808,7 +808,7 @@ describe("dialogs", () => {
           reviewId: "a".repeat(64),
           rentalId: "rental-1",
           runningJobs: [],
-          unsaved: [{ id: "files", name: "CoWork cannot check this disk.", missing: 0 }],
+          unsaved: [{ id: "files", name: "CoWork OS cannot check this disk.", missing: 0 }],
           costUsd: 0,
         },
         error: null,

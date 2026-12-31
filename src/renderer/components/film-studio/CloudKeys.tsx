@@ -116,7 +116,7 @@ export function CloudKeys({
                   <span className="fs-quiet fs-truncate">
                     {account.endsItself
                       ? "Can end a machine at a planned time"
-                      : "Ends a machine only when you or CoWork ask"}
+                      : "Ends a machine only when you or CoWork OS ask"}
                   </span>
                 </span>
                 {hasKey && account.checkedAt !== undefined && !error && (
@@ -166,7 +166,7 @@ export function CloudKeys({
       {removing && (
         <ConfirmDialog
           title={`Remove the key of ${STUDIO_CLOUD_LABELS[removing]}?`}
-          message={`Machines rented there go on running and costing money, and CoWork can't see or end them without a key.`}
+          message={`Machines rented there go on running and costing money, and CoWork OS can't see or end them without a key.`}
           confirmLabel="Remove key"
           danger
           onConfirm={() => {

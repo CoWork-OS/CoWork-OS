@@ -109,8 +109,8 @@ export const MAX_AGENT_VARIABLE_VALUE = 8_192;
 
 /** What to say before an agent is added. */
 export const CONNECTED_AGENT_NOTICE: readonly string[] = [
-  "The agent runs outside CoWork's sandbox, with its own sign-in, settings and tools. Usage counts against its own account.",
-  "The agent decides itself what it asks about. CoWork answers those questions by your permission rules, but it can't see or stop what the agent doesn't ask about.",
+  "The agent runs outside CoWork OS's sandbox, with its own sign-in, settings and tools. Usage counts against its own account.",
+  "The agent decides itself what it asks about. CoWork OS answers those questions by your permission rules, but it can't see or stop what the agent doesn't ask about.",
   "So an agent works only in sessions with Full access, and only on messages you send yourself in this app.",
 ];
 
@@ -306,5 +306,5 @@ export function connectedAgentAccessFor(
 
 export const connectedAgentAccessMessage = (name: string, program?: ConnectedAgentKind): string =>
   canAskFirst(program)
-    ? `${name} runs outside CoWork's sandbox, so it works only with Ask for approval or Full access, without folder or site rules. Choose one of them, or pick another model.`
-    : `${name} runs outside CoWork's sandbox and decides itself what to ask, so it works only with Full access. Choose Full access, or pick another model.`;
+    ? `${name} runs outside CoWork OS's sandbox, so it works only with Ask for approval or Full access, without folder or site rules. Choose one of them, or pick another model.`
+    : `${name} runs outside CoWork OS's sandbox and decides itself what to ask, so it works only with Full access. Choose Full access, or pick another model.`;

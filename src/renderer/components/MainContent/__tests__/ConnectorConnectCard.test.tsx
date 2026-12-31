@@ -36,7 +36,7 @@ describe("ConnectorConnectCard", () => {
     expect(html).toContain("Linear needs you to sign in again to continue.");
     expect(html).toContain("Sign in</button>");
     expect(html).toContain("Not now");
-    expect(html).toContain("CoWork never sees your password");
+    expect(html).toContain("CoWork OS never sees your password");
   });
 
   it("sends other servers to Settings, with no button that claims a sign-in", () => {

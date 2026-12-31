@@ -180,7 +180,7 @@ describe("PaidGenerationReceipts", () => {
     receipts.record("generate_image", "image", "failed");
     const footer = receipts.takeFooter();
     expect(footer.split("\n")).toEqual([
-      "Paid generation in this task (recorded by CoWork):",
+      "Paid generation in this task (recorded by CoWork OS):",
       "- generate_image (image): ran after your approval.",
       "- generate_video (video): not run: approval was declined.",
       "- mcp_meshy_text_to_3d (paid connector, listed price 5–20 credits): ran without asking (no one could approve; it has a listed price and fit the vendor's task limit).",

@@ -697,7 +697,7 @@ function toMailboxActionError(
   }
   if (isMailboxConnectionError(error)) {
     return new Error(
-      `Mailbox provider connection failed while applying ${action}. CoWork could not reach the ${provider} mail server (${summarizeMailboxConnectionError(error)}). Check your network/VPN/firewall and mailbox integration settings, then retry.`,
+      `Mailbox provider connection failed while applying ${action}. CoWork OS could not reach the ${provider} mail server (${summarizeMailboxConnectionError(error)}). Check your network/VPN/firewall and mailbox integration settings, then retry.`,
     );
   }
   return new Error(`Mailbox action ${action} failed: ${originalMessage}`, { cause: error });
@@ -5560,10 +5560,10 @@ export class MailboxService {
         type: "cleanup",
         title: `Queue cleanup for ${row.subject}`,
         reasoning:
-          "Hide this low-priority handled thread from the CoWork inbox. Use Archive or Trash for a server-side mailbox change.",
+          "Hide this low-priority handled thread from the CoWork OS inbox. Use Archive or Trash for a server-side mailbox change.",
         preview: {
           threadId: row.id,
-          suggestedAction: "hide from CoWork inbox",
+          suggestedAction: "hide from CoWork OS inbox",
         },
       });
     }
@@ -8090,7 +8090,7 @@ export class MailboxService {
         type: "cleanup",
         title: `Clean up ${thread.subject}`,
         reasoning:
-          "Hide this thread from the CoWork inbox. Use Archive or Trash if you want to change the server-side mailbox.",
+          "Hide this thread from the CoWork OS inbox. Use Archive or Trash if you want to change the server-side mailbox.",
       });
     }
     if (thread.staleFollowup) {
@@ -9726,7 +9726,7 @@ export class MailboxService {
         "Microsoft Graph request failed";
       if (response.status === 401 || response.status === 403) {
         throw new Error(
-          `Microsoft Outlook permission failed (${response.status}): ${graphMessage}. Reconnect the Outlook email channel so CoWork can request Microsoft Graph Mail.ReadWrite access.`,
+          `Microsoft Outlook permission failed (${response.status}): ${graphMessage}. Reconnect the Outlook email channel so CoWork OS can request Microsoft Graph Mail.ReadWrite access.`,
         );
       }
       throw new Error(`Microsoft Graph error ${response.status}: ${graphMessage}`);
@@ -9771,7 +9771,9 @@ export class MailboxService {
       return accessToken;
     }
     if (!oauthClientId || !refreshToken) {
-      throw new Error("Reconnect the Outlook email channel so CoWork can sync Outlook read state.");
+      throw new Error(
+        "Reconnect the Outlook email channel so CoWork OS can sync Outlook read state.",
+      );
     }
 
     const refreshed = await refreshMicrosoftEmailAccessToken({

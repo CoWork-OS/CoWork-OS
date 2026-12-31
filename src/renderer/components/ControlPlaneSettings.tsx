@@ -61,7 +61,7 @@ export function ControlPlaneSettings() {
   // Remote config form state
   const [remoteUrl, setRemoteUrl] = useState("ws://127.0.0.1:18789");
   const [remoteToken, setRemoteToken] = useState("");
-  const [remoteDeviceName, setRemoteDeviceName] = useState("CoWork Remote Client");
+  const [remoteDeviceName, setRemoteDeviceName] = useState("CoWork OS Remote Client");
 
   // SSH Tunnel state
   const [sshTunnelStatus, setSshTunnelStatus] = useState<SSHTunnelStatus | null>(null);
@@ -213,7 +213,7 @@ export function ControlPlaneSettings() {
         if (!remoteConfigDirtyRef.current) {
           setRemoteUrl(settingsData.remote.url || "ws://127.0.0.1:18789");
           setRemoteToken(settingsData.remote.token || "");
-          setRemoteDeviceName(settingsData.remote.deviceName || "CoWork Remote Client");
+          setRemoteDeviceName(settingsData.remote.deviceName || "CoWork OS Remote Client");
         }
 
         // Set SSH tunnel config from settings
@@ -648,7 +648,7 @@ export function ControlPlaneSettings() {
                   Allow LAN Connections
                 </label>
                 <p className="hint" style={{ marginLeft: "1.5rem", marginTop: "0.25rem" }}>
-                  Enable this to allow other CoWork devices on your local network to connect
+                  Enable this to allow other CoWork OS devices on your local network to connect
                 </p>
               </div>
             )}
@@ -877,7 +877,7 @@ export function ControlPlaneSettings() {
                   remoteConfigDirtyRef.current = true;
                   setRemoteDeviceName(e.target.value);
                 }}
-                placeholder="CoWork Remote Client"
+                placeholder="CoWork OS Remote Client"
                 className="settings-input"
               />
             </div>

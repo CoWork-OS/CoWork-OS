@@ -255,7 +255,7 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
         <h3 className="settings-label">Downloads</h3>
         <SelectField<BrowserDownloadLocation>
           label="Save your downloads to"
-          description="Files CoWork downloads always go to the workspace's downloads folder."
+          description="Files CoWork OS downloads always go to the workspace's downloads folder."
           value={settings.downloadLocation}
           options={[
             { value: "system", label: "Downloads folder" },
@@ -267,19 +267,19 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
       </div>
 
       <div className="settings-group">
-        <h3 className="settings-label">CoWork in the browser</h3>
+        <h3 className="settings-label">CoWork OS in the browser</h3>
         <p className="settings-description">
-          Access profiles and admin policies still decide which sites CoWork can reach; these
+          Access profiles and admin policies still decide which sites CoWork OS can reach; these
           settings cannot widen them.
         </p>
         <SelectField<BrowserAgentPermission>
-          label="Downloads by CoWork"
+          label="Downloads by CoWork OS"
           value={settings.agentDownloads}
           options={AGENT_OPTIONS}
           onChange={(agentDownloads) => update({ agentDownloads })}
         />
         <SelectField<BrowserAgentPermission>
-          label="File uploads by CoWork"
+          label="File uploads by CoWork OS"
           value={settings.agentUploads}
           options={AGENT_OPTIONS}
           onChange={(agentUploads) => update({ agentUploads })}
@@ -293,7 +293,7 @@ export function BrowserSettingsPanel({ workspaceId }: { workspaceId?: string }) 
           description={
             policy?.developerModeLocked
               ? `Set by your organization's policy (${settings.developerMode ? "on" : "off"}).`
-              : "Adds Inspect Element and lets CoWork run page scripts and read storage and traces (full DevTools access)."
+              : "Adds Inspect Element and lets CoWork OS run page scripts and read storage and traces (full DevTools access)."
           }
           checked={settings.developerMode}
           disabled={policy?.developerModeLocked}

@@ -354,7 +354,7 @@ describe("the account it goes out as", () => {
     await open();
     for (const [account, message] of [
       ["sam-home", "The active GitHub account is now sam-home, not sam-work. Nothing was sent."],
-      ["", "CoWork couldn't read which GitHub account is active. Nothing was sent."],
+      ["", "CoWork OS couldn't read which GitHub account is active. Nothing was sent."],
     ]) {
       server.account = account;
       const refusal = { ok: false, reason: "account_changed", message };

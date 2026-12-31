@@ -67,7 +67,7 @@ const PAGES: Array<{ route: AddToolsRoute; name: string; description: string }> 
   {
     route: { tab: "tools" },
     name: "Built-in tools",
-    description: "Turn CoWork's own tools on or off.",
+    description: "Turn CoWork OS's own tools on or off.",
   },
 ];
 

@@ -29,7 +29,7 @@ function durationLabel(artifact: MeetingArtifactSummary): string {
 export function meetingRecorderBlocker(status: MeetingRecorderStatus): string | null {
   if (!status.transcriptionReady) return "Set up speech-to-text in Settings > Voice first.";
   if (status.microphone === "denied" || status.microphone === "restricted") {
-    return "CoWork can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone.";
+    return "CoWork OS can't use the microphone. Allow it in System Settings > Privacy & Security > Microphone.";
   }
   return null;
 }
@@ -165,7 +165,7 @@ export function MeetingRecorderSettings() {
             <span className="meeting-recorder-option-title">Record the computer's sound too</span>
             <span className="settings-hint">
               To hear the other people on a call. The system asks for screen and audio recording
-              permission the first time; CoWork keeps only the sound. Off records the microphone
+              permission the first time; CoWork OS keeps only the sound. Off records the microphone
               only.
             </span>
           </span>

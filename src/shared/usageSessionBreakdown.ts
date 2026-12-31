@@ -27,7 +27,7 @@ export const USAGE_SESSION_CATEGORY_LABELS: Record<UsageSessionCategory, string>
 export const USAGE_SESSION_CATEGORY_HINTS: Record<UsageSessionCategory, string> = {
   yours: "Sessions you started, including from a suggestion or a side chat.",
   subagents: "Helper agents a session started.",
-  automated: "Scheduled tasks, heartbeats and other work CoWork started on its own.",
+  automated: "Scheduled tasks, heartbeats and other work CoWork OS started on its own.",
   bots: "Conversations with bots and work given to a bot.",
   integrations: "Sessions started through the API or a hook.",
   background: "Model calls outside any session, such as inbox replies and memory summaries.",

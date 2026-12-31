@@ -122,7 +122,7 @@ export function formatMessages(
   const blocks = messages.map((message) => {
     const from =
       message.kind === "system"
-        ? "CoWork Studio"
+        ? "CoWork OS Studio"
         : message.kind === "review"
           ? "the director's cut review"
           : message.fromSeatId === null

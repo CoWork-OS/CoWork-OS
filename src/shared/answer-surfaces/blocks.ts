@@ -280,7 +280,7 @@ function plainLogicNote(spec: AnswerSurfaceSpec): string {
     isToolDataSource(source) ? "a tool result" : source,
   );
   const from = sources.length > 0 ? ` from ${[...new Set(sources)].join(", ")}` : "";
-  return `_Some values in this answer are calculated${from} in the CoWork app._`;
+  return `_Some values in this answer are calculated${from} in the CoWork OS app._`;
 }
 
 /** A readable text version of a surface, for channels, the CLI, search and older clients. */

@@ -54,7 +54,7 @@ export const CAMOFOX_PROXY_USERNAME = "cowork";
 export const CAMOFOX_LOOPBACK_PLUGIN_NAME = "cowork-loopback";
 export const CAMOFOX_LOOPBACK_PLUGIN_PATH = `plugins/${CAMOFOX_LOOPBACK_PLUGIN_NAME}/index.js`;
 export const CAMOFOX_LOOPBACK_PLUGIN_CONFIG = `"${CAMOFOX_LOOPBACK_PLUGIN_NAME}": { "enabled": true }`;
-export const CAMOFOX_LOOPBACK_PLUGIN_SOURCE = `// CoWork: send 127.0.0.1 and localhost through the configured proxy like every other address.
+export const CAMOFOX_LOOPBACK_PLUGIN_SOURCE = `// CoWork OS: send 127.0.0.1 and localhost through the configured proxy like every other address.
 export function register(app, ctx) {
   ctx.events.on("browser:launching", ({ options }) => {
     options.firefoxUserPrefs = {

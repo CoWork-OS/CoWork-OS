@@ -84,7 +84,7 @@ describe("Workday agent model", () => {
   it("adds skills with derived, validated, unique IDs", () => {
     expect(skillIdFromName(" Time Off Balances! ")).toBe("time_off_balances");
     let model = newAgentModel();
-    expect(model).toMatchObject({ name: "CoWork", version: "1.0", skills: [] });
+    expect(model).toMatchObject({ name: "CoWork OS", version: "1.0", skills: [] });
     const added = addSkill(model, { ...EMPTY_NEW_SKILL, name: "Time Off Balances" });
     if (!("model" in added)) throw new Error(added.error);
     model = added.model;
@@ -144,12 +144,12 @@ describe("Workday agent model", () => {
 
   it("trims the request and explains missing tools", () => {
     const added = addSkill(
-      { ...newAgentModel(), name: " CoWork ", url: " " },
+      { ...newAgentModel(), name: " CoWork OS ", url: " " },
       { ...EMPTY_NEW_SKILL, name: "Time Off" },
     );
     if (!("model" in added)) throw new Error(added.error);
     const request = agentRequest(addTool(added.model, "time_off", ABSENCE));
-    expect(request.name).toBe("CoWork");
+    expect(request.name).toBe("CoWork OS");
     expect(request).not.toHaveProperty("url");
     expect(
       missingToolLines({

@@ -306,7 +306,7 @@ export class MemoryTools {
       {
         name: MEMORY_RECALL_TOOL,
         description:
-          "Search what CoWork remembers: saved facts, preferences, rules and decisions, earlier tasks' conversations, workspace notes, the knowledge graph and the user's linked notes. " +
+          "Search what CoWork OS remembers: saved facts, preferences, rules and decisions, earlier tasks' conversations, workspace notes, the knowledge graph and the user's linked notes. " +
           "Use it when the task depends on past context or the user refers to earlier work or their notes. " +
           'Returns a ranked index; call again with ids and detail "full" to read items.',
         input_schema: {

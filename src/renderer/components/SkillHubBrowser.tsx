@@ -228,7 +228,7 @@ export function SkillHubBrowser({
           ? {
               query,
               status: "error",
-              message: `Could not reach ${catalog === "browse" ? "the CoWork registry" : "ClawHub"}. Try again later.`,
+              message: `Could not reach ${catalog === "browse" ? "the CoWork OS registry" : "ClawHub"}. Try again later.`,
             }
           : { query, status: "done", results };
       } catch (error: unknown) {
@@ -628,8 +628,8 @@ export function SkillHubBrowser({
       >
         <input
           type="text"
-          placeholder="Search CoWork registry..."
-          aria-label="Search CoWork registry"
+          placeholder="Search CoWork OS registry..."
+          aria-label="Search CoWork OS registry"
           className="settings-input"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
@@ -659,7 +659,7 @@ export function SkillHubBrowser({
         <div className="settings-empty">Searching registry...</div>
       ) : (
         <div className="settings-empty">
-          Search the CoWork registry to discover and install curated skills.
+          Search the CoWork OS registry to discover and install curated skills.
         </div>
       )}
     </div>
@@ -1056,7 +1056,7 @@ export function SkillHubBrowser({
           className={`settings-tab ${activeTab === "browse" ? "active" : ""}`}
           onClick={() => setActiveTab("browse")}
         >
-          CoWork Registry
+          CoWork OS Registry
         </button>
         <button
           className={`settings-tab ${activeTab === "clawhub" ? "active" : ""}`}

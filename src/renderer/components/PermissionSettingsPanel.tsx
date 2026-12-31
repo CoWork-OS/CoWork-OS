@@ -70,7 +70,7 @@ const DEFAULT_RULE_DRAFT: RuleDraft = {
 const DEFAULT_CUSTOM_PROFILE: AccessProfileDefinition = {
   id: "custom_workspace",
   label: "Custom workspace",
-  description: "A named CoWork access profile.",
+  description: "A named CoWork OS access profile.",
   sandbox: "workspace-write",
   approval: "on-request",
   reviewer: "user",

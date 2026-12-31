@@ -1980,7 +1980,7 @@ async function runCliDirectMode(): Promise<void> {
     const directRunPath = path.join(app.getAppPath(), "dist", "cli", "cli", "direct-run.js");
     if (!fsSync.existsSync(directRunPath)) {
       throw new Error(
-        `CoWork CLI runtime is missing at ${directRunPath}. Run npm run build:cli or reinstall CoWork OS.`,
+        `CoWork OS CLI runtime is missing at ${directRunPath}. Run npm run build:cli or reinstall CoWork OS.`,
       );
     }
 
@@ -2727,7 +2727,7 @@ if (isMacSafeStorageMigrationWorker) {
         pulseService.start();
       } catch (error) {
         pulseService = null;
-        logger.warn("CoWork Pulse could not start; reporting stays paused this session.", {
+        logger.warn("CoWork OS Pulse could not start; reporting stays paused this session.", {
           error: error instanceof Error ? error.message : String(error),
         });
       }
@@ -5887,7 +5887,7 @@ if (isMacSafeStorageMigrationWorker) {
           cancelId: 1,
           message: "Create a new agent identity key?",
           detail:
-            "Sites verify CoWork's signatures with the key in your published directory. Publish the new directory before sites see the new key; the old key stays listed for 7 days.",
+            "Sites verify CoWork OS's signatures with the key in your published directory. Publish the new directory before sites see the new key; the old key stays listed for 7 days.",
         };
         const result =
           mainWindow && !mainWindow.isDestroyed()

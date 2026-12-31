@@ -14,7 +14,7 @@ describe("TraySettings on Linux", () => {
     const html = render("app", "linux");
     expect(html).toContain("Show system tray icon");
     expect(html).toContain("AppIndicator");
-    expect(html).toContain("by opening CoWork again");
+    expect(html).toContain("by opening CoWork OS again");
     expect(html).not.toContain("Dock");
     expect(render("app", "win32")).not.toContain("AppIndicator");
   });

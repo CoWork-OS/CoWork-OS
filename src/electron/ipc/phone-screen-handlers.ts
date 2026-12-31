@@ -56,7 +56,8 @@ export function setupPhoneScreenHandlers(deps: {
     run: (owner: number, input: z.infer<Schema>, event: IpcMainInvokeEvent) => Result,
   ): void {
     ipcMain.handle(channel, (event, raw: unknown) => {
-      if (!deps.isOwner(event)) throw new Error("Phone screens open only in CoWork's own window");
+      if (!deps.isOwner(event))
+        throw new Error("Phone screens open only in CoWork OS's own window");
       const input = schema ? validateInput(schema, raw, "phone screen request") : undefined;
       return run(event.sender.id, input as z.infer<Schema>, event);
     });

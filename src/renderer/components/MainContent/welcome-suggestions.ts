@@ -195,7 +195,7 @@ export function labelForWelcomeAction(action: WelcomeTaskSuggestionAction): stri
   if (action.type === "task") return "Needs response";
   if (action.type === "settings") return "Setting";
   if (action.type === "url") return "Link";
-  return "Ask CoWork";
+  return "Ask CoWork OS";
 }
 
 export function iconForWelcomeAction(suggestion: WelcomeTaskSuggestion): LucideIcon {

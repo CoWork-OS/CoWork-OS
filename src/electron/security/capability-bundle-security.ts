@@ -1067,8 +1067,8 @@ export class CapabilityBundleSecurityService {
         path: "bundle",
         message:
           nvidiaEvaluation.status === "unavailable"
-            ? "NVIDIA SkillEvaluator was unavailable; CoWork completed its built-in Tier 1 checks only."
-            : "NVIDIA SkillEvaluator could not inspect this manifest-only skill; CoWork completed its built-in Tier 1 checks.",
+            ? "NVIDIA SkillEvaluator was unavailable; CoWork OS completed its built-in Tier 1 checks only."
+            : "NVIDIA SkillEvaluator could not inspect this manifest-only skill; CoWork OS completed its built-in Tier 1 checks.",
         detail: nvidiaEvaluation.detail,
       });
     }

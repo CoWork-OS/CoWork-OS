@@ -1552,5 +1552,5 @@ it("wakes the agent that started a job when CoWork reports its end", async () =>
   const seat = await f.seat("light");
   await f.crew.system({ filmId: "film", body: "render s3 ended.", toSeatIds: [seat.id] });
   await pass(3_000);
-  expect(f.woken[0].text).toContain("From CoWork Studio to you");
+  expect(f.woken[0].text).toContain("From CoWork OS Studio to you");
 });

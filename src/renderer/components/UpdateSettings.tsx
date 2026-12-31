@@ -175,8 +175,8 @@ export function UpdateSettings() {
           models.
         </p>
         <p className="settings-description">
-          CoWork OS is MIT-licensed and does not require a CoWork subscription. Model eligibility,
-          limits, and usage charges remain with each provider.
+          CoWork OS is MIT-licensed and does not require a CoWork OS subscription. Model
+          eligibility, limits, and usage charges remain with each provider.
         </p>
         <div className="update-actions">
           <a

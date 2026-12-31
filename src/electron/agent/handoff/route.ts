@@ -81,7 +81,7 @@ export function resolveHandoffRoute(
       config,
       label: provider.name + " · " + (model.displayName || target.modelKey),
       authority:
-        "Uses your existing provider connection. CoWork tools follow the current access profile. No automatic backup or previous one-time approvals.",
+        "Uses your existing provider connection. CoWork OS tools follow the current access profile. No automatic backup or previous one-time approvals.",
     };
   }
   if (config.allowedTools || config.toolRestrictions?.length || config.connectorsOff?.length)
@@ -101,7 +101,7 @@ export function resolveHandoffRoute(
       config,
       label: "Claude Code · " + (target.model || "default"),
       authority:
-        "Your installed Claude Code runs outside the CoWork sandbox with " +
+        "Your installed Claude Code runs outside the CoWork OS sandbox with " +
         (access === "full" ? "Full access" : "approval prompts") +
         ". It keeps its own history. Sign-in is checked by the program when you send.",
     };
@@ -117,7 +117,7 @@ export function resolveHandoffRoute(
     label: agent.name,
     authority:
       access === "ask"
-        ? "This installed program runs outside the CoWork sandbox and asks you before every change. The original conversation stays here."
-        : "This installed program uses Full access outside the CoWork sandbox. It can change files and use the network. The original conversation stays here.",
+        ? "This installed program runs outside the CoWork OS sandbox and asks you before every change. The original conversation stays here."
+        : "This installed program uses Full access outside the CoWork OS sandbox. It can change files and use the network. The original conversation stays here.",
   };
 }

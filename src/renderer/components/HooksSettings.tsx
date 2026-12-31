@@ -527,7 +527,7 @@ export function HooksSettings({ focusHookId }: { focusHookId?: string }) {
             disabled={saving || !settings?.enabled}
           />
           <p className="settings-hint">
-            If provided, CoWork verifies Svix signature headers before processing webhook events.
+            If provided, CoWork OS verifies Svix signature headers before processing webhook events.
           </p>
         </div>
 

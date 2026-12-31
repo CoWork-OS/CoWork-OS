@@ -1063,7 +1063,7 @@ const tools: MCPTool[] = [
   {
     name: `${CONNECTOR_PREFIX}.describe_objects`,
     description:
-      "Describe the business objects this connector holds, their fields and which tools read or write them. CoWork reads this itself.",
+      "Describe the business objects this connector holds, their fields and which tools read or write them. CoWork OS reads this itself.",
     _meta: OBJECT_MANIFEST_TOOL_META,
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },

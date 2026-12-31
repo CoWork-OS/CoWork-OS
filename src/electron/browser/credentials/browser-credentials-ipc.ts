@@ -170,7 +170,7 @@ export function registerBrowserCredentialsIpc(deps: CredentialsIpcDeps): void {
       message: `Import ${cookies.length} cookie${cookies.length === 1 ? "" : "s"} from ${staged.label || staged.source}?`,
       detail:
         `Including ${sites.slice(0, 6).join(", ")}${sites.length > 6 ? " and more" : ""}.\n\n` +
-        `They will be ${destinations.join(" and ")}. Cookies can sign CoWork in to these sites.`,
+        `They will be ${destinations.join(" and ")}. Cookies can sign CoWork OS in to these sites.`,
       confirmLabel: "Import",
     });
     if (!approved)

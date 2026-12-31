@@ -196,7 +196,7 @@ describe("SkillTools access profile boundaries", () => {
           sheet: "Summary",
           address: "B4",
           formula: "VLOOKUP(A2,A2:B3,2,FALSE)",
-          reason: "VLOOKUP is not evaluated by CoWork",
+          reason: "VLOOKUP is not evaluated by CoWork OS",
         },
       ],
     });

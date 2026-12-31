@@ -189,7 +189,7 @@ describe("Import notes from a folder", () => {
       text: "That is your own memory folder.",
     });
     expect(importResultMessage({ ...base, folderName: "notes", imported: 1 })?.text).toBe(
-      'Imported 1 note from "notes" into the inbox. Keep the ones you want in What CoWork knows.',
+      'Imported 1 note from "notes" into the inbox. Keep the ones you want in What CoWork OS knows.',
     );
     expect(
       importResultMessage({
@@ -201,7 +201,7 @@ describe("Import notes from a folder", () => {
         truncated: true,
       })?.text,
     ).toBe(
-      'Imported 5 notes from "notes" into the inbox (2 duplicates left out; 1 skipped; a size limit was reached, so some notes were not read). Keep the ones you want in What CoWork knows.',
+      'Imported 5 notes from "notes" into the inbox (2 duplicates left out; 1 skipped; a size limit was reached, so some notes were not read). Keep the ones you want in What CoWork OS knows.',
     );
     expect(importResultMessage({ ...base, files: 0, folderName: "empty" })?.text).toBe(
       'Nothing imported from "empty": no markdown notes were found.',

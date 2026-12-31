@@ -750,7 +750,7 @@ export const EventTriggersPanel: React.FC<{
                   />
                   <span style={{ color: "var(--color-text-muted)" }}>
                     {mcpReceiverPort
-                      ? `Forward /mcp-events/* to 127.0.0.1:${mcpReceiverPort}. CoWork verifies signed deliveries.`
+                      ? `Forward /mcp-events/* to 127.0.0.1:${mcpReceiverPort}. CoWork OS verifies signed deliveries.`
                       : "The webhook receiver is unavailable. Resolve its port conflict before configuring callback forwarding."}
                   </span>
                 </label>

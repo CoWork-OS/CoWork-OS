@@ -47,6 +47,16 @@ const EXAMPLES = {
     { [VIEW]: `if (window.confirm("Delete?")) remove();` },
     { [VIEW]: `if (await confirmInApp("Delete?")) remove();` },
   ],
+  "product-name": [
+    {
+      [VIEW]: "const a = <h1>Welcome to CoWork</h1>; const b = `${name}: CoWork can't open it`;",
+      [MAIN]: `throw new Error("Restart CoWork and try again.");`,
+    },
+    {
+      [VIEW]: "// CoWork in a comment\nconst a = <h1>Welcome to CoWork OS</h1>;",
+      [MAIN]: `const a = { "X-CoWork-Token": token }; const b = "CoWork Memory"; const c = "CoWork-OS/CoWork-OS";`,
+    },
+  ],
   "raw-ipc-error": [
     { [VIEW]: `setError(error.message);` },
     { [VIEW]: `setError(ipcErrorMessage(error));` },

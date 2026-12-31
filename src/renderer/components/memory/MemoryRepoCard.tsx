@@ -82,7 +82,7 @@ export function importResultMessage(
     tone: "success",
     text: `Imported ${plural(result.imported, "note", "notes")}${from} into the inbox${
       extra.length ? ` (${extra.join("; ")})` : ""
-    }. Keep the ones you want in What CoWork knows.`,
+    }. Keep the ones you want in What CoWork OS knows.`,
   };
 }
 
@@ -110,7 +110,7 @@ export function memoryRepoStatusLine(status: MemoryRepoStatusReport | null): {
 } {
   if (!status) return { tone: "neutral", text: "Checking the memory folder..." };
   if (!status.enabled)
-    return { tone: "neutral", text: "Off. Memory is kept in CoWork's database." };
+    return { tone: "neutral", text: "Off. Memory is kept in CoWork OS's database." };
   if (!status.ready) {
     return {
       tone: "warning",
@@ -573,7 +573,7 @@ export function MemoryRepoCard({
               <p className="settings-form-hint" role="status">
                 {line.tone === "warning" ? `${line.text} ` : ""}
                 {inbox > 0
-                  ? `${plural(inbox, "entry", "entries")} in the inbox; keep them in What CoWork knows.`
+                  ? `${plural(inbox, "entry", "entries")} in the inbox; keep them in What CoWork OS knows.`
                   : ""}
               </p>
             )}

@@ -103,7 +103,7 @@ export function RentDialog({
       title="Rent a GPU"
       description={
         connect
-          ? "You rent with your own account. CoWork needs a key of it, and only you can rent or end a machine."
+          ? "You rent with your own account. CoWork OS needs a key of it, and only you can rent or end a machine."
           : "Prices are for the whole machine. The next step shows what it costs in all."
       }
       onClose={onClose}
@@ -536,8 +536,8 @@ export function RentForm({
       <div id={eraseId} className="fs-terms">
         <p>{describePlannedEnd(offer.cloud, hourlyUsd)}</p>
         <p>
-          Ending it erases everything on its disk. Frames that CoWork brought back and files on this
-          computer stay.
+          Ending it erases everything on its disk. Frames that CoWork OS brought back and files on
+          this computer stay.
         </p>
         {offer.container && (
           <p>It is a container without its own system, so some programs can't be installed.</p>

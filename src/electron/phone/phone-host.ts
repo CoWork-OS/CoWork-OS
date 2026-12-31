@@ -240,7 +240,7 @@ export class PhoneHost implements Phones {
       const { adb, serial } = this.android(device);
       await stopEmulator(adb, serial);
     } else {
-      throw new Error("CoWork turns off only simulators and emulators.");
+      throw new Error("CoWork OS turns off only simulators and emulators.");
     }
   }
 

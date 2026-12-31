@@ -2434,7 +2434,7 @@ function buildRoutinePrompt(
     ].join("\n");
   }
   const sections = [
-    "You are running a saved CoWork Routine.",
+    "You are running a saved CoWork OS Routine.",
     `Routine: ${routine.name}`,
     routine.description ? `Description: ${routine.description}` : null,
     `Trigger: ${triggerLabel}`,

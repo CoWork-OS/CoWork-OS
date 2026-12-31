@@ -74,7 +74,7 @@ CoWork-OSS uses JSON files for skills. Each skill is a `.json` file with the fol
 Skills are loaded from these sources (highest precedence wins):
 
 1. **Workspace** (`workspace/skills/`) - User's project skills
-2. **Managed** (`~/Library/Application Support/cowork-os/skills/` on macOS) - Installed through CoWork
+2. **Managed** (`~/Library/Application Support/cowork-os/skills/` on macOS) - Installed through CoWork OS
 3. **External directories** - Optional configured skill directories; managed skills win ID collisions
 4. **Bundled** (`resources/skills/`) - Pre-packaged with app
 
@@ -343,14 +343,14 @@ At this point, it is time to actually create the skill.
 
 Skip this step only if the skill being developed already exists, and iteration or packaging is needed. In this case, continue to the next step.
 
-Create `skills/<skill-name>.json` in the user's workspace using the CoWork JSON
+Create `skills/<skill-name>.json` in the user's workspace using the CoWork OS JSON
 format above. For supporting files, create a sibling `skills/<skill-name>/`
 directory with only the `scripts/`, `references/`, and `assets/` content needed
 by the workflow. Use `{baseDir}` in the prompt to reference those bundled files.
 For a Markdown skill imported from another ecosystem, create `SKILL.md` with its
-name, description, and instructions, then use CoWork's external-skill import flow.
+name, description, and instructions, then use CoWork OS's external-skill import flow.
 
-This CoWork port does not bundle the upstream initialization helper. Do not
+This CoWork OS port does not bundle the upstream initialization helper. Do not
 instruct the user to run an unavailable generator. Remove template placeholders
 and verify every referenced file exists before loading or sharing the skill.
 
@@ -396,11 +396,11 @@ Write instructions for using the skill and its bundled resources.
 ### Step 5: Packaging a Skill
 
 Share a compatible JSON manifest or a Git repository containing the manifest and
-its supporting directory. CoWork's Skill Store can import JSON URLs and compatible
+its supporting directory. CoWork OS's Skill Store can import JSON URLs and compatible
 Git or raw `SKILL.md` sources. This port does not bundle an upstream `.skill` ZIP
-packager; do not claim a ZIP has been generated or validated by CoWork.
+packager; do not claim a ZIP has been generated or validated by CoWork OS.
 
-For contributions in the CoWork repository, run `npm run skills:check` from the
+For contributions in the CoWork OS repository, run `npm run skills:check` from the
 repository root. For a workspace skill, verify it appears in the skill list,
 exercise its intended task and routing boundaries, and test every helper it uses.
 Keep required binaries and environment variables declared in the manifest.

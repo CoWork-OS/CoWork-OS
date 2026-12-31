@@ -119,7 +119,7 @@ export function localSources({ claude, agents, providers }: AgentSources): Local
       id: `provider:${provider.type}`,
       icon: provider.type,
       name: provider.name,
-      detail: "Set up in CoWork",
+      detail: "Set up in CoWork OS",
       problem: null,
       settings: MODELS,
     });

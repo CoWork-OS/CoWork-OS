@@ -54,7 +54,7 @@ export async function revokeRecurringApproval(
     const revoked = await api.revokeRecurringApprovalRule(ruleId);
     return {
       message: revoked
-        ? "Revoked. CoWork asks again the next time."
+        ? "Revoked. CoWork OS asks again the next time."
         : "This recurring approval was already revoked.",
       error: false,
     };

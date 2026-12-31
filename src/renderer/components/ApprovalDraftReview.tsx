@@ -66,7 +66,7 @@ function VisualConsentReview({
           {loading
             ? "Loading the preview…"
             : file?.status === "missing"
-              ? "This file did not exist when CoWork asked."
+              ? "This file did not exist when CoWork OS asked."
               : isPdf
                 ? "These pages can't be shown here. Open the PDF yourself to check them before you answer."
                 : "This picture can't be shown here. Open it yourself to check it before you answer."}

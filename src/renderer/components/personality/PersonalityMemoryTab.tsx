@@ -15,13 +15,13 @@ export function PersonalityMemoryTab({ onOpenMemoryHub }: PersonalityMemoryTabPr
     <div className="personality-memory-tab settings-section memory-personality-redirect">
       <h3>View and manage memory</h3>
       <p className="settings-description">
-        What CoWork remembers about you (your name, preferences, rules and commitments) now lives in{" "}
-        <strong>Settings &gt; Memory &gt; What CoWork knows</strong>. Each fact shows where it came
-        from, and you can edit, pin or forget it there.
+        What CoWork OS remembers about you (your name, preferences, rules and commitments) now lives
+        in <strong>Settings &gt; Memory &gt; What CoWork OS knows</strong>. Each fact shows where it
+        came from, and you can edit, pin or forget it there.
       </p>
       {onOpenMemoryHub ? (
         <button type="button" className="button-primary" onClick={onOpenMemoryHub}>
-          Open What CoWork knows
+          Open What CoWork OS knows
         </button>
       ) : (
         <p className="settings-form-hint">Open Settings &gt; Memory to manage these facts.</p>

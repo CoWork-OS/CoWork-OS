@@ -59,7 +59,7 @@ export function getUpdatePlatformCompatibility(options: {
     minimumSystemVersion: macos.minimumProductVersion,
     minimumSystemLabel: macos.minimumLabel,
     lastCompatibleVersion: macos.lastMontereyCompatibleVersion,
-    unsupportedReason: `${unsupportedReason} CoWork OS ${macos.lastMontereyCompatibleVersion} is the final Monterey-compatible release. Your existing CoWork data will not be removed.`,
+    unsupportedReason: `${unsupportedReason} CoWork OS ${macos.lastMontereyCompatibleVersion} is the final Monterey-compatible release. Your existing CoWork OS data will not be removed.`,
     recoveryCommand: `npm install -g cowork-os@${macos.lastMontereyCompatibleVersion}`,
   };
 }

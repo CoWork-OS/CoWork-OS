@@ -67,7 +67,7 @@ async function projectPlace(
   target: Extract<CodeEditorTarget, { workspacePath: string }>,
 ): Promise<EditorPlace> {
   const root = await deps.projectRoot(target.workspacePath);
-  if (!root) throw new Error("CoWork doesn't know this project folder.");
+  if (!root) throw new Error("CoWork OS doesn't know this project folder.");
   if (!target.path) return { root };
   const find = (file: string) => deps.resolveFile(file, target.workspacePath);
   // A link such as "src/app.ts:42" names a line, unless a file really has that name.

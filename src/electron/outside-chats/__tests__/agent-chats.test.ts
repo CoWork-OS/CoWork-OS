@@ -106,7 +106,7 @@ describe.skipIf(process.platform === "win32")("the chats of an added agent", () 
       sessions: [
         [
           session("old", { title: "Old\n one", updatedAt: "2026-01-01T00:00:00Z" }),
-          session("skipped", { title: "Began in CoWork" }),
+          session("skipped", { title: "Began in CoWork OS" }),
           session("gone", { cwd: path.join(base, "gone") }),
           session("relative", { cwd: "project" }),
           { title: "Without an id" },

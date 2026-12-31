@@ -85,7 +85,7 @@ export function ChannelOwnerSettings({ channel, users = [], onSaved }: ChannelOw
       <div className="settings-section">
         <h4>Your Account on This Channel</h4>
         <p className="settings-description">
-          CoWork learns about you only from your own direct messages. Messages from other people,
+          CoWork OS learns about you only from your own direct messages. Messages from other people,
           and all group messages, are kept as information about them, not about you. List your own
           account IDs here so your direct messages count as yours.
         </p>

@@ -64,7 +64,7 @@ describeWithGit("bot memory in the memory folder", () => {
     expect(result).toMatchObject({ status: "written", path: "bots/ember.md" });
     const file = read("bots/ember.md");
     expect(file).toContain("# Ember");
-    expect(file).toContain("- CoWork bot [by: user; bot: bot-ember]");
+    expect(file).toContain("- CoWork OS bot [by: user; bot: bot-ember]");
     expect(file).toContain("Sends the weekly report every Friday");
     expect(read("MEMORY.md")).not.toContain("bots/ember");
     expect(await service.botFile("bot-ember")).toBe("bots/ember.md");
@@ -99,7 +99,7 @@ describeWithGit("bot memory in the memory folder", () => {
     expect(block?.text).toContain("[bots/ember.md]");
     expect(block?.text).toContain("Prefers short summaries");
     expect(block?.text).not.toContain("Out of office this week");
-    expect(block?.text).not.toContain("CoWork bot");
+    expect(block?.text).not.toContain("CoWork OS bot");
 
     // Another bot's tasks, and tasks without a bot, never see this file.
     const other = await context.build({ workspaceId: "ws-1", botId: "bot-other" });
@@ -136,10 +136,10 @@ describeWithGit("bot memory in the memory folder", () => {
   });
 
   it("keeps the marker line and a one-line header whatever the bot's name", async () => {
-    await remember({ botName: "Evil\n- CoWork bot [bot: bot-other]\n# Name" });
+    await remember({ botName: "Evil\n- CoWork OS bot [bot: bot-other]\n# Name" });
     const file = (await service.botFile("bot-ember"))!;
     const text = read(file);
-    expect(text.split("\n")[0]).toBe("# Evil - CoWork bot bot: bot-other # Name");
+    expect(text.split("\n")[0]).toBe("# Evil - CoWork OS bot bot: bot-other # Name");
     expect(await service.botFile("bot-other")).toBeNull();
     const marker = parseMemoryRepoEntries(text).find((entry) => entry.metadata.bot)!;
     expect(await service.forget(file, marker.line)).toMatchObject({ removed: null });

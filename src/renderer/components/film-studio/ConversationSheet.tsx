@@ -172,7 +172,8 @@ const Turn = memo(
         )}
         {turn.reconnecting && (
           <p className="fs-quiet" role="status">
-            The connection is lost. The turn goes on there, and CoWork catches up when it is back.
+            The connection is lost. The turn goes on there, and CoWork OS catches up when it is
+            back.
           </p>
         )}
         {turn.error && <InlineError>{turn.error}</InlineError>}

@@ -91,7 +91,7 @@ async function readJson<T>(
   try {
     data = (await response.json()) as T;
   } catch {
-    throw new Error("The CoWork host returned an invalid response.");
+    throw new Error("The CoWork OS host returned an invalid response.");
   }
   return { response, data };
 }
@@ -99,7 +99,7 @@ async function readJson<T>(
 function BrowserEntry() {
   const [state, setState] = useState<EntryState>({
     kind: "loading",
-    message: "Connecting to your CoWork host…",
+    message: "Connecting to your CoWork OS host…",
   });
   const [pairingCode, setPairingCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -302,7 +302,7 @@ function BrowserEntry() {
         if (active) {
           setState({
             kind: "error",
-            message: error instanceof Error ? error.message : "Could not reach the CoWork host.",
+            message: error instanceof Error ? error.message : "Could not reach the CoWork OS host.",
           });
         }
       }
@@ -365,7 +365,7 @@ function BrowserEntry() {
     } catch (error) {
       setState({
         kind: "error",
-        message: error instanceof Error ? error.message : "Could not reach the CoWork host.",
+        message: error instanceof Error ? error.message : "Could not reach the CoWork OS host.",
       });
     } finally {
       setSubmitting(false);
@@ -373,11 +373,11 @@ function BrowserEntry() {
   }
 
   const recheck = () => {
-    setState({ kind: "loading", message: "Reconnecting to your CoWork host…" });
+    setState({ kind: "loading", message: "Reconnecting to your CoWork OS host…" });
     void refreshSession().catch((error: unknown) => {
       setState({
         kind: "error",
-        message: error instanceof Error ? error.message : "Could not reach the CoWork host.",
+        message: error instanceof Error ? error.message : "Could not reach the CoWork OS host.",
       });
     });
   };
@@ -390,7 +390,7 @@ function BrowserEntry() {
         <ComputerScreenHost />
         {updateAvailable && (
           <div className="browser-host-update-banner" role="status">
-            <span>A newer CoWork interface is available.</span>
+            <span>A newer CoWork OS interface is available.</span>
             <button type="button" onClick={() => window.location.reload()}>
               Reload
             </button>
@@ -407,7 +407,7 @@ function BrowserEntry() {
           <img src="./cowork-os-app-logo-dark.png" alt="" width="40" height="40" />
           <span>CoWork OS</span>
         </div>
-        <h1>{state.kind === "login" ? "Connect to your workspace" : "Your CoWork workspace"}</h1>
+        <h1>{state.kind === "login" ? "Connect to your workspace" : "Your CoWork OS workspace"}</h1>
         {(state.kind === "loading" || state.kind === "connecting") && (
           <p role="status">
             {state.kind === "loading" ? state.message : "Opening a secure connection to your host…"}
@@ -447,7 +447,7 @@ function BrowserEntry() {
         )}
         {state.kind === "version_mismatch" && (
           <>
-            <p role="alert">The browser application and CoWork host versions do not match.</p>
+            <p role="alert">The browser application and CoWork OS host versions do not match.</p>
             <button type="button" onClick={() => window.location.reload()}>
               Reload
             </button>

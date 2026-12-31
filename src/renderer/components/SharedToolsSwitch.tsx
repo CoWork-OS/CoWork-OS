@@ -27,7 +27,8 @@ export function SharedToolsSwitch({
           {asksBeforeChanges
             ? "A call that changes something asks you first, unless one of your rules allows it."
             : "Calls follow the session's access and your permission rules."}{" "}
-          What a connector returns goes to the agent&apos;s provider. Your sign-ins stay in CoWork.
+          What a connector returns goes to the agent&apos;s provider. Your sign-ins stay in CoWork
+          OS.
         </span>
       </span>
     </label>

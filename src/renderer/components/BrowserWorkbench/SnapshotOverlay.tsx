@@ -31,7 +31,9 @@ export function SnapshotOverlay({ taskId, sessionId, tabId, onCopyRef }: Snapsho
       const snapshot = await getSnapshot({ taskId, sessionId, tabId });
       if (!snapshot || !snapshot.snapshotId) {
         setNodes([]);
-        setStatus("No snapshot yet. Boxes appear after CoWork calls browser_snapshot on this tab.");
+        setStatus(
+          "No snapshot yet. Boxes appear after CoWork OS calls browser_snapshot on this tab.",
+        );
         return;
       }
       setNodes(snapshot.nodes || []);

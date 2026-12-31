@@ -751,7 +751,7 @@ export class PactRuntime {
     if (provider.readiness !== "ready") {
       throw blocked(
         "provider_not_ready",
-        "CoWork is not registered with this business's PACT provider yet.",
+        "CoWork OS is not registered with this business's PACT provider yet.",
       );
     }
     void resolvedProvider;
@@ -1139,7 +1139,7 @@ export class PactRuntime {
           status: "outcome_unknown",
           conversationId: conversation.id,
           reason: turn.reason,
-          message: `The request reached ${business.displayName} but CoWork did not get a reply, so the outcome is unknown. Do not resend it another way. Reconcile operation ${turn.message.operationId} when possible.`,
+          message: `The request reached ${business.displayName} but CoWork OS did not get a reply, so the outcome is unknown. Do not resend it another way. Reconcile operation ${turn.message.operationId} when possible.`,
         };
       case "failed":
         switch (turn.reason) {
@@ -1154,7 +1154,7 @@ export class PactRuntime {
             state.identity.tokens.invalidate();
             throw blocked(
               "identity_rejected",
-              `${business.displayName} did not accept CoWork's identity.`,
+              `${business.displayName} did not accept CoWork OS's identity.`,
               conversation.id,
             );
           case "context_closed":
@@ -1347,7 +1347,7 @@ export class PactRuntime {
     }
     throw blocked(
       "context_limit",
-      "CoWork could not open a conversation with this business.",
+      "CoWork OS could not open a conversation with this business.",
       conversation.id,
     );
   }
@@ -1642,7 +1642,7 @@ export class PactRuntime {
           status: "blocked",
           ...base,
           reason: "consent_elsewhere",
-          message: "Another CoWork window is handling this sign-in.",
+          message: "Another CoWork OS window is handling this sign-in.",
         };
       case "failed":
         return {

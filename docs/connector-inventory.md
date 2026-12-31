@@ -213,7 +213,7 @@ Requirement keys: `macos-only`, `local-service` (a local app or server must be r
 | `competitive-research` | Competitive Research | Research |  |
 | `content-monitor` | Content Monitor | Data |  |
 | `convert-code` | Convert Code | Development |  |
-| `cowork-multi-agent-research` | CoWork Multi-Agent Research | Research |  |
+| `cowork-multi-agent-research` | CoWork OS Multi-Agent Research | Research |  |
 | `crypto-trading` | Crypto Trading | Finance | cli-binary |
 | `dcf-valuation` | DCF Valuation | Finance |  |
 | `debug-error` | Debug Error | Development |  |

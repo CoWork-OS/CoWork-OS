@@ -4498,7 +4498,7 @@ export function App() {
         type: "info",
         title: "Interactive browser unavailable",
         message:
-          "This browser session does not provide an interactive browser yet. Use the CoWork desktop app for browser work.",
+          "This browser session does not provide an interactive browser yet. Use the CoWork OS desktop app for browser work.",
       });
       return;
     }
@@ -10594,7 +10594,7 @@ export function App() {
               }}
             >
               <MagnifyingGlassIcon size={16} aria-hidden="true" />
-              <span>Search CoWork</span>
+              <span>Search CoWork OS</span>
               <kbd>{commandMenuKeys}</kbd>
             </button>
           )}

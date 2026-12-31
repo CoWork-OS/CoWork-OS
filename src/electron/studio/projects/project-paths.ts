@@ -51,7 +51,7 @@ export function describePathProblem(error: unknown): string {
   }
   logger.debug("A path of a film could not be read:", error);
   if (code === "EACCES" || code === "EPERM") {
-    return "CoWork may not open this folder. Allow it in the settings of your system.";
+    return "CoWork OS may not open this folder. Allow it in the settings of your system.";
   }
   if (code === "ELOOP") return "This path is a link that leads back to itself.";
   if (code === "ENAMETOOLONG") return "This path is too long.";
@@ -80,7 +80,7 @@ export async function assertLastingFolder(folder: string): Promise<void> {
     const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
     if (isPathInside(realRoot, real)) {
       throw new Error(
-        "This is a temporary folder that CoWork empties. Move the project to a folder of your own first.",
+        "This is a temporary folder that CoWork OS empties. Move the project to a folder of your own first.",
       );
     }
   }

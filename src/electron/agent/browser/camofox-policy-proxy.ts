@@ -92,7 +92,7 @@ export class CamofoxPolicyProxy {
       const others = [...this.leases.keys()].filter((id) => id !== leaseId);
       if (others.length > 0) {
         throw new Error(
-          `CoWork's Camofox policy proxy is running on port ${this.port} for another task. ` +
+          `CoWork OS's Camofox policy proxy is running on port ${this.port} for another task. ` +
             "Finish that task before changing the proxy settings.",
         );
       }
@@ -108,9 +108,9 @@ export class CamofoxPolicyProxy {
         const code = (error as NodeJS.ErrnoException)?.code;
         throw new Error(
           code === "EADDRINUSE"
-            ? `Port ${port} is already in use, so CoWork cannot run Camofox's policy proxy there. ` +
+            ? `Port ${port} is already in use, so CoWork OS cannot run Camofox's policy proxy there. ` +
                 "Choose another port in Settings > Browser > Camofox and restart Camofox with it."
-            : `CoWork could not start Camofox's policy proxy: ${error instanceof Error ? error.message : String(error)}`,
+            : `CoWork OS could not start Camofox's policy proxy: ${error instanceof Error ? error.message : String(error)}`,
         );
       } finally {
         this.starting = null;
@@ -178,7 +178,7 @@ export class CamofoxPolicyProxy {
   }
 
   private assertAllowed(url: string): void {
-    if (this.leases.size === 0) throw new Error("No CoWork task is using Camofox");
+    if (this.leases.size === 0) throw new Error("No CoWork OS task is using Camofox");
     // Several tasks may share one Camofox server: a request must pass every one's policy.
     for (const assert of this.leases.values()) assert(url);
   }
@@ -189,12 +189,12 @@ export class CamofoxPolicyProxy {
     const id = host.slice(0, -CAMOFOX_CHECK_HOST_SUFFIX.length);
     const check = this.liveCheck(id);
     if (!check) {
-      return "<!doctype html><html><head><title>CoWork proxy check</title></head><body><h1>expired</h1></body></html>";
+      return "<!doctype html><html><head><title>CoWork OS proxy check</title></head><body><h1>expired</h1></body></html>";
     }
     const script = (loopbackHost: string) =>
       `<script src="http://${loopbackHost}:${this.port}${LOOPBACK_CHECK_PATH}${id}.js"></script>`;
     return (
-      "<!doctype html><html><head><title>CoWork proxy check</title></head>" +
+      "<!doctype html><html><head><title>CoWork OS proxy check</title></head>" +
       `<body><h1>${check.token}</h1>` +
       script("127.0.0.1") +
       script("localhost") +

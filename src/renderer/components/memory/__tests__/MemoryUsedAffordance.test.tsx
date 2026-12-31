@@ -119,7 +119,7 @@ describe("MemoryUsedView", () => {
       describeMemoryWhy({
         itemId: "item-1",
         source: "user_stated",
-        summary: "You told CoWork this.",
+        summary: "You told CoWork OS this.",
         store: "user_profile",
         details: {},
         mergedRecords: 0,
@@ -129,7 +129,7 @@ describe("MemoryUsedView", () => {
         reinforcedCount: 3,
         lastUsedAt: null,
       } as Any),
-    ).toBe('You told CoWork this. From the session "Plan the launch". Confirmed 3 times.');
+    ).toBe('You told CoWork OS this. From the session "Plan the launch". Confirmed 3 times.');
   });
 
   it("shows only the count while collapsed", () => {
@@ -295,7 +295,7 @@ describe("game brief receipt (kit lane)", () => {
         ref: "kit:.cowork/GAME.md",
         lane: "kit",
         kitRelPath: ".cowork/GAME.md",
-        text: "CoWork read the game brief (.cowork/GAME.md) for this reply.",
+        text: "CoWork OS read the game brief (.cowork/GAME.md) for this reply.",
         badge: { label: "Game brief", tone: "neutral" },
       },
     ]);
@@ -313,7 +313,7 @@ describe("game brief receipt (kit lane)", () => {
     );
     expect(html).toContain("settings-badge--neutral");
     expect(html).toContain("Game brief");
-    expect(html).toContain("CoWork read the game brief (.cowork/GAME.md) for this reply.");
+    expect(html).toContain("CoWork OS read the game brief (.cowork/GAME.md) for this reply.");
     expect(html).not.toContain(">Why<");
     expect(html).not.toContain(">Correct<");
     expect(html).not.toContain(">Delete<");

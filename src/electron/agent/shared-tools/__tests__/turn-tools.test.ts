@@ -337,7 +337,7 @@ describe("connectors and skills for an agent that is a program of its own", () =
     const tools = await start();
     const read = await tools.call("skill_read", { skill: "report" }, signal);
     expect(read.ok).toBe(true);
-    expect(read.text).toMatch(/written for CoWork's own agent[\s\S]*Write one page\./);
+    expect(read.text).toMatch(/written for CoWork OS's own agent[\s\S]*Write one page\./);
     expect(ran).toEqual([["Skill", { skill: "report" }]]);
     const off = await tools.call("skill_read", { skill: "x" }, signal);
     expect(off).toMatchObject({ ok: false, text: expect.stringContaining("disabled") });

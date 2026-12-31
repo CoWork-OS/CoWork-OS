@@ -56,7 +56,7 @@ def environment(program, config, first=()):
     places += sorted(glob.glob(os.path.join(HOME, ".nvm/versions/node/*/bin")), reverse=True)
     path = list(first) + env.get("PATH", "").split(os.pathsep) + places
     env["PATH"] = os.pathsep.join(place for place in path if place)
-    # CoWork never makes the person's program update itself in the middle of a turn.
+    # CoWork OS never makes the person's program update itself in the middle of a turn.
     env["DISABLE_AUTOUPDATER"] = "1"
     return env
 `;
@@ -144,7 +144,7 @@ def prepare():
         return {"ok": False, "problem": "not_installed"}
     for place in ("bin", "turns"):
         os.makedirs(os.path.join(seat, place), exist_ok=True)
-    # Old turns were read long ago; "closed" is written once CoWork has all of them.
+    # Old turns were read long ago; "closed" is written once CoWork OS has all of them.
     for old in glob.glob(os.path.join(seat, "turns", "*", "closed")):
         if time.time() - os.stat(old).st_mtime > 14 * 86400:
             shutil.rmtree(os.path.dirname(old), ignore_errors=True)

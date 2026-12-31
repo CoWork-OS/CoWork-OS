@@ -212,7 +212,7 @@ export class StudioMcpServer {
   }
 
   private listen(): Promise<number> {
-    if (this.closed) return Promise.reject(new Error("CoWork is closing."));
+    if (this.closed) return Promise.reject(new Error("CoWork OS is closing."));
     this.starting ??= this.startServer().catch((error: unknown) => {
       // The next agent tries again.
       this.starting = null;

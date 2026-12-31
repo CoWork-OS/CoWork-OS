@@ -269,7 +269,7 @@ export function synthesizeOpenAISpeech(
       try {
         onMessage(decodeJsonMessage(data));
       } catch {
-        settle(new Error("OpenAI sent a reply CoWork could not read"));
+        settle(new Error("OpenAI sent a reply CoWork OS could not read"));
       }
     });
     // The handshake error names the HTTP status (401 for a bad key), never the key.

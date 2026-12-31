@@ -138,7 +138,7 @@ export class PactTransport {
     if (response.status === 429) {
       throw new PactTransportError(
         "rate_limited",
-        "The business agent asked CoWork to slow down",
+        "The business agent asked CoWork OS to slow down",
         parseRetryAfter(response.headers.get("retry-after")),
       );
     }

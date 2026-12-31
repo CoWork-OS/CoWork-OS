@@ -56,7 +56,7 @@ describe("typed decision cards", () => {
   });
   it("renders compatible Teams submit actions with desktop text fallback", () => {
     const result = teamsDecisionCard(card());
-    expect(result.content.fallbackText).toContain("Review this request in CoWork");
+    expect(result.content.fallbackText).toContain("Review this request in CoWork OS");
     expect(result.content.actions.map((item) => item.data)).toEqual([
       { coworkDecision: 1, routeId, action: "approve" },
       { coworkDecision: 1, routeId, action: "deny" },
@@ -177,7 +177,7 @@ describe("decision revision presentation", () => {
     for (const rendered of [slack, teams]) {
       expect(rendered).toContain(message.revisionHash);
       expect(rendered).toContain("1 present, 1 missing");
-      expect(rendered).toContain("captured draft in CoWork");
+      expect(rendered).toContain("captured draft in CoWork OS");
     }
   });
   it.each([

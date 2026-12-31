@@ -31,7 +31,8 @@ function fail(id: Id | undefined, message: string): void {
 }
 
 function describe(status: number): string {
-  if (status === 401) return "CoWork no longer knows this agent. Start its turn again in CoWork.";
+  if (status === 401)
+    return "CoWork OS no longer knows this agent. Start its turn again in CoWork OS.";
   if (status === 413) return "This is too long for the Studio.";
   if (status === 429 || status === 503) return "Too many calls to the Studio. Wait a minute.";
   return `The Studio answered with status ${status}.`;
@@ -117,13 +118,13 @@ function forward(line: string): void {
         }
       });
       // The stream can break after its headers, for example when CoWork is closed.
-      response.on("error", () => finish("The connection to CoWork was lost."));
+      response.on("error", () => finish("The connection to CoWork OS was lost."));
     },
   );
   open.add(request);
-  request.on("error", () => finish("CoWork cannot be reached. It may be closed."));
+  request.on("error", () => finish("CoWork OS cannot be reached. It may be closed."));
   request.on("close", () => {
-    finish("The connection to CoWork was lost.");
+    finish("The connection to CoWork OS was lost.");
     open.delete(request);
     if (inputEnded && open.size === 0) process.exit(0);
   });
@@ -132,7 +133,7 @@ function forward(line: string): void {
 
 function run(): void {
   if (!/^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(url) || !token) {
-    process.stderr.write("This program is started by an agent that works in CoWork Studio.\n");
+    process.stderr.write("This program is started by an agent that works in CoWork OS Studio.\n");
     process.exit(2);
   }
   // The agent is gone: its calls end, and a wait inside CoWork ends with them.

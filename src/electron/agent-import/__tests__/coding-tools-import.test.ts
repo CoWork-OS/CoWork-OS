@@ -153,7 +153,7 @@ describe("Claude Code reader", () => {
       expect(items.get(id)).toMatchObject({ status: "skipped", secret: true });
     }
     expect(items.get("mcp:templated")?.reason).toMatch(/placeholders/);
-    expect(items.get("mcp:embedded")?.reason).toMatch(/sdk server CoWork can't run/);
+    expect(items.get("mcp:embedded")?.reason).toMatch(/sdk server CoWork OS can't run/);
     expect(items.get("mcp:off")?.reason).toMatch(/Turned off in Claude Code/);
 
     const rules = plan.items.filter((item) => item.category === "command_rule");
@@ -487,7 +487,7 @@ describe("applying Claude Code and Cursor items", () => {
       /already has response guidance/,
     );
     expect(result.items.find((item) => item.id === "mcp:files")?.reason).toBe(
-      "CoWork already has this server.",
+      "CoWork OS already has this server.",
     );
 
     const same = targets("Answer briefly. Prefer pnpm.");

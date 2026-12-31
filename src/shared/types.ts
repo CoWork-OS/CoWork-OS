@@ -77,7 +77,7 @@ export interface AppearanceSettings {
   disclaimerAccepted?: boolean;
   onboardingCompleted?: boolean;
   onboardingCompletedAt?: string; // ISO timestamp of when onboarding was completed
-  assistantName?: string; // User-chosen name for the assistant (default: "CoWork")
+  assistantName?: string; // User-chosen name for the assistant (default: "CoWork OS")
 }
 
 // Tray (Menu Bar) Settings
@@ -13858,7 +13858,7 @@ export function createTraitsFromPreset(presetId: string): PersonalityTrait[] {
  */
 export const DEFAULT_PERSONALITY_CONFIG_V2: PersonalityConfigV2 = {
   version: 2,
-  agentName: "CoWork",
+  agentName: "CoWork OS",
   traits: createDefaultTraits(),
   rules: [],
   style: DEFAULT_COMMUNICATION_STYLE,

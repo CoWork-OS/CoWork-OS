@@ -349,7 +349,7 @@ const TASK_DOMAIN_LABEL: Record<TaskDomain, string> = {
   media: "Video",
 };
 
-const APP_NAME = "CoWork";
+const APP_NAME = "CoWork OS";
 
 const DISPATCH_CHANNELS = [
   { type: "whatsapp" as const, label: "WhatsApp", icon: MessageCircle, settingsTab: "whatsapp" },
@@ -2064,7 +2064,7 @@ function DeviceConnectionOverlay({
   const [showToken, setShowToken] = useState(false);
   const [remoteUrl, setRemoteUrl] = useState("ws://127.0.0.1:18789");
   const [remoteToken, setRemoteToken] = useState("");
-  const [remoteDeviceName, setRemoteDeviceName] = useState("CoWork Remote Client");
+  const [remoteDeviceName, setRemoteDeviceName] = useState("CoWork OS Remote Client");
   const [purpose, setPurpose] = useState<ManagedDevice["purpose"]>("general");
   const [deviceStatus, setDeviceStatus] = useState<Record<string, RemoteGatewayStatus>>({});
   const [testResult, setTestResult] = useState<TestResult | null>(null);
@@ -2074,7 +2074,7 @@ function DeviceConnectionOverlay({
     setSelectedDeviceId(device.id);
     setRemoteUrl(device.config?.url || "ws://127.0.0.1:18789");
     setRemoteToken(device.config?.token || "");
-    setRemoteDeviceName(device.name || device.config?.deviceName || "CoWork Remote Client");
+    setRemoteDeviceName(device.name || device.config?.deviceName || "CoWork OS Remote Client");
     setPurpose(device.purpose || "general");
     setTestResult(null);
   }, []);
@@ -2121,7 +2121,7 @@ function DeviceConnectionOverlay({
     (): RemoteGatewayConfig => ({
       url: remoteUrl.trim(),
       token: remoteToken.trim(),
-      deviceName: remoteDeviceName.trim() || "CoWork Remote Client",
+      deviceName: remoteDeviceName.trim() || "CoWork OS Remote Client",
       autoReconnect: true,
       reconnectIntervalMs: 5000,
       maxReconnectAttempts: 10,
@@ -2132,7 +2132,7 @@ function DeviceConnectionOverlay({
   const buildManagedDevice = useCallback(
     (id: string): ManagedDevice => ({
       id,
-      name: remoteDeviceName.trim() || "CoWork Remote Client",
+      name: remoteDeviceName.trim() || "CoWork OS Remote Client",
       role: "remote",
       purpose,
       transport: inferTransport(buildConfig()),

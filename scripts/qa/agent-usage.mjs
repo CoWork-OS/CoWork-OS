@@ -84,12 +84,12 @@ export default async function run({ page, app, profile, relaunch, shot }) {
     await window.getByRole("button", { name: "Settings", exact: true }).first().click();
     await window.getByRole("searchbox").or(window.getByPlaceholder(/search/i)).first().fill("Usage Insights");
     await window.getByText("Usage Insights", { exact: true }).first().click();
-    const card = window.locator('.insights-card[aria-label="Claude Code and Codex outside CoWork"]');
+    const card = window.locator('.insights-card[aria-label="Claude Code and Codex outside CoWork OS"]');
     await card.waitFor();
     await card.scrollIntoViewIfNeeded();
     return card;
   };
-  const models = (window) => window.locator('.insights-card[aria-label="Models used outside CoWork"]');
+  const models = (window) => window.locator('.insights-card[aria-label="Models used outside CoWork OS"]');
 
   // Nothing is read, and no number shown, before the person asks for it.
   let card = await openUsage(page);
@@ -106,7 +106,7 @@ export default async function run({ page, app, profile, relaunch, shot }) {
 
   const shows = async (window, pattern) => {
     await window
-      .locator('.insights-card[aria-label="Claude Code and Codex outside CoWork"]')
+      .locator('.insights-card[aria-label="Claude Code and Codex outside CoWork OS"]')
       .filter({ hasText: pattern })
       .waitFor();
     return card.innerText();
@@ -115,7 +115,7 @@ export default async function run({ page, app, profile, relaunch, shot }) {
   assert.match(text, /2 sessions · 89% of input from cache · \$[\d.]+ at API prices/);
   assert.match(text, /2\.0M tokens/);
   assert.match(text, /2 sessions · at least \$[\d.]+ at API prices/);
-  assert.match(text, /Not included: 1 session that CoWork started, with 1\.0M tokens\./);
+  assert.match(text, /Not included: 1 session that CoWork OS started, with 1\.0M tokens\./);
   assert.match(await models(page).innerText(), /a-model-nobody-knows\s+500\.0K tokens\s+price unknown/);
   await card.scrollIntoViewIfNeeded();
   await shot("2-usage");
@@ -172,5 +172,5 @@ export default async function run({ page, app, profile, relaunch, shot }) {
     ),
     false,
   );
-  console.log("Counted Claude Code and Codex outside CoWork, without CoWork's own sessions.");
+  console.log("Counted Claude Code and Codex outside CoWork OS, without CoWork OS's own sessions.");
 }

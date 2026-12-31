@@ -430,7 +430,7 @@ export class UpdateManager {
           `https://pulse.coworkosapp.com/v1/latest-version?${params.toString()}`,
           { headers: { Accept: "application/json" } },
           BACKGROUND_ENDPOINT_DEADLINE_MS,
-          "CoWork update endpoint",
+          "CoWork OS update endpoint",
         );
         if (ok && this.isReleaseShape(body as GitHubRelease)) return body as GitHubRelease;
       } catch {

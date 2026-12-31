@@ -162,7 +162,7 @@ describe("native_app in a live session", () => {
     expect(type).toBe("computer_use");
     expect(description).toMatch(/Target \(com\.example\.target\) during this live session/);
     expect(description).toMatch(
-      /CoWork may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it\.$/,
+      /CoWork OS may act in this app while it is in front, only when your keyboard and mouse have been still, and pauses when you use it\.$/,
     );
     // The card's question reads as sentences: "...use it. Scope: ...".
     const question = buildAssistantApprovalRequest("computer_use", String(description), {

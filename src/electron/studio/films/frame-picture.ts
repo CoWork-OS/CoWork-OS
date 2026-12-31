@@ -82,7 +82,7 @@ export class FramePictures {
   async get(file: string, width: number): Promise<FramePicture> {
     const extension = path.extname(file).toLowerCase();
     if (!SHOWN_BY_APP.has(extension) && !NEEDS_FFMPEG.has(extension)) {
-      return { problem: "CoWork can't show this kind of picture." };
+      return { problem: "CoWork OS can't show this kind of picture." };
     }
     let stats: { size: number; mtimeMs: number; isFile(): boolean };
     try {
@@ -123,7 +123,7 @@ export class FramePictures {
     if (failure) return { problem: failure };
 
     return this.slots.run(async () => {
-      if (this.closing.signal.aborted) return { problem: "CoWork is closing." };
+      if (this.closing.signal.aborted) return { problem: "CoWork OS is closing." };
       let made: Buffer | null = null;
       if (SHOWN_BY_APP.has(extension)) made = await this.thumbnail(file, width);
       if (!made) {
@@ -147,7 +147,7 @@ export class FramePictures {
           }
         }
       }
-      if (this.closing.signal.aborted) return { problem: "CoWork is closing." };
+      if (this.closing.signal.aborted) return { problem: "CoWork OS is closing." };
       if (!made) return this.fail(key);
       await this.store(kept, made);
       return asDataUrl(made);
@@ -215,7 +215,7 @@ export class FramePictures {
         problem ??= error;
         child.kill("SIGKILL");
       };
-      const onAbort = () => stop(new Error("CoWork is closing."));
+      const onAbort = () => stop(new Error("CoWork OS is closing."));
       const timer = setTimeout(() => stop(new Error("ffmpeg took too long.")), FFMPEG_TIMEOUT_MS);
       signal.addEventListener("abort", onAbort, { once: true });
       const settle = (finish: () => void) => {

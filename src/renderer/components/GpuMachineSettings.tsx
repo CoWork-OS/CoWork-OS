@@ -106,7 +106,9 @@ export function GpuMachineSettings() {
     return (
       <div className="settings-section">
         <h3>GPU machines</h3>
-        <p className="settings-description">GPU machines are set up in the CoWork desktop app.</p>
+        <p className="settings-description">
+          GPU machines are set up in the CoWork OS desktop app.
+        </p>
       </div>
     );
   }
@@ -182,8 +184,8 @@ export function GpuMachineSettings() {
         <p className="settings-description">
           Computers with GPUs that the agent can use over SSH, such as an instance you rent from
           Lambda or another provider, or your own workstation. The agent asks you before a task uses
-          one for the first time. CoWork never starts or shuts down a machine: end the rental with
-          your provider when you are done.
+          one for the first time. CoWork OS never starts or shuts down a machine: end the rental
+          with your provider when you are done.
         </p>
       </div>
 
@@ -293,7 +295,7 @@ export function GpuMachineSettings() {
             "identityFile",
             "Private key file",
             "~/.ssh/lambda.pem",
-            "Leave empty to use your SSH agent or config. CoWork stores the path, never the key.",
+            "Leave empty to use your SSH agent or config. CoWork OS stores the path, never the key.",
           )}
           {field(
             draft,
@@ -308,7 +310,7 @@ export function GpuMachineSettings() {
             "hourlyUsd",
             "Price per hour in US dollars",
             "",
-            "Optional. What your provider charges for the whole machine. CoWork does not look this " +
+            "Optional. What your provider charges for the whole machine. CoWork OS does not look this " +
               "up; it only uses your number to estimate what jobs cost.",
           )}
           <div className="gpu-machine-actions">

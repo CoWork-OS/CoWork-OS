@@ -708,7 +708,7 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
       { outcome: "selected", optionId: "no" },
       { outcome: "selected", optionId: "no" },
     ]);
-    expect(notes().filter((note) => note.startsWith("CoWork refused"))).toHaveLength(3);
+    expect(notes().filter((note) => note.startsWith("CoWork OS refused"))).toHaveLength(3);
   });
 
   it("sends an action it can't recognize to the person, and never picks always", async () => {

@@ -6,7 +6,7 @@ interface DisclaimerModalProps {
 
 const SECTIONS = [
   {
-    title: "How CoWork stays safe",
+    title: "How CoWork OS stays safe",
     items: [
       "Works only inside workspaces you select, plus a private starter workspace.",
       "Asks before destructive or sensitive external actions.",
@@ -68,7 +68,7 @@ export function DisclaimerModal({ onAccept }: DisclaimerModalProps) {
           Before you start
         </h2>
         <p id="disclaimer-intro" className="disclaimer-intro">
-          CoWork can take real actions on your computer and accounts, so it works within explicit
+          CoWork OS can take real actions on your computer and accounts, so it works within explicit
           workspace boundaries and asks for approval.
         </p>
 

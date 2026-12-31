@@ -56,7 +56,7 @@ export function ChannelDecisionSettings({ channel, onSaved }: Props) {
       <p className="settings-description">
         Review requests from tasks you started in this channel. Your configured account can approve
         the displayed request once or deny it. Requests expire after 24 hours; changed requests or
-        files need a fresh review in CoWork.
+        files need a fresh review in CoWork OS.
       </p>
       <label className="settings-checkbox" htmlFor={`decision-cards-${channel.id}`}>
         <input
@@ -74,8 +74,8 @@ export function ChannelDecisionSettings({ channel, onSaved }: Props) {
           : enableError || "Off by default. Approval uses this channel's existing permissions."}
       </p>
       <p className="settings-hint">
-        Requests that cannot be reviewed here direct you to CoWork. An interrupted delivery may have
-        an unknown outcome; check CoWork before responding there.
+        Requests that cannot be reviewed here direct you to CoWork OS. An interrupted delivery may
+        have an unknown outcome; check CoWork OS before responding there.
       </p>
       {error ? (
         <p className="settings-error" role="alert">

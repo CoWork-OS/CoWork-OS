@@ -485,7 +485,7 @@ export function ConnectorSetupModal({
                 <p className="settings-hint">
                   Queries can read any object and field available to the connected Salesforce user.{" "}
                   {sfAccess === "write"
-                    ? "Record changes follow CoWork approval rules."
+                    ? "Record changes follow CoWork OS approval rules."
                     : "Writes are off."}
                 </p>
               )}
@@ -543,7 +543,7 @@ export function ConnectorSetupModal({
                   onChange={(e) => setSfClientSecret(e.target.value)}
                 />
                 <p className="settings-hint">
-                  CoWork uses PKCE (S256). Leave this blank only if your Salesforce app allows
+                  CoWork OS uses PKCE (S256). Leave this blank only if your Salesforce app allows
                   sign-in and token refresh without a secret.
                 </p>
               </div>

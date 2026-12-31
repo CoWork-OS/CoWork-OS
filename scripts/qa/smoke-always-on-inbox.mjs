@@ -358,7 +358,7 @@ try {
         "automation navigation",
         async () => {
           if (await skip.isVisible()) await skip.click();
-          else if (await page.getByRole("heading", { name: "Welcome to CoWork" }).isVisible()
+          else if (await page.getByRole("heading", { name: "Welcome to CoWork OS" }).isVisible()
             && await start.isVisible()) await start.click();
           else if (await security.isVisible()) {
             await security.getByRole("checkbox", { name: "Don't show this again" }).check();

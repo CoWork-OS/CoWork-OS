@@ -89,9 +89,9 @@ export const GAME_SPEND_CARD_LINES = {
     "A spending figure in GAME.md is a note, not an approval.",
   ],
   imageFallback:
-    "If the first image service does not answer in time, CoWork may try the next configured one, and both can bill.",
+    "If the first image service does not answer in time, CoWork OS may try the next configured one, and both can bill.",
   noListedPrice:
-    "CoWork has no listed price for this call. Ask for the price before you allow it; a run no one can answer refuses calls like this.",
+    "CoWork OS has no listed price for this call. Ask for the price before you allow it; a run no one can answer refuses calls like this.",
 } as const;
 
 export function buildGameSpendCardLines(
@@ -210,7 +210,7 @@ export class PaidGenerationReceipts {
       return `- ${entry.toolName} (${KIND_LABEL[entry.kind]}${price}): ${describeOutcome(entry)}.`;
     });
     return [
-      "Paid generation in this task (recorded by CoWork):",
+      "Paid generation in this task (recorded by CoWork OS):",
       ...bullets,
       "Calls made from scripts, code or raw HTTP are not in this list.",
     ].join("\n");

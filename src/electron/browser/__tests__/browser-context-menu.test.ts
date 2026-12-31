@@ -90,7 +90,7 @@ describe("browser page context menu", () => {
     expect(d.contents.replaceMisspelling).toHaveBeenCalledWith("the");
     click(template, 'Search the web for "teh"');
     expect(d.sendAction).toHaveBeenCalledWith({ kind: "search", text: "teh" });
-    click(template, "Ask CoWork About This");
+    click(template, "Ask CoWork OS About This");
     expect(d.sendAction).toHaveBeenCalledWith({
       kind: "ask",
       text: "teh",

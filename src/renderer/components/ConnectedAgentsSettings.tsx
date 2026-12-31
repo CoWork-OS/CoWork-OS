@@ -213,8 +213,8 @@ export function AgentCard({
       {removing && (
         <div className="claude-code-row" role="alert">
           <span>
-            Remove {agent.name} and its variables from CoWork? Its program and account stay as they
-            are.
+            Remove {agent.name} and its variables from CoWork OS? Its program and account stay as
+            they are.
           </span>
           <span className="connected-agent-actions">
             <button
@@ -376,7 +376,7 @@ export function ConnectedAgentsSettings({ onboarding }: { onboarding?: Connected
     return (
       <div className="settings-section">
         <h3>Agents</h3>
-        <p className="settings-description">Agents are set up in the CoWork desktop app.</p>
+        <p className="settings-description">Agents are set up in the CoWork OS desktop app.</p>
       </div>
     );
   }
@@ -426,7 +426,7 @@ export function ConnectedAgentsSettings({ onboarding }: { onboarding?: Connected
       {!onboarding && (
         <p className="settings-description">
           <a href={DOCS_URL} target="_blank" rel="noreferrer">
-            What CoWork starts, asks and refuses
+            What CoWork OS starts, asks and refuses
           </a>
         </p>
       )}

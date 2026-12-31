@@ -7672,8 +7672,8 @@ function MainContentComponent({
           <div className="vault-browser-empty-state">
             <div className="vault-browser-empty-title">No research vault yet</div>
             <div className="vault-browser-empty-copy">
-              Start with a normal prompt. CoWork will create the vault in this workspace and keep it
-              durable.
+              Start with a normal prompt. CoWork OS will create the vault in this workspace and keep
+              it durable.
             </div>
           </div>
         )}
@@ -7825,7 +7825,7 @@ function MainContentComponent({
       "",
       "## Conversation",
       "",
-      buildTaskTranscriptMarkdown(events, promptText, agentContext.agentName || "CoWork") ||
+      buildTaskTranscriptMarkdown(events, promptText, agentContext.agentName || "CoWork OS") ||
         "_No messages yet._",
     ]
       .filter((line): line is string => line !== null)
@@ -11085,7 +11085,7 @@ function MainContentComponent({
             <SelectionReplyPopover
               key={`reply-popover:${task?.id}`}
               containerRef={mainBodyRef}
-              agentName={agentContext.agentName || "CoWork"}
+              agentName={agentContext.agentName || "CoWork OS"}
               onReply={handleReplyToSelection}
               onAskInSideChat={askAsideFromQuote}
               runningMode={showsRunningSendHint ? runningSendMode : undefined}

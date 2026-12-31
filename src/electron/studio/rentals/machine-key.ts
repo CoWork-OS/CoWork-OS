@@ -32,7 +32,7 @@ export const runSshKeygen: RunKeygen = (args) =>
     });
     child.on("error", () => {
       clearTimeout(timer);
-      reject(new Error("CoWork needs ssh-keygen, which comes with OpenSSH, to rent a machine."));
+      reject(new Error("CoWork OS needs ssh-keygen, which comes with OpenSSH, to rent a machine."));
     });
     child.on("close", (code) => {
       clearTimeout(timer);
@@ -120,7 +120,7 @@ export class MachineKey {
 
 function publicPart(line: string): string {
   const key = line.trim().split(/\s+/).slice(0, 2).join(" ");
-  if (!isValidSshHostKey(key)) throw new Error("ssh-keygen made a key CoWork can't use.");
+  if (!isValidSshHostKey(key)) throw new Error("ssh-keygen made a key CoWork OS can't use.");
   return key;
 }
 

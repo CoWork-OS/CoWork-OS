@@ -47,6 +47,7 @@ import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { getTastePromptSafe } from "./taste-manager";
 import { sanitizeStoredPreferredName } from "../utils/preferred-name";
 import { getUserDataDir } from "../utils/user-data-dir";
+import { currentAssistantName, PRODUCT_NAME } from "../../shared/product-name";
 
 const LEGACY_SETTINGS_FILE = "personality-settings.json";
 
@@ -64,7 +65,7 @@ function withTastePrompt(prompt: string): string {
   return prompt ? `${prompt}\n\n${taste}` : taste;
 }
 
-const DEFAULT_AGENT_NAME = "CoWork";
+const DEFAULT_AGENT_NAME = PRODUCT_NAME;
 
 const DEFAULT_SETTINGS: PersonalitySettings = {
   activePersonality: "professional",
@@ -110,7 +111,7 @@ function migrateV1ToV2(v1: PersonalitySettings): PersonalityConfigV2 {
   };
   return {
     version: 2,
-    agentName: v1.agentName ?? DEFAULT_AGENT_NAME,
+    agentName: currentAssistantName(v1.agentName ?? DEFAULT_AGENT_NAME),
     traits,
     rules: [],
     style,
@@ -350,6 +351,7 @@ export class PersonalityManager {
     return {
       ...defaults,
       ...stored,
+      agentName: currentAssistantName(stored.agentName ?? defaults.agentName),
       traits,
       style: { ...DEFAULT_COMMUNICATION_STYLE, ...stored.style },
       quirks: { ...DEFAULT_QUIRKS_V2, ...stored.quirks },
@@ -389,7 +391,7 @@ export class PersonalityManager {
         ...rest,
         // The name goes into the system prompt and the app as typed; "Nova  " kept its spaces.
         ...(typeof rest.agentName === "string"
-          ? { agentName: rest.agentName.trim() || DEFAULT_AGENT_NAME }
+          ? { agentName: currentAssistantName(rest.agentName.trim() || DEFAULT_AGENT_NAME) }
           : {}),
         ...(explicit ? { responseStyleExplicit: true } : {}),
         relationship: this.sanitizeRelationshipData(config.relationship) as RelationshipData,
@@ -958,7 +960,7 @@ ${companionMindset}`;
    */
   static setAgentName(name: string): void {
     const config = this.loadConfigV2();
-    config.agentName = name.trim() || DEFAULT_AGENT_NAME;
+    config.agentName = currentAssistantName(name.trim() || DEFAULT_AGENT_NAME);
     this.saveConfigV2(config);
   }
 

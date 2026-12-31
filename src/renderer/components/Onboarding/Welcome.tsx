@@ -178,7 +178,7 @@ export function Welcome({
   return (
     <main className="welcome">
       <header>
-        <h1>Welcome to CoWork</h1>
+        <h1>Welcome to CoWork OS</h1>
         <p>Choose where to run your first task, or explore without connecting AI.</p>
         <OfflineExample onUse={hasText ? undefined : onText} disabled={busy} />
       </header>
@@ -378,7 +378,7 @@ export function Welcome({
               disabled={search.busy === "adding"}
               onClick={() => leave(onExplore)}
             >
-              Explore CoWork
+              Explore CoWork OS
             </button>
           )
         )}

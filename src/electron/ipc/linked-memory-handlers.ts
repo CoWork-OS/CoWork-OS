@@ -629,7 +629,7 @@ export function createLinkedMemoryIpcHandlers(deps: LinkedMemoryIpcDeps): Record
       if (!setting) throw new Error("That source is no longer linked.");
       if (setting.kind === "git") {
         throw new Error(
-          "A Git repository is searched from CoWork's own copy; open it on its host.",
+          "A Git repository is searched from CoWork OS's own copy; open it on its host.",
         );
       }
       if (isLinkedMemoryRemoteKind(setting.kind)) {

@@ -197,7 +197,7 @@
       "tags": ["box", "mcp", "box-ai", "hubs", "files"],
       "icon": "📦",
       "category": "Tools",
-      "updatedAt": "2026-12-28",
+      "updatedAt": "2026-12-31",
       "homepage": "https://github.com/CoWork-OS/CoWork-OS/blob/main/resources/skills/box.json"
     },
     {
@@ -268,7 +268,7 @@
       "tags": ["meshy", "3d", "text-to-3d", "image-to-3d", "rigging", "animation", "3d-printing", "game-assets"],
       "icon": "🧊",
       "category": "Creative",
-      "updatedAt": "2026-12-28",
+      "updatedAt": "2026-12-31",
       "homepage": "https://github.com/CoWork-OS/CoWork-OS/blob/main/resources/skills/meshy-3d.json"
     },
     {
@@ -393,14 +393,14 @@
     },
     {
       "id": "cowork-multi-agent-research",
-      "name": "CoWork Multi-Agent Research",
+      "name": "CoWork OS Multi-Agent Research",
       "description": "Multi-agent system research agent for CoWork OS. Use when: researching multi-agent papers, frameworks, production case studies; maintaining a research queue; producing CoWork OS applicability analysis and implementation recommendations. Triggers: 'multi-agent research', 'research multi-agent systems', 'multi-agent papers', 'agent orchestration research', 'CoWork OS research'.",
       "version": "1.0.0",
       "author": "CoWork OS",
       "tags": ["Research"],
       "icon": "🔬",
       "category": "Research",
-      "updatedAt": "2026-05-11",
+      "updatedAt": "2026-12-31",
       "homepage": "https://github.com/CoWork-OS/CoWork-OS/blob/main/resources/skills/cowork-multi-agent-research.json"
     },
     {
@@ -865,7 +865,7 @@
       "tags": ["kami", "kami-skill", "kami-editorial-design"],
       "icon": "📄",
       "category": "Writing",
-      "updatedAt": "2026-05-11",
+      "updatedAt": "2026-12-31",
       "homepage": "https://github.com/CoWork-OS/CoWork-OS/blob/main/resources/skills/kami.json"
     },
     {
@@ -1444,7 +1444,7 @@
       "tags": ["security", "audit", "vulnerabilities", "pentest", "appsec", "code-review"],
       "icon": "🔒",
       "category": "Development",
-      "updatedAt": "2026-10-22",
+      "updatedAt": "2026-12-31",
       "homepage": "https://github.com/CoWork-OS/CoWork-OS/blob/main/resources/skills/security-audit.json"
     },
     {
@@ -1753,7 +1753,7 @@
       "tags": ["privacy", "security", "data-broker", "opt-out", "ccpa", "cpra", "gdpr", "doxxing"],
       "icon": "🛡️",
       "category": "Security",
-      "updatedAt": "2026-07-06",
+      "updatedAt": "2026-12-31",
       "homepage": "https://github.com/CoWork-OS/CoWork-OS/blob/main/resources/skills/unbroker.json"
     },
     {
@@ -1849,7 +1849,7 @@
       "tags": ["Tools"],
       "icon": "🌐",
       "category": "Tools",
-      "updatedAt": "2026-05-11",
+      "updatedAt": "2026-12-31",
       "homepage": "https://github.com/CoWork-OS/CoWork-OS/blob/main/resources/skills/webmcp.json"
     },
     {

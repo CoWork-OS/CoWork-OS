@@ -89,7 +89,7 @@ export async function startApprovalServer(
       typeof args.tool_name !== "string" ||
       !isRecord(args.input)
     ) {
-      return { behavior: "deny", message: "CoWork could not read this request." };
+      return { behavior: "deny", message: "CoWork OS could not read this request." };
     }
     try {
       return await decide({
@@ -98,7 +98,7 @@ export async function startApprovalServer(
         ...(typeof args.tool_use_id === "string" ? { toolUseId: args.tool_use_id } : {}),
       });
     } catch {
-      return { behavior: "deny", message: "CoWork could not get a decision for this." };
+      return { behavior: "deny", message: "CoWork OS could not get a decision for this." };
     }
   };
 
@@ -120,7 +120,7 @@ export async function startApprovalServer(
         : shared && sharedTool
           ? shared
               .call(sharedTool.name, input, signal)
-              .catch(() => ({ ok: false, text: "CoWork could not do this. Go on without it." }))
+              .catch(() => ({ ok: false, text: "CoWork OS could not do this. Go on without it." }))
           : null;
     if (!running) return null;
     const { ok, text } = await running;
@@ -140,7 +140,7 @@ export async function startApprovalServer(
       ...(typeof message.tool_use_id === "string" ? { toolUseId: message.tool_use_id } : {}),
     }).catch((): HookAnswer => ({
       decision: "deny",
-      reason: "CoWork could not check this, so it was not allowed.",
+      reason: "CoWork OS could not check this, so it was not allowed.",
     }));
     if (event !== "PreToolUse") return {};
     if (answer.decision) {
@@ -239,7 +239,7 @@ export async function startApprovalServer(
             tools: [
               {
                 name: APPROVAL_TOOL_NAME,
-                description: "Ask the user of CoWork for permission.",
+                description: "Ask the user of CoWork OS for permission.",
                 inputSchema: {
                   type: "object",
                   properties: {

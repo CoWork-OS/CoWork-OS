@@ -127,21 +127,19 @@ const MAX_TRACKED_FILES = 50;
  * as garbled characters in the CommandOutput terminal UI if not cleaned.
  */
 function stripScriptControlCodes(text: string): string {
-  return (
-    text
-      // VT/CSI escape sequences (covers colour, cursor movement, etc.)
-      .replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "")
-      // Other ESC-prefixed sequences (OSC, DCS, etc.)
-      .replace(/\x1b[@-_][0-?]*[ -/]*[@-~]/g, "")
-      // Bare ESC characters left over
-      .replace(/\x1b/g, "")
-      // CRLF → LF, then lone CR → LF
-      .replace(/\r\n/g, "\n")
-      .replace(/\r/g, "\n")
-      // Strip the `script` session header/trailer lines
-      .replace(/^Script started on .*\n?/m, "")
-      .replace(/^Script done on .*\n?/m, "")
-  );
+  return text
+    // VT/CSI escape sequences (covers colour, cursor movement, etc.)
+    .replace(/\x1b\[[0-9;]*[a-zA-Z]/g, "")
+    // Other ESC-prefixed sequences (OSC, DCS, etc.)
+    .replace(/\x1b[@-_][0-?]*[ -/]*[@-~]/g, "")
+    // Bare ESC characters left over
+    .replace(/\x1b/g, "")
+    // CRLF → LF, then lone CR → LF
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    // Strip the `script` session header/trailer lines
+    .replace(/^Script started on .*\n?/m, "")
+    .replace(/^Script done on .*\n?/m, "");
 }
 
 // Limits to prevent runaway commands

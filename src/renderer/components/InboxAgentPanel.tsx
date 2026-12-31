@@ -286,29 +286,27 @@ function initials(name?: string, email?: string): string {
 
 /** Strip RFC 2822 angle-bracket URLs and collapse long link text for readable display. */
 function formatEmailBody(raw: string): string {
-  return (
-    raw
-      // Replace <https://...> with just the domain + ellipsis for readability
-      .replace(/<(https?:\/\/[^>]+)>/g, (_match, url: string) => {
-        try {
-          const { hostname, pathname } = new URL(url);
-          const short = pathname.length > 1 ? `${hostname}/\u2026` : hostname;
-          return short;
-        } catch {
-          return url;
-        }
-      })
-      // Collapse any remaining bare long URLs (no angle brackets)
-      .replace(/(https?:\/\/\S{80,})/g, (url: string) => {
-        try {
-          const { hostname, pathname } = new URL(url);
-          const short = pathname.length > 1 ? `${hostname}/\u2026` : hostname;
-          return short;
-        } catch {
-          return url;
-        }
-      })
-  );
+  return raw
+    // Replace <https://...> with just the domain + ellipsis for readability
+    .replace(/<(https?:\/\/[^>]+)>/g, (_match, url: string) => {
+      try {
+        const { hostname, pathname } = new URL(url);
+        const short = pathname.length > 1 ? `${hostname}/\u2026` : hostname;
+        return short;
+      } catch {
+        return url;
+      }
+    })
+    // Collapse any remaining bare long URLs (no angle brackets)
+    .replace(/(https?:\/\/\S{80,})/g, (url: string) => {
+      try {
+        const { hostname, pathname } = new URL(url);
+        const short = pathname.length > 1 ? `${hostname}/\u2026` : hostname;
+        return short;
+      } catch {
+        return url;
+      }
+    });
 }
 
 function htmlToEmailPreviewText(html: string): string {

@@ -3,17 +3,15 @@ import { asksForSubAgentsInTurkish } from "./turkish-delegation-intent";
 
 /** The text without code, quotes and what follows a colon: none of it is an instruction. */
 function withoutQuotedText(text: string): string {
-  return (
-    String(text || "")
-      .replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)|~~~[\s\S]*?(?:~~~|$)/g, " ")
-      .replace(/^[\t ]*>.*$/gm, " ")
-      .replace(
-        /\x60[^\x60\n]*\x60|"[^"]*"|“[^”]*”|‘[^’]*’|«[^»]*»|(?<!\p{L})'[^'\n]*'(?!\p{L})/gu,
-        " ",
-      )
-      // A quoted instruction or pasted example after a colon is not an imperative.
-      .replace(/[:：][^.!?;]*/g, " ")
-  );
+  return String(text || "")
+    .replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)|~~~[\s\S]*?(?:~~~|$)/g, " ")
+    .replace(/^[\t ]*>.*$/gm, " ")
+    .replace(
+      /\x60[^\x60\n]*\x60|"[^"]*"|“[^”]*”|‘[^’]*’|«[^»]*»|(?<!\p{L})'[^'\n]*'(?!\p{L})/gu,
+      " ",
+    )
+    // A quoted instruction or pasted example after a colon is not an imperative.
+    .replace(/[:：][^.!?;]*/g, " ");
 }
 
 /**

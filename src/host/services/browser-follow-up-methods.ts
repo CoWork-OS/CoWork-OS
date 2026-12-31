@@ -438,42 +438,40 @@ function normalizeAssistantQuoteText(value: string): string {
   const displayText = sanitizeToolCallTextFromAssistant(
     value.replace(/\[\[speak\]\]([\s\S]*?)\[\[\/speak\]\]/gi, "$1"),
   ).text;
-  return (
-    unwrapDisplayMarkdownFences(displayText)
-      .replace(/\r\n?/g, "\n")
-      // The renderer turns JSON host paths into links whose label and destination are the path.
-      .replace(
-        /^([ \t]*)\{\s*"path"\s*:\s*"((?:\\.|[^"\\])*)"\s*\}([ \t]*)$/gm,
-        (_match, leading, encodedPath, trailing) => {
-          try {
-            return `${leading}${JSON.parse(`"${encodedPath}"`)}${trailing}`;
-          } catch {
-            return _match;
-          }
-        },
-      )
-      // Normalize only links the renderer can create automatically: local paths, bare URLs,
-      // and bare domains. Authored links with different labels and destinations stay intact.
-      .replace(/\[((?:\\.|[^\]])+)\]\(((?:\\.|[^)])+)\)/g, (link, rawLabel, rawHref) => {
-        const label = unescapeMarkdownLinkText(rawLabel);
-        let href = unescapeMarkdownLinkText(rawHref);
+  return unwrapDisplayMarkdownFences(displayText)
+    .replace(/\r\n?/g, "\n")
+    // The renderer turns JSON host paths into links whose label and destination are the path.
+    .replace(
+      /^([ \t]*)\{\s*"path"\s*:\s*"((?:\\.|[^"\\])*)"\s*\}([ \t]*)$/gm,
+      (_match, leading, encodedPath, trailing) => {
         try {
-          href = decodeURI(href);
+          return `${leading}${JSON.parse(`"${encodedPath}"`)}${trailing}`;
         } catch {
-          return link;
+          return _match;
         }
-        if (href === label || isRendererAutolink(label, href)) return label;
+      },
+    )
+    // Normalize only links the renderer can create automatically: local paths, bare URLs,
+    // and bare domains. Authored links with different labels and destinations stay intact.
+    .replace(/\[((?:\\.|[^\]])+)\]\(((?:\\.|[^)])+)\)/g, (link, rawLabel, rawHref) => {
+      const label = unescapeMarkdownLinkText(rawLabel);
+      let href = unescapeMarkdownLinkText(rawHref);
+      try {
+        href = decodeURI(href);
+      } catch {
         return link;
-      })
-      // Rendering protects glob tokens with inline-code ticks so markdown cannot parse them as
-      // emphasis. Remove those generated ticks when checking the source event.
-      .replace(/`(\*\*\/[^`\s,;()]+)`/g, "$1")
-      // The renderer splits numbered sources that were compacted with pipe separators.
-      .replace(/\s+\|\s+(?=\[\d+\])/g, " ")
-      .replace(/\s+\((\d+)\)\s+/g, " $1. ")
-      .replace(/\s+/g, " ")
-      .trim()
-  );
+      }
+      if (href === label || isRendererAutolink(label, href)) return label;
+      return link;
+    })
+    // Rendering protects glob tokens with inline-code ticks so markdown cannot parse them as
+    // emphasis. Remove those generated ticks when checking the source event.
+    .replace(/`(\*\*\/[^`\s,;()]+)`/g, "$1")
+    // The renderer splits numbered sources that were compacted with pipe separators.
+    .replace(/\s+\|\s+(?=\[\d+\])/g, " ")
+    .replace(/\s+\((\d+)\)\s+/g, " $1. ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function unwrapDisplayMarkdownFences(value: string): string {

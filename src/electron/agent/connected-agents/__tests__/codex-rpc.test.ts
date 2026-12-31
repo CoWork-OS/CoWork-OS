@@ -369,6 +369,60 @@ describe.skipIf(process.platform === "win32")("running the person's own Codex", 
       }
     });
 
+    it.each([true, false])(
+      "keeps what the person saved while a part of a patch waited (yes: %s)",
+      async (yes) => {
+        const journal = new TurnChangeJournal({
+          root: path.join(base, "journal"),
+          snapshots: new RevisionSnapshotStore(path.join(base, "blobs")),
+          trash: async (target) => fs.rmSync(target),
+        });
+        setActiveTurnChangeJournal(journal);
+        try {
+          const file = (name: string) => path.join(root, name);
+          fs.writeFileSync(file("a.txt"), "one\n");
+          fs.writeFileSync(file("old.txt"), "bye\n");
+          const item = {
+            type: "fileChange",
+            id: "p1",
+            status: "inProgress",
+            changes: [
+              { path: file("a.txt"), kind: { type: "update" }, diff: "@@ -1 +1 @@\n-one\n+two\n" },
+              { path: file("old.txt"), kind: { type: "delete" }, diff: "bye\n" },
+            ],
+          };
+          ask.mockImplementation(async ({ type }) => {
+            if (type !== "delete_file") return true;
+            fs.writeFileSync(file("a.txt"), "one\nmine\n");
+            return yes;
+          });
+          plan({
+            turns: [
+              [
+                { started: item },
+                { ask: "item/fileChange/requestApproval", params: { itemId: "p1" } },
+                ...(yes
+                  ? [
+                      { write: { path: file("a.txt"), text: "two\nmine\n" } },
+                      { remove: file("old.txt") },
+                    ]
+                  : []),
+                { completed: { ...item, status: yes ? "completed" : "declined" } },
+              ],
+            ],
+          });
+          await run();
+          const undone = await journal.undo("codex-task", FIRST_TURN_KEY, [], root);
+          expect(undone.ok).toBe(yes);
+          expect(fs.readFileSync(file("a.txt"), "utf8")).toBe("one\nmine\n");
+          expect(fs.readFileSync(file("old.txt"), "utf8")).toBe("bye\n");
+          if (!yes) expect(await journal.list("codex-task", [], root)).toEqual([]);
+        } finally {
+          setActiveTurnChangeJournal(null);
+        }
+      },
+    );
+
     it("asks about each kind of a patch, and takes one no for all of it", async () => {
       const item = {
         type: "fileChange",

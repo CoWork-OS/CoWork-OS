@@ -21,6 +21,9 @@ export class AgentFileChanges {
   private readonly startedAt = Date.now();
   /** The files of each action that has not finished. */
   private readonly open = new Map<string, Map<string, Before>>();
+  /** When each allowed action's files were looked at, so that the oldest look is known. */
+  private readonly looked = new Map<string, number>();
+  private looks = 0;
   /** How this turn last left a file. */
   private readonly left = new Map<string, FileState>();
   private recording: Promise<void> = Promise.resolve();
@@ -34,7 +37,14 @@ export class AgentFileChanges {
     const now = files.map((file) => [file, stateOf(journal, file)] as const);
     const own = this.filesOf(action);
     for (const [file, before] of now) own.set(file, before);
+    this.looked.set(action, (this.looks += 1));
     await Promise.all(now.map(([, before]) => before));
+  }
+
+  /** An action was refused. What happens to its files from here on is not its doing. */
+  refused(action: string): void {
+    this.open.delete(action);
+    this.looked.delete(action);
   }
 
   /** The program says which files it changes, without waiting. It may have done so already. */
@@ -51,15 +61,31 @@ export class AgentFileChanges {
   finished(action: string, worked: boolean, files?: readonly string[]): void {
     const own = this.open.get(action);
     this.open.delete(action);
+    const looked = this.looked.get(action) ?? Infinity;
+    this.looked.delete(action);
     if (!own) return;
-    this.record(files ? new Map([...own].filter(([file]) => files.includes(file))) : own, worked);
+    const named = [...own].filter(([file]) => !files || files.includes(file));
+    this.record(
+      new Map(named.map(([file, before]) => [file, this.olderLook(file, looked) ?? before])),
+      worked,
+    );
   }
 
   /** The turn is over. Records actions that never reported an end, as after Stop. */
   async settle(): Promise<void> {
-    for (const files of this.open.values()) this.record(files, false);
-    this.open.clear();
+    for (const action of [...this.open.keys()]) this.finished(action, false);
     await this.recording;
+  }
+
+  /**
+   * The file as an action saw it that was allowed earlier and has not finished. That one may have
+   * written already, and the first line about a file has to say how the turn found it.
+   */
+  private olderLook(file: string, than: number): Before | undefined {
+    const [oldest] = [...this.looked]
+      .filter(([action, looked]) => looked < than && this.open.get(action)?.has(file))
+      .sort(([, a], [, b]) => a - b);
+    return oldest && this.open.get(oldest[0])?.get(file);
   }
 
   private filesOf(action: string): Map<string, Before> {

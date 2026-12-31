@@ -433,8 +433,11 @@ export class ConnectedAgentRunner {
           connection,
           active.access,
         );
-        // The agent waits, so its files are still as they were.
-        if (verdict.allow) await turn.allowed(params.toolCall);
+        const parts = Array.isArray(params.parts) ? params.parts : [params.toolCall];
+        if (!verdict.allow) for (const part of parts) turn.refused(part);
+        // The agent waits, so its files are still as they were. One patch can be several questions:
+        // only after the last yes nothing holds it back, and the person may edit until then.
+        else if (params.more !== true) await Promise.all(parts.map((part) => turn.allowed(part)));
         if (cards.signal.aborted) return { outcome: "cancelled" };
         const outcome = permissionOutcome(params, verdict);
         active.refused = !verdict.allow;

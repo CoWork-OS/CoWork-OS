@@ -72,6 +72,36 @@ describe("what an agent program changes", () => {
     expect(read("a.txt")).toBe("one");
   });
 
+  it.each(["the later one ends first", "neither says that it ended"])(
+    "goes back to before both of two overlapping actions when %s",
+    async (how) => {
+      old("a.txt", "one");
+      await turn.allowed("first", [file("a.txt")]);
+      fs.writeFileSync(file("a.txt"), "two");
+      await turn.allowed("second", [file("a.txt")]);
+      fs.writeFileSync(file("a.txt"), "three");
+      if (how === "the later one ends first") {
+        turn.finished("second", true);
+        turn.finished("first", true);
+      }
+      await turn.settle();
+      expect(await undo()).toMatchObject({ ok: true });
+      expect(read("a.txt")).toBe("one");
+    },
+  );
+
+  it("leaves out what the person changed before they said no", async () => {
+    old("a.txt", "one");
+    turn.reported("c1", [file("a.txt")]);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    fs.writeFileSync(file("a.txt"), "the person's");
+    turn.refused("c1");
+    turn.reported("c1", [file("a.txt")]);
+    turn.finished("c1", false);
+    await turn.settle();
+    expect(await recorded()).toEqual([]);
+  });
+
   it("records nothing for an action that changed nothing", async () => {
     old("a.txt", "one");
     await turn.allowed("c1", [file("a.txt")]);

@@ -93,6 +93,11 @@ export class AgentTurn {
     await this.changes?.allowed(call.id, files);
   }
 
+  /** An action got a no, so later changes of its files are not its own. */
+  refused(toolCall: unknown): void {
+    this.changes?.refused(this.describe(toolCall).id);
+  }
+
   /** The action's files by full path. */
   private look(call: AgentToolCall): string[] {
     const before = this.before.get(call.id) ?? new Map<string, boolean>();

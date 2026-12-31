@@ -50,9 +50,9 @@ export interface OutsideChatsDeps {
   agents(): SavedAgent[];
   ownSessions(): Promise<OwnAgentSession[]>;
   getTask(taskId: string): Promise<Task | undefined>;
-  /** Whether new sessions already have the Full access that an added agent needs. */
-  startsWithFullAccess(): boolean;
-  /** The check of every turn of an added agent; throws without Full access. */
+  /** Whether new sessions already have an access that this program works with. */
+  startsWithAccessFor(program: SavedAgent["program"]): boolean;
+  /** The check of every turn of an added agent; throws without the access it needs. */
   assertAgentAccess(folder: Workspace | string, config: AgentConfig, name: string): void;
   findWorkspace(folder: string): Promise<Workspace | undefined>;
   addWorkspace(folder: string): Promise<Workspace>;
@@ -96,9 +96,15 @@ export class OutsideChats {
       sources.push({ id: "codex", name: "Codex", program: "codex-acp", needs: "adding" });
     }
     for (const { id, name, program, enabled } of agents) {
-      sources.push({ id, name, program, ...(enabled ? {} : { needs: "turning_on" as const }) });
+      sources.push({
+        id,
+        name,
+        program,
+        ...(enabled ? {} : { needs: "turning_on" as const }),
+        ...(deps.startsWithAccessFor(program) ? {} : { needsFullAccess: true as const }),
+      });
     }
-    return { sources, agentsNeedFullAccess: !deps.startsWithFullAccess() };
+    return { sources };
   }
 
   /** Reads the program's own records, or asks it, only because the person opened its list. */

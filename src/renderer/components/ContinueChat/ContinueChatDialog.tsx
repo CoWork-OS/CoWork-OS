@@ -2,7 +2,6 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Search, X } from "lucide-react";
 import {
-  CLAUDE_CODE_CHATS,
   type OpenedOutsideChat,
   type OutsideChat,
   type OutsideChatList,
@@ -121,8 +120,7 @@ export default function ContinueChatDialog({
   const open = (chat: OutsideChat | undefined) => {
     if (!chat || !source || opening) return;
     // A chat with a session here opens that one, with the access it has.
-    const confirm =
-      source.id !== CLAUDE_CODE_CHATS && !chat.taskId && Boolean(found?.agentsNeedFullAccess);
+    const confirm = source.needsFullAccess === true && !chat.taskId;
     fullAccess.request(confirm, () => {
       setOpening(chat.id);
       setFailure("");

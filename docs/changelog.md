@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **GitLab merge requests** work like GitHub pull requests, for projects on gitlab.com. **Work** lists the open ones, a session shows the status of those it opened, and you can watch, read, review and merge them in CoWork. It uses your own `glab` sign-in: install the GitLab CLI and run `glab auth login --hostname gitlab.com`. GitLab issues and self-managed servers are not covered yet. See [GitLab merge requests](pull-request-review.md#gitlab-merge-requests).
+- **OpenCode works with Ask for approval.** CoWork starts it so that it asks you before every command, change, web page and tool of its servers, whatever its own settings allow. Before, it needed Full access. The other agents still do, because they can't be made to ask reliably. OpenCode runs outside CoWork's sandbox either way. See [Ask for approval with OpenCode](connected-agents.md#ask-for-approval-with-opencode).
 
 ### Changed
 

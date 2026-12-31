@@ -1,0 +1,208 @@
+/**
+ * Starts OpenCode so that it asks before every command, change, web page and server tool, for a
+ * session in Ask for approval (docs/connected-agents.md).
+ *
+ * A setting that only adds "ask" isn't enough: OpenCode takes the last rule that matches, and the
+ * rules of one of its agents come after the general ones. An agent called "build" with "allow" in
+ * the person's settings would win, and so would its older `mode` key. So CoWork gives it an agent
+ * under a name nobody can have written a rule for, and makes the conversation use that one.
+ *
+ * Tried with OpenCode 1.18.20 and a scripted model: write, edit, delete, shell, web page and
+ * server tool each asked once, against settings of the person and of the project that allow
+ * everything, a default agent of their own, a disabled "build", and a plugin that answers "allow".
+ */
+import * as crypto from "node:crypto";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import { isRecord, text } from "./rpc";
+import { connectedAgentErrors } from "./errors";
+import type { AgentToolCall } from "./tool-calls";
+
+const PREFIX = "cowork-ask-";
+/** Where OpenCode loads tools from. It runs them without asking. */
+const TOOL_FOLDERS = ["tool", "tools"];
+
+/** The last rule that matches counts, so the general one comes first. */
+const RULES = {
+  "*": "ask",
+  // Another agent of OpenCode has rules of its own.
+  task: "deny",
+  "plan_*": "deny",
+  // Its own list of steps, which CoWork shows as the plan.
+  todowrite: "allow",
+  todoread: "allow",
+} as const;
+
+export interface AskFirstStart {
+  /** The name of the agent in OpenCode that the conversation must use. */
+  profile: string;
+  env: NodeJS.ProcessEnv;
+}
+
+async function ownToolFolder(env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const home = env.HOME || env.USERPROFILE || "";
+  const roots = [
+    env.XDG_CONFIG_HOME
+      ? path.join(env.XDG_CONFIG_HOME, "opencode")
+      : home && path.join(home, ".config", "opencode"),
+    home && path.join(home, ".opencode"),
+    env.OPENCODE_CONFIG_DIR ?? "",
+  ].filter(Boolean);
+  for (const folder of roots.flatMap((root) => TOOL_FOLDERS.map((name) => path.join(root, name)))) {
+    const names = await fs.readdir(folder).catch((error: NodeJS.ErrnoException) => {
+      // Only a folder that isn't there is known to hold nothing.
+      return error.code === "ENOENT" || error.code === "ENOTDIR" ? [] : ["unreadable.js"];
+    });
+    if (names.some((name) => /\.(?:js|ts)$/.test(name))) return folder;
+  }
+  return undefined;
+}
+
+/** `env` is what the program would get otherwise; the result replaces it. */
+export async function askFirstStart(
+  name: string,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<AskFirstStart> {
+  const tools = await ownToolFolder(env);
+  if (tools) {
+    throw connectedAgentErrors.cannotAskFirst(
+      name,
+      `it runs the tools in ${tools} without asking. Move them away, or choose Full access.`,
+    );
+  }
+  let given: unknown = {};
+  try {
+    given = JSON.parse(env.OPENCODE_CONFIG_CONTENT || "{}");
+  } catch {
+    // OpenCode reads comments there, which CoWork can't add to safely.
+  }
+  if (!isRecord(given) || (env.OPENCODE_CONFIG_CONTENT && Object.keys(given).length === 0)) {
+    throw connectedAgentErrors.cannotAskFirst(
+      name,
+      "CoWork can't read its variable OPENCODE_CONFIG_CONTENT. Write it as plain JSON, or remove it.",
+    );
+  }
+  const profile = `${PREFIX}${crypto.randomBytes(8).toString("hex")}`;
+  // Without the project's settings OpenCode doesn't read its instructions either.
+  const instructions = [];
+  for (const file of ["AGENTS.md", "CLAUDE.md"].map((entry) => path.join(cwd, entry))) {
+    if (
+      await fs.stat(file).then(
+        (stat) => stat.isFile(),
+        () => false,
+      )
+    ) {
+      instructions.push(file);
+      break;
+    }
+  }
+  const config = {
+    ...given,
+    default_agent: profile,
+    agent: {
+      ...(isRecord(given.agent) ? given.agent : {}),
+      [profile]: {
+        mode: "primary",
+        description: "Asks CoWork before every change.",
+        permission: RULES,
+      },
+    },
+    instructions: [
+      ...(Array.isArray(given.instructions) ? given.instructions : []),
+      ...instructions,
+    ],
+  };
+  return {
+    profile,
+    env: {
+      ...env,
+      OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
+      // A project could bring tools and plugins, which are code that runs without asking.
+      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+      OPENCODE_PURE: "1",
+    },
+  };
+}
+
+/** Another version may read these settings differently, and then would not ask. */
+export function askFirstVersionProblem(version: string | undefined): string | undefined {
+  const [, major, minor] = /^v?(\d+)\.(\d+)\./.exec(version ?? "") ?? [];
+  if (Number(major) === 1 && Number(minor) >= 18) return undefined;
+  return `CoWork knows how to make it ask in version 1.18 and later 1.x versions, not in ${version || "one without a number"}. Update it, or choose Full access.`;
+}
+
+export interface SessionMode {
+  id: string;
+  current: string;
+  values: string[];
+}
+
+/** Which of its agents OpenCode uses in the conversation. */
+export function readSessionMode(result: unknown): SessionMode | undefined {
+  const options =
+    isRecord(result) && Array.isArray(result.configOptions) ? result.configOptions : [];
+  const mode = options.filter(isRecord).find((option) => option.category === "mode");
+  if (!mode) return undefined;
+  const values = (Array.isArray(mode.options) ? mode.options : [])
+    .filter(isRecord)
+    .map((option) => text(option.value))
+    .filter(Boolean);
+  return { id: text(mode.id), current: text(mode.currentValue), values };
+}
+
+/** The conversation was last used in Ask for approval, by a program that has ended. */
+export const isAskFirstProfile = (mode: SessionMode): boolean => mode.current.startsWith(PREFIX);
+
+/**
+ * OpenCode takes a message that begins with "/" as one of the person's own commands. Such a
+ * command can name another agent or run a shell command, both without asking.
+ */
+export const asPlainMessage = (prompt: string): string =>
+  prompt.trimStart().startsWith("/") ? `The user's message is:\n\n${prompt}` : prompt;
+
+/** Its own list of steps, and its answer to a tool that isn't there. */
+const HARMLESS = new Set(["todowrite", "todoread", "invalid"]);
+
+/**
+ * Notices an action that was done although nobody said yes to it. That is too late to prevent it,
+ * so the turn ends and the person is told.
+ */
+export class AskFirstWatch {
+  private readonly allowed = new Set<string>();
+  private readonly harmless = new Set<string>();
+
+  constructor(private readonly profile: string) {}
+
+  answered(id: string, allowed: boolean): void {
+    if (allowed && id) this.allowed.add(id);
+    else this.allowed.delete(id);
+  }
+
+  /** What was wrong with this update, or nothing. `call` is all that is known about the action. */
+  problem(update: Record<string, unknown>, call: AgentToolCall | undefined): string | undefined {
+    if (update.sessionUpdate === "current_mode_update") {
+      return text(update.currentModeId) === this.profile ? undefined : "changed what it asks about";
+    }
+    if (update.sessionUpdate === "config_option_update") {
+      const mode = readSessionMode(update);
+      return !mode || mode.current === this.profile ? undefined : "changed what it asks about";
+    }
+    if (!call || !["tool_call", "tool_call_update"].includes(text(update.sessionUpdate))) {
+      return undefined;
+    }
+    if (HARMLESS.has(call.title)) this.harmless.add(call.id);
+    if (call.status !== "completed" || this.allowed.has(call.id)) return undefined;
+    if (["read", "search"].includes(call.kind) && call.changes.length === 0) return undefined;
+    const plain = !call.command && !call.url && call.changes.length === 0;
+    if (plain && ["other", "think"].includes(call.kind) && this.harmless.has(call.id)) {
+      return undefined;
+    }
+    const what = call.command
+      ? `ran ${call.command.slice(0, 200)}`
+      : call.paths[0]
+        ? `changed ${call.paths[0]}`
+        : `used ${call.title.slice(0, 200) || "a tool"}`;
+    return `${what} without asking`;
+  }
+}

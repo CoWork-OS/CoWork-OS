@@ -16,7 +16,7 @@ const webContents = { mainFrame };
 const fromMainWindow = { sender: webContents, senderFrame: mainFrame };
 const isOwner = vi.fn(() => true);
 const chats = {
-  sources: vi.fn(async () => ({ sources: [], agentsNeedFullAccess: true })),
+  sources: vi.fn(async () => ({ sources: [] })),
   list: vi.fn(async () => ({ chats: [], more: false })),
   open: vi.fn(async () => ({ task: { id: "t1" }, shows: "all" })),
 };

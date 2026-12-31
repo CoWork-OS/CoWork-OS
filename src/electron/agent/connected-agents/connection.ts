@@ -8,12 +8,19 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
 import * as path from "node:path";
-import type { ConnectedAgentSignIn } from "../../../shared/connected-agents";
+import type { ConnectedAgentAccess, ConnectedAgentSignIn } from "../../../shared/connected-agents";
 import type { StudioMcpAccess } from "../../studio/crew/bridge";
 import { createLogger } from "../../utils/logger";
 import type { LocateOptions } from "../claude-code/locate";
 import { redactForHistory, redactForLog, spawnClaude, stopClaude } from "../claude-code/process";
-import { connectedAgentErrors } from "./errors";
+import {
+  askFirstStart,
+  askFirstVersionProblem,
+  isAskFirstProfile,
+  readSessionMode,
+  type AskFirstStart,
+} from "./ask-first";
+import { ConnectedAgentError, connectedAgentErrors } from "./errors";
 import { readSessionOptions, type SessionOption } from "./options";
 import { buildAgentEnvironment, locateAgent, programOf } from "./programs";
 import {
@@ -139,6 +146,8 @@ export class AgentConnection {
     readonly child: ChildProcessWithoutNullStreams,
     /** The tools CoWork offers this one agent; the token must not reach a log. */
     private readonly studio?: StudioMcpAccess,
+    /** Set when it was started to ask before every change. */
+    readonly askFirst?: string,
   ) {
     live.add(this);
     child.once("close", (code) => {
@@ -180,6 +189,8 @@ export class AgentConnection {
       emptyFolder?: boolean;
       /** The Studio's tools, or the person's connectors and skills. */
       studio?: StudioMcpAccess;
+      /** "ask": it has to ask before every change, or not start. */
+      access?: ConnectedAgentAccess;
     } = {},
   ): Promise<AgentConnection> {
     const source = input.source ?? process.env;
@@ -190,22 +201,28 @@ export class AgentConnection {
     });
     if (!launcher) throw connectedAgentErrors.notInstalled(agent.name);
     const { args, savedSignIn, folderTrust } = programOf(agent);
+    const plain = buildAgentEnvironment(source, launcher, agent);
+    const askFirst: AskFirstStart | undefined =
+      input.access === "ask" ? await askFirstStart(agent.name, cwd, plain) : undefined;
     const child = spawnClaude(launcher, (input.emptyFolder && folderTrust?.args) || args, {
       cwd,
       env: {
-        ...buildAgentEnvironment(source, launcher, agent),
+        ...(askFirst?.env ?? plain),
         ...(input.signingIn ? {} : savedSignIn?.quiet),
       },
     });
     const { studio } = input;
-    const key = connectionKey(agent, cwd, studio);
-    const connection = new AgentConnection(agent, cwd, key, child, studio);
+    const key = connectionKey(agent, cwd, studio, input.access);
+    const connection = new AgentConnection(agent, cwd, key, child, studio, askFirst?.profile);
     input.onStarted?.(connection);
     try {
       await connection.initialize();
+      const problem = askFirst && askFirstVersionProblem(connection.version);
+      if (problem) throw connectedAgentErrors.cannotAskFirst(agent.name, problem);
       return connection;
     } catch (error) {
       await connection.stop();
+      if (error instanceof ConnectedAgentError) throw error;
       if (error instanceof RpcError || error instanceof RpcTimeoutError) {
         throw describeFailure(agent.name, error);
       }
@@ -344,12 +361,40 @@ export class AgentConnection {
     return [{ type: "http", name: server, url: http.url, headers }];
   }
 
+  /**
+   * Makes the conversation use the agent that asks, and one of OpenCode's own again after that. A
+   * conversation remembers it, also when the program that knew it has ended.
+   */
+  private async setMode(result: unknown): Promise<void> {
+    const mode = readSessionMode(result);
+    const wanted = this.askFirst ?? (mode && isAskFirstProfile(mode) ? mode.values[0] : undefined);
+    if (!wanted || mode?.current === wanted) return;
+    const answer = mode?.values.includes(wanted)
+      ? await this.rpc.request(
+          "session/set_config_option",
+          { sessionId: this.sessionId, configId: mode.id, value: wanted },
+          SETTING_TIMEOUT_MS,
+        )
+      : undefined;
+    this.requireAskFirst(answer);
+  }
+
+  /** What it answers has to say that it will ask. Without that, nothing is sent to it. */
+  private requireAskFirst(answer: unknown): void {
+    if (!this.askFirst || readSessionMode(answer)?.current === this.askFirst) return;
+    throw connectedAgentErrors.cannotAskFirst(
+      this.agent.name,
+      "it did not confirm that it will ask before every change. Choose Full access, or pick another model.",
+    );
+  }
+
   async newSession(): Promise<void> {
     const params = { cwd: this.cwd, mcpServers: this.mcpServers() };
     const result = await this.openSession("session/new", params);
     const id = isRecord(result) ? text(result.sessionId) : "";
     if (!id) throw new RpcError(0, "It reported no conversation id.");
     this.sessionId = id;
+    await this.setMode(result);
     this.options = readSessionOptions(result);
     this.ownChoices = Object.fromEntries(this.options.map((o) => [o.id, o.current]));
   }
@@ -366,9 +411,11 @@ export class AgentConnection {
       const params = { sessionId, cwd: this.cwd, mcpServers: this.mcpServers() };
       const result = await this.openSession(method, params);
       this.sessionId = sessionId;
+      await this.setMode(result);
       this.options = readSessionOptions(result);
       return true;
     } catch (error) {
+      this.sessionId = undefined;
       if (error instanceof RpcError && error.code !== AUTH_REQUIRED) return false;
       throw error;
     }
@@ -447,6 +494,7 @@ export class AgentConnection {
             },
             SETTING_TIMEOUT_MS,
           );
+    this.requireAskFirst(result);
     // A model can change which other options there are.
     const next = readSessionOptions(result);
     if (next.length > 0) this.options = next;
@@ -484,7 +532,12 @@ export class AgentConnection {
  * Two connections with the same key are interchangeable. A conversation keeps the servers it was
  * opened with, so one without the Studio, or with an address that ended, is not used again.
  */
-export function connectionKey(agent: SavedAgent, cwd: string, studio?: StudioMcpAccess): string {
+export function connectionKey(
+  agent: SavedAgent,
+  cwd: string,
+  studio?: StudioMcpAccess,
+  access: ConnectedAgentAccess = "full",
+): string {
   const variables = Object.entries(agent.variables).sort(([a], [b]) => (a < b ? -1 : 1));
   return createHash("sha256")
     .update(
@@ -495,6 +548,7 @@ export function connectionKey(agent: SavedAgent, cwd: string, studio?: StudioMcp
         cwd,
         variables,
         ...(studio ? [studio] : []),
+        ...(access === "ask" ? [access] : []),
       ]),
     )
     .digest("hex");

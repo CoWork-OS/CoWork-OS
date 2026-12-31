@@ -2,7 +2,11 @@
  * Runs one task's turns in an agent the person added, over the Agent Client Protocol. It has the
  * same shape as ClaudeCodeRunner, so the executor treats both alike (docs/connected-agents.md).
  */
-import { optionsForModel, type ConnectedAgentChoices } from "../../../shared/connected-agents";
+import {
+  optionsForModel,
+  type ConnectedAgentAccess,
+  type ConnectedAgentChoices,
+} from "../../../shared/connected-agents";
 import type { Workspace } from "../../../shared/types";
 import type { StudioMcpAccess } from "../../studio/crew/bridge";
 import { createLogger } from "../../utils/logger";
@@ -23,7 +27,8 @@ import {
   keepConnection,
   takeConnection,
 } from "./connection";
-import { connectedAgentErrors } from "./errors";
+import { AskFirstWatch, asPlainMessage } from "./ask-first";
+import { ConnectedAgentError, connectedAgentErrors } from "./errors";
 import { applyChoices } from "./options";
 import {
   decideAgentPermission,
@@ -58,11 +63,16 @@ export interface ConnectedAgentRunnerInput {
   getWorkspace: () => Workspace;
   /** The saved agent as it is now; undefined when it was removed. */
   getAgent: () => SavedAgent | undefined;
-  /** Throws unless the task still has Full access without limits. */
-  assertAccess: () => void;
+  /** What the task's access lets this agent do now. Throws when it may not run at all. */
+  getAccess: () => ConnectedAgentAccess;
   getChoices: () => ConnectedAgentChoices;
   emitEvent: (type: string, payload: Record<string, unknown>) => void;
-  ask: (question: AgentQuestion, signal: AbortSignal) => Promise<boolean>;
+  /** With "ask" the person answers every question, whatever their rules allow. */
+  ask: (
+    question: AgentQuestion,
+    signal: AbortSignal,
+    access: ConnectedAgentAccess,
+  ) => Promise<boolean>;
   loadSessionId: (agentId: string) => string | undefined;
   saveSessionId: (agentId: string, sessionId: string) => void;
   /** What was said in this session before the message being sent. "" for nothing. */
@@ -80,12 +90,16 @@ export interface ConnectedAgentRunnerInput {
 
 interface ActiveTurn {
   abort: AbortController;
+  /** How the program was started. A later change of the access can end what it may do, not widen it. */
+  access: ConnectedAgentAccess;
   connection?: AgentConnection;
   turn?: AgentTurn;
   /** From here on the tools CoWork offers take no more calls of this turn. */
   endStudio?: () => void;
   /** CoWork shows one card at a time in a task. */
   oneAtATime: <T>(action: () => Promise<T>) => Promise<T>;
+  /** The last request of the turn was refused. */
+  refused?: boolean;
   /** Something happened in the turn. */
   touch?: () => void;
 }
@@ -160,7 +174,11 @@ export class ConnectedAgentRunner {
     if (admitted === "stopped") return { assistantText: "", stopReason: "cancelled" };
     if (admitted === "no") throw connectedAgentErrors.notPersonStarted(agent.name);
     if (this.active) throw connectedAgentErrors.startup(agent.name, "another turn still runs.");
-    const active: ActiveTurn = { abort: new AbortController(), oneAtATime: cardQueue() };
+    const active: ActiveTurn = {
+      abort: new AbortController(),
+      access: this.input.getAccess(),
+      oneAtATime: cardQueue(),
+    };
     this.active = active;
     try {
       return await this.runTurn(agent, prompt, images, active);
@@ -182,6 +200,13 @@ export class ConnectedAgentRunner {
     if (!agent) throw connectedAgentErrors.unknown();
     if (!agent.enabled) throw connectedAgentErrors.disabled(agent.name);
     return agent;
+  }
+
+  /** A program that was started without asking first can't begin to ask in the middle of a turn. */
+  private assertAccess(started: ConnectedAgentAccess): void {
+    if (this.input.getAccess() === "ask" && started === "full") {
+      throw new Error("The session's access changed to Ask for approval.");
+    }
   }
 
   private say(message: string): void {
@@ -209,7 +234,7 @@ export class ConnectedAgentRunner {
   ): Promise<AcpxPromptResult> {
     const { taskId } = this.input;
     const { signal } = active.abort;
-    this.input.assertAccess();
+    const { access } = active;
     const { isTemp, path: cwd } = this.input.getWorkspace();
     if (isTemp && recreateMissingTempWorkspaceDirectorySync(cwd)) {
       // A program that is still in the lost folder can't work.
@@ -234,15 +259,16 @@ export class ConnectedAgentRunner {
     const offered = studio ?? shared ?? undefined;
     active.endStudio = offered?.openTurn(() => {
       active.touch?.();
-      this.input.assertAccess();
+      this.assertAccess(access);
     });
-    let connection = takeConnection(taskId, connectionKey(agent, cwd, offered?.access));
+    let connection = takeConnection(taskId, connectionKey(agent, cwd, offered?.access, access));
     if (!connection) {
       this.say(`Starting ${agent.name}`);
       connection = await AgentConnection.start(agent, cwd, {
         source: this.input.env,
         locate: this.input.locate,
         studio: offered?.access,
+        access,
         onStarted: (started) => {
           active.connection = started;
           if (signal.aborted) void started.stop();
@@ -300,6 +326,7 @@ export class ConnectedAgentRunner {
 
     const brief = !this.first && isNew && studio?.briefing ? await studio.briefing() : "";
     if (signal.aborted) throw new RpcClosedError();
+    if (access === "ask") prompt = asPlainMessage(prompt);
     const content = [
       ...(brief ? [{ type: "text", text: `Current Studio project context:\n${brief}` }] : []),
       {
@@ -325,6 +352,7 @@ export class ConnectedAgentRunner {
       stopReason,
       sessionId: connection.sessionId,
       ...(result.changedPaths.length > 0 ? { changedPaths: result.changedPaths } : {}),
+      ...(active.refused ? { lastRequestRefused: true } : {}),
     };
   }
 
@@ -364,6 +392,8 @@ export class ConnectedAgentRunner {
     const cards = new AbortController();
     let openRequests = 0;
     let timedOut = false;
+    const watch = connection.askFirst ? new AskFirstWatch(connection.askFirst) : undefined;
+    let notAsked: ConnectedAgentError | undefined;
     let idleTimer: NodeJS.Timeout | undefined;
     const idleMs = this.input.timeouts?.idleMs ?? IDLE_TIMEOUT_MS;
     const touch = () => {
@@ -386,11 +416,17 @@ export class ConnectedAgentRunner {
           call,
           cards.signal,
           (question) =>
-            oneAtATime(async () => !cards.signal.aborted && this.input.ask(question, cards.signal)),
+            oneAtATime(
+              async () =>
+                !cards.signal.aborted && this.input.ask(question, cards.signal, active.access),
+            ),
           connection,
+          active.access,
         );
         if (cards.signal.aborted) return { outcome: "cancelled" };
         const outcome = permissionOutcome(params, verdict);
+        active.refused = !verdict.allow;
+        watch?.answered(call.id, verdict.allow && outcome.outcome === "selected");
         if (!verdict.allow) {
           this.say(
             `CoWork refused ${call.command ? "a command" : call.title || "an action"} of ${agent.name}: ${verdict.reason}.`,
@@ -422,7 +458,14 @@ export class ConnectedAgentRunner {
         ) {
           onAccepted();
         }
+        const problem =
+          !notAsked &&
+          watch?.problem(update, text(update.toolCallId) ? turn.describe(update) : undefined);
         turn.observe(update);
+        if (problem) {
+          notAsked = connectedAgentErrors.askedTooLate(agent.name, problem);
+          void connection.stop();
+        }
       },
       onPermission,
     };
@@ -441,8 +484,10 @@ export class ConnectedAgentRunner {
       const answer = await connection.rpc.request("session/prompt", { sessionId, prompt });
       const stopReason = isRecord(answer) ? text(answer.stopReason) : "";
       if (stopReason && stopReason !== "cancelled") onAccepted();
+      if (notAsked) throw notAsked;
       return { stopReason: signal.aborted ? "cancelled" : stopReason };
     } catch (error) {
+      if (notAsked) throw notAsked;
       if (signal.aborted) return { stopReason: "cancelled" };
       if (timedOut) throw connectedAgentErrors.timeout(agent.name);
       throw error;
@@ -463,9 +508,10 @@ export class ConnectedAgentRunner {
     signal: AbortSignal,
     ask: (question: AgentQuestion) => Promise<boolean>,
     connection: AgentConnection,
+    access: ConnectedAgentAccess,
   ): Promise<AgentVerdict> {
     try {
-      this.input.assertAccess();
+      this.assertAccess(access);
       const workspace = this.input.getWorkspace();
       const verdict = await decideAgentPermission(call, {
         name: agent.name,
@@ -477,11 +523,11 @@ export class ConnectedAgentRunner {
         shared: connection.sharedServer,
       });
       // The person may have narrowed the access while the card was open.
-      this.input.assertAccess();
+      this.assertAccess(access);
       return verdict;
     } catch (error) {
       log.warn("Refused an action because the task's access changed:", error);
-      return { allow: false, reason: "this session no longer has Full access" };
+      return { allow: false, reason: "the access of this session changed" };
     }
   }
 }

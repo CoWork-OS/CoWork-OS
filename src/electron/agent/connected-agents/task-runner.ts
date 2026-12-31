@@ -3,7 +3,6 @@ import { getConnectedAgentRuntime } from "../../../shared/connected-agents";
 import type { Task, Workspace } from "../../../shared/types";
 import { getStudioBridge } from "../../studio/crew/bridge";
 import { loadPolicies } from "../../admin/policies";
-import { assertAcpxExecutionAuthority } from "../AcpxRuntimeRunner";
 import { UNATTENDED_ANSWER_MS } from "../approval-timeouts";
 import {
   earlierConversation,
@@ -13,6 +12,7 @@ import {
 } from "../claude-code/history";
 import { NobodyAnswered } from "../claude-code/permission";
 import type { AgentDaemon } from "../daemon";
+import { resolveConnectedAgentAccess } from "./access";
 import { ENTERED_AGENT_FIELD, findSavedAgentSession, SAVED_SESSION_FIELD } from "./history";
 import { createSharedTurnTools, type SharedToolsDaemon } from "../shared-tools/turn-tools";
 import { ConnectedAgentRunner } from "./runner";
@@ -32,29 +32,39 @@ export function createConnectedAgentTaskRunner(input: {
   const taskId = input.getTask().id;
   const runtime = () => getConnectedAgentRuntime(input.getTask().agentConfig);
 
+  const getAgent = () => ConnectedAgentsStore.get(runtime()?.agentId ?? "");
+  const getAccess = () =>
+    resolveConnectedAgentAccess(
+      getAgent() ?? { name: runtime()?.name || "The agent", program: "registry" },
+      input.getWorkspace().permissions,
+      loadPolicies().runtime,
+    );
+
   return new ConnectedAgentRunner({
     taskId,
     getWorkspace: input.getWorkspace,
-    getAgent: () => ConnectedAgentsStore.get(runtime()?.agentId ?? ""),
-    assertAccess: () =>
-      assertAcpxExecutionAuthority(input.getWorkspace().permissions, loadPolicies().runtime),
+    getAgent,
+    getAccess,
     getChoices: () => runtime()?.options ?? {},
     emitEvent: input.emitEvent,
-    ask: async (question, signal) => {
+    ask: async (question, signal, access) => {
       let unanswered = false;
-      // The task's own permission rules answer: an action they allow gets no card, a denied one
-      // stays denied, and one that needs consent in every profile still asks.
+      const always = access === "ask" || question.unrecognized === true;
+      // In Ask for approval the person answers each one. In Full access the task's own permission
+      // rules answer: an action they allow gets no card, a denied one stays denied, and one that
+      // needs consent in every profile still asks.
       const approved = await daemon.requestApproval(
         taskId,
         question.type,
         question.description,
         question.details,
         {
-          allowAutoApprove: question.unrecognized !== true,
-          requireExplicitApproval: question.unrecognized === true,
+          allowAutoApprove: !always,
+          requireExplicitApproval: always,
           noStandingApproval: true,
           askInFullAccess: true,
-          answerWithinMs: UNATTENDED_ANSWER_MS,
+          // Only Full access goes on without the person, so only there silence is an early no.
+          ...(access === "full" ? { answerWithinMs: UNATTENDED_ANSWER_MS } : {}),
           onUnanswered: () => {
             unanswered = true;
           },
@@ -97,7 +107,7 @@ export function createConnectedAgentTaskRunner(input: {
         getWorkspace: input.getWorkspace,
         oneAtATime,
         asksBeforeChanges: true,
-        answerWithinMs: () => UNATTENDED_ANSWER_MS,
+        answerWithinMs: () => (getAccess() === "full" ? UNATTENDED_ANSWER_MS : undefined),
         answerCallWithinMs: ANSWER_CALL_WITHIN_MS,
         assertAllowed: () => {
           if (!shares()) throw new Error("Turned off.");

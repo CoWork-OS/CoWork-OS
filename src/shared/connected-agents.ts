@@ -5,7 +5,7 @@
  */
 import type { AccessProfileDefinition } from "./access-profiles";
 import { hasAccessProfileScope } from "./access-profiles";
-import { isClaudeCodeRuntime } from "./claude-code-runtime";
+import { claudeCodeAccessFor, isClaudeCodeRuntime } from "./claude-code-runtime";
 import type { AgentConfig, ConnectedAgentRuntimeConfig } from "./types";
 
 export const CONNECTED_AGENT_IPC_CHANNELS = {
@@ -269,15 +269,42 @@ export function personalRuntimeName(config: AgentConfig | null | undefined): str
   return getConnectedAgentRuntime(config)?.name || "The agent";
 }
 
-/** Whether a profile is Full access without any limit, the only one an added agent takes. */
-export function allowsConnectedAgent(profile: AccessProfileDefinition): boolean {
-  return (
-    profile.sandbox === "danger-full-access" &&
-    !hasAccessProfileScope(profile) &&
-    profile.network !== "disabled" &&
-    profile.shellAccess !== false
-  );
+/**
+ * "full": the agent decides itself what to ask. "ask": it was started so that it asks before every
+ * change, and the person answers each time.
+ */
+export type ConnectedAgentAccess = "full" | "ask";
+
+/**
+ * Programs that were seen to ask before every command, change, web page and server tool when CoWork
+ * starts them for it, also against settings that allow everything. How, and what was tried, is in
+ * ask-first.ts in the main process. A program that only usually asks doesn't belong here.
+ */
+const ASK_FIRST_PROGRAMS: readonly ConnectedAgentKind[] = ["opencode"];
+
+export const canAskFirst = (program: ConnectedAgentKind | undefined): boolean =>
+  program !== undefined && ASK_FIRST_PROGRAMS.includes(program);
+
+/**
+ * What a profile means for an added agent; null when the agent can't keep to it. Full access has
+ * to be without any limit, because nothing holds the program to one.
+ */
+export function connectedAgentAccessFor(
+  profile: AccessProfileDefinition,
+  program?: ConnectedAgentKind,
+): ConnectedAgentAccess | null {
+  if (
+    hasAccessProfileScope(profile) ||
+    profile.network === "disabled" ||
+    profile.shellAccess === false
+  ) {
+    return null;
+  }
+  if (canAskFirst(program) && claudeCodeAccessFor(profile) === "ask") return "ask";
+  return profile.sandbox === "danger-full-access" ? "full" : null;
 }
 
-export const connectedAgentAccessMessage = (name: string): string =>
-  `${name} runs outside CoWork's sandbox and decides itself what to ask, so it works only with Full access. Choose Full access, or pick another model.`;
+export const connectedAgentAccessMessage = (name: string, program?: ConnectedAgentKind): string =>
+  canAskFirst(program)
+    ? `${name} runs outside CoWork's sandbox, so it works only with Ask for approval or Full access, without folder or site rules. Choose one of them, or pick another model.`
+    : `${name} runs outside CoWork's sandbox and decides itself what to ask, so it works only with Full access. Choose Full access, or pick another model.`;

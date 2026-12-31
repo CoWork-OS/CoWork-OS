@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import {
-  allowsConnectedAgent,
+  connectedAgentAccessFor,
   connectedAgentAccessMessage,
   getConnectedAgentRuntime,
   type ConnectedAgentChoices,
+  type ConnectedAgentKind,
   type ConnectedAgentsState,
   type ConnectedAgentView,
 } from "../../shared/connected-agents";
@@ -60,6 +61,8 @@ export interface AgentSessions {
   chosenRuntime: ConnectedAgentRuntimeConfig | null;
   /** The agent the open session runs in. */
   running: ConnectedAgentRuntimeConfig | null;
+  /** Which program that is; undefined while it isn't known. */
+  runningProgram?: ConnectedAgentKind;
   forNewSession?: AgentChoice;
   forSession?: AgentChoice;
 }
@@ -117,6 +120,7 @@ export function useAgentSessions(input: {
       ? { kind: "agent", agentId: chosen.id, name: chosen.name, options: choices }
       : null,
     running,
+    runningProgram: runningAgent?.program,
     forNewSession:
       offerNew && agents.length > 0
         ? {
@@ -155,10 +159,19 @@ const goneAgent = (runtime: ConnectedAgentRuntimeConfig): ConnectedAgentView => 
 });
 
 /** The access menu's text for a profile while an agent is selected. */
-export const describeAgentAccess = (name: string, profile: AccessProfileDefinition): string =>
-  allowsConnectedAgent(profile)
+export function describeAgentAccess(
+  name: string,
+  profile: AccessProfileDefinition,
+  program?: ConnectedAgentKind,
+): string {
+  const access = connectedAgentAccessFor(profile, program);
+  if (access === "ask") {
+    return `${name} asks you before every change, command and web page. Reading in the workspace doesn't ask. It runs outside CoWork's sandbox, so CoWork relies on it to ask.`;
+  }
+  return access === "full"
     ? `${name} changes files, runs commands and uses the network, and decides itself what to ask. CoWork's protected locations and blocked commands stay off limits for what it asks about.`
-    : connectedAgentAccessMessage(name);
+    : connectedAgentAccessMessage(name, program);
+}
 
 /** What an agent needs before it can take a session, or null when it is ready or unchecked. */
 export function describeAgentProblem(agent: ConnectedAgentView): string | null {

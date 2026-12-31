@@ -5,7 +5,7 @@ import {
 } from "../../../shared/claude-code-runtime";
 import type { AgentConfig, Task, Workspace } from "../../../shared/types";
 import { loadPolicies } from "../../admin/policies";
-import { assertAcpxExecutionAuthority } from "../AcpxRuntimeRunner";
+import { resolveConnectedAgentAccess } from "../connected-agents/access";
 import { resolveClaudeCodeTaskAccess } from "../claude-code/access";
 import { assertClaudeCodeMode } from "../claude-code/admission";
 import { ClaudeCodeSettingsManager } from "../claude-code/settings";
@@ -110,19 +110,14 @@ export function resolveHandoffRoute(
   if (!agent?.enabled || agent.status.state !== "ready")
     throw new Error("The agent isn't ready. Check it in Settings or choose a connected model.");
   assertConnectedAgentMode(task, agent.name);
-  try {
-    assertAcpxExecutionAuthority(workspace.permissions, loadPolicies().runtime);
-  } catch {
-    throw new Error(
-      agent.name +
-        " needs unrestricted Full access. Keep your current limits and choose a connected model.",
-    );
-  }
+  const access = resolveConnectedAgentAccess(agent, workspace.permissions, loadPolicies().runtime);
   config.externalRuntime = connectedAgentRuntime(target.agentId, target.choices);
   return {
     config,
     label: agent.name,
     authority:
-      "This installed program uses Full access outside the CoWork sandbox. It can change files and use the network. The original conversation stays here.",
+      access === "ask"
+        ? "This installed program runs outside the CoWork sandbox and asks you before every change. The original conversation stays here."
+        : "This installed program uses Full access outside the CoWork sandbox. It can change files and use the network. The original conversation stays here.",
   };
 }

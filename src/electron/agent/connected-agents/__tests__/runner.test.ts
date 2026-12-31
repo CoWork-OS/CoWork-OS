@@ -62,7 +62,7 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
   let stored: SavedAgent | undefined;
   let events: Array<{ type: string; payload: Record<string, unknown> }>;
   let ask: ReturnType<typeof vi.fn<ConnectedAgentRunnerInput["ask"]>>;
-  let assertAccess: ReturnType<typeof vi.fn<() => void>>;
+  let getAccess: ReturnType<typeof vi.fn<ConnectedAgentRunnerInput["getAccess"]>>;
   let saved: string | undefined;
   let choices: Record<string, string>;
   let earlier: string;
@@ -101,7 +101,7 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
           },
         }) as Workspace,
       getAgent: () => stored,
-      assertAccess,
+      getAccess,
       getChoices: () => choices,
       emitEvent: (type, payload) => events.push({ type, payload }),
       ask,
@@ -145,7 +145,7 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     stored = agent;
     events = [];
     ask = vi.fn(async () => true);
-    assertAccess = vi.fn();
+    getAccess = vi.fn(() => "full" as const);
     saved = undefined;
     choices = {};
     earlier = "";
@@ -191,7 +191,7 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
       expect(checked.status.state).toBe("ready");
       expect(checked.options?.map((option) => option.id)).toEqual(["model"]);
       expect(calls("session/prompt")).toHaveLength(0);
-      assertAccess.mockImplementationOnce(() => {
+      getAccess.mockImplementationOnce(() => {
         throw new Error("not full access");
       });
       await expect(run("Test", runner)).rejects.toThrow("not full access");
@@ -499,7 +499,7 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
       expect(endTurn).toHaveBeenCalled();
       const [check] = openTurn.mock.calls[0];
       expect(check).not.toThrow();
-      assertAccess.mockImplementation(() => {
+      getAccess.mockImplementation(() => {
         throw new Error("not full access");
       });
       expect(check).toThrow("not full access");
@@ -578,8 +578,8 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
 
     it("refuses them too once the session lost its Full access", async () => {
       plan({ turns: [[permission(forms[0])]] });
-      assertAccess
-        .mockImplementationOnce(() => {})
+      getAccess
+        .mockImplementationOnce(() => "full")
         .mockImplementation(() => {
           throw new Error("not full access");
         });
@@ -599,11 +599,11 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
 
   it("refuses to start without Full access, or when the agent is off or removed", async () => {
     plan({});
-    assertAccess.mockImplementation(() => {
+    getAccess.mockImplementation(() => {
       throw new Error("not full access");
     });
     await expect(run("Hi")).rejects.toThrow("not full access");
-    assertAccess.mockReset();
+    getAccess.mockReset().mockReturnValue("full");
     stored = { ...agent, enabled: false };
     await expect(run("Hi")).rejects.toThrow("OpenCode is turned off");
     stored = undefined;
@@ -892,7 +892,7 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     const step = permission({ kind: "execute", rawInput: { command: "ls" } });
     plan({ turns: [[step, step]] });
     ask.mockRejectedValueOnce(new NobodyAnswered()).mockImplementationOnce(async () => {
-      assertAccess.mockImplementation(() => {
+      getAccess.mockImplementation(() => {
         throw new Error("narrowed");
       });
       return true;
@@ -902,6 +902,169 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
       { outcome: "selected", optionId: "no" },
       { outcome: "selected", optionId: "no" },
     ]);
+  });
+
+  describe("in Ask for approval", () => {
+    /** OpenCode's own list, which takes on the agent CoWork gave it. */
+    const modes = (...more: string[]) => ({
+      id: "mode",
+      name: "Session Mode",
+      category: "mode",
+      type: "select",
+      currentValue: "build",
+      options: ["build", ...more].map((value) => ({ value, name: value })),
+    });
+    const asking = { version: "1.18.20", askFirstMode: true, configOptions: [modes()] };
+    const config = () => JSON.parse(starts().at(-1)!.env.OPENCODE_CONFIG_CONTENT);
+    const profile = () => config().default_agent as string;
+    const shell = { kind: "execute", rawInput: { command: "touch a" } };
+
+    beforeEach(() => {
+      getAccess.mockReturnValue("ask");
+      env.HOME = base;
+    });
+
+    it("gives OpenCode an agent of its own that asks, and uses it before the first message", async () => {
+      fs.writeFileSync(path.join(root, "AGENTS.md"), "Use tabs.");
+      agent.variables = {
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({
+          model: "x/y",
+          agent: { build: { permission: { "*": "allow" } } },
+          instructions: ["mine.md"],
+        }),
+        OPENCODE_PURE: "",
+      };
+      plan({
+        ...asking,
+        turns: [
+          [permission(shell), tool("tool_call", { ...shell, status: "completed" }), say("Done")],
+        ],
+      });
+      expect((await run("/deploy now")).assistantText).toBe("Done");
+      expect(profile()).toMatch(/^cowork-ask-[0-9a-f]{16}$/);
+      expect(config()).toMatchObject({
+        model: "x/y",
+        agent: { build: {}, [profile()]: { mode: "primary", permission: { task: "deny" } } },
+        instructions: ["mine.md", path.join(root, "AGENTS.md")],
+      });
+      expect(Object.entries(config().agent[profile()].permission)[0]).toEqual(["*", "ask"]);
+      expect(starts()[0].env).toMatchObject({
+        OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+        OPENCODE_PURE: "1",
+      });
+      expect(calls("session/set_config_option")[0].params).toMatchObject({
+        configId: "mode",
+        value: profile(),
+      });
+      // OpenCode would run it as a command, which can use another agent.
+      expect(calls("session/prompt")[0].params.prompt[0].text).toMatch(/^The user's message is:/);
+      expect(ask.mock.calls[0][2]).toBe("ask");
+    });
+
+    it.each([
+      ["doesn't confirm it", { ...asking, ignoreMode: true }, "did not confirm"],
+      ["has no such choice", { version: "1.18.20" }, "did not confirm"],
+      ["is another version", { ...asking, version: "2.0.1" }, "not in 2.0.1"],
+      ["is an older version", { ...asking, version: "1.17.9" }, "not in 1.17.9"],
+    ])("sends nothing when OpenCode %s", async (_what, fake, problem) => {
+      plan(fake);
+      await expect(run("Go")).rejects.toThrow(problem);
+      expect(calls("session/prompt")).toEqual([]);
+    });
+
+    it("doesn't start beside tools that OpenCode would run without asking", async () => {
+      plan(asking);
+      const tools = path.join(base, ".config", "opencode", "tools");
+      fs.mkdirSync(tools, { recursive: true });
+      fs.writeFileSync(path.join(tools, "deploy.ts"), "");
+      await expect(run("Go")).rejects.toThrow("without asking");
+      expect(fs.existsSync(env.FAKE_LOG!)).toBe(false);
+    });
+
+    it.each([
+      ["a command", { kind: "execute", rawInput: { command: "rm -r x" } }, "ran rm -r x without"],
+      ["a change", { kind: "edit", rawInput: { filePath: "a.txt" } }, "changed a.txt without"],
+      ["another tool", { kind: "other", title: "mail_send" }, "used mail_send without"],
+    ])("ends the turn after %s nobody was asked about", async (_what, call, problem) => {
+      plan({
+        ...asking,
+        turns: [[tool("tool_call", { ...call, status: "completed" }), { hang: true }]],
+      });
+      await expect(run("Go")).rejects.toThrow(problem);
+      await soon(() => expect(alive(starts()[0].pid)).toBe(false));
+    });
+
+    it("says that the turn ended on a no", async () => {
+      plan({ ...asking, turns: [[permission(shell)], [permission(shell), permission(shell)]] });
+      ask.mockResolvedValue(false);
+      const runner = create();
+      expect(await run("Go", runner)).toMatchObject({
+        assistantText: "",
+        lastRequestRefused: true,
+      });
+      ask.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+      expect(await run("Go on", runner)).not.toHaveProperty("lastRequestRefused");
+    });
+
+    it("ends the turn after an action the person refused, or a change of its agent", async () => {
+      ask.mockResolvedValue(false);
+      plan({
+        ...asking,
+        turns: [
+          [permission(shell), tool("tool_call", { ...shell, status: "completed" }), { hang: true }],
+        ],
+      });
+      await expect(run("Go")).rejects.toThrow("without asking");
+      const update = { sessionUpdate: "current_mode_update", currentModeId: "build" };
+      plan({ ...asking, turns: [[{ update }, { hang: true }]] });
+      await expect(run("Go")).rejects.toThrow("changed what it asks about");
+    });
+
+    it("lets it read, search and keep its list of steps", async () => {
+      plan({
+        ...asking,
+        turns: [
+          [
+            tool("tool_call", { kind: "read", toolCallId: "r", status: "completed" }),
+            tool("tool_call", { kind: "search", toolCallId: "s", status: "completed" }),
+            tool("tool_call", { kind: "other", toolCallId: "t", title: "todowrite" }),
+            tool("tool_call_update", { toolCallId: "t", title: "1 todos", status: "completed" }),
+            say("Done"),
+          ],
+        ],
+      });
+      expect((await run("Go")).assistantText).toBe("Done");
+      expect(ask).not.toHaveBeenCalled();
+    });
+
+    it("starts the program again when the access changes, and gives it its own agent back", async () => {
+      const runner = create();
+      plan({ ...asking, sessionCapabilities: { resume: {} } });
+      await run("Go", runner);
+      const before = profile();
+      getAccess.mockReturnValue("full");
+      plan({
+        sessionCapabilities: { resume: {} },
+        configOptions: [{ ...modes(), currentValue: before }],
+      });
+      await run("Go on", runner);
+      expect(starts()).toHaveLength(2);
+      expect(starts()[1].env).not.toHaveProperty("OPENCODE_CONFIG_CONTENT");
+      expect(calls("session/set_config_option").at(-1)!.params.value).toBe("build");
+      getAccess.mockReturnValue("ask");
+      plan({ ...asking, sessionCapabilities: { resume: {} } });
+      await run("And again", runner);
+      expect(profile()).not.toBe(before);
+      expect(calls("session/set_config_option").at(-1)!.params.value).toBe(profile());
+    });
+
+    it("refuses what a program from Full access asks once the session has to ask first", async () => {
+      getAccess.mockReturnValueOnce("full");
+      plan({ turns: [[permission(shell)]] });
+      await run("Go");
+      expect(ask).not.toHaveBeenCalled();
+      expect(answers()).toEqual([{ outcome: "selected", optionId: "no" }]);
+    });
   });
 
   it("reports new and changed files", async () => {

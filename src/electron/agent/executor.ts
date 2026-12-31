@@ -4229,6 +4229,7 @@ export class TaskExecutor {
       assistantText,
       verifiedArtifactPaths,
       missingOutputs: outputs.missing(),
+      lastRequestRefused: result.lastRequestRefused,
     });
     if (result.stopReason === "refusal") {
       this.recordProviderStop({

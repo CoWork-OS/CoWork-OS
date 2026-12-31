@@ -257,14 +257,18 @@ describe("added agents in the model menu", () => {
   });
 
   it("explains which access and which drafts it takes", () => {
-    const access = (id: string) =>
+    const access = (id: string, program?: "opencode") =>
       describeAgentAccess(
         "Work agent",
         BUILTIN_ACCESS_PROFILES.find((item) => item.id === id)!,
+        program,
       );
     expect(access("full_access")).toContain("decides itself what to ask");
     expect(access("ask_for_approval")).toContain("works only with Full access");
     expect(access("approve_for_me")).toContain("works only with Full access");
+    expect(access("ask_for_approval", "opencode")).toContain("asks you before every change");
+    expect(access("approve_for_me", "opencode")).toContain("only with Ask for approval or Full");
+    expect(access("full_access", "opencode")).toContain("decides itself what to ask");
     expect(describeUnsupportedDraft("Work agent", {})).toBeNull();
     expect(describeUnsupportedDraft("Work agent", { mentions: true })).toMatch(/^Work agent can't/);
   });

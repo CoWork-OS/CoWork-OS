@@ -21,12 +21,12 @@ export interface OutsideChatSource {
   program: "claude" | ConnectedAgentKind;
   /** What the person has to do in Settings first. Until then nothing of it is read. */
   needs?: "turning_on" | "adding";
+  /** New sessions don't start with an access it works with, so opening a chat asks for Full access. */
+  needsFullAccess?: true;
 }
 
 export interface OutsideChatSources {
   sources: OutsideChatSource[];
-  /** New sessions don't get Full access by themselves, and an added agent works only with it. */
-  agentsNeedFullAccess: boolean;
 }
 
 export interface OutsideChat {

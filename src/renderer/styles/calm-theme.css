@@ -254,16 +254,6 @@ html.visual-calm .calm-icon-button.open {
   transform: scale(0.97);
 }
 
-html.visual-calm .calm-greeting {
-  /* The size and weight of the greeting on Home. */
-  font: 550 clamp(25px, 3vw, 32px)/1.16 var(--font-ui);
-  letter-spacing: -0.035em;
-  text-wrap: balance;
-  color: var(--calm-text);
-  text-align: center;
-  margin: 0;
-}
-
 :is(html.visual-calm, html .calm-view) .calm-card {
   background: var(--calm-surface);
   border: 1px solid var(--calm-border);
@@ -551,7 +541,7 @@ html.visual-calm .calm-welcome .welcome-input-container {
    placeholder and the caret all sit on the first line rather than the
    bottom-anchored single-line layout the other composers use. */
 html.visual-calm .calm-welcome .cli-input-wrapper {
-  min-height: 84px;
+  min-height: 64px;
   padding: 8px 10px 0;
   align-items: stretch;
 }
@@ -1316,30 +1306,19 @@ html:root .calm-library .calm-view-header {
   margin-bottom: 8px;
 }
 
-/* Build follows the light/dark setting like the rest of calm, with a soft
-   sky glow and a code-flavoured kicker to set it apart from Home. */
-html:root .main-content.calm-build {
-  --calm-view-bg:
-    radial-gradient(55% 45% at 50% -5%, var(--calm-sky-2), transparent 70%),
-    radial-gradient(45% 35% at 85% 105%, var(--calm-sky), transparent 70%), var(--calm-page);
-}
-
 html:root .calm-build-inner {
   display: flex;
   flex-direction: column;
   align-items: center;
   text-align: center;
-  /* 736px of content, the width of Home's message box. */
+  /* 736px of content, the width of Home's message box, which Build sits level with: the spacer
+     above it is in work-home.css. */
+  flex: none;
   max-width: 800px;
-  padding-top: 14vh;
-}
-
-html:root .calm-build-title {
-  margin-bottom: 10px;
 }
 
 html:root .calm-build .calm-view-subtitle {
-  margin: 0 auto;
+  margin: -14px auto 24px;
 }
 
 /* The same box as on Home: a roomy field on top, one row of controls below. */
@@ -1347,7 +1326,6 @@ html:root .calm-build-composer {
   display: flex;
   flex-direction: column;
   width: 100%;
-  margin-top: 28px;
   padding: 10px;
   border-radius: 24px;
   border: 1px solid var(--calm-border-strong);
@@ -1384,14 +1362,14 @@ html:root.visual-terminal .calm-build-composer {
 
 html:root .calm-build-composer textarea {
   width: 100%;
-  min-height: 84px;
+  min-height: 64px;
   max-height: 200px;
   resize: none;
   border: none;
   outline: none;
   background: transparent;
   color: var(--calm-text);
-  font: 400 16px/1.5 var(--font-ui);
+  font: 400 15px/1.5 var(--font-ui);
   padding: 8px 10px 0;
 }
 
@@ -1404,7 +1382,7 @@ html:root .calm-build-controls {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding: 2px 4px 4px;
+  padding: 2px 0 0;
 }
 
 html:root .calm-build-send {
@@ -1444,49 +1422,6 @@ html:root .calm-build-composer .calm-send-button:disabled {
   opacity: 1;
   background: var(--calm-surface-muted);
   color: var(--calm-text-muted);
-}
-
-html:root .calm-build-starters {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  width: 100%;
-  margin-top: 18px;
-}
-
-html:root .calm-build-starter {
-  appearance: none;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px;
-  border-radius: 16px;
-  border: 1px solid var(--calm-border);
-  background: var(--calm-surface);
-  box-shadow: var(--calm-shadow-soft);
-  color: var(--calm-text);
-  font: 500 14px var(--font-ui);
-  text-align: left;
-  cursor: pointer;
-  transition:
-    border-color 0.15s var(--ease-out),
-    transform 0.15s var(--ease-out),
-    box-shadow 0.15s var(--ease-out);
-}
-
-html:root .calm-build-starter > svg {
-  box-sizing: content-box;
-  padding: 7px;
-  border-radius: 10px;
-  background: var(--calm-surface-muted);
-  color: var(--calm-text-secondary);
-}
-
-html:root .calm-build-starter:hover {
-  border-color: var(--calm-border-strong);
-  transform: translateY(-1px);
-  box-shadow: var(--calm-shadow-pop);
 }
 
 /* ---------- Working view ---------- */
@@ -2294,8 +2229,7 @@ html.visual-calm .calm-icon-button,
 }
 
 /* Menu rows (including footer actions) read left to right. */
-html.visual-calm .calm-popover-item,
-html:root .calm-build-starter {
+html.visual-calm .calm-popover-item {
   justify-content: flex-start;
 }
 
@@ -2493,15 +2427,6 @@ html.visual-calm .calm-task .main-header > .calm-topbar {
     display: none;
   }
 
-  html:root .calm-build-starters {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  html:root .calm-build-starter {
-    flex-direction: row;
-    align-items: center;
-  }
-
   html:root .calm-view-inner {
     padding: 24px 18px 36px;
   }
@@ -2536,9 +2461,8 @@ html.visual-calm .calm-task .main-header > .calm-topbar {
   }
 }
 
-/* Build now has a header bar, so the hero needs less top padding. */
 html:root .calm-build-inner {
-  padding-top: 9vh;
+  padding-top: 0;
 }
 
 /* ---------- Automations (Automation Studio) ---------- */
@@ -3591,17 +3515,6 @@ html:root .calm-build-transfer-note {
   padding: 10px 12px 12px;
   color: var(--calm-text-muted);
   font-size: 12px;
-}
-
-html:root .calm-build-links {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 4px 20px;
-}
-
-html:root .calm-build-links > .use-cases-welcome-link {
-  margin-inline: 0;
 }
 
 html:root .calm-build-recent {

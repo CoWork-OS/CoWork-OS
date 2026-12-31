@@ -1,11 +1,25 @@
-/* Keep the writing surface in one place when a draft replaces the starters
-   or new work arrives. The body, not the composer, scrolls at short heights. */
+/* The heading and the message box sit just above the middle of the window. A spacer as tall as
+   the room above them holds them there, so what appears below, or a longer message, never moves
+   them. The body, not the composer, scrolls at short heights. Build uses the same spacer. */
 html.visual-oblivion .work-home .main-body.welcome-view {
-  align-items: flex-start;
-  padding: clamp(32px, 11vh, 144px) clamp(20px, 4vw, 56px) 48px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 clamp(20px, 4vw, 56px) 48px;
   overflow-y: auto;
 }
+.work-home .main-body.welcome-view::before,
+html:root .main-content.calm-build::before {
+  content: "";
+  flex: none;
+  height: max(28px, calc(50% - 100px));
+}
+/* Home's 48px bottom padding is not part of the height that 50% refers to. */
+html:root .main-content.calm-build::before {
+  height: max(28px, calc(50% - 124px));
+}
 html.visual-oblivion .work-home .welcome-content.cli-style {
+  flex: none;
   max-width: 736px;
   min-width: 0;
   text-align: left;
@@ -13,29 +27,11 @@ html.visual-oblivion .work-home .welcome-content.cli-style {
   container: home / inline-size;
 }
 .work-home-heading {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  margin: 0 2px 26px;
+  margin: 0 0 24px;
   color: var(--color-text-primary);
-}
-.work-home-mark {
-  flex: 0 0 44px;
-  height: 52px;
-  background: url("/cowork-os-mark-paper.svg") center / contain no-repeat;
-}
-.theme-light .work-home-mark {
-  background-image: url("/cowork-os-mark-ink.svg");
-}
-.work-home-heading p {
-  margin-bottom: 4px;
-  font: 500 13px/1.35 var(--font-ui);
-  color: var(--color-text-secondary);
-}
-.work-home-heading h1 {
-  margin: 0;
-  font: 550 clamp(25px, 4.2cqi, 32px)/1.16 var(--font-ui);
-  letter-spacing: -0.035em;
+  font: 550 clamp(23px, 4cqi, 28px)/1.2 var(--font-ui);
+  letter-spacing: -0.03em;
+  text-align: center;
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
@@ -57,7 +53,7 @@ html.visual-oblivion .work-home .welcome-input-container:focus-within {
 html.visual-oblivion .work-home .cli-input-wrapper {
   padding: 9px 10px 0;
   align-items: stretch;
-  min-height: 84px;
+  min-height: 64px;
 }
 html.visual-oblivion .work-home .cli-input-wrapper > .mention-autocomplete-wrapper {
   align-items: flex-start;
@@ -77,34 +73,28 @@ html.visual-oblivion .work-home .cli-input-wrapper > .mention-autocomplete-wrapp
 html.visual-oblivion .work-home .cli-input-wrapper .prompt-composer-input,
 html.visual-oblivion .work-home .cli-input-wrapper .work-home-placeholder {
   align-self: flex-start;
-  font: 400 16px/1.5 var(--font-ui) !important;
+  font: 400 15px/1.5 var(--font-ui) !important;
   caret-color: var(--color-text);
 }
 html.visual-oblivion .work-home .welcome-input-footer {
   padding: 2px 0 0;
   background: transparent;
 }
-.work-home .work-home-activity {
-  display: grid;
-  gap: 28px;
-  margin-top: 36px;
+.work-home-waiting {
+  margin-top: 28px;
   text-align: left;
 }
-/* Leave the last recent session visible below a single decision on a laptop. */
-html.visual-calm .work-home .main-body.welcome-view:has(.calm-today) {
-  padding-top: clamp(32px, 6vh, 80px);
+/* One quiet line of ideas, on Home before the first session and in Build. */
+.work-home-ideas,
+.calm-build-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 6px;
+  margin-top: 28px;
 }
 html.visual-calm .work-home .calm-today {
-  margin-top: 26px;
-}
-html.visual-calm .work-home .calm-today + .work-home-activity {
-  margin-top: 20px;
-}
-.work-home-activity:empty {
-  display: none;
-}
-.work-home-activity section {
-  min-width: 0;
+  margin-top: 28px;
 }
 .work-home-section {
   display: flex;
@@ -119,33 +109,12 @@ html.visual-calm .work-home .calm-today + .work-home-activity {
   font: 600 13px/1.5 var(--font-ui);
   letter-spacing: -0.01em;
 }
-.work-home-toggle {
+.work-home-link,
+.calm-build-ideas > button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-left: -6px;
-  padding: 4px 6px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  cursor: pointer;
-}
-.work-home-toggle:hover {
-  color: var(--color-text-primary);
-}
-.work-home-toggle svg {
-  transition: transform 0.15s ease;
-}
-.work-home-toggle[aria-expanded="true"] svg {
-  transform: rotate(90deg);
-}
-.work-home-link {
-  justify-self: end;
-  padding: 6px 8px;
-  margin-right: -8px;
+  padding: 5px 8px;
   border: none;
   background: transparent;
   color: var(--color-text-secondary);
@@ -153,15 +122,22 @@ html.visual-calm .work-home .calm-today + .work-home-activity {
   cursor: pointer;
   border-radius: 8px;
 }
+.work-home-section .work-home-link {
+  margin-right: -8px;
+}
+:is(.work-home-link, .calm-build-ideas > button) svg {
+  flex: none;
+  color: var(--color-text-muted);
+}
 .work-home-row {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) minmax(0, max-content) 52px;
+  grid-template-columns: 18px minmax(0, 1fr) minmax(0, max-content) 40px;
   align-items: center;
   gap: 12px;
   width: calc(100% + 20px);
   margin: 0 -10px;
   padding: 0 12px;
-  min-height: 50px;
+  min-height: 40px;
   border: none;
   border-radius: 10px;
   color: var(--color-text-secondary);
@@ -196,14 +172,11 @@ html.visual-calm .work-home .calm-today + .work-home-activity {
 .work-home-state {
   max-width: 34cqi;
 }
-.work-home-row[data-state="waiting"] > :is(svg:first-child, .work-home-state) {
+.work-home-row > :is(svg:first-child, .work-home-state) {
   color: var(--calm-warning-text, #f8b575);
 }
-.theme-light .work-home-row[data-state="waiting"] > :is(svg:first-child, .work-home-state) {
+.theme-light .work-home-row > :is(svg:first-child, .work-home-state) {
   color: var(--calm-warning-text, #97510b);
-}
-.work-home-row[data-state="active"] > :is(svg:first-child, .work-home-state) {
-  color: color-mix(in srgb, var(--color-accent) 52%, var(--color-text));
 }
 .work-home-time,
 .work-home-open {
@@ -219,16 +192,19 @@ html.visual-calm .work-home .calm-today + .work-home-activity {
   opacity: 1;
 }
 .work-home-row:is(:hover, :focus-visible),
-.work-home-link:hover {
+.work-home-link:hover,
+.calm-build-ideas > button:hover {
   background: var(--color-bg-hover);
   color: var(--color-text);
 }
 .work-home-row:active,
-.work-home-link:active {
+.work-home-link:active,
+.calm-build-ideas > button:active {
   background: var(--color-bg-secondary);
 }
 .work-home-row:focus-visible,
-.work-home-link:focus-visible {
+.work-home-link:focus-visible,
+.calm-build-ideas > button:focus-visible {
   outline: 2px solid color-mix(in srgb, var(--color-accent) 60%, var(--color-text));
   outline-offset: 1px;
 }
@@ -237,37 +213,13 @@ html.visual-calm .work-home .calm-today + .work-home-activity {
     transition: none;
   }
 }
-.work-home-starter {
-  grid-template-columns: 22px minmax(165px, 0.8fr) minmax(0, 1.4fr) 16px;
-  min-height: 60px;
-}
 @container home (width < 560px) {
-  .work-home-row {
-    gap: 8px;
-    grid-template-columns: 20px minmax(0, 1fr) minmax(0, max-content) 38px;
-  }
-  .work-home-starter {
-    grid-template-columns: 20px minmax(0, 1fr) 16px;
-    min-height: 50px;
-  }
-  .work-home-detail {
-    display: none;
-  }
   .work-home .welcome-input-footer {
     flex-wrap: wrap;
     row-gap: 6px;
   }
   .work-home .welcome-input-footer .input-right-actions {
     margin-left: auto;
-  }
-}
-@media (max-height: 820px) {
-  html.visual-oblivion .work-home .main-body.welcome-view {
-    padding-top: 40px;
-  }
-  .work-home .work-home-activity {
-    margin-top: 24px;
-    gap: 18px;
   }
 }
 

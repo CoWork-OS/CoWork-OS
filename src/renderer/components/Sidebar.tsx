@@ -209,7 +209,6 @@ interface SidebarProps {
   onBotDeleted?: (botId: string) => void | Promise<void>;
   onNewSession?: () => void;
   onNewProjectSession?: (workspace: Workspace) => void;
-  onKnownWorkspaces?: (workspaces: ReadonlyMap<string, Workspace>) => void;
   onOpenBotMemory?: (workspaceId: string, botName: string, botId?: string) => void;
   isDevicesActive?: boolean;
 
@@ -1013,7 +1012,6 @@ export function areSidebarPropsEqual(prev: SidebarProps, next: SidebarProps): bo
     prev.onBotDeleted === next.onBotDeleted &&
     prev.onTasksChanged === next.onTasksChanged &&
     prev.onNewProjectSession === next.onNewProjectSession &&
-    prev.onKnownWorkspaces === next.onKnownWorkspaces &&
     prev.onProjectWorkspaceIdsChange === next.onProjectWorkspaceIdsChange &&
     prev.onOpenWorkspaceStudio === next.onOpenWorkspaceStudio &&
     prev.onOpenWorkspacePlan === next.onOpenWorkspacePlan &&
@@ -1051,7 +1049,6 @@ function SidebarComponent({
   onReopenBot,
   onNewSession,
   onNewProjectSession,
-  onKnownWorkspaces,
   onOpenBotMemory,
   isDevicesActive = false,
   isLoadingMoreTasks = false,
@@ -1219,10 +1216,6 @@ function SidebarComponent({
     () => getProjectTints(knownSidebarWorkspaces.filter((item) => !isSidebarRecentWorkspace(item))),
     [knownSidebarWorkspaces],
   );
-  // Share the folder names the sidebar already resolved. Home needs no extra IPC.
-  useEffect(() => {
-    onKnownWorkspaces?.(workspaceById);
-  }, [onKnownWorkspaces, workspaceById]);
 
   const sidebarWorkspaceIds = useMemo(
     () => getSidebarWorkspaceSelection(workspaceNavSettings),
@@ -3819,9 +3812,8 @@ function SidebarComponent({
       )}
       <div className="sidebar-panel-header">
         <div className="sidebar-panel-identity">
-          <div className="sidebar-panel-identity-copy">
-            <span className="sidebar-panel-title">CoWork OS</span>
-          </div>
+          <span className="sidebar-panel-mark" aria-hidden="true" />
+          <span className="sidebar-panel-title">CoWork OS</span>
         </div>
         <div className="sidebar-panel-header-actions">{headerAccessory}</div>
       </div>

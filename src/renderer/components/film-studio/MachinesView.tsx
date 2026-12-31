@@ -173,8 +173,6 @@ export function MachinesView({
   const available = data?.machines.filter((machine) => !machine.startBlocked) ?? [];
   const rentalId = dialog?.kind === "end" || dialog?.kind === "plan" ? dialog.rentalId : null;
   const selected = rentals.find((rental) => rental.id === rentalId);
-  // A shared or recovered machine need not have an originating project. Apply
-  // the current project's rules to its dialogs, as for a new rental.
   const machineId =
     dialog?.kind === "address" || dialog?.kind === "remove" ? dialog.machineId : null;
   const added = data?.machines.find((machine) => machine.id === machineId && !machine.rentalId);
@@ -188,6 +186,8 @@ export function MachinesView({
       setRemoveError(reason instanceof Error ? reason.message : String(reason));
     }
   };
+  // A shared or recovered machine need not have an originating project. Apply
+  // the current project's rules to its dialogs, as for a new rental.
   const allowFrameCompletion = !snapshot || isFilmProject(snapshot.film);
   const chosen =
     selected && !allowFrameCompletion ? { ...selected, canEndWhenDone: false } : selected;

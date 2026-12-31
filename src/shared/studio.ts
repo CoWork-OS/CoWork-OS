@@ -570,7 +570,9 @@ export interface StudioCloudMachines {
    * What the accounts say about its present address. `gone`: every connected account answered and
    * none has a machine there. `unknown`: that can't be told, as with a name instead of a number.
    */
-  present: { state: "running" | "stopped"; cloud: StudioCloudId } | { state: "gone" | "unknown" };
+  present:
+    | { state: "running" | "stopped" | "broken"; cloud: StudioCloudId }
+    | { state: "gone" | "unknown" };
   /** The accounts that answered. */
   searched: StudioCloudId[];
   problems: Array<{ cloud: StudioCloudId; message: string }>;

@@ -1698,6 +1698,8 @@ describe("a machine the person added", () => {
       state: "running",
       cloud: "lambda",
     });
+    world.lambda.instances[0].status = "unhealthy";
+    expect((await service.inClouds(machine.id)).present.state).toBe("broken");
     world.lambda.instances = [];
     expect((await service.inClouds(machine.id)).present.state).toBe("gone");
     // Up, but without an address: it could be this one.

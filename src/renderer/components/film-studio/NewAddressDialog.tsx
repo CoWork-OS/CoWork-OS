@@ -8,6 +8,7 @@ import { RefreshCw } from "lucide-react";
 import {
   describeGpuMachineError,
   parseGpuAddress,
+  type GpuMachine,
   type GpuMachineInput,
 } from "../../../shared/gpu-machines";
 import {
@@ -141,6 +142,8 @@ export function describePresent(answer: StudioCloudMachines, address: string): s
       return `${STUDIO_CLOUD_LABELS[present.cloud]} still lists it at this address, so it may go on costing money. It can need a few minutes to start.`;
     case "stopped":
       return `${STUDIO_CLOUD_LABELS[present.cloud]} lists it as switched off.`;
+    case "broken":
+      return `${STUDIO_CLOUD_LABELS[present.cloud]} reports a problem with it. It may not come back, and it may still cost money until you end it there.`;
     case "gone":
       return `${namesOf(answer)} lists no machine at ${address}. If you rented it with this account, it is closed and no longer costs money.`;
     case "unknown":
@@ -177,7 +180,9 @@ export function CloudMachines({
       {loading && <LoadingNote>Looking for your machines…</LoadingNote>}
       {present && <p>{present}</p>}
       {data && data.searched.length > 0 && data.machines.length === 0 && (
-        <p className="fs-quiet">No other machine runs there. After you start one, look again.</p>
+        <p className="fs-quiet">
+          No other machine with an SSH address runs there. After you start one, look again.
+        </p>
       )}
       {data && data.machines.length > 0 && (
         <ul className="fs-list" aria-label="Machines in your account">
@@ -216,6 +221,17 @@ export function CloudMachines({
   );
 }
 
+/**
+ * The port belonged to the old server: an address without one means 22. A saved key file stays,
+ * because the one in a provider's command is often only an example.
+ */
+export function withTypedAddress(
+  { hostKey: _key, port: _port, ...kept }: GpuMachine,
+  typed: NonNullable<ReturnType<typeof parseGpuAddress>>,
+): GpuMachineInput {
+  return { ...kept, ...typed, identityFile: kept.identityFile ?? typed.identityFile };
+}
+
 /** Saved through the same request as in Settings, the one place that takes a typed address. */
 function TypedAddress({ machine, onMoved }: { machine: StudioMachine; onMoved: () => void }) {
   const [text, setText] = useState("");
@@ -232,14 +248,19 @@ function TypedAddress({ machine, onMoved }: { machine: StudioMachine; onMoved: (
     setSaving(true);
     setError(null);
     try {
-      const saved = (await window.electronAPI.listGpuMachines()).find(
-        (one) => one.id === machine.id,
-      );
+      const listed = await window.electronAPI.listGpuMachines();
+      const saved = listed.find((one) => one.id === machine.id);
       if (!saved) throw new Error("This machine is no longer in the list.");
-      const { hostKey: _old, ...kept } = saved;
-      const next: GpuMachineInput = { ...kept, ...typed };
+      const next = withTypedAddress(saved, typed);
       const wrong = describeGpuMachineError(next);
       if (wrong) throw new Error(wrong);
+      const other = listed.find(
+        (one) =>
+          one.id !== machine.id &&
+          one.host.toLowerCase() === typed.host.toLowerCase() &&
+          (one.port ?? 22) === (typed.port ?? 22),
+      );
+      if (other) throw new Error(`${other.name} already has this address.`);
       await window.electronAPI.saveGpuMachine(next);
       if (active.current) onMoved();
     } catch (reason) {

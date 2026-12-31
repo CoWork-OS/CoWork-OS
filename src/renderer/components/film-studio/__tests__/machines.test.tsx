@@ -12,7 +12,12 @@ import { EndMachineDialog, EndReview } from "../EndMachineDialog";
 import * as answers from "../use-answer";
 import { GpuMeters } from "../GpuMeters";
 import { MachinesView, type MachinesViewProps } from "../MachinesView";
-import { CloudMachines, describePresent, NewAddressDialog } from "../NewAddressDialog";
+import {
+  CloudMachines,
+  describePresent,
+  NewAddressDialog,
+  withTypedAddress,
+} from "../NewAddressDialog";
 import { CodeNote, firstMachine, NewRenderDialog } from "../NewRenderDialog";
 import { RentalPlanDialog } from "../RentalPlanDialog";
 import { LogText, RenderRow } from "../RenderRow";
@@ -975,7 +980,40 @@ describe("a new address", () => {
       describePresent({ ...answer, present }, "a");
     expect(say({ state: "unknown" })).toBeNull();
     expect(say({ state: "running", cloud: "lambda" })).toContain("may go on costing money");
+    expect(say({ state: "broken", cloud: "lambda" })).toContain("may not come back");
     expect(list({ data: null, error: "No answer." })).toContain("can't be read. No answer.");
+  });
+
+  it("does not say that nothing runs when a machine may lack an SSH address", () => {
+    expect(list({ data: { ...answer, machines: [] } })).toContain(
+      "No other machine with an SSH address runs there.",
+    );
+  });
+
+  it("drops the old port and trusted key, and keeps the saved key file", () => {
+    const saved = {
+      id: "m-1",
+      name: "trainer",
+      host: "192.0.2.10",
+      user: "root",
+      port: 2222,
+      identityFile: "~/.ssh/own.pem",
+      hostKey: "ssh-ed25519 old",
+      hourlyUsd: 2,
+    };
+    const typed = { host: "203.0.113.5", user: "ubuntu", identityFile: "example.pem" };
+    const next = withTypedAddress(saved, typed);
+    expect(next).toEqual({
+      id: "m-1",
+      name: "trainer",
+      host: "203.0.113.5",
+      user: "ubuntu",
+      identityFile: "~/.ssh/own.pem",
+      hourlyUsd: 2,
+    });
+    expect(withTypedAddress(saved, { host: "203.0.113.5", port: 22001 }).port).toBe(22001);
+    const { identityFile: _none, ...keyless } = saved;
+    expect(withTypedAddress(keyless, typed).identityFile).toBe("example.pem");
   });
 
   it("takes a typed address with no cloud connected", () => {

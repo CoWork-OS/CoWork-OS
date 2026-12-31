@@ -1783,7 +1783,10 @@ export class RentalService implements RentalPort, StudioPart {
                 : listed;
             const { address, phase } = instance;
             if (address && placeOf(address) === here) {
-              found = { state: phase === "stopped" ? "stopped" : "running", cloud };
+              found = {
+                state: phase === "stopped" || phase === "broken" ? phase : "running",
+                cloud,
+              };
               continue;
             }
             if (!address && phase !== "pending") certain = false;

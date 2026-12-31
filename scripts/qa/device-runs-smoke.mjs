@@ -128,7 +128,7 @@ export default async function run({ app, page, profile, seeded, shot, relaunch, 
   const child = spawn(
     process.execPath,
     [
-      "dist/daemon/daemon/main.js",
+      path.resolve("dist/daemon/daemon/main.js"),
       "--headless",
       "--enable-control-plane",
       "--import-env-settings",
@@ -136,6 +136,8 @@ export default async function run({ app, page, profile, seeded, shot, relaunch, 
       remote,
     ],
     {
+      // The daemon imports and renames a .env file in its folder, so never start it in the checkout.
+      cwd: remote,
       env: {
         HOME: remote,
         PATH: process.env.PATH,

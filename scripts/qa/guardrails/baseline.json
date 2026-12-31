@@ -426,7 +426,6 @@
     "scripts/qa/bot-final-acceptance.mjs": 1,
     "scripts/qa/bot-node-responsibility-execution-smoke.mjs": 1,
     "scripts/qa/bot-responsibility-schedule-smoke.mjs": 1,
-    "scripts/qa/device-runs-smoke.mjs": 1,
     "scripts/qa/smoke-browser-preview.mjs": 2,
     "scripts/qa/smoke-daemon-bot-desktop.cjs": 1
   },

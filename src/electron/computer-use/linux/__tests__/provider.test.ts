@@ -353,6 +353,21 @@ describe("typing on Linux", () => {
       PNG,
     );
 
+  it("says when text went into a field that already held some", async () => {
+    for (const [value, effect] of [
+      ["Ada", "inserted"],
+      ["", "confirmed"],
+    ]) {
+      const state = form();
+      (state.data.elements as Any[])[0].value = value;
+      const { provider } = setup({
+        get_window_state: state,
+        type_text: ok({ effect: "confirmed" }),
+      });
+      await expect(provider.type(WINDOW, "Lovelace", "background")).resolves.toBe(effect);
+    }
+  });
+
   it("chooses a field without pressing Enter in it, and types there", async () => {
     const { provider, sent } = setup({ get_window_state: form() });
     await expect(

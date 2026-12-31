@@ -221,6 +221,9 @@ export class LinuxComputerUseActions<
       if (effect === "field_chosen") {
         note =
           "The text field is chosen for type_text. It was not clicked, so its cursor did not move.";
+      } else if (effect === "inserted") {
+        note =
+          "The field already held text. The new text went in at the field's own cursor, which can be before the old text. Check in the new screenshot that it is in the right place.";
       } else if (effect === "sent") {
         const changed = host.currentCapture()?.hash !== capture.hash;
         note = changed

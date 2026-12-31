@@ -288,6 +288,14 @@ describe("computer use on Linux: actions", () => {
     expect(provider.bringToFront).toHaveBeenCalledTimes(1);
   });
 
+  it("asks to check the place of text that went into a filled field", async () => {
+    const { provider } = makeDesktop();
+    provider.type = vi.fn(async () => "inserted" as const);
+    const { tools } = makeTools();
+    await tools.screenshot();
+    expect((await tools.typeText("Lovelace")).note).toMatch(/can be before the old text/);
+  });
+
   it("says that a field was chosen, not clicked", async () => {
     const { provider } = makeDesktop();
     provider.click = vi.fn(async () => {

@@ -105,9 +105,10 @@ async function checkBoth() {
   check("a click chooses the text", /is chosen/.test(field.result?.note ?? ""), field.error);
   const typed = await attempt(() => tools.typeText("CoWork OS was here. "));
   savePicture("editor", typed.result);
+  // The note already says hello, so the text can land in front of that.
   check(
-    "text is typed in the background",
-    typed.result && !typed.result.note,
+    "text is typed in the background, with a word on its place",
+    /^The field already held text\./.test(typed.result?.note ?? ""),
     typed.error || typed.result?.note,
   );
   const key = await attempt(() => tools.pressKeys(["ctrl", "s"]));

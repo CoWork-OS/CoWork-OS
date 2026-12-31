@@ -62,8 +62,12 @@ export interface LinuxPoint {
   y: number;
 }
 
-/** `sent` means the desktop took the action but nothing showed whether it had an effect. */
-export type LinuxActionEffect = "confirmed" | "sent";
+/**
+ * `sent` means the desktop took the action but nothing showed whether it had an effect.
+ * `inserted` means text arrived in a field that already held some. It goes in at the field's own
+ * cursor, which GTK 4 leaves in front of the text.
+ */
+export type LinuxActionEffect = "confirmed" | "sent" | "inserted";
 
 /** The app takes this action only with the person's own keyboard and mouse. Nothing was done. */
 export class LinuxBackgroundRefusedError extends HelperCommandError {
@@ -89,6 +93,8 @@ interface LinuxElement extends ListedField {
   focused: boolean;
   enabled: boolean;
   actions: string[];
+  /** Whether it is a control that already holds a text or a value. */
+  filled: boolean;
   /** Pixels of the picture, one per way to read what the desktop reports. Empty when unknown. */
   frames: Frame[];
 }
@@ -230,6 +236,7 @@ function parseElements(
       {
         token,
         role: str(record.role),
+        filled: str(record.value) !== "",
         ...(frame ? { size: { w: frame.w, h: frame.h } } : {}),
         ...(isUnclear({ role: str(record.role) }) &&
         saysPassword(`${str(record.label)} ${str(record.description)}`, str(record.value))
@@ -923,7 +930,8 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
           element_token: field.token,
           delivery_mode: delivery,
         };
-        return await this.act("type_text", args, true);
+        const effect = await this.act("type_text", args, true);
+        return effect === "confirmed" && field.filled ? "inserted" : effect;
       }
       if (TEXT_AFTER_BREAK.test(text) && elements.some(isPassword)) {
         throw new HelperCommandError(

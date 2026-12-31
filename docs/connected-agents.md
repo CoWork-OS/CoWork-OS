@@ -102,7 +102,8 @@ With **Ask for approval**, OpenCode asks you before every command, change, web p
 
 - **It is still a promise of the program.** OpenCode runs outside CoWork's sandbox with your rights, and CoWork can't stop what it doesn't ask about. If it reports that it did something nobody said yes to, CoWork ends the turn and tells you what it was. That is after the fact.
 - **Its settings can't switch the questions off.** CoWork gives OpenCode an agent of its own with a new name each time, whose rules come last. OpenCode has to confirm that it uses this agent before CoWork sends your message.
-- **Some of OpenCode is off.** Its sub-agents, its plugins and your own OpenCode commands don't work, because they can act without asking. The project's `opencode.json` and `.opencode` folder are not loaded, so models and servers that only the project sets up are missing. OpenCode still gets the project's `AGENTS.md`, or its `CLAUDE.md` when there is no other. A default agent or build prompt of yours isn't used.
+- **What you forbid stays forbidden.** CoWork reads OpenCode's settings with `opencode debug config` and keeps the rules that deny, those of your default agent included. What they allow becomes a question.
+- **Some of OpenCode is off.** Its sub-agents, its plugins and your own OpenCode commands don't work, because they can act without asking. The project's `opencode.json` and `.opencode` folder are not loaded, so models and servers that only the project sets up are missing. OpenCode still gets the project's `AGENTS.md`, or its `CLAUDE.md` when there is no other. The prompt and the model of a default agent of yours aren't used.
 - **It refuses to start** when `~/.config/opencode` or `~/.opencode` has tools of your own in a `tool` or `tools` folder, because OpenCode runs those without asking, and with an OpenCode version other than 1.18 or a later 1.x.
 - **Approve for me** and access profiles with folder or site rules don't work with it.
 

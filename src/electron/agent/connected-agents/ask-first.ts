@@ -14,17 +14,20 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { isRecord, text } from "./rpc";
+import type { ClaudeLauncher } from "../claude-code/locate";
+import { runClaudeOnce } from "../claude-code/process";
 import { connectedAgentErrors } from "./errors";
+import { isRecord, text } from "./rpc";
 import type { AgentToolCall } from "./tool-calls";
 
 const PREFIX = "cowork-ask-";
 /** Where OpenCode loads tools from. It runs them without asking. */
 const TOOL_FOLDERS = ["tool", "tools"];
 
-/** The last rule that matches counts, so the general one comes first. */
+const SETTINGS_TIMEOUT_MS = 15_000;
+
+/** What no rule of the person changes. The last rule that matches counts, so these come last. */
 const RULES = {
-  "*": "ask",
   // Another agent of OpenCode has rules of its own.
   task: "deny",
   "plan_*": "deny",
@@ -58,9 +61,78 @@ async function ownToolFolder(env: NodeJS.ProcessEnv): Promise<string | undefined
   return undefined;
 }
 
+type Rules = Record<string, string | Record<string, string>>;
+
+/**
+ * The person's own rules, general ones first, with every "allow" turned into "ask". So what they
+ * forbid OpenCode stays forbidden, and an exception to that asks. The order of the keys counts,
+ * so a rule that comes again moves to the end.
+ */
+export function rulesThatAsk(layers: readonly unknown[]): Rules {
+  const rules = new Map<string, Map<string, string>>([["*", new Map([["*", "ask"]])]]);
+  for (const layer of layers) {
+    const entries = isRecord(layer) ? Object.entries(layer) : layer ? [["*", layer] as const] : [];
+    for (const [tool, value] of entries) {
+      const patterns = rules.get(tool) ?? new Map<string, string>();
+      for (const [pattern, action] of isRecord(value) ? Object.entries(value) : [["*", value]]) {
+        patterns.delete(String(pattern));
+        patterns.set(String(pattern), action === "deny" ? "deny" : "ask");
+      }
+      rules.delete(tool);
+      rules.set(tool, patterns);
+    }
+  }
+  return Object.fromEntries(
+    [...rules].map(([tool, patterns]) => [
+      tool,
+      patterns.size === 1 && patterns.has("*") ? patterns.get("*")! : Object.fromEntries(patterns),
+    ]),
+  );
+}
+
+/** The second ones last, also when the first name them too. */
+const endingWith = (first: Rules, last: Rules): Rules => ({
+  ...Object.fromEntries(Object.entries(first).filter(([tool]) => !(tool in last))),
+  ...last,
+});
+
+/** OpenCode's settings as it reads them itself: comments, older keys and all their files. */
+async function readRules(
+  name: string,
+  launcher: ClaudeLauncher,
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Promise<Rules> {
+  const { code, stdout } = await runClaudeOnce(launcher, ["debug", "config"], {
+    cwd,
+    env,
+    timeoutMs: SETTINGS_TIMEOUT_MS,
+    maxBytes: 8 * 1024 * 1024,
+  });
+  let settings: unknown;
+  try {
+    settings = code === 0 ? JSON.parse(stdout) : undefined;
+  } catch {
+    // Its text can hold keys, so it is not repeated anywhere.
+  }
+  if (!isRecord(settings)) {
+    throw connectedAgentErrors.cannotAskFirst(
+      name,
+      "CoWork could not read which actions its settings forbid. Check that OpenCode starts in a terminal, or choose Full access.",
+    );
+  }
+  const own = text(settings.default_agent) || "build";
+  const ofAgent = (agents: unknown) => {
+    const agent = isRecord(agents) ? agents[own] : undefined;
+    return isRecord(agent) ? agent.permission : undefined;
+  };
+  return rulesThatAsk([settings.permission, ofAgent(settings.mode), ofAgent(settings.agent)]);
+}
+
 /** `env` is what the program would get otherwise; the result replaces it. */
 export async function askFirstStart(
   name: string,
+  launcher: ClaudeLauncher,
   cwd: string,
   env: NodeJS.ProcessEnv,
 ): Promise<AskFirstStart> {
@@ -83,6 +155,9 @@ export async function askFirstStart(
       "CoWork can't read its variable OPENCODE_CONFIG_CONTENT. Write it as plain JSON, or remove it.",
     );
   }
+  // A project could bring tools and plugins, which are code that runs without asking.
+  const alone = { ...env, OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_PURE: "1" };
+  const own = await readRules(name, launcher, cwd, alone);
   const profile = `${PREFIX}${crypto.randomBytes(8).toString("hex")}`;
   // Without the project's settings OpenCode doesn't read its instructions either.
   const instructions = [];
@@ -105,7 +180,7 @@ export async function askFirstStart(
       [profile]: {
         mode: "primary",
         description: "Asks CoWork before every change.",
-        permission: RULES,
+        permission: endingWith(own, RULES),
       },
     },
     instructions: [
@@ -115,13 +190,7 @@ export async function askFirstStart(
   };
   return {
     profile,
-    env: {
-      ...env,
-      OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
-      // A project could bring tools and plugins, which are code that runs without asking.
-      OPENCODE_DISABLE_PROJECT_CONFIG: "1",
-      OPENCODE_PURE: "1",
-    },
+    env: { ...alone, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) },
   };
 }
 

@@ -12,6 +12,7 @@ import {
   connectionKey,
   olderTerminalCommand,
 } from "../connection";
+import { rulesThatAsk } from "../ask-first";
 import { ConnectedAgentRunner, type ConnectedAgentRunnerInput } from "../runner";
 import type { SavedAgent } from "../settings";
 
@@ -959,6 +960,52 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
       // OpenCode would run it as a command, which can use another agent.
       expect(calls("session/prompt")[0].params.prompt[0].text).toMatch(/^The user's message is:/);
       expect(ask.mock.calls[0][2]).toBe("ask");
+    });
+
+    it("keeps what the person forbids OpenCode, and asks about what they allow", async () => {
+      plan({
+        ...asking,
+        settings: {
+          default_agent: "mine",
+          permission: { read: { "*": "allow", "*.env": "deny" }, webfetch: "deny", task: "allow" },
+          agent: {
+            mine: { permission: { bash: { "*": "allow", "git push*": "deny" } } },
+            build: { permission: { edit: "deny" } },
+          },
+        },
+      });
+      await run("Go");
+      const { permission: rules } = config().agent[profile()];
+      expect(rules).toEqual({
+        "*": "ask",
+        read: { "*": "ask", "*.env": "deny" },
+        webfetch: "deny",
+        bash: { "*": "ask", "git push*": "deny" },
+        task: "deny",
+        "plan_*": "deny",
+        todowrite: "allow",
+        todoread: "allow",
+      });
+      // The last rule that matches counts.
+      expect(Object.keys(rules.bash)).toEqual(["*", "git push*"]);
+    });
+
+    it("sends nothing when it can't tell what the person forbids OpenCode", async () => {
+      plan({ ...asking, settings: null });
+      await expect(run("Go")).rejects.toThrow("which actions its settings forbid");
+    });
+
+    it.each([
+      [["allow"], { "*": "ask" }],
+      [["deny"], { "*": "deny" }],
+      [[{ "*": "deny", read: "allow" }], { "*": "deny", read: "ask" }],
+      [
+        [{ bash: { "rm *": "deny" } }, { bash: "allow" }],
+        { bash: { "rm *": "deny", "*": "ask" }, "*": "ask" },
+      ],
+      [[undefined, { edit: "nonsense" }], { "*": "ask", edit: "ask" }],
+    ])("turns the rules %j into ones that never allow", (layers, rules) => {
+      expect(rulesThatAsk(layers)).toEqual(rules);
     });
 
     it.each([

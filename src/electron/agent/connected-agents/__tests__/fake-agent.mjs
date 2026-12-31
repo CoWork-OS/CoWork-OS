@@ -4,6 +4,11 @@ import fs from "node:fs";
 import readline from "node:readline";
 
 const plan = JSON.parse(process.env.FAKE_AGENT || "{}");
+if (process.argv[2] === "debug") {
+  // OpenCode's own reading of its settings.
+  if (plan.settings !== null) console.log(JSON.stringify(plan.settings ?? {}));
+  process.exit(plan.settings === null ? 1 : 0);
+}
 const note = (entry) => fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify(entry)}\n`);
 note({ start: process.argv.slice(2), cwd: process.cwd(), pid: process.pid, env: process.env });
 if (plan.crash) {

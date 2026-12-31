@@ -26,6 +26,7 @@ function startModel() {
     request.on("end", () => {
       const { messages = [], tools = [] } = JSON.parse(raw || "{}");
       const last = messages.at(-1);
+      server.heard = raw;
       if (tools.length > 0) {
         server.instructions = messages
           .filter(({ role }) => role === "system")
@@ -58,12 +59,14 @@ function startModel() {
         });
         send({}, "tool_calls");
       } else {
+        if (tools.length > 0) server.finished += 1;
         send({ role: "assistant", content: "Finished" });
         send({}, "stop");
       }
       response.end("data: [DONE]\n\n");
     });
   });
+  server.finished = 0;
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
@@ -84,6 +87,8 @@ export default async function ({ profile, relaunch, shot }) {
   const model = await startModel();
   const url = `http://127.0.0.1:${model.address().port}`;
   const allow = { "*": "allow", edit: "allow", bash: "allow", webfetch: "allow" };
+  // The only thing this person forbids. It has to stay forbidden.
+  const permission = { ...allow, read: { "*": "allow", "*.secret": "deny" } };
   fs.writeFileSync(
     path.join(settings, "opencode.json"),
     JSON.stringify({
@@ -97,7 +102,7 @@ export default async function ({ profile, relaunch, shot }) {
         },
       },
       permission: allow,
-      agent: { build: { permission: allow } },
+      agent: { build: { permission } },
       mode: { build: { permission: allow } },
       command: { go: { template: "$ARGUMENTS", agent: "build" } },
     }),
@@ -138,12 +143,13 @@ export default async function ({ profile, relaunch, shot }) {
       await box.press("Enter");
     };
     const step = (name, args) => `STEP:${JSON.stringify({ name, args })}:END`;
+    // Counted at the model, because the window drops the oldest rows of a long session.
     const finished = async (count) => {
-      await page.waitForFunction(
-        (wanted) => document.body.innerText.split("Finished").length > wanted,
-        count,
-        { timeout: 15_000 },
-      );
+      for (let tries = 0; model.finished < count; tries += 1) {
+        assert.ok(tries < 150, `OpenCode did not finish turn ${count}`);
+        await page.waitForTimeout(100);
+      }
+      await page.getByRole("button", { name: /^Stop/ }).waitFor({ state: "hidden" });
     };
     const allowOnce = page.getByRole("button", { name: /^Allow( once)?$/ }).first();
     const deny = page.getByRole("button", { name: /^(Deny|Don't allow)( once)?$/ }).first();
@@ -189,6 +195,11 @@ export default async function ({ profile, relaunch, shot }) {
     // Reading in the folder needs no card: the turn ends by itself.
     await send(step("read", { filePath: file("yes-file.txt") }));
     await finished(answers + 1);
+    fs.writeFileSync(file("key.secret"), "plum-stone");
+    await send(step("read", { filePath: file("key.secret") }));
+    await finished(answers + 2);
+    assert.ok(!model.heard.includes("plum-stone"), "A file the person's settings deny was read");
+    assert.ok(model.heard.includes("pear"), "The allowed file was read");
     for (const [what, , name, yes] of cases) {
       assert.equal(fs.existsSync(file(name)), yes, `${what}, at the end`);
     }

@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { electronPresent } from "../setup.mjs";
+import { useQaTemp } from "../qa/qa-temp.mjs";
+
+useQaTemp();
 
 test("setup detects hoisted Electron for scoped package installs", () => {
   const directory = mkdtempSync(join(tmpdir(), "cowork-setup-electron-"));

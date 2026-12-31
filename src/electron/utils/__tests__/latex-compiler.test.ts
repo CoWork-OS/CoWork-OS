@@ -295,7 +295,8 @@ describe("latex compiler", () => {
     "accepts the macOS %s system alias for approved source and output paths",
     async (aliasRoot) => {
       const lexicalWorkspace = await fs.mkdtemp(
-        path.join(aliasRoot === "/var" ? os.tmpdir() : aliasRoot, "cowork-latex-alias-"),
+        // os.tmpdir() may be a folder that isn't under /var.
+        path.join(aliasRoot === "/var" ? "/var/tmp" : aliasRoot, "cowork-latex-alias-"),
       );
       workspaces.push(lexicalWorkspace);
       const workspace = await fs.realpath(lexicalWorkspace);

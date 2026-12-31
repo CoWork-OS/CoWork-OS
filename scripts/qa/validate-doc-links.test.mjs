@@ -4,6 +4,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkFile, headingsOf, slugify } from "./validate-doc-links.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const withRepo = (files, run) => {
   const root = mkdtempSync(join(tmpdir(), "doc-links-"));

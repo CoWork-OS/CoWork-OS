@@ -823,7 +823,7 @@ describe("TaskExecutor executeStep failure handling", () => {
 
   it("recognizes a missing future output probe without masking source or permission failures", () => {
     executor = createExecutorWithStubs([], {});
-    const tempDir = fs.mkdtempSync("/tmp/cowork-future-artifact-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-future-artifact-"));
     const sourcePath = path.join(tempDir, "meeting-notes.txt");
     const outputPath = path.join(tempDir, "action-items.md");
     (executor as Any).workspace.path = tempDir;
@@ -881,7 +881,7 @@ describe("TaskExecutor executeStep failure handling", () => {
 
   it("reconciles a no-file-changes summary when the requested output was created", () => {
     executor = createExecutorWithStubs([], {});
-    const tempDir = fs.mkdtempSync("/tmp/cowork-summary-output-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-summary-output-"));
     (executor as Any).workspace.path = tempDir;
     (executor as Any).fileOperationTracker.getCreatedFiles = vi
       .fn()
@@ -1164,7 +1164,7 @@ describe("TaskExecutor executeStep failure handling", () => {
       ],
       {},
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-dup-bypass-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-dup-bypass-"));
     (executor as Any).workspace.path = tempDir;
     (executor as Any).toolCallDeduplicator.checkDuplicate = vi
       .fn()
@@ -3468,7 +3468,7 @@ relationship_memory:
         },
       },
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-doc-alias-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-doc-alias-"));
     (executor as Any).workspace.path = tempDir;
     fs.writeFileSync(path.join(tempDir, "sample_inner_world.docx"), "docx-bytes");
 
@@ -4720,7 +4720,7 @@ relationship_memory:
 
   it("does not treat directory-only mutation evidence as satisfying write contract", () => {
     executor = createExecutorWithStubs([textResponse("done")], {});
-    const tempDir = fs.mkdtempSync("/tmp/cowork-dir-evidence-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-dir-evidence-"));
     (executor as Any).workspace.path = tempDir;
     const dirPath = path.join(tempDir, "backend/src/services/ais");
     fs.mkdirSync(dirPath, { recursive: true });
@@ -4836,7 +4836,7 @@ relationship_memory:
       ],
       {},
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-run-command-write-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-run-command-write-"));
     (executor as Any).workspace.path = tempDir;
     (executor as Any).toolRegistry.executeTool = vi.fn(async (name: string) => {
       if (name === "run_command") {
@@ -4864,7 +4864,7 @@ relationship_memory:
   });
 
   it("treats a verified run_command file update as satisfying edit_file contract", async () => {
-    const tempDir = fs.mkdtempSync("/tmp/cowork-run-command-edit-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-run-command-edit-"));
     const targetPath = path.join(tempDir, "marker.txt");
     fs.writeFileSync(targetPath, "BEFORE");
     executor = createExecutorWithStubs(
@@ -4915,7 +4915,7 @@ relationship_memory:
       ],
       {},
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-run-command-event-write-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-run-command-event-write-"));
     const mutationEvents: Any[] = [];
     (executor as Any).workspace.path = tempDir;
     (executor as Any).daemon.getTaskEvents = vi.fn((_taskId: string, opts?: Any) => {
@@ -5234,7 +5234,7 @@ relationship_memory:
 
   it("does not treat run_command path mentions without a real file write as mutation evidence", () => {
     executor = createExecutorWithStubs([textResponse("done")], {});
-    const tempDir = fs.mkdtempSync("/tmp/cowork-run-command-path-only-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-run-command-path-only-"));
     (executor as Any).workspace.path = tempDir;
 
     try {
@@ -5259,7 +5259,7 @@ relationship_memory:
 
   it("does not treat directory-only run_command mutations as satisfying write contract", () => {
     executor = createExecutorWithStubs([textResponse("done")], {});
-    const tempDir = fs.mkdtempSync("/tmp/cowork-run-command-dir-only-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-run-command-dir-only-"));
     (executor as Any).workspace.path = tempDir;
 
     try {
@@ -5291,7 +5291,7 @@ relationship_memory:
       { name: "list_directory", description: "", input_schema: { type: "object", properties: {} } },
       { name: "read_file", description: "", input_schema: { type: "object", properties: {} } },
     ]);
-    const tempDir = fs.mkdtempSync("/tmp/cowork-required-write-checkpoint-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-required-write-checkpoint-"));
     (executor as Any).workspace.path = tempDir;
     (executor as Any).toolRegistry.executeTool = vi.fn(async (name: string, input: Any) => {
       if (name === "create_directory") {
@@ -5340,7 +5340,7 @@ relationship_memory:
         },
       },
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-pptx-missing-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-pptx-missing-"));
     (executor as Any).workspace.path = tempDir;
 
     const step: Any = {
@@ -5371,7 +5371,7 @@ relationship_memory:
         write_file: { success: true, path: "KARU_Whitepaper.md" },
       },
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-write-file-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-write-file-"));
     (executor as Any).workspace.path = tempDir;
     fs.writeFileSync(path.join(tempDir, "KARU_Whitepaper.md"), "# KARU");
 
@@ -5634,7 +5634,7 @@ relationship_memory:
         write_file: { success: true, path: "report.md" },
       },
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-meta-step-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-meta-step-"));
     (executor as Any).workspace.path = tempDir;
     fs.writeFileSync(path.join(tempDir, "report.md"), "# Findings");
 
@@ -5970,7 +5970,7 @@ relationship_memory:
         write_file: { success: true, path: "report.md" },
       },
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-inspection-step-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-inspection-step-"));
     (executor as Any).workspace.path = tempDir;
     fs.writeFileSync(path.join(tempDir, "report.md"), "# Findings");
 
@@ -6300,7 +6300,7 @@ relationship_memory:
         read_file: { success: true, path: "styles.css", content: "/* styles */" },
       },
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-prior-mutation-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-prior-mutation-"));
     (executor as Any).workspace.path = tempDir;
     (executor as Any).task.prompt = "Refine the landing page styles.";
     fs.writeFileSync(path.join(tempDir, "styles.css"), "/* previous */");
@@ -6353,7 +6353,7 @@ relationship_memory:
         read_file: { success: true, path: "styles.css", content: "/* styles */" },
       },
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-prior-mutation-explicit-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-prior-mutation-explicit-"));
     (executor as Any).workspace.path = tempDir;
     fs.writeFileSync(path.join(tempDir, "styles.css"), "/* previous */");
     const normalizedTarget = path.resolve(tempDir, "styles.css").replace(/\\/g, "/").toLowerCase();
@@ -6474,7 +6474,7 @@ relationship_memory:
       Array.from({ length: 8 }, () => textResponse("Waiting to perform the command.")),
       {},
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-delayed-bootstrap-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-delayed-bootstrap-"));
     (executor as Any).workspace.path = tempDir;
     const target = path.join(tempDir, "qa-cancel-mid-shell.txt");
     const step: Any = {
@@ -6550,7 +6550,7 @@ relationship_memory:
 
   it("suggests the right directory and basename without writing either", async () => {
     executor = createExecutorWithStubs([textResponse("OK")], {});
-    const tempDir = fs.mkdtempSync("/tmp/cowork-bootstrap-synth-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-bootstrap-synth-"));
     (executor as Any).workspace.path = tempDir;
 
     const step: Any = {
@@ -6652,7 +6652,7 @@ relationship_memory:
         },
       },
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-pptx-alias-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-pptx-alias-"));
     (executor as Any).workspace.path = tempDir;
     fs.writeFileSync(path.join(tempDir, "contract_negotiation_training.pptx"), "pptx-bytes");
 
@@ -6732,7 +6732,7 @@ relationship_memory:
         },
       },
     );
-    const tempDir = fs.mkdtempSync("/tmp/cowork-pptx-retry-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-pptx-retry-"));
     (executor as Any).workspace.path = tempDir;
     fs.writeFileSync(path.join(tempDir, "contract_negotiation_training.pptx"), "pptx-bytes");
 
@@ -6812,7 +6812,7 @@ relationship_memory:
       {},
     );
 
-    const tempDir = fs.mkdtempSync("/tmp/cowork-multi-write-");
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-multi-write-"));
     (executor as Any).workspace.path = tempDir;
     (executor as Any).toolRegistry.executeTool = vi.fn(async (name: string, input: Any) => {
       if (name === "write_file") {

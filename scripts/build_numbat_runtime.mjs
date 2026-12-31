@@ -7,6 +7,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fetchWithRetry } from "./release/fetch-with-retry.mjs";
+import { useQaTemp } from "./qa/qa-temp.mjs";
+
+useQaTemp();
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(scriptDir, "..");

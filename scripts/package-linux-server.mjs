@@ -14,6 +14,9 @@ import {
   run,
   sha256File,
 } from "./linux-package-files.mjs";
+import { useQaTemp } from "./qa/qa-temp.mjs";
+
+useQaTemp();
 
 const SERVER_DEPENDENCY_EXCLUDES = new Set(["@electron/rebuild", "electron", "electron-updater"]);
 const REQUIRED_PATHS = [

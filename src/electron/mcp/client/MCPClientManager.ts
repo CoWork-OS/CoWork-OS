@@ -789,12 +789,12 @@ export class MCPClientManager extends EventEmitter {
     serverId: string,
   ): Promise<{ success: boolean; error?: string; tools?: number; blockedByPolicy?: boolean }> {
     try {
-      // A connection that is in use is asked for its tools and stays; sessions may need it.
+      // A connection that is in use is asked for an answer and stays; sessions may need it.
       const existing = this.connections.get(serverId);
       const before = existing?.getStatus().status;
       if (before === "connected") {
         this.assertServerNotBlocked(serverId);
-        await existing!.requestTools();
+        await existing!.checkAnswers();
       } else {
         await this.connectServer(serverId);
       }

@@ -55,7 +55,7 @@ vi.mock("../client/MCPServerConnection", () => ({
       return { content: [{ type: "text", text: JSON.stringify({ tool: toolName, args }) }] };
     }
 
-    async requestTools() {
+    async checkAnswers() {
       if (policyState.silent) throw new Error("no answer");
       this.emit("tools_changed", this.tls);
     }

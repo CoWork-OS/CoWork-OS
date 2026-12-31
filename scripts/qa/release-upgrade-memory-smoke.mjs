@@ -88,6 +88,7 @@ Object.assign(environment, {
   HOME: home,
   COWORK_USER_DATA_DIR: profile,
   COWORK_IMPORT_ENV_SETTINGS: "0",
+  COWORK_SKIP_ENV_FILE: "1",
   COWORK_PROFILE: "default",
   COWORK_DISABLE_OS_KEYCHAIN: "1",
   GIT_CONFIG_NOSYSTEM: "1",

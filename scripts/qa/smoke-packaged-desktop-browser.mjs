@@ -180,6 +180,7 @@ async function main() {
         COWORK_BOOTSTRAP_WORKSPACE_PATH: workspace,
         COWORK_BOOTSTRAP_WORKSPACE_NAME: "Packaged browser smoke workspace",
         COWORK_IMPORT_ENV_SETTINGS: "0",
+        COWORK_SKIP_ENV_FILE: "1",
       },
       stdio: ["ignore", "pipe", "pipe"],
     },

@@ -1,3 +1,6 @@
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
@@ -28,7 +31,7 @@ vi.mock("../../agent/search", () => ({
   },
 }));
 
-import { importProcessEnvToSettings } from "../env-migration";
+import { importProcessEnvToSettings, migrateEnvToSettings } from "../env-migration";
 
 function restoreEnv(snapshot: Record<string, string | undefined>) {
   for (const key of Object.keys(process.env)) {
@@ -176,5 +179,44 @@ describe("importProcessEnvToSettings", () => {
     const saved = mocks.llmSave.mock.calls[0][0];
     expect(saved.gemini.apiKey).toBe("g-test");
     expect(saved.providerType).toBe("gemini");
+  });
+});
+
+describe("migrateEnvToSettings", () => {
+  const ENV_SNAPSHOT = { ...process.env };
+  let folder: string;
+
+  beforeEach(() => {
+    folder = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-env-file-"));
+    fs.writeFileSync(path.join(folder, ".env"), "TAVILY_API_KEY=tav-test\n");
+    vi.spyOn(process, "cwd").mockReturnValue(folder);
+    mocks.llmLoad.mockReset().mockReturnValue({ providerType: "anthropic", modelKey: "opus-4-5" });
+    mocks.llmSave.mockReset();
+    mocks.searchLoad.mockReset().mockReturnValue({ primaryProvider: null, fallbackProvider: null });
+    mocks.searchSave.mockReset();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    restoreEnv(ENV_SNAPSHOT);
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
+
+  it("imports the .env file and renames it", async () => {
+    delete process.env.COWORK_SKIP_ENV_FILE;
+
+    expect((await migrateEnvToSettings()).migrated).toBe(true);
+
+    expect(mocks.searchSave).toHaveBeenCalledTimes(1);
+    expect(fs.readdirSync(folder)).toEqual([".env.migrated"]);
+  });
+
+  it("leaves the .env file alone when COWORK_SKIP_ENV_FILE is on", async () => {
+    process.env.COWORK_SKIP_ENV_FILE = "1";
+
+    expect(await migrateEnvToSettings()).toEqual({ migrated: false, migratedKeys: [] });
+
+    expect(mocks.searchSave).not.toHaveBeenCalled();
+    expect(fs.readdirSync(folder)).toEqual([".env"]);
   });
 });

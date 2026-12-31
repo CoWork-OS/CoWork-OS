@@ -19,6 +19,7 @@ import {
   isAnthropicSubscriptionToken,
 } from "../../shared/anthropic-subscription-token";
 import { createLogger } from "./logger";
+import { getEnvFlag } from "./runtime-mode";
 import { getUserDataDir } from "./user-data-dir";
 
 const logger = createLogger("EnvMigration");
@@ -212,8 +213,13 @@ function parseEnvFile(content: string): Record<string, string> {
 
 /**
  * Check for and migrate .env configuration to Settings
+ *
+ * COWORK_SKIP_ENV_FILE turns this off. Checks set it because they start the app from a checkout
+ * with a temporary profile: the keys would move into that profile and be deleted with it.
  */
 export async function migrateEnvToSettings(): Promise<MigrationResult> {
+  if (getEnvFlag("COWORK_SKIP_ENV_FILE")) return { migrated: false, migratedKeys: [] };
+
   const migratedKeys: string[] = [];
 
   // Check multiple possible locations for .env

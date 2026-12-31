@@ -152,6 +152,7 @@ async function freePort() {
         COWORK_CONTROL_PLANE_HOST: "127.0.0.1",
         COWORK_CONTROL_PLANE_PORT: String(port),
         COWORK_IMPORT_ENV_SETTINGS: "1",
+        COWORK_SKIP_ENV_FILE: "1",
         COWORK_LLM_PROVIDER: "ollama",
         OLLAMA_BASE_URL: "http://127.0.0.1:" + provider.address().port,
         OLLAMA_MODEL: "fixture-model",

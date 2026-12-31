@@ -56,16 +56,23 @@ export const windowsNpm = {
 
 export const daemonInRepository = {
   id: "daemon-in-repository",
-  why: "The daemon imports and renames .env in its folder; a check run used up the real keys.",
-  fix: "Start the daemon with cwd set to the check's own temporary folder.",
+  why: "The app and the daemon import and rename .env in the checkout; a check run used up the real keys.",
+  fix: "Set COWORK_SKIP_ENV_FILE to \"1\" in its environment, or start the daemon in the check's own temporary folder.",
   run(tree) {
     const files = tree.files("scripts", SCRIPT_FILE);
     const findings = [];
     for (const file of files) {
       const sourceFile = tree.ast(file);
+      // The environment is often built far from the call, so look at the whole file.
+      if (/\bCOWORK_SKIP_ENV_FILE\b/.test(sourceFile.text)) continue;
       visit(sourceFile, (node) => {
-        if (!ts.isCallExpression(node) || !SPAWN.test(node.expression.getText(sourceFile))) return;
+        if (!ts.isCallExpression(node)) return;
         const text = node.getText(sourceFile);
+        if (/^_?electron\.launch$/.test(node.expression.getText(sourceFile))) {
+          findings.push({ file, line: lineOf(sourceFile, node), text: snippet(text) });
+          return;
+        }
+        if (!SPAWN.test(node.expression.getText(sourceFile))) return;
         if (!/daemon/i.test(text) || !/--headless|enable-control-plane/.test(text)) return;
         const options = node.arguments.find(ts.isObjectLiteralExpression);
         const cwd = options?.properties.find((item) => item.name?.getText(sourceFile) === "cwd");

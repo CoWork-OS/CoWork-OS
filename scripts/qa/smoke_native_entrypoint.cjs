@@ -91,6 +91,7 @@ async function rpc(ws, method, params) {
     LANG: "en_US.UTF-8",
     COWORK_USER_DATA_DIR: profile,
     COWORK_HEADLESS: "1",
+    COWORK_SKIP_ENV_FILE: "1",
     COWORK_CONTROL_PLANE_HOST: "127.0.0.1",
     COWORK_CONTROL_PLANE_PORT: String(port),
   };

@@ -29,6 +29,7 @@ const env = {
   // QA_OS_KEYCHAIN=1 uses the real keychain, which the saved-login fill check needs.
   COWORK_DISABLE_OS_KEYCHAIN: process.env.QA_OS_KEYCHAIN === "1" ? "0" : "1",
   COWORK_IMPORT_ENV_SETTINGS: "0",
+  COWORK_SKIP_ENV_FILE: "1",
 };
 delete env.ELECTRON_RUN_AS_NODE;
 

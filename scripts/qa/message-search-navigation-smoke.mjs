@@ -34,6 +34,7 @@ Object.assign(process.env, {
   COWORK_USER_DATA_DIR: profile,
   COWORK_DISABLE_OS_KEYCHAIN: "1",
   COWORK_IMPORT_ENV_SETTINGS: "0",
+  COWORK_SKIP_ENV_FILE: "1",
 });
 delete process.env.COWORK_PROFILE;
 delete process.env.COWORK_PROFILE_ID;

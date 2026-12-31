@@ -240,7 +240,7 @@ Promotion into the KG, playbooks, and skill proposals needs stronger gating than
 
 ### Implementation hooks
 
-- [src/electron/memory/PlaybookSkillPromoter.ts](../src/electron/memory/PlaybookSkillPromoter.ts)
+- [src/electron/agent/skills/SkillDraftService.ts](../src/electron/agent/skills/SkillDraftService.ts)
 - related proposal services in `src/electron/agent/skills/`
 - KG ingest services
 
@@ -606,7 +606,7 @@ This is the smallest slice that materially changes runtime safety instead of onl
 - [src/electron/agent/tools/browser-tools.ts](../src/electron/agent/tools/browser-tools.ts)
 - [src/electron/memory/MemoryService.ts](../src/electron/memory/MemoryService.ts)
 - [src/electron/memory/MemorySynthesizer.ts](../src/electron/memory/MemorySynthesizer.ts)
-- [src/electron/memory/PlaybookSkillPromoter.ts](../src/electron/memory/PlaybookSkillPromoter.ts)
+- [src/electron/agent/skills/SkillDraftService.ts](../src/electron/agent/skills/SkillDraftService.ts)
 - [src/electron/agents/AgentTeamOrchestrator.ts](../src/electron/agents/AgentTeamOrchestrator.ts)
 - [docs/security/security-model.md](security/security-model.md)
 - [docs/permission-system.md](permission-system.md)

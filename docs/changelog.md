@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **[Skill suggestions](skill-suggestions.md)**: after you correct the agent, or ask for the same kind of work three times, it offers what it learned as a skill draft under its answer. Read the whole draft, then **Save**, **Edit** or choose **Not now**. Nothing is saved without your click, and text from quoted messages or attached files never counts as a correction. It uses one extra model request and can be turned off in **Settings > Skills**. The template drafts that earlier versions wrote unseen are no longer made or listed.
 - **GitLab merge requests** work like GitHub pull requests, for projects on gitlab.com. **Work** lists the open ones, a session shows the status of those it opened, and you can watch, read, review and merge them in CoWork. It uses your own `glab` sign-in: install the GitLab CLI and run `glab auth login --hostname gitlab.com`. GitLab issues and self-managed servers are not covered yet. See [GitLab merge requests](pull-request-review.md#gitlab-merge-requests).
 - **OpenCode works with Ask for approval.** CoWork starts it so that it asks you before every command, change, web page and tool of its servers, whatever its own settings allow. Before, it needed Full access. The other agents still do, because they can't be made to ask reliably. OpenCode runs outside CoWork's sandbox either way. See [Ask for approval with OpenCode](connected-agents.md#ask-for-approval-with-opencode).
 
@@ -30,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Saving or reloading a skill no longer hides the skills of feature packs from every task until CoWork OS is started again.
 - **Report an issue** for a failed session now says enough to act on. You can write what you were doing and choose to include the masked error text, and the issue also names the agent, how far it came and error codes such as `ENOENT`. Before, a report sent without pasting said only that something failed.
 - Claude Code sessions follow the project's own instructions. CoWork now gives Claude Code the `AGENTS.md` and `CLAUDE.md` at the top of the session's folder, and lists them among the steps of the first turn. The repository's own Claude Code settings are still not loaded. See [Project instructions](claude-code-runtime.md#project-instructions).
 - Deleting a session, temporary ones included, now also deletes the second copy of its conversation that CoWork keeps in its database. Copies left by sessions you deleted earlier are removed in the background after the update.

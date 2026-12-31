@@ -5,7 +5,7 @@ Some of CoWork's tools change what the agent does in **later** tasks, not just t
 Three gates enforce this:
 
 1. **Admin-lane tools appear only on the user's own words.** The text that opens them must be text a person typed, never agent output, tool results, or injected messages.
-2. **Skill proposals are approved by the user**, through an approval prompt, never by the agent.
+2. **Skill proposals are approved by the user**, on a card in the conversation or through an approval prompt, never by the agent.
 3. **Skill storage needs approval on write**, even in access modes that allow ordinary edits silently.
 
 ## Admin-lane tools
@@ -78,11 +78,24 @@ When the user really wants one of these changes, they say so in their own words,
 
 ## Skill proposals need the user's approval
 
-`skill_proposal` lets the agent draft a skill from repeated successes. The agent can `create`, `list` and `reject` proposals freely. `approve` writes a workspace skill, so it asks the user:
+A proposal is a draft of a skill. The agent makes one with the `skill_proposal` tool, and CoWork OS offers one after a repeated task or a correction (see [Skill Suggestions](../skill-suggestions.md)). Making a proposal writes no skill. Two ways lead from there to a saved skill, and both need the user.
+
+**The card in the conversation.** `SkillDraftService.save` is reached only from the card's IPC channel:
+
+- The channels are the owner's. They are not in the guest allowlist, and the main process checks the caller's right to manage the task. No tool, model output, Control Plane or Web Access method calls them.
+- The click carries the hash of the text on the card. The main process reads the proposal again and refuses if it changed, so the user can't save text they did not see. Text the user edited on the card is length-limited and checked for secrets.
+- The card shows everything that is saved: links, comments and other parts Markdown hides appear as written, and invisible characters are removed when the proposal is made.
+- If the task read untrusted content, the card says so. The model that writes an automatic draft never gets tool results or page content.
+- Saving always makes a new skill with a free id. It never overwrites one, and two clicks save once.
+
+**The agent's `approve` action.** The agent can `create`, `list` and `reject` proposals freely. `approve` writes a workspace skill, so it asks the user:
 
 - The checks run first: pending status, durable evidence, required tools, placeholders and filesystem access.
 - Then the approval prompt shows the exact draft. It is a risk gate with explicit consent: never auto-approved, with no standing approval, and with once-only answers.
 - On no, or when the task cannot ask anyone, nothing is saved and the proposal stays `pending`.
+- If the user decides on the card while the prompt is open, that decision stands.
+
+Both ways share the checks for placeholders, bundled skills and filesystem access (`src/electron/agent/skills/skill-materialization.ts`). Automatic drafts of older versions that have no checked evidence can't be approved and are never shown.
 
 See [Integration Setup, Skill Proposals, and Bootstrap Lifecycle](../integration-skill-bootstrap-lifecycle.md#approve).
 

@@ -267,6 +267,7 @@ import {
 } from "./llm/usage-telemetry";
 import type { LlmCallRow } from "../database/llm-call-events";
 import { TaskMutationLedger } from "./task-mutation-ledger";
+import { detectsCorrection } from "./correction-detection";
 import { USER_TYPED_FOLLOW_UP } from "./follow-up-provenance";
 import { claudeCodeTurnPermits } from "./claude-code/provenance";
 import { assertConnectedAgentMode } from "./connected-agents/admission";
@@ -870,27 +871,6 @@ const MAX_RESUME_RETURN_LOOKUP = 500;
 // Memory management constants
 const MAX_CACHED_EXECUTORS = 2; // Maximum number of completed task executors to keep in memory
 const EXECUTOR_CACHE_TTL_MS = 3 * 60 * 1000; // 3 minutes - time before completed executors are cleaned up
-
-// Mid-conversation correction detection patterns.
-// Regex-based (no LLM calls) to detect when a user is correcting the agent during a task.
-const CORRECTION_PATTERNS = [
-  /\bno[,.]?\s+(do it|try|use|make|that'?s not|wrong)\b/i,
-  /\bthat'?s\s+wrong\b/i,
-  /\bactually\s+i\s+meant\b/i,
-  /\bnot\s+like\s+that\b/i,
-  /\binstead\s+of\s+that\b/i,
-  /\byou\s+should\s+have\b/i,
-  /\bthe\s+correct\s+way\s+is\b/i,
-  /\bdon'?t\s+do\s+that\b/i,
-  /\bstop\b.*\binstead\b/i,
-  /\bwrong\s+approach\b/i,
-  /\bi\s+didn'?t\s+(mean|ask|want)\b/i,
-  /\bnot\s+what\s+i\s+(meant|asked|wanted)\b/i,
-];
-
-function detectsCorrection(text: string): boolean {
-  return CORRECTION_PATTERNS.some((pattern) => pattern.test(text));
-}
 
 function buildStructuredInputSelectionMessage(
   request: InputRequest,
@@ -2681,6 +2661,16 @@ export class AgentDaemon extends EventEmitter {
     const liveWorkspace = this.getExecutorForTask(taskId)?.getWorkspace?.();
     const runtimePath = liveWorkspace?.path || this.activeWorktreePath(task);
     return this.applyTaskWorkspaceOverridesForPath(task, baseWorkspace, runtimePath);
+  }
+
+  /**
+   * The project folder a task belongs to, under the task's own access profile, also while the
+   * task works in a checkout of its own.
+   */
+  getProjectWorkspaceForTask(taskId: string): Workspace | undefined {
+    const task = this.getTask(taskId);
+    const project = task && this.workspaceRepo.findById(task.workspaceId);
+    return project ? this.applyTaskWorkspaceOverrides(task, project) : undefined;
   }
 
   private applyTaskFollowUpOverrides(

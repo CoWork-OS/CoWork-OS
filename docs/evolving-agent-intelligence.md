@@ -176,17 +176,19 @@ The **Behavior Adaptation** section in Guardrail Settings exposes these toggles 
 
 ---
 
-## 3. Playbook-to-Skill Auto-Promotion Pipeline
+## 3. Skill Drafts from Your Work
 
-**File:** `src/electron/memory/PlaybookSkillPromoter.ts`
+**Files:** `src/electron/agent/skills/SkillDraftService.ts`, `skill-draft-triggers.ts`, `skill-draft-writer.ts`
 
 ### Problem
 
-`PlaybookService` detects repeated successful patterns. `SkillProposalService` has a full admin approval workflow for new skills. They were not connected — no automation converted proven patterns into governed, reusable skills.
+`PlaybookService` records what worked, and `SkillProposalService` keeps skill proposals. A proposal is only useful if it holds real instructions and the user sees it.
 
 ### Solution
 
-Promotion reads the **Playbook evidence ledger** (`PlaybookEvidenceStore`), not memory text:
+After a repeated task or a correction, CoWork OS writes a skill draft and offers it in the conversation with **Save**, **Edit** and **Not now**. No skill is created automatically. [Skill Suggestions](skill-suggestions.md) lists the rules.
+
+Repeated work is read from the **Playbook evidence ledger** (`PlaybookEvidenceStore`), not from memory text:
 
 - Only terminal-ok executions record success evidence (observed runtime success, not proof the
   result was accepted). Best-effort, companion and ACP completions never do, and nothing is
@@ -195,51 +197,34 @@ Promotion reads the **Playbook evidence ledger** (`PlaybookEvidenceStore`), not 
 - The ledger stores identities and the approach key, not text. Titles, approaches and request
   excerpts are read from the source memory as stored, so memory privacy applies: evidence whose
   memory is private or suppressed in Memory Hub is never served.
-- A new success is linked to earlier independent successes only when the requests pass a
-  deterministic relevance gate (at least two distinctive shared terms and 0.35 weighted overlap)
-  **and** the approach key (normalized tools and destinations) matches. A similar prompt alone
-  is not proof that the same approach was used.
-- When linked executions reach **3+ distinct executions** (configurable `threshold`),
-  `PlaybookSkillPromoter.maybePropose()` generates a proposal whose problem statement and evidence
-  describe "observed successful executions", each with its task and source memory, plus the
-  provenance evidence IDs.
+- A new success reinforces earlier ones only when the requests pass a deterministic relevance gate
+  (at least two distinctive shared terms and 0.35 weighted overlap) **and** the approach key
+  (normalized tools and destinations) matches. These links feed the success context.
+- A draft uses the same relevance gate, but the tools need to overlap only by half, and every
+  counted task must be one the user typed. Three successes are needed, the new one included.
 - Corrections invalidate the corrected task's success evidence; deleting or editing a source
   memory invalidates evidence that depends on it.
-
-The proposal enters the existing `SkillProposalService` governance workflow — an admin reviews
-the evidence and approves or rejects it. No skill is created automatically.
 
 **Flow:**
 
 ```
-Task finalizes with terminal ok
-  → PlaybookService.captureOutcome() → recorded | skipped | error
-  → PlaybookService.reinforceFromEvidence() creates durable links (or none)
-  → only when links were created: PlaybookSkillPromoter.maybePropose()
-    → findCandidates() counts distinct linked executions per approach
-    → if count ≥ threshold: proposeSkill() via SkillProposalService.create()
+Turn ends with terminal ok
+  → first completion: PlaybookService.captureOutcome() and reinforceFromEvidence()
+  → SkillDraftService.offer() (after a follow-up only when it was a correction)
+    → rules: switch, whose task it is, memory settings, project access, earlier drafts
+    → one request to the task's model → checked draft, or nothing
+    → SkillProposalService.create() → card in the conversation
+  → Save on the card → workspace skill
 ```
 
 **Legacy data.** Playbook outcomes are `playbook_entries` rows; the generated `[PLAYBOOK]` archive
 memories of older releases were moved there once (keeping their ids, so existing evidence still
 verifies). Older `[PLAYBOOK] Reinforced pattern` text is kept as `legacy_reinforcement` entries for
 history but is never treated as proof, and no Playbook outcome reaches generic prompt recall or
-archive synthesis. Pending auto-proposals created from that text are marked `unverified` and
-cannot be approved until revalidated; already-approved skills stay installed and are flagged for
+archive synthesis. Pending auto-proposals created from that text are marked `unverified`:
+they stay on disk, cannot be approved and are not shown; already-approved skills stay installed and are flagged for
 review. Summaries derived before this change carry no source lineage and cannot be proven clean
 automatically; review them rather than purging.
-
-**Cooldown:** 10 minutes per workspace between promotion checks. Max 1 proposal per check.
-
-**Dedup:** `SkillProposalService.create()` handles duplicate detection — returns `duplicateOf` if a similar proposal already exists.
-
-### Configuration
-
-| Setting                       | Default  | Description                           |
-| ----------------------------- | -------- | ------------------------------------- |
-| `DEFAULT_PROMOTION_THRESHOLD` | `3`      | Min reinforcements before proposing   |
-| `PROMOTION_COOLDOWN_MS`       | `10 min` | Min time between checks per workspace |
-| `MAX_PROPOSALS_PER_CHECK`     | `1`      | Max new proposals per check           |
 
 ---
 
@@ -423,7 +408,7 @@ All improvements respect CoWork OS's security-first positioning:
 | ---------------------- | --------------------------------------------------------------------------------------------- | ---------------------------------------------- | ------------------------------------------ | ----------------------------------------------------- |
 | Layered Memory Runtime | `defaultArchiveInjectionEnabled` controls archive injection; hot/structured memory default on | Curated + structured on, archive off           | Token budgets per section                  | Source attribution by lane + tool-level recall traces |
 | Adaptive Style Engine  | `adaptiveStyleEnabled`                                                                        | Off                                            | `adaptiveStyleMaxDriftPerWeek` (default 1) | `getAdaptationHistory()`                              |
-| Playbook-to-Skill      | —                                                                                             | Always active (post-task hook)                 | 10 min cooldown, max 1/check               | Full proposal review workflow                         |
+| Skill drafts           | Settings > Skills > Suggest skills from my work                                               | On                                             | 1 repeated draft per project in 24 h, 30 days after Not now | Proposal record, `skill_draft_created` task event |
 | Channel Persona        | `channelPersonaEnabled`                                                                       | Off                                            | —                                          | Visible in system prompt                              |
 | Evolution Metrics      | —                                                                                             | Computed on-demand                             | —                                          | Read-only, no mutations                               |
 | Daily Summaries (retired) | Historical `backgroundConsolidationEnabled` writer                                          | Removed in Phase 3                            | Historical 40-line cap                    | Retained here as migration context                  |
@@ -441,6 +426,6 @@ All improvements respect CoWork OS's security-first positioning:
 | SessionRecallService      | `src/electron/memory/__tests__/SessionRecallService.test.ts`      |
 | Prompt memory builder     | `src/electron/memory/__tests__/MemoryContextBuilder.test.ts`        |
 | AdaptiveStyleEngine       | `src/electron/memory/__tests__/AdaptiveStyleEngine.test.ts`       |
-| PlaybookSkillPromoter     | `src/electron/memory/__tests__/PlaybookSkillPromoter.test.ts`     |
+| SkillDraftService         | `src/electron/agent/skills/__tests__/SkillDraftService.test.ts`   |
 | ChannelPersonaAdapter     | `src/electron/memory/__tests__/ChannelPersonaAdapter.test.ts`     |
 | EvolutionMetricsService   | `src/electron/memory/__tests__/EvolutionMetricsService.test.ts`   |

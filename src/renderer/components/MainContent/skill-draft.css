@@ -1,0 +1,227 @@
+/* "Save this as a skill?": the card under the answer a skill draft came from. */
+.skill-draft {
+  width: 100%;
+  max-width: 640px;
+  margin: 6px 0 16px;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-bg-primary);
+  font-family: var(--cw-transcript-font, var(--font-ui));
+  animation: skill-draft-enter 180ms ease-out;
+}
+
+.skill-draft-header {
+  padding: 10px 16px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text);
+  font-size: 14px;
+}
+
+.skill-draft-body {
+  padding: 12px 16px 10px;
+}
+
+.skill-draft-name {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.skill-draft-when,
+.skill-draft-reason,
+.skill-draft-caution,
+.skill-draft-error {
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.skill-draft-when {
+  color: var(--color-text-secondary);
+}
+
+.skill-draft-reason {
+  margin-top: 6px;
+  color: var(--color-text-muted);
+}
+
+.skill-draft-caution {
+  margin-top: 8px;
+  color: var(--color-text);
+}
+
+.skill-draft-error {
+  margin-top: 8px;
+  color: var(--color-error);
+}
+
+/* Eight lines of text; the fade says that there is more. */
+.skill-draft-instructions {
+  max-height: 168px;
+  margin-top: 10px;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 13.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.skill-draft-instructions.clipped {
+  mask-image: linear-gradient(to bottom, black calc(100% - 28px), transparent);
+}
+
+.skill-draft-instructions.expanded {
+  max-height: none;
+}
+
+.skill-draft-instructions p,
+.skill-draft-instructions ul,
+.skill-draft-instructions ol {
+  margin: 0 0 6px;
+}
+
+.skill-draft-instructions ul,
+.skill-draft-instructions ol {
+  padding-left: 22px;
+}
+
+.skill-draft-instructions pre {
+  margin: 0 0 6px;
+  white-space: pre-wrap;
+}
+
+.skill-draft-section {
+  margin: 10px 0 4px;
+  color: var(--color-text);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.skill-draft-section:first-child {
+  margin-top: 0;
+}
+
+.skill-draft-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.skill-draft-fields label {
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+}
+
+.skill-draft-fields input,
+.skill-draft-fields textarea {
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  outline: none;
+  background: var(--color-bg-primary);
+  box-sizing: border-box;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.skill-draft-fields input:focus,
+.skill-draft-fields textarea:focus {
+  border-color: var(--color-accent);
+}
+
+.skill-draft-fields .skill-draft-instructions-field {
+  min-height: 120px;
+  max-height: min(420px, 50vh);
+}
+
+.skill-draft-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.skill-draft-quiet {
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+.skill-draft-quiet:hover:not(:disabled) {
+  background: var(--color-bg-hover);
+}
+
+.skill-draft-toggle {
+  margin: 2px 0 0 -9px;
+  color: var(--color-text-muted);
+}
+
+.skill-draft-save {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--color-text);
+  color: var(--color-bg-primary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.skill-draft-save:hover:not(:disabled) {
+  opacity: 0.86;
+}
+
+.skill-draft button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.skill-draft button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.skill-draft-saved {
+  max-width: 640px;
+  margin: 6px 0 16px;
+  color: var(--color-text-muted);
+  font-family: var(--cw-transcript-font, var(--font-ui));
+  font-size: 13.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+@keyframes skill-draft-enter {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skill-draft {
+    animation: none;
+  }
+}

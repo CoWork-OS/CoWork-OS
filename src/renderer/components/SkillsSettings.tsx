@@ -13,6 +13,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
   const [skills, setSkills] = useState<CustomSkill[]>([]);
   const [externalSkillDirectories, setExternalSkillDirectories] = useState<string[]>([]);
   const [externalSkillDirectoryInput, setExternalSkillDirectoryInput] = useState("");
+  const [suggestSkills, setSuggestSkills] = useState(true);
   const [loading, setLoading] = useState(true);
   const [editingSkill, setEditingSkill] = useState<CustomSkill | null>(null);
   const [isCreating, setIsCreating] = useState(false);
@@ -31,6 +32,7 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
         window.electronAPI.getCustomSkillSettings(),
       ]);
       setSkills(loadedSkills);
+      setSuggestSkills(settings.suggestSkillsFromWork !== false);
       setExternalSkillDirectories(settings.externalSkillDirectories || []);
       setError(null);
     } catch (err) {
@@ -90,6 +92,18 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
       await window.electronAPI.openExternalSkillFolder(dir);
     } catch (err: Any) {
       setError(err?.message || "Failed to open external skill directory");
+    }
+  };
+
+  const handleSuggestSkills = async (enabled: boolean) => {
+    setSuggestSkills(enabled);
+    try {
+      const settings = await window.electronAPI.setSkillSuggestions(enabled);
+      setSuggestSkills(settings.suggestSkillsFromWork !== false);
+      setError(null);
+    } catch (err) {
+      setSuggestSkills(!enabled);
+      setError(ipcErrorMessage(err) || "Failed to save this setting");
     }
   };
 
@@ -202,6 +216,25 @@ export function SkillsSettings({ onSkillSelect }: SkillsSettingsProps) {
           Create custom prompt templates for things we do often. Skills are stored as JSON files and
           can be shared or version controlled.
         </p>
+        <div className="form-group skill-suggestions-setting">
+          <div>
+            <label htmlFor="suggest-skills-from-work">Suggest skills from my work</label>
+            <p className="form-hint" id="suggest-skills-from-work-hint">
+              After a repeated task or a correction, CoWork OS offers a draft in the conversation.
+              It uses one extra model call and saves nothing until you press Save.
+            </p>
+          </div>
+          <label className="settings-toggle">
+            <input
+              id="suggest-skills-from-work"
+              type="checkbox"
+              checked={suggestSkills}
+              aria-describedby="suggest-skills-from-work-hint"
+              onChange={(e) => void handleSuggestSkills(e.target.checked)}
+            />
+            <span className="toggle-slider"></span>
+          </label>
+        </div>
         <div className="form-group">
           <label>External Skill Directories</label>
           <div className="settings-section-actions">

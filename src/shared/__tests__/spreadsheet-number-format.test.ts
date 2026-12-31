@@ -38,6 +38,13 @@ describe("formatSpreadsheetValue", () => {
     expect(formatSpreadsheetValue(0.1234, "0.0%")).toBe("12.3%");
   });
 
+  it("rounds a half up in percentages", () => {
+    expect(formatSpreadsheetValue(0.285, "0%")).toBe("29%");
+    expect(formatSpreadsheetValue(-0.285, "0%")).toBe("-29%");
+    expect(formatSpreadsheetValue(0.01005, "0.00%")).toBe("1.01%");
+    expect(formatSpreadsheetValue(0.0000005, "0.0000%")).toBe("0.0001%");
+  });
+
   it("formats dates and times from Date values and serial numbers", () => {
     expect(formatSpreadsheetValue(OCT_1_2026, "yyyy-mm-dd")).toBe("2026-10-01");
     expect(formatSpreadsheetValue(46296, "m/d/yy")).toBe("10/1/26");

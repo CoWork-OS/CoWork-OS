@@ -156,6 +156,12 @@ function tokenize(section: string): Part[] {
   return parts;
 }
 
+/** Moves the decimal point, where multiplying works in binary (0.285 * 100 is 28.499999999999996). */
+function shiftDecimal(value: number, places: number): number {
+  const [digits, exponent = "0"] = String(value).split("e");
+  return Number(`${digits}e${Number(exponent) + places}`);
+}
+
 function fixed(value: number, decimals: number): string {
   // Excel rounds half away from zero on the decimal value (1.005 → 1.01); toFixed works in binary.
   const shifted = Number(`${value}e${decimals}`);
@@ -172,7 +178,8 @@ function formatNumber(value: number, parts: Part[]): string {
   if (body.some((p) => p.kind !== "digit" && p.kind !== "comma" && p.kind !== "point")) {
     throw new UnsupportedFormat("literal between digit placeholders");
   }
-  let scaled = value * 100 ** parts.filter((p) => p.kind === "percent").length;
+  const percents = parts.filter((p) => p.kind === "percent").length;
+  let scaled = shiftDecimal(value, 2 * percents);
   // Commas straight after the last placeholder divide by 1000 each ("#,##0," → thousands).
   for (let k = last + 1; k < parts.length && parts[k].kind === "comma"; k += 1) scaled /= 1000;
   const pointAt = body.findIndex((p) => p.kind === "point");

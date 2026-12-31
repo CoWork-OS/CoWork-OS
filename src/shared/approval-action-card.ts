@@ -281,7 +281,19 @@ export function formatActionCardWhen(
   const useWrittenClock = Boolean(card.timeZone) && !hasOffset(card.start) && !hasOffset(card.end);
   const start = parse(card.start, useWrittenClock);
   const end = parse(card.end, useWrittenClock);
-  if (!start) return "";
+  if (!start) {
+    // An update can change only the end, which the person still has to see before allowing it.
+    if (!end) return "";
+    const last = end.allDay
+      ? { date: new Date(end.at.getTime() - 86_400_000).toISOString().slice(0, 10) }
+      : card.end;
+    const when = formatActionCardWhen(
+      { start: last, timeZone: card.timeZone },
+      locale,
+      viewerTimeZone,
+    );
+    return `Ends ${when}`;
+  }
   const wallClock = !start.allDay && !hasOffset(card.start);
   const viewerZone = wallClock ? undefined : viewerTimeZone;
   // Calendar dates and wall-clock times keep their written fields in any viewer's zone.

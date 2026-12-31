@@ -254,7 +254,33 @@ describe("formatActionCardWhen", () => {
     });
   });
 
-  it("is empty without a usable start", () => {
+  it("shows the new end of an update that leaves the start alone", () => {
+    const card = approvalActionCardFromDetails({
+      reviewedEffect: {
+        version: 1,
+        provider: "google_calendar",
+        operation: "update_event",
+        event: {
+          end: { dateTime: "2026-11-17T11:00:00", timeZone: "Europe/Berlin", date: null },
+        },
+      },
+    });
+    expect(formatActionCardWhen(card!, "en-US", "Asia/Tokyo")).toBe(
+      "Ends Tue, Nov 17 · 11:00 AM (Europe/Berlin)",
+    );
+    expect(
+      formatActionCardWhen(
+        { end: { dateTime: "2026-11-17T11:00:00-08:00" } },
+        "en-US",
+        "America/Los_Angeles",
+      ),
+    ).toBe("Ends Tue, Nov 17 · 11:00 AM");
+    expect(formatActionCardWhen({ end: { date: "2026-11-18" } }, "en-US")).toBe(
+      "Ends Tue, Nov 17 · All day",
+    );
+  });
+
+  it("is empty without a usable start or end", () => {
     expect(formatActionCardWhen({}, "en-US")).toBe("");
     expect(formatActionCardWhen({ start: { dateTime: "soon" } }, "en-US")).toBe("");
   });

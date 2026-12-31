@@ -1631,7 +1631,7 @@ See [Getting Started](getting-started.md#today-work-and-team-calm).
 
 Schedule recurring tasks with cron expressions and optional channel delivery.
 
-- Standard cron syntax with workspace binding
+- Standard cron syntax with workspace binding, including day and month names (`MON-FRI`, `JAN`) and `0` or `7` for Sunday
 - Run standalone scheduled tasks from Settings, or use task view `... > Add automation...` to create a routine that compiles to a scheduled task when it has a schedule trigger
 - Task-sourced scheduled jobs preserve a source task title, task ID, and `cowork://tasks/<taskId>` deeplink in the compiled prompt/description
 - Target modes: create a new task for each run or continue an existing task thread with a scheduled follow-up

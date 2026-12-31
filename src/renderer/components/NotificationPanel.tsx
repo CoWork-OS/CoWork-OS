@@ -405,6 +405,7 @@ export function NotificationPanel({
         <div className="notif-row-meta">
           <span className="notif-row-tag">{item.state}</span>
           {item.actor.kind !== "you" && <span>{item.actor.name}</span>}
+          {item.origin.kind === "person" && <span>{item.origin.label}</span>}
           <span>{formatRelativeTime(item.createdAt)}</span>
         </div>
       </div>

@@ -52,6 +52,18 @@ describe("TaskStore.findAll", () => {
     expect(repository.findSidebarSummaries(10, 0)[0].agentConfig?.startedFrom).toBeUndefined();
     expect(prepare.mock.calls[0][0]).toContain("'$.startedFrom'");
   });
+  it("carries who asked for a session in a chat, for the queue", () => {
+    const { repository, all, prepare } = createRepository();
+    const row = { id: "chat", title: "Quote", status: "paused", workspace_id: "ws" };
+    const requester = { name: "Dana", channel: "slack" };
+    all.mockReturnValue([{ ...row, gateway_requester: JSON.stringify(requester) } as Any]);
+    expect(repository.findSidebarSummaries(10, 0)[0].agentConfig?.gatewayRequester).toEqual(
+      requester,
+    );
+    all.mockReturnValue([{ ...row, gateway_requester: '{"name":7}' } as Any]);
+    expect(repository.findSidebarSummaries(10, 0)[0].agentConfig?.gatewayRequester).toBeUndefined();
+    expect(prepare.mock.calls[0][0]).toContain("'$.gatewayRequester'");
+  });
   it("queries exact cron occurrences independently of sidebar limits and task status", () => {
     const { repository, prepare, all } = createRepository();
     expect(repository.findByScheduledRun("ws", "job", 123)?.id).toBe("task-1");

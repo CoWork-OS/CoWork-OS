@@ -14,6 +14,7 @@ import { deleteAnswerToolDataForTask } from "../answer-surfaces/tool-data-sql";
 import { deleteConnectorScreensForTask } from "../connector-screens/screen-sql";
 import { deleteTaskProposalsForTask } from "../task-proposals/task-proposal-sql";
 import { isStartedFrom } from "../../shared/child-sessions";
+import { parseGatewayRequester } from "../../shared/gateway-requester";
 import { detachStudioSeatsFromTask } from "../studio/store/studio-schema";
 import {
   assertApprovalDraftsCurrent,
@@ -1920,6 +1921,9 @@ export class TaskStore {
         CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.startedFrom') = 'object'
           THEN SUBSTR(json_extract(agent_config, '$.startedFrom'), 1, 256)
         END AS started_from,
+        CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.gatewayRequester') = 'object'
+          THEN json_extract(agent_config, '$.gatewayRequester')
+        END AS gateway_requester,
         CASE WHEN status = 'failed' THEN SUBSTR(error, 1, 512) END AS failure_error,
         CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.compareVariant') = 'integer'
           THEN json_extract(agent_config, '$.compareVariant')
@@ -2705,6 +2709,12 @@ export class TaskStore {
     if (typeof row.started_from === "string") {
       const startedFrom = safeJsonParse<unknown>(row.started_from, undefined, "task.startedFrom");
       if (isStartedFrom(startedFrom)) agentConfig.startedFrom = startedFrom;
+    }
+    if (typeof row.gateway_requester === "string") {
+      const requester = parseGatewayRequester(
+        safeJsonParse<unknown>(row.gateway_requester, undefined, "task.gatewayRequester"),
+      );
+      if (requester) agentConfig.gatewayRequester = requester;
     }
     if (row.agent_config_task_origin === "build") {
       agentConfig.taskOrigin = "build";

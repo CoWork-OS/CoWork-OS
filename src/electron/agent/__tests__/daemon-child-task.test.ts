@@ -142,6 +142,7 @@ describe("AgentDaemon.createChildTask", () => {
             gatewayContext: "private",
             gatewaySenderIsOwner: owner,
             gatewaySenderRef: "gateway:telegram:contact",
+            ...(owner ? {} : { gatewayRequester: { name: "Dana", channel: "telegram" } }),
           },
         }),
         update: vi.fn(),
@@ -162,6 +163,7 @@ describe("AgentDaemon.createChildTask", () => {
           originChannel: "slack",
           gatewaySenderIsOwner: !owner,
           gatewaySenderRef: "forged-owner",
+          gatewayRequester: { name: "The boss", channel: "slack" },
           retainMemory: true,
           allowSharedContextMemory: true,
         },
@@ -172,6 +174,9 @@ describe("AgentDaemon.createChildTask", () => {
         gatewaySenderRef: "gateway:telegram:contact",
         allowSharedContextMemory: false,
       });
+      expect(child.agentConfig.gatewayRequester).toEqual(
+        owner ? undefined : { name: "Dana", channel: "telegram" },
+      );
     },
   );
 

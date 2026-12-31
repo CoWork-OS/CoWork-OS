@@ -9,6 +9,7 @@
  */
 import { isApprovalDecisionQuestionId } from "./approval-draft-presentation";
 import type { CalendarProposal } from "./calendar-proposals";
+import { describeGatewayRequester, parseGatewayRequester } from "./gateway-requester";
 import type { MailReplyDraftCard } from "./mail-reply-drafts";
 import type { TodayPrepState } from "./today-prep";
 import type { MemoryCurationChange } from "./memory-review-types";
@@ -48,7 +49,17 @@ export interface AttentionActor {
 
 /** What started the work. */
 export interface AttentionOrigin {
-  kind: "you" | "schedule" | "event" | "api" | "agent" | "background" | "flow" | "memory";
+  /** "person" is someone else, who asked in a chat and waits for the result. */
+  kind:
+    | "you"
+    | "person"
+    | "schedule"
+    | "event"
+    | "api"
+    | "agent"
+    | "background"
+    | "flow"
+    | "memory";
   label: string;
 }
 
@@ -320,6 +331,14 @@ export function attentionActorForTask(task: Task, context: AttentionTaskContext)
 }
 
 export function attentionOriginForTask(task: Task): AttentionOrigin {
+  // First, so a helper's request names the person its session works for. A branch the user made
+  // copies the session's settings, but nobody in the chat waits for it.
+  const requester = task.branchFromTaskId
+    ? undefined
+    : parseGatewayRequester(task.agentConfig?.gatewayRequester);
+  if (requester) {
+    return { kind: "person", label: `Asked by ${describeGatewayRequester(requester)}` };
+  }
   if (task.parentTaskId) return { kind: "agent", label: "Started by another agent" };
   if (task.heartbeatRunId) return { kind: "background", label: "Started by Heartbeat" };
   switch (task.source) {
@@ -803,8 +822,8 @@ const KIND_RANK: Record<AttentionKind, number> = {
  * inline approval question when its approval record stands for the same task (one decision
  * makes both, and is one card everywhere the queue is counted). Then orders the rest: blocked work first, then waiting sessions, due commitments (soonest first)
  * and calendar conflicts, urgent suggestions, and finally offers (a suggested hold or meeting
- * prep, then other suggestions). Within a group the newest comes first, except calendar
- * items, soonest first.
+ * prep, then other suggestions). Within a group, work someone else asked for comes before the
+ * rest, then the newest comes first, except calendar items, soonest first.
  */
 export function rankAttention(items: readonly AttentionItem[]): AttentionItem[] {
   const decided = new Set(
@@ -842,6 +861,8 @@ export function rankAttention(items: readonly AttentionItem[]): AttentionItem[] 
   return kept.sort((a, b) => {
     const byRank = rank(a) - rank(b);
     if (byRank !== 0) return byRank;
+    const personFirst = Number(b.origin.kind === "person") - Number(a.origin.kind === "person");
+    if (personFirst !== 0) return personFirst;
     if (a.kind === "commitment" && b.kind === "commitment") {
       return (a.dueAt ?? 0) - (b.dueAt ?? 0);
     }

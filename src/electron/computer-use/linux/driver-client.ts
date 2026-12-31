@@ -17,6 +17,13 @@ const log = createLogger("LinuxDesktopDriver");
 type Json = Record<string, unknown>;
 
 const REQUEST_TIMEOUT_MS = 20_000;
+/**
+ * What the driver allows itself for typing, on top of 12 seconds: this much for each character,
+ * and a pause where the text changes between ASCII and other characters. The limit here has to be
+ * longer, so that the driver finishes, or reports how far it got, before it is given up on.
+ */
+const TYPING_MS_PER_CHARACTER = 40;
+const TYPING_MS_PER_CHANGE = 100;
 /** A running action gets this long to finish, so no key or mouse button stays held down. */
 const STOP_GRACE_MS = 1_500;
 /** A 32 MB picture in base64, with room for the element list. */
@@ -69,6 +76,16 @@ export function driverEnvironment(source: NodeJS.ProcessEnv = process.env): Node
     CUA_DRIVER_DISABLE_UNRESTRICTED: "1",
     CUA_DRIVER_RS_HOME: path.join(getUserDataDir(), "computer-use-helper", "linux"),
   };
+}
+
+export function requestTimeoutMs(args: Json): number {
+  if (typeof args.text !== "string") return REQUEST_TIMEOUT_MS;
+  const changes = 2 * (args.text.match(/[\u0080-\uffff]+/g)?.length ?? 0);
+  return (
+    REQUEST_TIMEOUT_MS +
+    Array.from(args.text).length * TYPING_MS_PER_CHARACTER +
+    changes * TYPING_MS_PER_CHANGE
+  );
 }
 
 export interface DriverResult {
@@ -205,7 +222,12 @@ export class LinuxDriverClient implements LinuxDriverClientLike {
     this.child?.stdin.write(`${JSON.stringify(message)}\n`);
   }
 
-  private request(method: string, params: Json, cutShort = false): Promise<unknown> {
+  private request(
+    method: string,
+    params: Json,
+    cutShort = false,
+    timeoutMs = REQUEST_TIMEOUT_MS,
+  ): Promise<unknown> {
     if (!this.child) return Promise.reject(stopped());
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
@@ -218,7 +240,7 @@ export class LinuxDriverClient implements LinuxDriverClientLike {
           ),
         );
         this.stop();
-      }, REQUEST_TIMEOUT_MS);
+      }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer, cutShort });
       this.send({ jsonrpc: "2.0", id, method, params });
     });
@@ -226,7 +248,8 @@ export class LinuxDriverClient implements LinuxDriverClientLike {
 
   async call(tool: string, args: Json, cutShort = false): Promise<DriverResult> {
     if (!this.isRunning()) throw stopped();
-    const result = await this.request("tools/call", { name: tool, arguments: args }, cutShort);
+    const params = { name: tool, arguments: args };
+    const result = await this.request("tools/call", params, cutShort, requestTimeoutMs(args));
     const record = isRecord(result) ? result : {};
     const content = Array.isArray(record.content) ? record.content.filter(isRecord) : [];
     const image = content.find((block) => block.type === "image" && typeof block.data === "string");

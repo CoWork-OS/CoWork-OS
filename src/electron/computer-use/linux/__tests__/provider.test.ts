@@ -361,6 +361,183 @@ describe("typing on Linux", () => {
     expect(sent("type_text")[0]).toMatchObject({ element_token: "name" });
   });
 
+  /** The form with the focus on one field, or on none. */
+  const focusOn = (token: string, more: Any[] = []) => {
+    const state = form(more);
+    for (const entry of state.data.elements as Any[]) entry.focused = entry.element_token === token;
+    return state;
+  };
+  const CITY = { x: 20, y: 60 };
+  const TAB = { key: "tab", modifiers: [] };
+  const SECRET = element("secret", "password text", [10, 130, 200, 30]);
+
+  it.each(["background", "foreground"] as const)(
+    "types into the field that a key moved the focus to in the %s",
+    async (delivery) => {
+      let state = focusOn("name");
+      const { provider, sent } = setup({
+        get_window_state: () => state,
+        press_key: () => ((state = focusOn("city")), ok()),
+      });
+      await provider.click(WINDOW, { x: 20, y: 20 }, LEFT, delivery).catch(() => undefined);
+      await provider.type(WINDOW, "Ada", delivery);
+      await provider.press(WINDOW, TAB, delivery);
+      await provider.type(WINDOW, "Ankara", delivery);
+      const clicks = sent("click").length;
+      expect(clicks).toBe(delivery === "background" ? 0 : 1);
+      if (delivery === "background")
+        expect(sent("type_text").map((args) => args.element_token)).toEqual(["name", "city"]);
+    },
+  );
+
+  it("forgets the field after text that ends with a tab", async () => {
+    let state = focusOn("name");
+    const { provider, sent } = setup({
+      get_window_state: () => state,
+      type_text: () => ((state = focusOn("city")), ok()),
+    });
+    await provider.click(WINDOW, { x: 20, y: 20 }, LEFT, "foreground");
+    await provider.type(WINDOW, "Ada\t", "foreground");
+    await provider.type(WINDOW, "Ankara", "foreground");
+    expect(sent("click")).toHaveLength(1);
+  });
+
+  it("clicks a field that was only chosen before keys go to it", async () => {
+    const { provider, sent } = setup({ get_window_state: focusOn("name") });
+    await provider.click(WINDOW, CITY, LEFT, "background").catch(() => undefined);
+    await expect(provider.press(WINDOW, TAB, "background")).rejects.toBeInstanceOf(
+      LinuxBackgroundRefusedError,
+    );
+    expect(sent("press_key")).toEqual([]);
+    await provider.press(WINDOW, TAB, "foreground");
+    expect(sent("click")).toMatchObject([{ ...CITY, delivery_mode: "foreground" }]);
+    expect(sent("press_key")).toHaveLength(1);
+  });
+
+  it("keeps the field when the app refuses the key", async () => {
+    const { provider, sent } = setup({
+      get_window_state: focusOn("city"),
+      press_key: refusal("background_unavailable", "no route"),
+    });
+    await provider.click(WINDOW, CITY, LEFT, "background").catch(() => undefined);
+    await expect(provider.press(WINDOW, TAB, "background")).rejects.toThrow(/no route/);
+    await provider.type(WINDOW, "Ankara", "background");
+    expect(sent("type_text")[0]).toMatchObject({ element_token: "city" });
+  });
+
+  it("doesn't type by the old position after a scroll or a drag", async () => {
+    for (const move of ["scroll", "drag"] as const) {
+      const { provider, sent } = setup({ get_window_state: focusOn("name") });
+      const run = () =>
+        move === "scroll"
+          ? provider.scroll(WINDOW, { x: 5, y: 6, scrollX: 0, scrollY: 3 }, SIZE, "background")
+          : provider.drag(WINDOW, [CITY, { x: 1, y: 1 }], SIZE, "background");
+      await provider.click(WINDOW, CITY, LEFT, "background").catch(() => undefined);
+      await run();
+      await expect(provider.type(WINDOW, "Ankara", "background")).rejects.toThrow(/has moved/);
+      expect(sent("type_text")).toEqual([]);
+      // A field that was really clicked is found by its focus instead.
+      await provider.click(WINDOW, CITY, LEFT, "foreground");
+      await run();
+      await provider.type(WINDOW, "Ada", "background");
+      expect(sent("type_text")).toMatchObject([{ element_token: "name" }]);
+    }
+  });
+
+  it("types nothing when another field took the place of the chosen one", async () => {
+    let state = form();
+    const { provider, sent } = setup({ get_window_state: () => state });
+    await provider.click(WINDOW, CITY, LEFT, "background").catch(() => undefined);
+    state = ok(
+      {
+        screenshot_width: 400,
+        screenshot_height: 300,
+        elements: [element("phone", "entry", [10, 40, 200, 30])],
+      },
+      PNG,
+    );
+    await expect(provider.type(WINDOW, "Ankara", "background")).rejects.toThrow(/has moved/);
+    expect(sent("type_text")).toEqual([]);
+  });
+
+  it.each(["background", "foreground"] as const)(
+    "enters nothing in a password field by single keys in the %s",
+    async (delivery) => {
+      const key = (name: string, ...modifiers: string[]) => ({ key: name, modifiers });
+      for (const focus of ["secret", "none"]) {
+        const { provider, sent } = setup({ get_window_state: focusOn(focus, [{ ...SECRET }]) });
+        for (const combo of [
+          key("s"),
+          key("s", "shift"),
+          key("space"),
+          key("v", "ctrl"),
+          key("insert", "shift"),
+        ]) {
+          await expect(provider.press(WINDOW, combo, delivery)).rejects.toThrow(/password field/);
+        }
+        expect(sent("press_key")).toEqual([]);
+        await provider.press(WINDOW, key("enter"), delivery);
+        await provider.press(WINDOW, key("a", "ctrl"), delivery);
+        expect(sent("press_key")).toHaveLength(2);
+      }
+      const other = setup({ get_window_state: focusOn("name", [{ ...SECRET }]) });
+      await other.provider.press(WINDOW, key("s"), delivery);
+      expect(other.sent("press_key")).toHaveLength(1);
+    },
+  );
+
+  it("lets no tab or line break carry text on to a password field", async () => {
+    const { provider, sent } = setup({ get_window_state: focusOn("name", [{ ...SECRET }]) });
+    for (const text of ["ada\tsecret", "ada\nsecret"]) {
+      await expect(provider.type(WINDOW, text, "foreground")).rejects.toThrow(
+        /one field at a time/,
+      );
+    }
+    expect(sent("type_text")).toEqual([]);
+    // Without keys the text can't leave the field it is written into.
+    await provider.type(WINDOW, "one\ttwo", "background");
+    await provider.type(WINDOW, "ada\t", "foreground");
+    expect(sent("type_text")).toMatchObject([
+      { text: "one\ttwo", element_token: "name" },
+      { text: "ada\t" },
+    ]);
+  });
+
+  it.each(["background", "foreground"] as const)(
+    "stops in the %s when a line break brings up a password field",
+    async (delivery) => {
+      let state = ok({ screenshot_width: 400, screenshot_height: 300, elements: [] }, PNG);
+      const { provider, sent } = setup({
+        get_window_state: () => state,
+        type_text: () => ((state = form([{ ...SECRET }])), ok()),
+      });
+      await expect(provider.type(WINDOW, "ada\nsecret", delivery)).rejects.toMatchObject({
+        code: "partly_done",
+        message: expect.stringContaining("the first 4 of 10 characters were typed"),
+      });
+      expect(sent("type_text").map(({ text }) => text)).toEqual(["ada\n"]);
+    },
+  );
+
+  it("types all lines, and counts them together when a later piece is refused", async () => {
+    const lines = `one\n${"b".repeat(60)}`;
+    const { provider, sent } = setup();
+    await provider.type(WINDOW, lines, "foreground");
+    expect(
+      sent("type_text")
+        .map(({ text }) => text)
+        .join(""),
+    ).toBe(lines);
+    let calls = 0;
+    const refused = setup({
+      type_text: () => ((calls += 1) === 2 ? refusal("window_gone", "it closed") : ok()),
+    });
+    await expect(refused.provider.type(WINDOW, lines, "foreground")).rejects.toMatchObject({
+      code: "partly_done",
+      message: expect.stringContaining("the first 4 of 64 characters were typed"),
+    });
+  });
+
   it("types nothing when the chosen field is gone", async () => {
     let state = form();
     const { provider, sent } = setup({ get_window_state: () => state });

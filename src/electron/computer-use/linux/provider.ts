@@ -87,6 +87,16 @@ interface LinuxElement {
   frames: Frame[];
 }
 
+/** The text field a window was last clicked in. */
+interface ChosenField extends LinuxPoint {
+  role: string;
+  frame: Frame;
+  /** False when the background only noted it, so the app may not have put the focus there. */
+  clicked: boolean;
+  /** The window was scrolled or dragged in since, so another field may be there now. */
+  moved: boolean;
+}
+
 interface WindowView {
   width: number;
   height: number;
@@ -110,6 +120,10 @@ const COVERED_NOTE =
 const MAX_PICTURE_LENGTH = Math.ceil((32 * 1024 * 1024) / 3) * 4;
 const TEXT_ROLES = /^(text|entry|editbar|spin button|document text|paragraph|password text)$/i;
 const PASSWORD_ROLE = /password/i;
+/** As key presses these can move on to another field, and the text after them goes there. */
+const TEXT_AFTER_BREAK = /[\t\r\n][^\t\r\n]/;
+/** The text up to and with its first tabs or line breaks, and the rest. */
+const UP_TO_BREAK = /^([^\t\r\n]*[\t\r\n]+)([^]+)$/;
 /** Text is sent in pieces when it uses the person's keyboard, so stopping ends it after a few keys. */
 const FOREGROUND_TEXT_PIECE = 40;
 /** The driver scrolls at most this many lines in one call. */
@@ -235,6 +249,21 @@ function elementAt(elements: LinuxElement[], point: LinuxPoint): LinuxElement | 
 const isText = (element: LinuxElement | undefined): element is LinuxElement =>
   Boolean(element?.enabled) && TEXT_ROLES.test(element!.role);
 
+const isPassword = ({ enabled, role }: LinuxElement) => enabled && PASSWORD_ROLE.test(role);
+
+/** Whether keys could end up in a password field, also when nothing says where the focus is. */
+function passwordMayHaveFocus(elements: LinuxElement[]): boolean {
+  const focused = elements.filter((element) => element.focused);
+  return (focused.length > 0 ? focused : elements).some(isPassword);
+}
+
+/** Whether a key press puts something in a text field: a character, or a paste. */
+function entersText({ key, modifiers }: LinuxKeyCombo): boolean {
+  if (key === "insert") return modifiers.includes("shift");
+  if (modifiers.includes("ctrl")) return key === "v";
+  return !modifiers.includes("alt") && (key.length === 1 || key === "space");
+}
+
 /** The refusal's own reason, without the driver's advice, which is meant for its own callers. */
 function refusalReason(data: Json): string {
   const escalation = isRecord(data.escalation) ? data.escalation : {};
@@ -275,8 +304,8 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
   }
 
   private state: LinuxDesktopState | null = null;
-  /** The text field each window was last clicked in, for typing without the keyboard. */
-  private readonly chosenText = new Map<number, LinuxPoint>();
+  /** For typing without the keyboard, and for clicking the field first when it uses it. */
+  private readonly chosenText = new Map<number, ChosenField>();
   private readonly pids = new Map<number, number>();
   /** A check of the desktop that is still running, for everyone who asks meanwhile. */
   private checking: Promise<LinuxDesktopState> | null = null;
@@ -594,16 +623,18 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
     return effect === "confirmed" ? "confirmed" : "sent";
   }
 
-  /** One action sent in several pieces. A failure after the first says what was already done. */
+  /** One action sent in several pieces. A failure after it `started` says what was already done. */
   private async inPieces(
     pieces: Array<{ tool: string; args: Json; doneBefore: string }>,
+    started = false,
+    cutShort = false,
   ): Promise<LinuxActionEffect> {
     let effect: LinuxActionEffect = "confirmed";
     for (const [index, piece] of pieces.entries()) {
       try {
-        if ((await this.act(piece.tool, piece.args)) === "sent") effect = "sent";
+        if ((await this.act(piece.tool, piece.args, cutShort)) === "sent") effect = "sent";
       } catch (error) {
-        if (index === 0 || !(error instanceof HelperCommandError)) throw error;
+        if ((index === 0 && !started) || !(error instanceof HelperCommandError)) throw error;
         throw new HelperCommandError(
           `Only part of this was done: ${piece.doneBefore}. Then: ${error.message} Don't repeat the whole action.`,
           error.code === "computer_use_stopped" ? error.code : "partly_done",
@@ -639,7 +670,11 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
       const view = await this.fresh(window, options.size);
       const control = elementAt(view.elements, point);
       const plain = options.button === "left" && options.count === 1;
-      if (plain && isText(control)) this.chosenText.set(window.windowId, point);
+      const choice: ChosenField | undefined =
+        plain && isText(control)
+          ? { ...point, role: control.role, frame: control.frames[0], clicked: false, moved: false }
+          : undefined;
+      if (choice) this.chosenText.set(window.windowId, choice);
       else this.chosenText.delete(window.windowId);
       // An accessibility click on a field can mean "Enter", which would send a form. Typing
       // addresses the field itself, so in the background choosing it is enough.
@@ -656,7 +691,7 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
           delivery_mode: "background",
         });
       }
-      return await this.act("click", {
+      const effect = await this.act("click", {
         ...this.target(window),
         x: point.x,
         y: point.y,
@@ -664,7 +699,69 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
         count: options.count,
         delivery_mode: delivery,
       });
+      if (choice) choice.clicked = true;
+      return effect;
     });
+  }
+
+  /** The field chosen by the last click, as the window shows it now. Stops when it isn't there. */
+  private chosenField(
+    window: LinuxWindow,
+    elements: LinuxElement[],
+  ): { choice: ChosenField; field: LinuxElement } | undefined {
+    const choice = this.chosenText.get(window.windowId);
+    if (!choice) return undefined;
+    const field = choice.moved ? undefined : elementAt(elements, choice);
+    // A field that grew with its text still starts at the same place.
+    const same =
+      isText(field) &&
+      field.role === choice.role &&
+      ((choice.clicked && field.focused) ||
+        field.frames.some(
+          ({ x, y }) => Math.abs(x - choice.frame.x) <= 2 && Math.abs(y - choice.frame.y) <= 2,
+        ));
+    if (same) return { choice, field };
+    this.chosenText.delete(window.windowId);
+    throw new HelperCommandError(
+      "The text field that was clicked is no longer there or has moved, so nothing was done. Take a new screenshot and click the field again.",
+      "stale_snapshot",
+    );
+  }
+
+  private async clickField(window: LinuxWindow, choice: ChosenField): Promise<void> {
+    await this.act("click", {
+      ...this.target(window),
+      x: choice.x,
+      y: choice.y,
+      button: "left",
+      count: 1,
+      delivery_mode: "foreground",
+    });
+  }
+
+  /**
+   * Runs an action that can move the fields or the focus. Afterwards the place of the last click
+   * says nothing anymore: a field that was really clicked is found by its focus, and one that was
+   * only noted has to be clicked again. A refused action changed nothing.
+   */
+  private async forgettingField(
+    window: LinuxWindow,
+    run: () => Promise<LinuxActionEffect>,
+  ): Promise<LinuxActionEffect> {
+    try {
+      const effect = await run();
+      this.fieldsMoved(window);
+      return effect;
+    } catch (error) {
+      if (!(error instanceof LinuxBackgroundRefusedError)) this.fieldsMoved(window);
+      throw error;
+    }
+  }
+
+  private fieldsMoved(window: LinuxWindow): void {
+    const choice = this.chosenText.get(window.windowId);
+    if (choice?.clicked) this.chosenText.delete(window.windowId);
+    else if (choice) choice.moved = true;
   }
 
   async move(
@@ -694,11 +791,13 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
     return await this.inTurn(async () => {
       this.assertPossible(delivery);
       await this.fresh(window, size);
-      return await this.act("drag", {
-        ...this.target(window),
-        path: points.map((point) => [point.x, point.y]),
-        delivery_mode: delivery,
-      });
+      return await this.forgettingField(window, () =>
+        this.act("drag", {
+          ...this.target(window),
+          path: points.map((point) => [point.x, point.y]),
+          delivery_mode: delivery,
+        }),
+      );
     });
   }
 
@@ -742,7 +841,7 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
           done += amount;
         }
       }
-      return await this.inPieces(pieces);
+      return await this.forgettingField(window, () => this.inPieces(pieces));
     });
   }
 
@@ -755,18 +854,9 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
       this.assertPossible(delivery);
       const { elements } = await this.fresh(window);
       const fields = elements.filter(isText);
-      const point = this.chosenText.get(window.windowId);
-      const under = point && elementAt(elements, point);
-      const chosen = isText(under) ? under : undefined;
-      if (point && !chosen) {
-        this.chosenText.delete(window.windowId);
-        throw new HelperCommandError(
-          "The text field that was clicked is no longer there, so nothing was typed. Take a new screenshot.",
-          "stale_snapshot",
-        );
-      }
+      const chosen = this.chosenField(window, elements);
       const field =
-        chosen ??
+        chosen?.field ??
         fields.find((element) => element.focused) ??
         (fields.length === 1 ? fields[0] : undefined);
       if (field && PASSWORD_ROLE.test(field.role)) {
@@ -775,46 +865,84 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
           "secure_field",
         );
       }
-      if (!field && elements.some(({ enabled, role }) => enabled && PASSWORD_ROLE.test(role))) {
+      if (!field && elements.some(isPassword)) {
         throw new HelperCommandError(
           "This window has a password field and doesn't say which field is chosen, so nothing was typed. Click the text field first.",
           "secure_field",
         );
       }
-      if (delivery === "background") {
+      // The driver writes into a named field without keys, so its text can't leave that field.
+      if (field && delivery === "background") {
         const args = {
           ...this.target(window),
           text,
-          ...(field ? { element_token: field.token } : {}),
+          element_token: field.token,
           delivery_mode: delivery,
         };
         return await this.act("type_text", args, true);
       }
-      if (point && chosen && !chosen.focused) {
-        await this.act("click", {
-          ...this.target(window),
-          x: point.x,
-          y: point.y,
-          button: "left",
-          count: 1,
-          delivery_mode: "foreground",
-        });
+      if (TEXT_AFTER_BREAK.test(text) && elements.some(isPassword)) {
+        throw new HelperCommandError(
+          "This window has a password field, and a tab or line break in the text could move on to it, so nothing was typed. Type into one field at a time.",
+          "secure_field",
+        );
       }
-      const letters = Array.from(text);
-      const pieces: Parameters<typeof this.inPieces>[0] = [];
-      for (let at = 0; at < letters.length; at += FOREGROUND_TEXT_PIECE) {
-        pieces.push({
-          tool: "type_text",
-          args: {
-            ...this.target(window),
-            text: letters.slice(at, at + FOREGROUND_TEXT_PIECE).join(""),
-            delivery_mode: delivery,
-          },
-          doneBefore: `the first ${at} of ${letters.length} characters were typed`,
-        });
-      }
-      return await this.inPieces(pieces);
+      if (chosen && !chosen.field.focused) await this.clickField(window, chosen.choice);
+      if (chosen) chosen.choice.clicked = true;
+      const type = () => this.typeLines(window, text, delivery);
+      return /[\t\r\n]/.test(text) ? await this.forgettingField(window, type) : await type();
     });
+  }
+
+  /** Types with keys, and looks at the window again after the first tab or line break. */
+  private async typeLines(
+    window: LinuxWindow,
+    text: string,
+    delivery: LinuxDelivery,
+  ): Promise<LinuxActionEffect> {
+    const [, first, rest] = UP_TO_BREAK.exec(text) ?? [undefined, text, ""];
+    const effect = await this.typeWithKeys(window, first, delivery);
+    if (!rest) return effect;
+    // Enter can open a page that asks for a password. A field that takes several lines doesn't.
+    const total = Array.from(text).length;
+    const typed = Array.from(first).length;
+    const partly = (reason: string, code = "partly_done") =>
+      new HelperCommandError(
+        `Only part of this was done: the first ${typed} of ${total} characters were typed. Then: ${reason} Don't repeat the whole action.`,
+        code,
+      );
+    const next = await this.fresh(window).catch((error: unknown) => {
+      if (!(error instanceof HelperCommandError)) throw error;
+      throw partly(error.message, error.code === "computer_use_stopped" ? error.code : undefined);
+    });
+    if (next.elements.some(isPassword)) {
+      throw partly("The window now has a password field, which CoWork OS doesn't type into.");
+    }
+    const after = await this.typeWithKeys(window, rest, delivery, typed, total);
+    return effect === "sent" ? effect : after;
+  }
+
+  /** Real key presses. They go to whatever has the focus in the window. */
+  private async typeWithKeys(
+    window: LinuxWindow,
+    text: string,
+    delivery: LinuxDelivery,
+    before = 0,
+    total = Array.from(text).length,
+  ): Promise<LinuxActionEffect> {
+    const args = { ...this.target(window), delivery_mode: delivery };
+    const letters = Array.from(text);
+    // The driver's own keyboard goes away with the driver, so stopping ends that text at once.
+    const size = delivery === "background" ? letters.length : FOREGROUND_TEXT_PIECE;
+    const pieces: Parameters<typeof this.inPieces>[0] = [];
+    for (let at = 0; at < letters.length; at += size) {
+      pieces.push({
+        tool: "type_text",
+        args: { ...args, text: letters.slice(at, at + size).join("") },
+        doneBefore: `the first ${before + at} of ${total} characters were typed`,
+      });
+    }
+    return await this.inPieces(pieces, before > 0, delivery === "background");
   }
 
   async press(
@@ -824,13 +952,39 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
   ): Promise<LinuxActionEffect> {
     return await this.inTurn(async () => {
       this.assertPossible(delivery);
-      await this.fresh(window);
-      return await this.act("press_key", {
-        ...this.target(window),
-        key: combo.key,
-        ...(combo.modifiers.length > 0 ? { modifiers: combo.modifiers } : {}),
-        delivery_mode: delivery,
-      });
+      const { elements } = await this.fresh(window);
+      // Keys go to the focus, and a field that was only noted doesn't have it.
+      const chosen = this.chosenText.get(window.windowId)?.clicked
+        ? undefined
+        : this.chosenField(window, elements);
+      const unclicked = chosen && !chosen.field.focused;
+      const intoPassword =
+        unclicked && delivery === "foreground"
+          ? isPassword(chosen.field)
+          : passwordMayHaveFocus(elements);
+      if (entersText(combo) && intoPassword) {
+        throw new HelperCommandError(
+          "A password field has the keyboard focus or may have it, and CoWork OS doesn't type into those, so nothing was pressed. Ask the person to enter it, or click another field first.",
+          "secure_field",
+        );
+      }
+      if (unclicked) {
+        if (delivery === "background") {
+          throw new LinuxBackgroundRefusedError(
+            "the chosen text field needs a real click before it takes keys",
+          );
+        }
+        await this.clickField(window, chosen.choice);
+      }
+      if (chosen) chosen.choice.clicked = true;
+      return await this.forgettingField(window, () =>
+        this.act("press_key", {
+          ...this.target(window),
+          key: combo.key,
+          ...(combo.modifiers.length > 0 ? { modifiers: combo.modifiers } : {}),
+          delivery_mode: delivery,
+        }),
+      );
     });
   }
 

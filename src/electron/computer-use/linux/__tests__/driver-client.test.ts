@@ -1,7 +1,7 @@
 import { EventEmitter } from "events";
 import { PassThrough } from "stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LinuxDriverClient, driverEnvironment } from "../driver-client";
+import { LinuxDriverClient, driverEnvironment, requestTimeoutMs } from "../driver-client";
 
 type Any = any; // oxlint-disable-line typescript-eslint/no-explicit-any
 
@@ -105,6 +105,22 @@ describe("LinuxDriverClient", () => {
     await vi.advanceTimersByTimeAsync(20_000);
     await settled;
     expect(client.isRunning()).toBe(false);
+  });
+
+  it("waits for long text for as long as the driver may type it", async () => {
+    vi.useFakeTimers();
+    const { client } = makeDriver();
+    await client.start();
+    const failed = vi.fn();
+    // The driver allows itself 12 seconds and 40 ms for each character: 52 seconds here.
+    void client.call("type_text", { text: "a".repeat(1_000) }, true).catch(failed);
+    await vi.advanceTimersByTimeAsync(52_000);
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(failed).toHaveBeenCalledWith(expect.objectContaining({ code: "outcome_unknown" }));
+    // It also pauses each time the text changes between ASCII and other characters.
+    expect(requestTimeoutMs({ text: "aä".repeat(500) })).toBeGreaterThan(12_000 + 40_000 + 100_000);
+    expect(requestTimeoutMs({ text: "" })).toBe(20_000);
   });
 
   it("reports a driver that ends by itself", async () => {

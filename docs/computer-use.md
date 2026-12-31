@@ -216,7 +216,7 @@ CoWork OS asks before it looks at an app for the first time in a task, and then 
 - **Never sent:** combinations that close or switch windows or that desktops keep for themselves: everything with the Super key, everything with `Ctrl+Alt`, `Alt` with a function key, `Alt+Tab` and `Ctrl+Q`.
 - **Stop** in the session always works. **Esc** does too when the agent may use your keyboard and mouse. With **Background only**, which is the default, and on Wayland it never uses them, so Esc stays yours.
 - **Stopping** ends typing in the background at once. With your keyboard, up to 40 characters that are already on their way still arrive.
-- **Password fields** are never typed into when the app marks them as such, as most do. Enter those yourself.
+- **Password fields** are never typed into when the app marks them as such, as most do. That includes single keys, pasting, and text with a tab or line break that could move on to one. Enter those yourself.
 - **Always allow** is offered only for apps with an entry in the app menu that the system installed and only an administrator can change: packages, Flatpak apps installed for all users, and snaps. Programs and Flatpak apps in your own folders, scripts, apps that run in Python or another interpreter, and password managers, terminals, code editors, file managers and settings apps are asked about in each task.
 - The driver is [Cua Driver](https://github.com/trycua/cua) (MIT licence), at a fixed version. CoWork OS checks its SHA-256 before each start, runs it only while a task uses computer use, and talks to it directly, without a network port. Its telemetry is off.
 

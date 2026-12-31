@@ -180,6 +180,35 @@ async function checkX11() {
   await sleep(400);
   check("the form got the text", form.said.trim() === "Ada", form.said.trim());
 
+  const names = open(
+    "zenity",
+    "--forms",
+    "--text=Who?",
+    "--add-entry=First",
+    "--add-entry=Last",
+    "--add-password=Secret",
+  );
+  await sleep(1_200);
+  savePicture("form", await tools.screenshot({ app: "zenity" }));
+  await tools.click(200, 62);
+  await tools.typeText("Ada");
+  const next = await attempt(() => tools.pressKeys(["tab"]));
+  const last = await attempt(() => tools.typeText("Lovelace"));
+  savePicture("form-typed", last.result);
+  // Written into the field without keys, so the tab stays in it.
+  const onward = await attempt(() => tools.typeText("x\ty"));
+  await attempt(() => tools.pressKeys(["tab"]));
+  const letter = await attempt(() => tools.pressKeys(["s"]));
+  check("a single key is refused in a password field", /password/.test(letter.error), letter.error);
+  await attempt(() => tools.click(202, 176));
+  await sleep(400);
+  check(
+    "text after Tab goes to the next field, and nothing to the password",
+    names.said.trimEnd() === "Ada|Lovelacex\ty|",
+    [JSON.stringify(names.said), next.error, last.error, onward.error].filter(Boolean).join(" "),
+  );
+  names.kill();
+
   open("zenity", "--password");
   await sleep(1_200);
   await tools.screenshot({ app: "zenity" });

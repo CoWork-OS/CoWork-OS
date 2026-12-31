@@ -421,14 +421,6 @@
     "src/renderer/styles/browser-workbench.css": 1,
     "src/renderer/styles/index.css": 49
   },
-  "daemon-in-repository": {
-    "scripts/qa/bot-browser-approval-revision-smoke.mjs": 1,
-    "scripts/qa/bot-final-acceptance.mjs": 1,
-    "scripts/qa/bot-node-responsibility-execution-smoke.mjs": 1,
-    "scripts/qa/bot-responsibility-schedule-smoke.mjs": 1,
-    "scripts/qa/smoke-browser-preview.mjs": 2,
-    "scripts/qa/smoke-daemon-bot-desktop.cjs": 1
-  },
   "windows-npm-spawn": {
     "scripts/dev_start.mjs": 2,
     "scripts/dev_with_logs.mjs": 1,

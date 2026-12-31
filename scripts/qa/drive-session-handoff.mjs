@@ -66,6 +66,7 @@ export async function driveHandoffDestination({ profile, model }, source, option
     COWORK_BOOTSTRAP_WORKSPACE_PATH: workspace,
     COWORK_DISABLE_OS_KEYCHAIN: "1",
     COWORK_IMPORT_ENV_SETTINGS: "0",
+    COWORK_SKIP_ENV_FILE: "1",
     COWORK_BACKGROUND_AUTOSTART: "0",
     COWORK_DISABLE_UPDATE_CHECK: "1",
     COWORK_CONTROL_PLANE_HOST: "127.0.0.1",

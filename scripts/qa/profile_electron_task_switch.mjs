@@ -791,6 +791,7 @@ async function launchApp(options, logs) {
   if (options.profileMode === "fixture") {
     fixtureProfile = createFixtureUserDataDir(options);
     env.COWORK_USER_DATA_DIR = fixtureProfile.userDataDir;
+    env.COWORK_SKIP_ENV_FILE = "1";
     delete env.COWORK_PROFILE;
     delete env.COWORK_PROFILE_ID;
   }

@@ -1143,6 +1143,7 @@ try {
         ...env,
         NODE_ENV: "development",
         COWORK_USER_DATA_DIR: profile,
+        COWORK_SKIP_ENV_FILE: "1",
         COWORK_DEV_SERVER_URL: `http://127.0.0.1:${port}`,
         COWORK_PROFILE_RUN: "1",
         COWORK_PROFILE_QUIET: "1",

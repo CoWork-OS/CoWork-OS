@@ -43,6 +43,7 @@ const env = {
   COWORK_STARTUP_QUIET: "1",
   COWORK_TEST_HIDE_MAIN_WINDOW: "1",
   COWORK_IMPORT_ENV_SETTINGS: "0",
+  COWORK_SKIP_ENV_FILE: "1",
   COWORK_CONTROL_PLANE_HOST: "127.0.0.1",
 };
 Object.assign(process.env, env);

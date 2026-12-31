@@ -202,6 +202,7 @@ try {
       COWORK_WEB_PUBLIC_ORIGIN: origin,
       COWORK_WEB_TRUSTED_PROXY_ADDRESSES: "127.0.0.1",
       COWORK_IMPORT_ENV_SETTINGS: "1",
+      COWORK_SKIP_ENV_FILE: "1",
       COWORK_GOOGLE_WORKSPACE_EMAIL: "inbox@example.invalid",
       COWORK_GOOGLE_WORKSPACE_CLIENT_ID: "p0-synthetic-google-client",
       COWORK_GOOGLE_WORKSPACE_REFRESH_TOKEN: "p0-synthetic-google-secret",

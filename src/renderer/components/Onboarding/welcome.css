@@ -16,7 +16,7 @@
   max-width: 720px;
   /* Centered while it fits, and scrolling from the top when it doesn't. */
   margin: auto;
-  padding: 48px 0 16px;
+  padding: 48px 0 0;
   font-size: 14px;
   line-height: 1.45;
   color: var(--color-text-primary);
@@ -55,6 +55,7 @@
 }
 
 .welcome .found-accounts,
+.welcome .installed-agents,
 .welcome .found-accounts-checking {
   --found-text: var(--color-text-primary);
   --found-muted: var(--color-text-secondary);
@@ -101,39 +102,17 @@
   font-weight: 500;
 }
 
-.welcome-installed-programs {
-  margin-block: 8px;
+.installed-agents {
+  padding: 0;
+  list-style: none;
 }
 
-.welcome .welcome-installed-programs .onboarding-route-link {
-  margin-inline-start: 4px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.installed-agent-setup {
-  display: grid;
-  gap: 10px;
-  margin-top: 8px;
-  padding: 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  color: var(--color-text-secondary);
-  font-size: 13px;
-}
-
-.installed-agent-setup .claude-code-notice {
-  margin: 0;
-  padding-left: 16px;
-  font-size: inherit;
-}
-
-.installed-agent-setup .settings-description {
-  margin: 0;
-}
-
-.installed-agent-setup strong {
-  color: var(--color-text-primary);
+/* An agent's own message can be long. The rest of it is in Settings. */
+.installed-agents .welcome-row-text > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .welcome .found-accounts-text span,
@@ -341,12 +320,17 @@
   color: var(--color-error);
 }
 
+/* Start stays in view when many agents make the page longer than the window. */
 .welcome footer {
+  position: sticky;
+  bottom: -36px;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 16px;
-  padding-top: 16px;
+  padding-block: 16px;
   border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-primary);
 }
 
 .welcome footer p {
@@ -371,7 +355,7 @@
 
 @media (max-height: 880px) {
   .welcome {
-    padding-block: 18px 10px;
+    padding-block: 18px 0;
   }
 
   .welcome header {
@@ -383,7 +367,7 @@
   }
 
   .welcome footer {
-    padding-top: 12px;
+    padding-block: 12px;
   }
 }
 

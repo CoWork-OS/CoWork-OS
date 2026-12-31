@@ -33,23 +33,28 @@ export async function setupAcpPrograms({ page, events, shot }) {
   );
   await page.reload();
   const button = (name) => page.getByRole("button", { name, exact: true }).first();
-  await button("Review programs").press("Enter");
-  await button("Add Codex ACP").waitFor();
-  const panel = page.locator(".installed-agent-setup");
-  assert.match(await panel.innerText(), /separate codex-acp adapter/);
-  assert.match(await panel.innerText(), /Experimental.*muse acp/);
-  assert.match(await panel.innerText(), /agy acp/);
-  assert.match(await panel.innerText(), /Full access/);
+  const panel = page.locator(".installed-agents");
+  for (const [label, needs] of [
+    ["Muse Code", /Experimental.*muse acp/],
+    ["Antigravity", /agy acp/],
+    ["Codex ACP", /separate codex-acp adapter/],
+  ]) {
+    await button("Use " + label).press("Enter");
+    assert.match(await panel.innerText(), needs);
+    assert.match(await panel.innerText(), /only in sessions with Full access/);
+    if (label !== "Codex ACP") await button("Not now").press("Enter");
+  }
   assert.equal(
     events().some((event) => event.event === "initialize"),
     false,
   );
   await shot("discovery");
-  await button("Add Codex ACP").press("Enter");
+  await button("Turn on").press("Enter");
   await panel
-    .locator(".installed-agent-result")
-    .filter({ hasText: /Codex ACP.*is ready/ })
+    .getByRole("listitem")
+    .filter({ hasText: /Codex ACP[^]*Ready/ })
     .waitFor();
+  await page.getByText(/Codex ACP needs Full access/).waitFor();
   await button("Open workspace").waitFor();
   assert.ok(events().some((event) => event.name === "codex-acp" && event.event === "initialize"));
   await shot("onboarding");
@@ -147,13 +152,14 @@ export async function verifyAcpBranches({
     await card
       .or(main.getByText(/^Check (passed|failed)$/))
       .first()
-      .waitFor();
+      // It prepares a checkout first, which takes over 10 seconds on a busy computer.
+      .waitFor({ timeout: 30000 });
     if (await card.isVisible()) {
       assert.ok((await card.innerText()).includes(check));
       await shot("approval-" + label);
       await card.getByRole("button", { name: /^Allow once$/i }).click();
     }
-    await main.locator(".br-operation button:enabled").first().waitFor();
+    await main.locator(".br-operation button:enabled").first().waitFor({ timeout: 30000 });
     const review = await page.evaluate((id) => window.electronAPI.getMergeReview(id), ws.id);
     const candidate = review.groups
       .flatMap((group) => group.tasks)

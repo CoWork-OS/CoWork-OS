@@ -88,29 +88,8 @@ describe("the settings of added agents", () => {
     vi.stubGlobal("window", { coworkBrowserHost: true });
     expect(renderToStaticMarkup(createElement(ConnectedAgentsSettings))).toContain("desktop app");
   });
-  it("explains the installed adapters and keeps sign-in and environment configuration with them", () => {
+  it("keeps sign-in and environment configuration with the installed adapters", () => {
     const programs = ["codex-acp", "agy", "muse"] as const;
-    const onboarding = renderToStaticMarkup(
-      createElement(ConnectedAgentsSettings, {
-        onboarding: {
-          agents: [],
-          chosen: null,
-          programs: programs.map((program) => ({ program, installed: true })),
-        },
-      }),
-    );
-    for (const word of [
-      "Full access",
-      "No task is sent",
-      "Add Codex ACP",
-      "Add Antigravity",
-      "Add Muse Code",
-      "separate codex-acp adapter",
-      "agy acp",
-      "Experimental",
-      "muse acp",
-    ])
-      expect(onboarding).toContain(word);
     for (const program of programs) {
       const markup = card({
         program,

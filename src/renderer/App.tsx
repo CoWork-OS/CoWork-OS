@@ -182,10 +182,6 @@ import {
   type FirstTaskDraft,
   type OnboardingExit,
 } from "./components/Onboarding/first-task-submission";
-import {
-  firstTaskAgentConfig,
-  readFirstTaskAccess,
-} from "./components/Onboarding/first-task-access";
 import { ContextualConnectorSetup } from "./components/ContextualConnectorSetup";
 import { useContextualConnectorSetup } from "./hooks/useContextualConnectorSetup";
 import { ToastContainer } from "./components/Toast";
@@ -461,6 +457,8 @@ import { serializeTaskSurfaceKey, type TaskSurfaceKey } from "./state/task-view-
 const Onboarding = preloadableLazy(() =>
   import("./components/Onboarding").then((module) => module.Onboarding),
 );
+/** Only a first start needs this. */
+const loadFirstTaskAccess = () => import("./components/Onboarding/first-task-access");
 const LibraryPanel = preloadableLazy(() =>
   import("./components/calm/LibraryPanel").then((module) => module.LibraryPanel),
 );
@@ -7756,9 +7754,16 @@ export function App() {
     void firstTask.dispatch(command, {
       currentWorkspace: () => currentWorkspaceRef.current,
       temporaryWorkspace: () => window.electronAPI.getTempWorkspace({ createNew: true }),
-      route: async () => (await readFirstTaskAccess()).route,
+      route: async () => {
+        const { readFirstTaskAccess } = await loadFirstTaskAccess();
+        const access = await readFirstTaskAccess();
+        // Back to the start page with the reason, where another one can be chosen.
+        if (access.problem) throw new Error(access.problem);
+        return access.route;
+      },
       create: async (workspace, isSubmissionCurrent, route) => {
         const prompt = command.prompt.trim();
+        const { firstTaskAgentConfig } = await loadFirstTaskAccess();
         const access = await firstTaskAgentConfig(route);
         return handleCreateTask(
           prompt.slice(0, 80),

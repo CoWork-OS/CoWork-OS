@@ -13,6 +13,12 @@ export function announceClaudeCodeState(state: ClaudeCodeState): void {
   window.dispatchEvent(new CustomEvent<ClaudeCodeState>(CHANGED_EVENT, { detail: state }));
 }
 
+export function onClaudeCodeState(listener: (state: ClaudeCodeState) => void): () => void {
+  const onChanged = (event: Event) => listener((event as CustomEvent<ClaudeCodeState>).detail);
+  window.addEventListener(CHANGED_EVENT, onChanged);
+  return () => window.removeEventListener(CHANGED_EVENT, onChanged);
+}
+
 /** Keeps the choice for new sessions, in every open composer and in the app's database. */
 export function saveClaudeCodeNewSession(
   current: ClaudeCodeState,
@@ -54,13 +60,12 @@ export function useClaudeCodeState(enabled = true): ClaudeCodeState | null {
   useEffect(() => {
     if (!enabled || !claudeCodeAvailable()) return;
     load();
-    const onChanged = (event: Event) => setState((event as CustomEvent<ClaudeCodeState>).detail);
-    window.addEventListener(CHANGED_EVENT, onChanged);
+    const stopFollowing = onClaudeCodeState(setState);
     const stop = window.electronAPI.onClaudeCodeLimits?.((limits) =>
       setState((current) => (current ? { ...current, limits } : current)),
     );
     return () => {
-      window.removeEventListener(CHANGED_EVENT, onChanged);
+      stopFollowing();
       stop?.();
     };
   }, [enabled, load]);

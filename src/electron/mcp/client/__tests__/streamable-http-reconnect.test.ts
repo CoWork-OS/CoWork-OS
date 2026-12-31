@@ -172,6 +172,50 @@ describe("Streamable HTTP connection loss", () => {
     await expect(connection.callTool("echo")).resolves.toBeTruthy();
   });
 
+  it("keeps trying while the server is still starting", async () => {
+    await open();
+    server.sessions.clear();
+    server.next.set("initialize", { status: 502, body: "starting up" });
+
+    await expect(connection.callTool("echo")).rejects.toThrow("MCP_TOOL_OUTCOME_UNCONFIRMED");
+    await expect.poll(() => statuses.at(-1)).toBe("connected");
+
+    expect(statuses.filter((status) => status === "reconnecting")).toHaveLength(2);
+    await expect(connection.callTool("echo")).resolves.toBeTruthy();
+  });
+
+  it("gives up after the allowed number of attempts", async () => {
+    await open();
+    server.sessions.clear();
+    connection.on("status_changed", (status) => {
+      if (status === "connecting") server.next.set("initialize", { status: 502, body: "down" });
+    });
+    await expect(connection.callTool("echo")).rejects.toThrow("MCP_TOOL_OUTCOME_UNCONFIRMED");
+
+    const attempts = () => statuses.filter((status) => status === "connecting").length;
+    await expect.poll(attempts).toBe(3);
+    await settle();
+    expect(attempts()).toBe(3);
+    expect(statuses.at(-1)).toBe("error");
+  });
+
+  it.each([
+    ["when the server asks to sign in again", 401, undefined],
+    ["once a new connection takes its place", 502, () => connection.stopReconnecting()],
+  ])("makes no further attempt %s", async (_when, status, onFailure) => {
+    await open();
+    server.sessions.clear();
+    server.next.set("initialize", { status, body: "no" });
+    connection.on("status_changed", (next) => {
+      if (next === "error") onFailure?.();
+    });
+
+    await expect(connection.callTool("echo")).rejects.toThrow("MCP_TOOL_OUTCOME_UNCONFIRMED");
+    await expect.poll(() => statuses.at(-1)).toBe("error");
+    await settle();
+    expect(statuses).toEqual(["reconnecting", "connecting", "error"]);
+  });
+
   it("needs no reconnect after an outage when the server keeps no session", async () => {
     server.stateful = false;
     await open();

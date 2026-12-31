@@ -299,6 +299,8 @@ export class MCPClientManager extends EventEmitter {
         logger.debug(`Server ${serverId} already connected`);
         return;
       }
+      // Its next attempt would open a second connection beside the new one.
+      existing.stopReconnecting();
     }
 
     // Get server config

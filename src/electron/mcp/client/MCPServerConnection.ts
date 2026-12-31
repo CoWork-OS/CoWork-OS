@@ -1116,7 +1116,9 @@ export class MCPServerConnection extends EventEmitter {
         await this.connect();
       } catch (error) {
         logger.error("Reconnect failed:", error);
-        // connect() will handle further reconnection attempts
+        // Signing in again needs the person, so another attempt cannot help.
+        if (this.intentionalDisconnect || isLikelyIntegrationAuthError(error)) return;
+        if (this.reconnectAttempts < this.maxReconnectAttempts) this.scheduleReconnect();
       }
     }, delay);
   }
@@ -1131,6 +1133,12 @@ export class MCPServerConnection extends EventEmitter {
     // Add some jitter (±20%)
     const jitter = delay * 0.2 * (Math.random() - 0.5);
     return Math.round(delay + jitter);
+  }
+
+  /** Give up on this connection, for example because a new one takes its place. */
+  stopReconnecting(): void {
+    this.intentionalDisconnect = true;
+    this.cancelReconnect();
   }
 
   /**

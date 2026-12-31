@@ -57,7 +57,8 @@ describe("fleet SSH authentication transport", () => {
     await expect(manager.connectDevice(device)).rejects.toThrow("tunnel failed");
     expect(state.configs).toHaveLength(0);
     expect(state.connectClient).not.toHaveBeenCalled();
-    expect(manager.getStatus(device.id).state).toBe("error");
+    expect(manager.getStatus(device.id).state).toBe("reconnecting");
+    manager.disconnectAll();
   });
   it("does not create a client after disconnect during tunnel startup", async () => {
     let ready!: () => void;

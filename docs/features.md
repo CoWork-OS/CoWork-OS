@@ -1603,9 +1603,8 @@ Customize agent behavior via Settings or conversation:
 
 | Visual Style | Description                                                     |
 | ------------ | --------------------------------------------------------------- |
-| **Modern**   | Refined non-terminal UI style with rounded components (default) |
-| **Terminal** | CLI-inspired interface with prompt-style visuals                |
-| **Calm**     | Opt-in cool-neutral style with a Home screen Ask / Do switch, the Today stack of decisions on Home, simplified sidebar, and the Work, Team, Library and Build views |
+| **Calm**     | Cool-neutral style with a Home screen Ask / Do switch, the Today stack of decisions on Home, simplified sidebar, and the Work, Team, Library and Build views (default) |
+| **Modern**   | Rounded components with the accent color on buttons and selections |
 
 | Color Mode | Description                                   |
 | ---------- | --------------------------------------------- |

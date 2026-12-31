@@ -1,0 +1,236 @@
+/* Settings > Appearance: the pictures of the color modes and styles, and the accent colors. */
+.appearance-looks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px 40px;
+}
+
+.appearance-looks > .settings-group {
+  margin-top: 0;
+}
+
+.look-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 8px;
+}
+
+.look-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-secondary);
+  font: 500 12px/1.4 var(--font-ui);
+  cursor: pointer;
+  overflow: visible;
+}
+
+.look-option:hover,
+.look-option[aria-pressed="true"] {
+  color: var(--color-text-primary);
+}
+
+/* One ring at a time: the choice is marked in ink, keyboard focus in the accent. */
+.look-option:focus-visible {
+  outline: none;
+}
+
+.look-preview {
+  position: relative;
+  display: block;
+  width: 140px;
+  height: 88px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--color-border);
+  overflow: hidden;
+  transition: box-shadow 0.15s ease;
+}
+
+.look-option:hover .look-preview {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-text-primary) 32%, transparent);
+}
+
+.look-option[aria-pressed="true"] .look-preview {
+  box-shadow: 0 0 0 2px var(--color-text-primary);
+}
+
+.look-option:focus-visible .look-preview {
+  box-shadow: 0 0 0 2px var(--color-accent);
+}
+
+.look-window {
+  --look-frame: #17181b;
+  --look-main: #222327;
+  --look-line: rgba(255, 255, 255, 0.2);
+  --look-edge: rgba(255, 255, 255, 0.12);
+  --look-button: rgba(255, 255, 255, 0.75);
+  position: absolute;
+  inset: 0;
+  display: flex;
+  background: var(--look-frame);
+}
+
+.look-window.light,
+.theme-light .look-window:is(.calm, .modern) {
+  --look-frame: #f3f4f6;
+  --look-main: #ffffff;
+  --look-line: rgba(20, 22, 28, 0.16);
+  --look-edge: rgba(20, 22, 28, 0.1);
+  --look-button: rgba(20, 22, 28, 0.75);
+}
+
+/* System: the light window with the dark one over its right half. */
+.look-window + .look-window {
+  clip-path: inset(0 0 0 50%);
+}
+
+.look-sidebar,
+.look-main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.look-sidebar {
+  width: 38px;
+  padding: 13px 8px;
+}
+
+.look-main {
+  position: relative;
+  flex: 1;
+  padding: 13px 12px;
+  background: var(--look-main);
+}
+
+.look-window i {
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--look-line);
+}
+
+.look-sidebar i:last-child {
+  width: 65%;
+}
+
+.look-main i:first-child {
+  width: 72%;
+}
+
+.look-main i:nth-child(2) {
+  width: 48%;
+}
+
+.look-composer {
+  position: absolute;
+  inset: auto 10px 10px;
+  height: 18px;
+  border: 1px solid var(--look-edge);
+  border-radius: 7px;
+}
+
+.look-composer::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--look-button);
+}
+
+/* Calm: the conversation is a rounded card on a quiet frame. */
+.look-window.calm .look-main {
+  margin: 6px 6px 6px 0;
+  padding: 10px 10px;
+  border-radius: 7px;
+  box-shadow: 0 0 0 1px var(--look-edge);
+}
+
+.look-window.calm .look-composer {
+  inset: auto 7px 7px;
+}
+
+/* Modern: edge to edge with a hairline, and the accent color on what you press. */
+.look-options .look-window.modern {
+  --look-frame: var(--look-main);
+  --look-button: var(--swatch);
+}
+
+.look-window.modern .look-main {
+  border-left: 1px solid var(--look-edge);
+}
+
+.look-window.modern .look-sidebar i:first-child {
+  background: var(--swatch);
+}
+
+.accent-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.accent-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--swatch);
+  cursor: pointer;
+  transition: box-shadow 0.15s ease;
+}
+
+.accent-swatch:hover {
+  box-shadow:
+    0 0 0 2px var(--color-bg-primary),
+    0 0 0 3px var(--color-text-muted);
+}
+
+.accent-swatch[aria-pressed="true"] {
+  box-shadow:
+    0 0 0 2px var(--color-bg-primary),
+    0 0 0 4px var(--swatch);
+}
+
+.accent-swatch:focus-visible {
+  outline: 2px solid var(--color-text-primary);
+  outline-offset: 4px;
+}
+
+/* On the page for the chosen color, and on each swatch for its own. */
+[data-accent="cyan"] {
+  --swatch: #14bfdb;
+}
+[data-accent="blue"] {
+  --swatch: #3b76ee;
+}
+[data-accent="purple"] {
+  --swatch: #8b5cf6;
+}
+[data-accent="pink"] {
+  --swatch: #e64f97;
+}
+[data-accent="rose"] {
+  --swatch: #ee4561;
+}
+[data-accent="orange"] {
+  --swatch: #f27a2c;
+}
+[data-accent="green"] {
+  --swatch: #1db47f;
+}
+[data-accent="teal"] {
+  --swatch: #1cb5a5;
+}
+[data-accent="coral"] {
+  --swatch: #f46565;
+}

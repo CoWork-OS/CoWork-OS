@@ -834,7 +834,7 @@ export function installBrowserHostBridge(
     const local = readBrowserAppearance(appearanceStorageKey);
     return {
       themeMode: "system",
-      visualTheme: "warm",
+      visualTheme: "calm",
       accentColor: "blue",
       uiDensity: "focused",
       timelineVerbosity: "summary",
@@ -2435,7 +2435,6 @@ function sanitizeBrowserAppearance(value: Record<string, unknown>): Partial<Appe
     result.themeMode = value.themeMode;
   }
   if (
-    value.visualTheme === "terminal" ||
     value.visualTheme === "warm" ||
     value.visualTheme === "oblivion" ||
     value.visualTheme === "calm"

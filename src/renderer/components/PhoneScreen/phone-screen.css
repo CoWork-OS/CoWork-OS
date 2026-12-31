@@ -126,7 +126,7 @@
   padding: 4px;
   border: 1px solid var(--color-border);
   border-radius: 10px;
-  /* The raised color is see-through in the warm and terminal themes when dark. */
+  /* The raised color is see-through in the Modern theme when dark. */
   background: linear-gradient(var(--color-bg-elevated), var(--color-bg-elevated))
     var(--color-bg-primary);
   box-shadow: var(--shadow-lg);

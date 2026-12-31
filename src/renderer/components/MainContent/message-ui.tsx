@@ -561,28 +561,6 @@ export const MessageSpeakButton = memo(function MessageSpeakButton({
   );
 });
 
-export const normalizeCommitmentText = (value: unknown): string | null => {
-  if (typeof value === "string") {
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
-  }
-
-  if (!value || typeof value !== "object") return null;
-  const entry = value as { text?: unknown; title?: unknown; name?: unknown };
-  const textValue =
-    typeof entry.text === "string"
-      ? entry.text
-      : typeof entry.title === "string"
-        ? entry.title
-        : typeof entry.name === "string"
-          ? entry.name
-          : null;
-
-  if (!textValue) return null;
-  const trimmed = textValue.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
 export function UserMessageText({
   text,
   integrationMentions,

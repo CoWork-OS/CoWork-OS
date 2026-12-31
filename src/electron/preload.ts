@@ -4691,6 +4691,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   connectDevice: (deviceId: string) => ipcRenderer.invoke(IPC_CHANNELS.DEVICE_CONNECT, deviceId),
   disconnectDevice: (deviceId: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.DEVICE_DISCONNECT, deviceId),
+  retryDeviceConnections: () => ipcRenderer.invoke(IPC_CHANNELS.DEVICE_RETRY_CONNECTIONS),
   deviceProxyRequest: (request: DeviceProxyRequest) =>
     ipcRenderer.invoke(IPC_CHANNELS.DEVICE_PROXY_REQUEST, request),
 
@@ -8285,7 +8286,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   // Appearance Settings
   getAppearanceSettings: () => Promise<{
     themeMode: "light" | "dark" | "system";
-    visualTheme: "terminal" | "warm" | "oblivion" | "calm";
+    visualTheme: "warm" | "oblivion" | "calm";
     transparencyEffectsEnabled?: boolean;
     accentColor:
       | "cyan"
@@ -8323,7 +8324,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   logRendererPerf: (payload: unknown) => Promise<{ success: boolean }>;
   saveAppearanceSettings: (settings: {
     themeMode?: "light" | "dark" | "system";
-    visualTheme?: "terminal" | "warm" | "oblivion" | "calm";
+    visualTheme?: "warm" | "oblivion" | "calm";
     transparencyEffectsEnabled?: boolean;
     accentColor?:
       | "cyan"
@@ -9049,6 +9050,8 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   disconnectDevice: (
     deviceId: string,
   ) => Promise<{ ok: boolean; status?: RemoteGatewayStatus; error?: string }>;
+  /** Try the paired computers that are out of reach now instead of at their next try. */
+  retryDeviceConnections: () => Promise<{ ok: boolean }>;
   deviceProxyRequest: (
     request: DeviceProxyRequest,
   ) => Promise<{ ok: boolean; payload?: unknown; error?: string }>;

@@ -1155,8 +1155,7 @@ const handlers: Record<string, ToolHandler> = {
       throw new RejectedUpdateError(
         "Create an open case first. Closure requires independent evidence.",
       );
-    return;
-    buildEnvelope(await client.createTicket({ ticket: args.ticket }));
+    return buildEnvelope(await client.createTicket({ ticket: args.ticket }));
   },
   [`${CONNECTOR_PREFIX}.update_ticket`]: async (args, context) => {
     const object = "ticket";

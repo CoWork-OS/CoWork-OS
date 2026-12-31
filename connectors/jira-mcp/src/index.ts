@@ -154,15 +154,32 @@ class JiraClient {
 
   async searchIssues(
     jql: string,
-    startAt?: number,
+    cursor?: string,
     maxResults?: number,
     fields?: string[],
   ): Promise<RequestResult> {
     const payload: Record<string, any> = { jql };
-    if (startAt !== undefined) payload.startAt = startAt;
     if (maxResults !== undefined) payload.maxResults = maxResults;
     if (fields && fields.length > 0) payload.fields = fields;
+    if (this.isCloud()) {
+      // Jira Cloud removed "search". Its replacement returns only issue ids unless asked for more.
+      payload.fields ??= ["*navigable"];
+      if (cursor) payload.nextPageToken = cursor;
+      return this.requestJson("POST", "search/jql", payload);
+    }
+    const startAt = parseCursor(cursor);
+    if (startAt !== undefined) payload.startAt = startAt;
     return this.requestJson("POST", "search", payload);
+  }
+
+  /** Self-hosted Jira has no version 3 API and still searches with "search". */
+  private isCloud(): boolean {
+    return (
+      this.config.apiVersion === "3" ||
+      /^https:\/\/([^/]+\.atlassian\.net|api\.atlassian\.com)(\/|$)/i.test(
+        this.config.baseUrl ?? "",
+      )
+    );
   }
 
   async createIssue(payload: Record<string, any>): Promise<RequestResult> {
@@ -362,6 +379,7 @@ function numberHeader(value: string | null): number | undefined {
 
 function deriveNextCursor(data: any): string | undefined {
   if (!data || typeof data !== "object") return undefined;
+  if (typeof data.nextPageToken === "string" && data.isLast !== true) return data.nextPageToken;
   if (
     typeof data.startAt === "number" &&
     typeof data.maxResults === "number" &&
@@ -1062,7 +1080,7 @@ const tools: MCPTool[] = [
           items: { type: "string" },
         },
         limit: { type: "number", description: "Max results per page" },
-        cursor: { type: "string", description: "Pagination cursor (startAt number)" },
+        cursor: { type: "string", description: "Cursor from the previous page" },
         requestId: { type: "string", description: "Optional request id for tracing" },
       },
       required: ["jql"],
@@ -1341,8 +1359,7 @@ const handlers: Record<string, ToolHandler> = {
     return buildEnvelope(result, args.requestId);
   },
   [`${CONNECTOR_PREFIX}.search_issues`]: async (args) => {
-    const startAt = parseCursor(args.cursor);
-    const result = await client.searchIssues(args.jql, startAt, args.limit, args.fields);
+    const result = await client.searchIssues(args.jql, args.cursor, args.limit, args.fields);
     return buildEnvelope(result, args.requestId);
   },
   [`${CONNECTOR_PREFIX}.create_issue`]: async (args, context) => {
@@ -1370,7 +1387,7 @@ const handlers: Record<string, ToolHandler> = {
             const quoted = (value: string) => `"${value.replace(/["\\]/g, "\\$&")}"`;
             const found = await client.searchIssues(
               `project = ${quoted(String(args.projectKey))} AND summary ~ ${quoted(`"${summary}"`)} AND created >= -1d ORDER BY created DESC`,
-              0,
+              undefined,
               10,
               ["summary"],
             );

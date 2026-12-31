@@ -135,27 +135,22 @@ class AsanaClient {
     projectGid?: string,
     completed?: boolean,
     limit?: number,
-    offset?: string,
     fields?: string[],
   ): Promise<RequestResult> {
     const params = new URLSearchParams();
     if (fields && fields.length > 0) {
       params.set("opt_fields", fields.join(","));
     }
+    if (text) params.set("text", text);
+    if (assigneeGid) params.set("assignee.any", assigneeGid);
+    if (projectGid) params.set("projects.any", projectGid);
+    if (completed !== undefined) params.set("completed", completed ? "true" : "false");
+    if (limit !== undefined) params.set("limit", String(limit));
     const query = params.toString();
 
-    const payload: Record<string, any> = {};
-    if (text) payload.text = text;
-    if (assigneeGid) payload.assignee = assigneeGid;
-    if (projectGid) payload.projects = [projectGid];
-    if (completed !== undefined) payload.completed = completed;
-    if (limit !== undefined) payload.limit = limit;
-    if (offset) payload.offset = offset;
-
     return this.requestJson(
-      "POST",
+      "GET",
       `workspaces/${encodeURIComponent(workspaceGid)}/tasks/search${query ? `?${query}` : ""}`,
-      { data: payload },
     );
   }
 
@@ -460,8 +455,7 @@ const tools: MCPTool[] = [
         assigneeGid: { type: "string", description: "Assignee GID" },
         projectGid: { type: "string", description: "Project GID" },
         completed: { type: "boolean", description: "Filter by completion" },
-        limit: { type: "number", description: "Max tasks to return" },
-        offset: { type: "string", description: "Pagination offset" },
+        limit: { type: "number", description: "Max tasks to return (1-100, no further pages)" },
         fields: { type: "array", description: "Fields to return", items: { type: "string" } },
       },
       required: ["workspaceGid"],
@@ -519,7 +513,6 @@ const handlers: Record<string, (args: Record<string, any>) => Promise<any>> = {
         args.projectGid,
         args.completed,
         args.limit,
-        args.offset,
         args.fields,
       ),
     ),

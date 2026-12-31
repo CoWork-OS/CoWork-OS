@@ -20,6 +20,7 @@ import type {
   SSHTunnelState,
 } from "../../shared/types";
 import { parseSshHostKey, SSH_HOST_KEY_TYPES } from "../../shared/ssh-host-key";
+import { ConnectionStoppedError, Reconnector } from "./reconnector";
 
 /**
  * Reject anything OpenSSH could read as an option rather than a login name.
@@ -125,12 +126,12 @@ export function hostKeyIssueMessage(issue: SSHHostKeyIssue, host: string, pinned
 }
 
 /** Error thrown by connect() when ssh refused the server's host key. */
-export class SSHHostKeyError extends Error {
+export class SSHHostKeyError extends ConnectionStoppedError {
   constructor(
     readonly issue: SSHHostKeyIssue,
     message: string,
   ) {
-    super(message);
+    super("host_key", message);
     this.name = "SSHHostKeyError";
   }
 }
@@ -250,7 +251,6 @@ export const DEFAULT_SSH_TUNNEL_CONFIG: SSHTunnelConfig = {
   remoteBindAddress: "127.0.0.1",
   autoReconnect: true,
   reconnectDelayMs: 5000,
-  maxReconnectAttempts: 10,
   connectionTimeoutMs: 30000,
 };
 
@@ -258,19 +258,20 @@ export const DEFAULT_SSH_TUNNEL_CONFIG: SSHTunnelConfig = {
  * SSH Tunnel Manager
  *
  * Creates SSH tunnels using the system's ssh command.
- * Supports automatic reconnection and health monitoring.
+ * With `autoReconnect` a tunnel that was up and is lost is tried again until `disconnect()`, unless
+ * trying again cannot help (an untrusted host key, a refused sign-in, settings that are not valid).
  */
 export class SSHTunnelManager extends EventEmitter {
   private config: SSHTunnelConfig;
   private state: SSHTunnelState = "disconnected";
   private sshProcess: ChildProcess | null = null;
   private connectedAt: number | null = null;
-  private reconnectAttempts = 0;
-  private reconnectTimer: NodeJS.Timeout | null = null;
+  private readonly reconnector: Reconnector;
+  /** Ends the running try, so that `disconnect()` does not leave its caller waiting. */
+  private abortTry: ((error: Error) => void) | null = null;
   private healthCheckTimer: NodeJS.Timeout | null = null;
   private lastError: string | null = null;
   private lastHostKeyIssue: SSHHostKeyIssue | null = null;
-  private isShuttingDown = false;
   /** Private known_hosts directory for a pinned key; lives while ssh runs. */
   private pinnedKnownHostsDir: string | null = null;
 
@@ -280,6 +281,16 @@ export class SSHTunnelManager extends EventEmitter {
       ...DEFAULT_SSH_TUNNEL_CONFIG,
       ...config,
     };
+    this.reconnector = new Reconnector({
+      connect: () => this.doConnect(),
+      baseDelayMs: this.config.reconnectDelayMs,
+      onWaiting: (delayMs, attempt) => {
+        console.log(
+          `[SSHTunnel] Reconnecting in ${Math.round(delayMs / 1000)}s (attempt ${attempt})`,
+        );
+        this.setState("reconnecting");
+      },
+    });
   }
 
   /**
@@ -299,7 +310,7 @@ export class SSHTunnelManager extends EventEmitter {
       connectedAt: this.connectedAt ?? undefined,
       error: this.lastError ?? undefined,
       ...(this.lastHostKeyIssue ? { hostKeyIssue: this.lastHostKeyIssue } : {}),
-      reconnectAttempts: this.reconnectAttempts > 0 ? this.reconnectAttempts : undefined,
+      reconnectAttempts: this.reconnector.isRetrying ? this.reconnector.attempts : undefined,
       pid: this.sshProcess?.pid,
       localEndpoint:
         this.state === "connected" ? `ws://127.0.0.1:${this.config.localPort}` : undefined,
@@ -329,7 +340,8 @@ export class SSHTunnelManager extends EventEmitter {
 
     // Reconnect if was connected and still enabled
     if (wasConnected && this.config.enabled) {
-      this.connect();
+      // The status says why when this fails.
+      this.connect().catch(() => undefined);
     }
   }
 
@@ -342,40 +354,21 @@ export class SSHTunnelManager extends EventEmitter {
       return;
     }
 
-    if (!this.validateConfig()) {
-      const error = new Error("Invalid SSH tunnel configuration");
-      this.lastError = error.message;
-      this.setState("error");
-      throw error;
-    }
-
-    this.isShuttingDown = false;
-    this.reconnectAttempts = 0;
-    return this.doConnect();
+    this.reconnector.stop();
+    await this.doConnect();
+    if (this.config.autoReconnect) this.reconnector.hold();
   }
 
   /**
    * Disconnect the SSH tunnel
    */
   disconnect(): void {
-    this.isShuttingDown = true;
-    this.clearReconnectTimer();
+    this.reconnector.stop();
+    const abort = this.abortTry;
+    this.abortTry = null;
+    abort?.(new Error("Disconnected"));
     this.clearHealthCheckTimer();
-
-    if (this.sshProcess) {
-      console.log(`[SSHTunnel] Terminating SSH process (PID: ${this.sshProcess.pid})`);
-      this.sshProcess.kill("SIGTERM");
-
-      // Force kill after timeout
-      setTimeout(() => {
-        if (this.sshProcess && !this.sshProcess.killed) {
-          console.log("[SSHTunnel] Force killing SSH process");
-          this.sshProcess.kill("SIGKILL");
-        }
-      }, 5000);
-
-      this.sshProcess = null;
-    }
+    this.releaseProcess();
     this.removePinnedKnownHosts();
 
     this.connectedAt = null;
@@ -559,132 +552,158 @@ export class SSHTunnelManager extends EventEmitter {
     }
   }
 
+  /** One try. Rejects once, with no ssh process left running for it. */
   private async doConnect(): Promise<void> {
+    this.releaseProcess();
     this.lastHostKeyIssue = null;
-    this.setState("connecting");
-
-    return new Promise((resolve, reject) => {
-      try {
-        // A fresh private file per ssh process; the previous one (if any)
-        // belonged to a process that has exited.
-        this.removePinnedKnownHosts();
-        const pinnedDir = this.writePinnedKnownHosts();
-        this.pinnedKnownHostsDir = pinnedDir;
-        const args = this.buildSSHArgs(false, pinnedDir);
-        console.log("[SSHTunnel] Connecting:", this.maskCommand(args));
-
-        this.sshProcess = spawn("ssh", args, {
-          stdio: ["pipe", "pipe", "pipe"],
-          env: { ...process.env, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK },
-          detached: false,
-        });
-
-        let stderrBuffer = "";
-        let connected = false;
-
-        // Connection timeout
-        const connectionTimeout = setTimeout(() => {
-          if (!connected && this.sshProcess) {
-            this.sshProcess.kill("SIGTERM");
-            const error = new Error("SSH connection timeout");
-            this.lastError = error.message;
-            this.setState("error");
-            reject(error);
-          }
-        }, this.config.connectionTimeoutMs || 30000);
-
-        this.sshProcess.stderr?.on("data", (data) => {
-          const output = data.toString();
-          stderrBuffer += output;
-          this.emit("output", output);
-
-          // Check for successful connection indicators
-          if (!connected && this.isConnectionEstablished(stderrBuffer)) {
-            connected = true;
-            clearTimeout(connectionTimeout);
-            this.onConnected();
-            resolve();
-          }
-
-          // Check for authentication failures
-          if (this.isAuthFailure(stderrBuffer)) {
-            clearTimeout(connectionTimeout);
-            const detail = this.parseSSHError(stderrBuffer) || "SSH authentication failed";
-            const error = new Error(detail);
-            this.lastError = detail;
-            this.setState("error");
-            this.sshProcess?.kill("SIGTERM");
-            reject(error);
-          }
-        });
-
-        this.sshProcess.stdout?.on("data", (data) => {
-          this.emit("output", data.toString());
-        });
-
-        this.sshProcess.on("close", (code, signal) => {
-          clearTimeout(connectionTimeout);
-          // Remove only this process's file. After a quick disconnect and
-          // reconnect, a newer ssh process may already own the field, and
-          // deleting its file would make it fail host-key verification.
-          removeDirQuietly(pinnedDir);
-          if (this.pinnedKnownHostsDir === pinnedDir) this.pinnedKnownHostsDir = null;
-
-          if (connected) {
-            console.log(`[SSHTunnel] Connection closed: code=${code}, signal=${signal}`);
-            this.handleDisconnect(code, signal);
-          } else if (!this.isShuttingDown) {
-            const hostKeyIssue = classifyHostKeyFailure(stderrBuffer, this.isPinned());
-            if (hostKeyIssue) {
-              const message = hostKeyIssueMessage(
-                hostKeyIssue,
-                this.config.host.trim(),
-                this.isPinned(),
-              );
-              this.lastError = message;
-              this.lastHostKeyIssue = hostKeyIssue;
-              this.setState("error");
-              reject(new SSHHostKeyError(hostKeyIssue, message));
-              return;
-            }
-            const error = new Error(
-              this.parseSSHError(stderrBuffer) || `SSH failed with code ${code}`,
-            );
-            this.lastError = error.message;
-            this.setState("error");
-            reject(error);
-          }
-        });
-
-        this.sshProcess.on("error", (error) => {
-          clearTimeout(connectionTimeout);
-          console.error("[SSHTunnel] Process error:", error);
-          this.lastError = error.message;
-          this.setState("error");
-          this.emit("error", error);
-          reject(error);
-        });
-
-        // For tunnels, we also verify by checking if the local port becomes available
-        this.waitForLocalPort()
-          .then(() => {
-            if (!connected) {
-              connected = true;
-              clearTimeout(connectionTimeout);
-              this.onConnected();
-              resolve();
-            }
-          })
-          .catch(() => {
-            // Port check failed, but SSH might still work via stderr
-          });
-      } catch (error: Any) {
-        this.removePinnedKnownHosts();
-        this.lastError = error.message;
-        this.setState("error");
-        reject(error);
-      }
+    let abort: (error: Error) => void = () => {};
+    const aborted = new Promise<never>((_, reject) => {
+      abort = reject;
     });
+    this.abortTry = abort;
+    try {
+      if (!this.validateConfig()) {
+        throw new ConnectionStoppedError(
+          "configuration",
+          `Invalid SSH tunnel configuration: ${this.lastError}`,
+        );
+      }
+      this.setState("connecting");
+      await Promise.race([this.openTunnel(), aborted]);
+      this.abortTry = null;
+      this.onConnected();
+    } catch (cause) {
+      const error = cause instanceof Error ? cause : new Error(String(cause));
+      // After disconnect() the state and the process are no longer this try's to change.
+      if (this.abortTry === abort) {
+        this.abortTry = null;
+        this.releaseProcess();
+        this.lastError = error.message;
+        if (error instanceof SSHHostKeyError) this.lastHostKeyIssue = error.issue;
+        this.setState("error");
+      }
+      throw error;
+    }
+  }
+
+  /** Start ssh and wait until its local port answers. */
+  private openTunnel(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      // A fresh private file per ssh process; the previous one (if any)
+      // belonged to a process that has exited.
+      this.removePinnedKnownHosts();
+      const pinnedDir = this.writePinnedKnownHosts();
+      this.pinnedKnownHostsDir = pinnedDir;
+      const args = this.buildSSHArgs(false, pinnedDir);
+      console.log("[SSHTunnel] Connecting:", this.maskCommand(args));
+
+      const child = spawn("ssh", args, {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK },
+        detached: false,
+      });
+      this.sshProcess = child;
+
+      let stderrBuffer = "";
+      let connected = false;
+      const succeed = () => {
+        // Another program can listen on the port after this ssh is gone.
+        if (connected || this.sshProcess !== child) return;
+        connected = true;
+        clearTimeout(connectionTimeout);
+        resolve();
+      };
+      const fail = (error: Error) => {
+        clearTimeout(connectionTimeout);
+        reject(error);
+      };
+
+      const connectionTimeout = setTimeout(
+        () => fail(new Error("SSH connection timeout")),
+        this.config.connectionTimeoutMs || 30000,
+      );
+
+      child.stderr?.on("data", (data) => {
+        const output = data.toString();
+        this.emit("output", output);
+        if (connected) return;
+        stderrBuffer += output;
+
+        // Check for successful connection indicators
+        if (this.isConnectionEstablished(stderrBuffer)) {
+          succeed();
+        } else if (this.isAuthFailure(stderrBuffer)) {
+          fail(
+            new ConnectionStoppedError(
+              "ssh_login",
+              this.parseSSHError(stderrBuffer) || "SSH authentication failed",
+            ),
+          );
+        }
+      });
+
+      child.stdout?.on("data", (data) => {
+        this.emit("output", data.toString());
+      });
+
+      child.on("close", (code, signal) => {
+        // Remove only this process's file. After a quick disconnect and
+        // reconnect, a newer ssh process may already own the field, and
+        // deleting its file would make it fail host-key verification.
+        removeDirQuietly(pinnedDir);
+        if (this.pinnedKnownHostsDir === pinnedDir) this.pinnedKnownHostsDir = null;
+
+        if (connected) {
+          if (this.sshProcess !== child) return;
+          console.log(`[SSHTunnel] Connection closed: code=${code}, signal=${signal}`);
+          this.handleDisconnect(code, signal);
+          return;
+        }
+        const hostKeyIssue = classifyHostKeyFailure(stderrBuffer, this.isPinned());
+        fail(
+          hostKeyIssue
+            ? new SSHHostKeyError(
+                hostKeyIssue,
+                hostKeyIssueMessage(hostKeyIssue, this.config.host.trim(), this.isPinned()),
+              )
+            : new Error(this.parseSSHError(stderrBuffer) || `SSH failed with code ${code}`),
+        );
+      });
+
+      child.on("error", (error: NodeJS.ErrnoException) => {
+        console.error("[SSHTunnel] Process error:", error);
+        fail(
+          error.code === "ENOENT"
+            ? new ConnectionStoppedError(
+                "configuration",
+                "The ssh program was not found on this computer. Install OpenSSH and connect again.",
+              )
+            : error,
+        );
+      });
+
+      // For tunnels, we also verify by checking if the local port becomes available
+      this.waitForLocalPort(() => this.sshProcess === child && !connected)
+        .then(succeed)
+        .catch(() => {
+          // Port check failed, but SSH might still work via stderr
+        });
+    });
+  }
+
+  /** End the ssh process, and make sure of it if it does not leave by itself. */
+  private releaseProcess(): void {
+    const child = this.sshProcess;
+    this.sshProcess = null;
+    if (!child || child.exitCode != null || child.signalCode != null) return;
+    console.log(`[SSHTunnel] Terminating SSH process (PID: ${child.pid})`);
+    const forceKill = setTimeout(() => {
+      console.log("[SSHTunnel] Force killing SSH process");
+      child.kill("SIGKILL");
+    }, 5000);
+    forceKill.unref?.();
+    child.once("close", () => clearTimeout(forceKill));
+    child.kill("SIGTERM");
   }
 
   private isPinned(): boolean {
@@ -857,11 +876,11 @@ export class SSHTunnelManager extends EventEmitter {
     return primary;
   }
 
-  private async waitForLocalPort(): Promise<void> {
+  private async waitForLocalPort(isWaiting: () => boolean): Promise<void> {
     const maxAttempts = 30;
     const delayMs = 500;
 
-    for (let i = 0; i < maxAttempts; i++) {
+    for (let i = 0; i < maxAttempts && isWaiting(); i++) {
       if (await this.isPortOpen(this.config.localPort)) {
         return;
       }
@@ -901,7 +920,6 @@ export class SSHTunnelManager extends EventEmitter {
 
   private onConnected(): void {
     this.connectedAt = Date.now();
-    this.reconnectAttempts = 0;
     this.lastError = null;
     this.setState("connected");
     this.startHealthCheck();
@@ -914,50 +932,13 @@ export class SSHTunnelManager extends EventEmitter {
     this.sshProcess = null;
     this.connectedAt = null;
 
-    if (this.isShuttingDown) {
-      this.setState("disconnected");
-      return;
-    }
-
-    // Attempt reconnection if configured
-    if (
-      this.config.autoReconnect &&
-      code !== 0 && // Not a clean exit
-      (this.config.maxReconnectAttempts === 0 ||
-        this.reconnectAttempts < (this.config.maxReconnectAttempts || 10))
-    ) {
-      this.scheduleReconnect();
+    const reason = `SSH exited: code=${code}, signal=${signal}`;
+    if (this.config.autoReconnect) {
+      this.reconnector.lost(new Error(reason));
     } else {
       this.setState("disconnected");
-      this.emit("disconnected", `SSH exited: code=${code}, signal=${signal}`);
+      this.emit("disconnected", reason);
     }
-  }
-
-  private scheduleReconnect(): void {
-    this.setState("reconnecting");
-    this.reconnectAttempts++;
-
-    // Exponential backoff
-    const baseDelay = this.config.reconnectDelayMs || 5000;
-    const delay = Math.min(baseDelay * Math.pow(1.5, this.reconnectAttempts - 1), 60000);
-
-    console.log(
-      `[SSHTunnel] Reconnecting in ${Math.round(delay / 1000)}s (attempt ${this.reconnectAttempts})`,
-    );
-
-    this.reconnectTimer = setTimeout(() => {
-      this.doConnect().catch((error) => {
-        console.error("[SSHTunnel] Reconnection failed:", error.message);
-        if (
-          this.config.maxReconnectAttempts !== 0 &&
-          this.reconnectAttempts >= (this.config.maxReconnectAttempts || 10)
-        ) {
-          this.lastError = "Max reconnection attempts reached";
-          this.setState("error");
-          this.emit("error", new Error(this.lastError));
-        }
-      });
-    }, delay);
   }
 
   private startHealthCheck(): void {
@@ -981,13 +962,6 @@ export class SSHTunnelManager extends EventEmitter {
       this.state = state;
       console.log(`[SSHTunnel] State: ${state}${this.lastError ? ` (${this.lastError})` : ""}`);
       this.emit("stateChange", state, this.lastError ?? undefined);
-    }
-  }
-
-  private clearReconnectTimer(): void {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
     }
   }
 

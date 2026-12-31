@@ -209,6 +209,26 @@ describe("AppearanceManager settings", () => {
     expect(AppearanceManager.loadSettings().commandOutputStyle).toBe("minimal");
   });
 
+  it("starts new installs in Calm and moves the removed Terminal style there", () => {
+    expect(AppearanceManager.loadSettings().visualTheme).toBe("calm");
+
+    AppearanceManager.clearCache();
+    mocks.storedSettings = { themeMode: "dark", visualTheme: "terminal", accentColor: "purple" };
+    expect(AppearanceManager.loadSettings()).toMatchObject({
+      themeMode: "dark",
+      visualTheme: "calm",
+      accentColor: "purple",
+    });
+    // Another window from before the update can't bring it back.
+    AppearanceManager.saveSettings({ visualTheme: "terminal" as never });
+    expect(AppearanceManager.loadSettings().visualTheme).toBe("calm");
+  });
+
+  it("keeps Modern for people who have it", () => {
+    mocks.storedSettings = { themeMode: "system", visualTheme: "warm", accentColor: "cyan" };
+    expect(AppearanceManager.loadSettings().visualTheme).toBe("warm");
+  });
+
   it("keeps turn-output auto-open off by default and persists an opt-in", () => {
     mocks.storedSettings = { themeMode: "system", visualTheme: "warm", accentColor: "cyan" };
     expect(AppearanceManager.loadSettings().autoOpenTurnOutput).toBe(false);

@@ -202,46 +202,6 @@
   }
 }
 
-/* Keep the prompt and checkout in view on a short or zoomed repository start. */
-html.visual-terminal .main-body.welcome-view:has(.repository-start) {
-  justify-content: safe center;
-  align-items: safe center;
-  overflow-y: auto;
-  padding-block: 22px;
-}
-
-html.visual-terminal .welcome-content.repository-start {
-  min-width: 0;
-  max-width: 736px;
-  container-type: inline-size;
-}
-
-.repository-terminal-heading {
-  margin-bottom: 20px;
-  text-align: left;
-  color: var(--color-text);
-}
-
-.repository-terminal-heading h1 {
-  font-size: 24px;
-  margin: 0 0 6px;
-}
-
-.repository-terminal-heading p,
-.repository-placeholder {
-  font: 400 13px/1.5 var(--font-ui);
-  margin: 0;
-  color: var(--color-text-secondary);
-}
-
-.repository-placeholder {
-  position: absolute;
-  top: 50%;
-  left: 0;
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-
 .welcome-content .welcome-input-footer {
   flex-wrap: wrap;
   row-gap: 6px;

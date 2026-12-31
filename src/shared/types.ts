@@ -19,7 +19,7 @@ import { DEFAULT_OPENAI_SPEECH_VOICE, type OpenAISpeechVoice } from "./openai-vo
 
 // Theme and Appearance types
 export type ThemeMode = "light" | "dark" | "system";
-export type VisualTheme = "terminal" | "warm" | "oblivion" | "calm";
+export type VisualTheme = "warm" | "oblivion" | "calm";
 export type AccentColor =
   | "cyan"
   | "blue"
@@ -9769,6 +9769,7 @@ export const IPC_CHANNELS = {
   DEVICE_GET_SUMMARY: "device:getSummary",
   DEVICE_CONNECT: "device:connect",
   DEVICE_DISCONNECT: "device:disconnect",
+  DEVICE_RETRY_CONNECTIONS: "device:retryConnections",
   DEVICE_PROXY_REQUEST: "device:proxyRequest",
   DEVICE_LIST_TASKS: "device:listTasks",
   DEVICE_LIST_FILES: "device:listFiles",
@@ -12519,7 +12520,7 @@ export interface SSHTunnelConfig {
   autoReconnect?: boolean;
   /** Reconnect delay in milliseconds */
   reconnectDelayMs?: number;
-  /** Maximum reconnect attempts (0 = unlimited) */
+  /** Not used: a wanted tunnel is tried again without a limit. Older settings still hold it. */
   maxReconnectAttempts?: number;
   /** Connection timeout in milliseconds */
   connectionTimeoutMs?: number;
@@ -12595,7 +12596,7 @@ export interface RemoteGatewayConfig {
   autoReconnect?: boolean;
   /** Reconnect interval in milliseconds (default: 5000) */
   reconnectIntervalMs?: number;
-  /** Maximum reconnect attempts (default: 10, 0 = unlimited) */
+  /** Not used: a wanted computer is tried again without a limit. Older settings still hold it. */
   maxReconnectAttempts?: number;
   /** SSH tunnel configuration (when using SSH tunnel for connection) */
   sshTunnel?: SSHTunnelConfig;
@@ -12658,6 +12659,8 @@ export interface ManagedDevice {
   purpose: ManagedDevicePurpose;
   transport: ManagedDeviceTransport;
   status: RemoteGatewayConnectionState | "local";
+  /** With status "error": why CoWork OS stopped trying, and what to do about it. */
+  connectionError?: string;
   platform: NodePlatform;
   version?: string;
   modelIdentifier?: string;
@@ -12667,6 +12670,7 @@ export interface ManagedDevice {
   taskNodeId?: string | null;
   tags?: string[];
   config?: RemoteGatewayConfig;
+  /** The person wants this computer connected, also after a restart. Disconnect turns it off. */
   autoConnect?: boolean;
   attentionState?: ManagedDeviceAttentionState;
   activeRunCount?: number;
@@ -12763,6 +12767,8 @@ export interface RemoteGatewayStatus {
   scopes?: string[];
   /** Last error message (if state is 'error') */
   error?: string;
+  /** Why trying again was given up (if state is 'error'); other failures keep "reconnecting" */
+  stopReason?: import("./remote-connection").RemoteConnectionStopReason;
   /** Number of reconnect attempts */
   reconnectAttempts?: number;
   /** Last activity timestamp */

@@ -178,7 +178,7 @@ ssh -N -L <local-port>:127.0.0.1:<remote-port> user@remote-host
 
 ### Persistent Tunnel with autossh
 
-For automatic reconnection, use `autossh`:
+The built-in tunnel in CoWork OS reconnects by itself. For a tunnel you start yourself, use `autossh`:
 
 ```bash
 # Install autossh
@@ -331,6 +331,25 @@ Once the remote endpoint is reachable:
    - list remote workspaces
    - attach files from a remote workspace
    - inspect tasks, alerts, apps, storage, and device details
+
+#### Staying connected
+
+After **Connect**, CoWork OS keeps that computer connected, also after a restart, until you choose **Disconnect** or **Remove**. A computer that is switched off, asleep or on another network shows **Offline, trying again**. That is not an error and needs nothing from you.
+
+- CoWork OS tries again without a limit, first after about 5 seconds and later at most 5 minutes apart. Devices saved by earlier versions had a limit of 10 tries, which no longer applies.
+- It tries at once when your own computer wakes up or gets a new network address, for example from Wi-Fi or a VPN, when you open **Devices**, and when you choose **Try now** in the device's details.
+- **Stop trying**, **Disconnect** and **Remove** also end the device's SSH tunnel.
+
+CoWork OS stops only when trying again can't help, and the device's card says what to do:
+
+| Reason                                           | What to do                                                                |
+| ------------------------------------------------ | ------------------------------------------------------------------------- |
+| The computer refused the token                   | Copy its current token into the device's settings, then connect           |
+| The SSH host key is not trusted or has changed   | See [Host Keys in the Built-in Tunnel](#host-keys-in-the-built-in-tunnel) |
+| The SSH server refused the sign-in               | Check the user name and the key                                           |
+| The certificate does not match the pinned one    | Confirm the new certificate, then update the fingerprint                  |
+| The two computers use incompatible versions      | Update CoWork OS on both                                                  |
+| A setting is not valid, or a local port is taken | Correct the device's settings                                             |
 
 When you open a remote task from that tab, CoWork shows a remote-session banner so you can tell you are reviewing another machine's task history rather than the local machine's active session.
 | **TLS Fingerprint** | (Optional) Certificate pin for `wss://` connections |
@@ -537,6 +556,8 @@ curl http://127.0.0.1:18789/health
 - Changed: confirm the new key with whoever runs the server. Then remove the trusted key in the app, or remove the old entry with `ssh-keygen -R <host>` (`ssh-keygen -R "[<host>]:<port>"` for a non-22 port), and trust the new key.
 
 **Tunnel disconnects:**
+
+The built-in tunnel connects again by itself (see [Staying connected](#staying-connected)). For a tunnel you started yourself:
 
 ```bash
 # Use keep-alive options

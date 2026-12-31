@@ -90,7 +90,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   ]),
   ...at({ tab: "appearance" }, [
     { title: "Color mode", keywords: ["dark mode", "light mode", "system theme", "night"] },
-    { title: "Visual style", keywords: ["theme", "calm", "modern", "terminal"] },
+    { title: "Visual style", keywords: ["theme", "calm", "modern"] },
     { title: "Accent color", keywords: ["highlight color", "brand color"] },
     { title: "Interface font", keywords: ["typography", "font size", "text size", "bigger text"] },
     { title: "Monospace font", keywords: ["code font", "font size", "terminal font"] },

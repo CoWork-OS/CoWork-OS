@@ -30,7 +30,7 @@
 //              `whileClosed` runs before it starts again. Pass standby: true for a separate disposable profile.
 //
 // Options: --sessions=1 (how many finished sessions to start with, 0 for an empty app),
-// --theme=warm|calm|terminal, --mode=light|dark, --size=1440x900, --app=<another built checkout>,
+// --theme=warm|calm, --mode=light|dark, --size=1440x900, --app=<another built checkout>,
 // --notifications (send real system notifications; off, because a signed local Electron shows them
 // as if your own app had sent them).
 // The window stays hidden, no account or real profile is used, and nothing leaves the machine
@@ -74,7 +74,7 @@ export function readOptions(argv) {
     },
   });
   assert(positionals.length === 1, "Give one steps file: drive-desktop.mjs <steps.mjs>");
-  assert(["warm", "calm", "terminal"].includes(values.theme), "--theme is warm, calm or terminal");
+  assert(["warm", "calm"].includes(values.theme), "--theme is warm or calm");
   assert(["light", "dark"].includes(values.mode), "--mode is light or dark");
   assert(/^\d{1,3}$/.test(values.sessions), "--sessions is a number, for example 8");
   const size = /^(\d{3,4})x(\d{3,4})$/.exec(values.size);

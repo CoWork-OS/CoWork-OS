@@ -414,12 +414,6 @@ async function run({ relaunch, seeded, profile, model, shot: defaultShot }, loca
   assert.match(location, /workspace/i);
   assert.equal(await page.locator(".repository-launch").count(), 0, "Local work needs no options");
   assert.match(await first().innerText(), /Default effort/);
-  assert.equal(
-    await page
-      .locator(".welcome-content .ascii-art:visible, .welcome-content .cli-commands:visible")
-      .count(),
-    0,
-  );
   const folder = launch.locator(".workspace-dropdown-container button").first();
   for (const control of [message(), first(), checkout(), folder, launch]) await inViewport(control);
   await shot("repository-local");

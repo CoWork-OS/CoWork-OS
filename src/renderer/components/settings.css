@@ -2722,13 +2722,6 @@ button.insights-top-session:focus-visible {
   padding-inline: max(0px, calc((100% - 880px) / 2));
 }
 
-/* Appearance group labels sit below the section heading in the hierarchy. */
-.settings-page-layout .settings-content .appearance-section h4 {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--color-text-secondary);
-}
-
 /* Duplicate "Agent Security" heading under its own section header. */
 .system-security-section--agent-security .agent-security-heading h2 {
   display: none;
@@ -3871,24 +3864,10 @@ html .settings-nav-items .settings-nav-item:focus-visible {
 /* Selected option cards: an ink border on a faint tint. */
 .settings-page-layout
   .settings-content
-  :is(
-    .theme-option.selected,
-    .mode-option.selected,
-    .auth-method-tab.active,
-    .profile-settings-card.is-selected,
-    .color-swatch-btn.selected
-  ) {
+  :is(.mode-option.selected, .auth-method-tab.active, .profile-settings-card.is-selected) {
   border-color: var(--color-text-primary);
   background-color: color-mix(in srgb, var(--color-text-primary) 4%, transparent);
   box-shadow: none;
-}
-
-.settings-page-layout
-  .settings-content
-  .theme-option.selected
-  :is(.theme-option-label, .theme-option-icon),
-.settings-page-layout .settings-content .color-swatch-selected-label {
-  color: var(--color-text-primary);
 }
 
 .settings-page-layout .settings-content .llm-provider-access-label {

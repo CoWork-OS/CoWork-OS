@@ -9,6 +9,7 @@ import http from "http";
 import { WebSocketServer, WebSocket } from "ws";
 import crypto from "crypto";
 import {
+  CONTROL_PLANE_PROTOCOL_VERSION,
   Frame as _Frame,
   RequestFrame,
   FrameType,
@@ -779,6 +780,7 @@ export class ControlPlaneServer {
         clientId: client.id,
         role: "operator",
         scopes,
+        protocolVersion: CONTROL_PLANE_PROTOCOL_VERSION,
       }),
     );
 

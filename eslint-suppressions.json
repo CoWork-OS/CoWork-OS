@@ -43,9 +43,6 @@
     }
   },
   "src/electron/control-plane/ssh-tunnel.ts": {
-    "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    },
     "@typescript-eslint/no-misused-promises": {
       "count": 1
     }
@@ -460,7 +457,7 @@
   },
   "src/renderer/components/MainContent/MainContent.tsx": {
     "@typescript-eslint/no-floating-promises": {
-      "count": 8
+      "count": 7
     },
     "@typescript-eslint/no-misused-promises": {
       "count": 2

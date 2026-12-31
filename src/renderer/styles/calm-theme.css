@@ -554,27 +554,7 @@ html.visual-calm .calm-welcome .cli-input-wrapper .prompt-composer-input {
   align-self: flex-start;
 }
 
-html.visual-calm .calm-welcome .cli-rotating-placeholder {
-  top: 0;
-  transform: none;
-}
-
-/* The rotating placeholder stays while the empty composer has focus: the native caret
-   marks where typing starts, so the placeholder drops its own trailing caret. */
-html.visual-calm .calm-welcome .cli-input.input-textarea-empty-placeholder {
-  caret-color: auto;
-}
-
-html.visual-calm
-  .calm-welcome
-  .mention-autocomplete-wrapper:has(.prompt-composer-input:focus)
-  > .cli-rotating-placeholder {
-  border-right-color: transparent;
-  animation: none;
-}
-
 html.visual-calm .calm-main.calm-welcome .cli-input,
-html.visual-calm .calm-main.calm-welcome .cli-rotating-placeholder,
 html.visual-calm .calm-main.calm-welcome .welcome-input {
   font-size: 16px;
   line-height: 1.5;
@@ -1354,10 +1334,6 @@ html:root:not(.theme-light) .calm-build-composer {
 
 html:root:not(.visual-calm) .calm-build-composer {
   border-radius: 20px;
-}
-
-html:root.visual-terminal .calm-build-composer {
-  border-radius: var(--radius-md);
 }
 
 html:root .calm-build-composer textarea {
@@ -2233,10 +2209,9 @@ html.visual-calm .calm-popover-item {
   justify-content: flex-start;
 }
 
-/* The composer input and its rotating placeholder use the UI font in calm;
+/* The composer input uses the UI font in calm;
    the base styles force monospace with !important. */
 html.visual-calm .calm-main .cli-input,
-html.visual-calm .calm-main .cli-rotating-placeholder,
 html.visual-calm .calm-main .welcome-input {
   font-family: var(--font-ui) !important;
   font-size: 15.5px;
@@ -2403,7 +2378,7 @@ html.visual-calm .studio-primary:hover:not(:disabled) {
    main column actually has (sidebar and right panel included). */
 
 /* The task title reads in the UI font at every density (Full density's base
-   rule is monospace, from the terminal theme). */
+   rule is monospace). */
 html.visual-calm .calm-task .main-header-title {
   font-family: var(--font-ui);
   font-size: 14px;

@@ -582,8 +582,83 @@ describe("DEFAULT_SSH_TUNNEL_CONFIG", () => {
     expect(DEFAULT_SSH_TUNNEL_CONFIG.remoteBindAddress).toBe("127.0.0.1");
     expect(DEFAULT_SSH_TUNNEL_CONFIG.autoReconnect).toBe(true);
     expect(DEFAULT_SSH_TUNNEL_CONFIG.reconnectDelayMs).toBe(5000);
-    expect(DEFAULT_SSH_TUNNEL_CONFIG.maxReconnectAttempts).toBe(10);
+    expect(DEFAULT_SSH_TUNNEL_CONFIG.maxReconnectAttempts).toBeUndefined();
     expect(DEFAULT_SSH_TUNNEL_CONFIG.connectionTimeoutMs).toBe(30000);
+  });
+});
+
+describe("reconnecting", () => {
+  const config = { enabled: true, host: "studio", username: "me", reconnectDelayMs: 5000 };
+  type MockProcess = ReturnType<typeof createMockProcess>;
+  let processes: MockProcess[];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    processes = [];
+    mockSpawn.mockImplementation(() => {
+      const proc = createMockProcess();
+      processes.push(proc);
+      return proc;
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function openTunnel(options: Partial<SSHTunnelConfig> = {}): Promise<SSHTunnelManager> {
+    const manager = new SSHTunnelManager({ ...config, ...options });
+    const connecting = manager.connect();
+    processes[0].stderr?.emit("data", Buffer.from("Local forwarding listening"));
+    await connecting;
+    return manager;
+  }
+
+  it("keeps trying a lost tunnel past an old saved limit", async () => {
+    const manager = await openTunnel({ maxReconnectAttempts: 10 });
+    processes[0].emit("close", 255, null);
+    expect(manager.getStatus().state).toBe("reconnecting");
+
+    // Every new ssh ends at once because the other computer is off.
+    mockSpawn.mockImplementation(() => {
+      const proc = createMockProcess();
+      processes.push(proc);
+      setTimeout(() => {
+        proc.stderr?.emit("data", Buffer.from("connect to host studio: Connection refused"));
+        proc.emit("close", 255, null);
+      }, 1);
+      return proc;
+    });
+    await vi.advanceTimersByTimeAsync(3 * 60 * 60_000);
+    expect(processes.length).toBeGreaterThan(30);
+    expect(manager.getStatus().state).toBe("reconnecting");
+
+    manager.disconnect();
+    const spawned = processes.length;
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(processes).toHaveLength(spawned);
+    expect(manager.getStatus().state).toBe("disconnected");
+  });
+
+  it("stops when the server refuses the sign-in", async () => {
+    const manager = await openTunnel();
+    processes[0].emit("close", 255, null);
+    await vi.advanceTimersByTimeAsync(5000);
+    processes[1].stderr?.emit("data", Buffer.from("me@studio: Permission denied (publickey)."));
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
+    expect(processes).toHaveLength(2);
+    expect(manager.getStatus()).toMatchObject({
+      state: "error",
+      error: expect.stringContaining("Permission denied"),
+    });
+  });
+
+  it("kills an ssh process that does not leave by itself", async () => {
+    const manager = await openTunnel();
+    manager.disconnect();
+    expect(processes[0].kill).toHaveBeenCalledWith("SIGTERM");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(processes[0].kill).toHaveBeenLastCalledWith("SIGKILL");
   });
 });
 

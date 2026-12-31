@@ -179,8 +179,7 @@ import { parseUserMessageAttachmentMetadata } from "../../../shared/user-message
 import { useAgentContext } from "../../hooks/useAgentContext";
 import { useComposerPrediction } from "../../hooks/useComposerPredictions";
 import { HomeHeading, HomeWork } from "./WorkHome";
-import { useVisualStyle } from "../../hooks/useIsCalmTheme";
-import { usePositionUpdates } from "../../hooks/usePositionUpdates";
+import { useIsCalmTheme } from "../../hooks/useIsCalmTheme";
 import type { ReplayControls } from "../../hooks/useReplayMode";
 import { formatDuration, useTaskDuration } from "../../hooks/useTaskDuration";
 import { resolveInitialTaskTurnTiming } from "../../utils/task-turn-timing";
@@ -379,24 +378,7 @@ import { BotConversationHistory } from "../BotConversationHistory";
 import { CommandOutput } from "../CommandOutput";
 import { DocumentAwareFileModal } from "../DocumentAwareFileModal";
 import { IntegrationMentionIcon } from "../IntegrationMentionIcon";
-import {
-  BookIcon,
-  CalendarIcon,
-  ChartIcon,
-  ClipboardIcon,
-  CodeIcon,
-  EditIcon,
-  FileTextIcon,
-  FolderIcon,
-  GlobeIcon,
-  MessageIcon,
-  SearchIcon,
-  ShieldIcon,
-  SlidersIcon,
-  UsersIcon,
-  ZapIcon,
-  type IconProps,
-} from "../LineIcons";
+import { FolderIcon, UsersIcon } from "../LineIcons";
 import {
   PromptComposerInput,
   sessionMentionMarkdown,
@@ -406,7 +388,7 @@ import {
 import { sessionMentionCandidates, sessionMentionWhen } from "../../utils/session-mentions";
 import { isPermissionCard, isPlainApprovalCard } from "../../utils/input-request-visibility";
 import { SubAgentsStripButton, TaskStatusStrip } from "../TaskStatusStrip";
-import { ThemeIcon } from "../ThemeIcon";
+import { InlineIcon } from "../InlineIcon";
 import { BotMascot } from "../bot-mascot/BotMascot";
 import { mascotExpressionForBotConversation } from "../bot-mascot/mascot-expressions";
 
@@ -491,14 +473,11 @@ import {
 } from "./attachments";
 import { buildBotMascotLookup } from "./bot-earlier-conversations";
 import {
-  CARDS_TO_SHOW,
-  FOCUSED_CARD_POOL,
   TASK_DOMAIN_HINT,
   TASK_DOMAIN_ICON,
   TASK_DOMAIN_LABEL,
   TASK_DOMAIN_ORDER,
-  pickFocusedCards,
-} from "./focused-cards";
+} from "./task-domains";
 
 import {
   CODE_PREVIEWS_EXPANDED_KEY,
@@ -520,7 +499,6 @@ import {
   MessageCopyButton,
   UserMessageImageGallery,
   UserMessageText,
-  normalizeCommitmentText,
   summarizeQuotedAssistantMessage,
 } from "./message-ui";
 import {
@@ -907,149 +885,6 @@ export function TaskSessionLineageFooter({
       <span className="session-lineage-footer-rule" aria-hidden="true" />
     </div>
   );
-}
-
-const PLACEHOLDER_TYPE_DELAY_MS = 14;
-const PLACEHOLDER_DELETE_DELAY_MS = 8;
-const PLACEHOLDER_START_DELAY_MS = 80;
-const PLACEHOLDER_HOLD_DELAY_MS = 1200;
-const PLACEHOLDER_NEXT_DELAY_MS = 120;
-
-function usePrefersReducedMotion(): boolean {
-  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return false;
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  });
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const updatePreference = () => setPrefersReducedMotion(mediaQuery.matches);
-
-    updatePreference();
-    mediaQuery.addEventListener("change", updatePreference);
-    return () => mediaQuery.removeEventListener("change", updatePreference);
-  }, []);
-
-  return prefersReducedMotion;
-}
-
-function useTypewriterPlaceholder(phrases: string[], active: boolean): string {
-  const prefersReducedMotion = usePrefersReducedMotion();
-  // Keyed by content, not array identity: a parent re-render that rebuilds an equal list
-  // must not restart the animation from an empty placeholder.
-  const phrasesKey = phrases.filter((phrase) => phrase.trim().length > 0).join("\u0000");
-  const normalizedPhrases = useMemo(
-    () => (phrasesKey ? phrasesKey.split("\u0000") : []),
-    [phrasesKey],
-  );
-  const [displayText, setDisplayText] = useState(normalizedPhrases[0] ?? "");
-
-  useEffect(() => {
-    const firstPhrase = normalizedPhrases[0] ?? "";
-    if (!active || normalizedPhrases.length === 0 || prefersReducedMotion) {
-      setDisplayText(firstPhrase);
-      return;
-    }
-
-    let cancelled = false;
-    let timeoutId: number | null = null;
-    let phraseIndex = 0;
-    let characterIndex = 0;
-    let phase: "typing" | "holding" | "deleting" = "typing";
-
-    const schedule = (delay: number) => {
-      timeoutId = window.setTimeout(step, delay);
-    };
-
-    const step = () => {
-      if (cancelled) return;
-
-      const phrase = normalizedPhrases[phraseIndex] ?? "";
-
-      if (phase === "typing") {
-        characterIndex += 1;
-        setDisplayText(phrase.slice(0, characterIndex));
-
-        if (characterIndex < phrase.length) {
-          schedule(PLACEHOLDER_TYPE_DELAY_MS);
-          return;
-        }
-
-        if (normalizedPhrases.length === 1) return;
-
-        phase = "holding";
-        schedule(PLACEHOLDER_HOLD_DELAY_MS);
-        return;
-      }
-
-      if (phase === "holding") {
-        phase = "deleting";
-        schedule(PLACEHOLDER_DELETE_DELAY_MS);
-        return;
-      }
-
-      characterIndex -= 1;
-      setDisplayText(phrase.slice(0, Math.max(characterIndex, 0)));
-
-      if (characterIndex > 0) {
-        schedule(PLACEHOLDER_DELETE_DELAY_MS);
-        return;
-      }
-
-      phraseIndex = (phraseIndex + 1) % normalizedPhrases.length;
-      phase = "typing";
-      schedule(PLACEHOLDER_NEXT_DELAY_MS);
-    };
-
-    setDisplayText("");
-    schedule(PLACEHOLDER_START_DELAY_MS);
-
-    return () => {
-      cancelled = true;
-      if (timeoutId !== null) {
-        window.clearTimeout(timeoutId);
-      }
-    };
-  }, [active, normalizedPhrases, prefersReducedMotion]);
-
-  return displayText;
-}
-
-const TypewriterPlaceholder = memo(function TypewriterPlaceholder({
-  phrases,
-}: {
-  phrases: string[];
-}) {
-  const placeholder = useTypewriterPlaceholder(phrases, true);
-
-  return (
-    <span className="cli-rotating-placeholder" aria-hidden="true">
-      {placeholder}
-    </span>
-  );
-});
-
-const FOCUSED_CARD_ICONS: Record<string, (props: IconProps) => React.ReactElement> = {
-  edit: EditIcon,
-  search: SearchIcon,
-  chart: ChartIcon,
-  folder: FolderIcon,
-  zap: ZapIcon,
-  message: MessageIcon,
-  clipboard: ClipboardIcon,
-  filetext: FileTextIcon,
-  code: CodeIcon,
-  globe: GlobeIcon,
-  book: BookIcon,
-  calendar: CalendarIcon,
-  sliders: SlidersIcon,
-  shield: ShieldIcon,
-};
-
-function renderFocusedCardIcon(iconName: string, size: number): React.ReactElement {
-  const Icon = FOCUSED_CARD_ICONS[iconName] ?? ZapIcon;
-  return <Icon size={size} />;
 }
 
 /**
@@ -1565,24 +1400,7 @@ function MainContentComponent({
     task?.id,
   ]);
 
-  const visualStyle = useVisualStyle();
-  const isCalm = visualStyle === "calm";
-  const isTerminal = visualStyle === "terminal";
-  // Terminal retains the original quick-start cards.
-  const focusedCards = useMemo(
-    () =>
-      isTerminal
-        ? pickFocusedCards(
-            window.coworkBrowserHost
-              ? FOCUSED_CARD_POOL.filter(
-                  (card) => card.action.type === "prompt" && card.id !== "discover-images",
-                )
-              : FOCUSED_CARD_POOL,
-            CARDS_TO_SHOW,
-          )
-        : [],
-    [isTerminal],
-  );
+  const isCalm = useIsCalmTheme();
   const isBrowserHost = window.coworkBrowserHost === true;
   const newLocalWorkspaceId =
     !isBrowserHost && !remoteSession && !task && !selectedTaskId ? workspace?.id : undefined;
@@ -1949,12 +1767,6 @@ function MainContentComponent({
     ],
   );
 
-  // ── Rotating placeholder prompts (persona-aware engine) ──────────────
-  const [rotatingPlaceholders, setRotatingPlaceholders] = useState<string[]>([]);
-  const placeholderDebounceRef = useRef<number | null>(null);
-  const placeholderPlaylistCacheRef = useRef<Map<string, string[]>>(new Map());
-  const placeholderRequestIdRef = useRef(0);
-
   useEffect(() => {
     setShowTaskHeaderMenu(false);
     setShowTaskAutomationModal(false);
@@ -1975,130 +1787,6 @@ function MainContentComponent({
     document.addEventListener("click", handleClickOutside);
     return () => document.removeEventListener("click", handleClickOutside);
   }, [showTaskHeaderMenu]);
-
-  // Only Terminal uses the animated prompt playlist.
-  useEffect(() => {
-    if (!isTerminal || task) return;
-    let cancelled = false;
-    const workspaceId = workspace?.id;
-    const cacheKey = workspaceId ?? "global";
-    const requestId = ++placeholderRequestIdRef.current;
-
-    const cachedPlaylist = placeholderPlaylistCacheRef.current.get(cacheKey);
-    if (cachedPlaylist !== undefined) {
-      setRotatingPlaceholders(cachedPlaylist);
-      return;
-    }
-
-    setRotatingPlaceholders([]);
-
-    if (placeholderDebounceRef.current !== null) {
-      clearTimeout(placeholderDebounceRef.current);
-    }
-
-    placeholderDebounceRef.current = window.setTimeout(() => {
-      (async () => {
-        const { detectPersonas, buildPlaceholders, buildDynamicPrompts } =
-          await import("../../utils/placeholderEngine");
-        type UserSignals = import("../../utils/placeholderEngine").UserSignals;
-
-        const [profileFacts, recentTaskTitles, topSkills, pluginPrompts, openCommitments] =
-          await Promise.all([
-            // 1. User profile facts
-            (async () => {
-              try {
-                const p = await window.electronAPI.getUserProfile();
-                return (p?.facts ?? []).map((f) => ({ category: f.category, value: f.value }));
-              } catch {
-                return [];
-              }
-            })(),
-            // 2. Recent completed task titles
-            (async () => {
-              try {
-                const wsId = workspaceId;
-                if (!wsId || wsId.startsWith("__temp_workspace__")) return [];
-                const acts = await window.electronAPI.listActivities({
-                  workspaceId: wsId,
-                  activityType: "task_completed",
-                  limit: 15,
-                });
-                return Array.isArray(acts)
-                  ? acts.map((a) => (typeof a?.title === "string" ? a.title : "")).filter(Boolean)
-                  : [];
-              } catch {
-                return [];
-              }
-            })(),
-            // 3. Top skills from usage insights
-            (async () => {
-              try {
-                const wsId = workspaceId;
-                if (!wsId || wsId.startsWith("__temp_workspace__")) return [];
-                const insights = await window.electronAPI.getUsageInsights(wsId, 30);
-                return Array.isArray(insights?.topSkills)
-                  ? insights.topSkills.map((s: { skill: string }) => s.skill)
-                  : [];
-              } catch {
-                return [];
-              }
-            })(),
-            // 4. Plugin pack "try asking" prompts
-            (async () => {
-              try {
-                const packs = await window.electronAPI.listPluginPacks();
-                if (!Array.isArray(packs)) return [];
-                const out: string[] = [];
-                for (const p of packs) {
-                  if (p?.enabled && Array.isArray(p.tryAsking) && p.tryAsking.length > 0) {
-                    for (const prompt of p.tryAsking) {
-                      if (typeof prompt === "string") out.push(prompt);
-                    }
-                  }
-                }
-                return out;
-              } catch {
-                return [];
-              }
-            })(),
-            // 5. Open commitments
-            (async () => {
-              try {
-                const items = await window.electronAPI.getOpenCommitments(5);
-                if (!Array.isArray(items)) return [];
-                return items.map(normalizeCommitmentText).filter((c): c is string => c !== null);
-              } catch {
-                return [];
-              }
-            })(),
-          ]);
-
-        if (cancelled || requestId !== placeholderRequestIdRef.current) return;
-
-        const signals: UserSignals = {
-          profileFacts,
-          recentTaskTitles,
-          topSkills,
-          pluginPrompts,
-          openCommitments,
-        };
-
-        const personaResult = detectPersonas(signals);
-        const dynamicPrompts = buildDynamicPrompts(signals);
-        const playlist = buildPlaceholders(personaResult, dynamicPrompts, pluginPrompts);
-        placeholderPlaylistCacheRef.current.set(cacheKey, playlist);
-        setRotatingPlaceholders(playlist);
-      })();
-    }, 150);
-
-    return () => {
-      cancelled = true;
-      if (placeholderDebounceRef.current !== null) {
-        clearTimeout(placeholderDebounceRef.current);
-        placeholderDebounceRef.current = null;
-      }
-    };
-  }, [isTerminal, task, workspace?.id]);
 
   // Track dismissed command outputs by command session ID (persisted in localStorage)
   const [dismissedCommandOutputs, setDismissedCommandOutputs] = useState<Set<string>>(() => {
@@ -2412,7 +2100,6 @@ function MainContentComponent({
     toggle: toggleDisclosureIntent,
     setIntent: setDisclosureIntent,
   } = useTaskDisclosureIntents(task?.id, disclosureSurfaceKey);
-  const [appVersion, setAppVersion] = useState<string>("");
   const [customSkills, setCustomSkills] = useState<CustomSkill[]>([]);
   const [pluginSlashCommands, setPluginSlashCommands] = useState<PluginSlashCommandAlias[]>([]);
   const [showSkillsMenu, setShowSkillsMenu] = useState(false);
@@ -3632,14 +3319,6 @@ function MainContentComponent({
     });
   };
 
-  // Load app version
-  useEffect(() => {
-    window.electronAPI
-      .getAppVersion()
-      .then((info) => setAppVersion(info.version))
-      .catch((err) => console.error("Failed to load version:", err));
-  }, []);
-
   // Load summary/verbose timeline preference from persisted appearance settings.
   useEffect(() => {
     window.electronAPI
@@ -4697,9 +4376,6 @@ function MainContentComponent({
   }, [task?.id]);
   const mentionContainerRef = useRef<HTMLDivElement>(null);
   const mentionDropdownRef = useRef<HTMLDivElement>(null);
-  const cliInputWrapperRef = useRef<HTMLDivElement>(null);
-  const [cursorLeft, setCursorLeft] = useState<number>(0);
-  const [isCliInputFocused, setIsCliInputFocused] = useState(false);
   const [hasCliInputDomContent, setHasCliInputDomContent] = useState(false);
 
   // Auto-resize textarea; prefer direct event-path resizing to avoid an extra
@@ -4877,40 +4553,12 @@ function MainContentComponent({
   }, [inputValue, autoResizeTextarea]);
 
   // Active placeholder: rotating prompt when available, personality fallback otherwise.
-  // getPlaceholder picks at random, so pick once per personality instead of every render.
-  const getPersonalityPlaceholder = agentContext.getPlaceholder;
-  const personalityPlaceholder = useMemo(
-    () => getPersonalityPlaceholder(),
-    [getPersonalityPlaceholder],
-  );
   // Whitespace alone (a restored draft that is just a line break) reads as empty, so the
   // placeholder is not hidden behind an invisible newline. The DOM flag still covers typing
   // that has not reached inputValue yet.
   const hasCliInputContent =
     inputValue.trim().length > 0 || (hasCliInputDomContent && inputValue.length === 0);
-  const showCliPlaceholder = !hasCliInputContent && (!isTerminal || !isCliInputFocused);
-  const showCliEmptyCursor = !hasCliInputContent && isCliInputFocused && isTerminal;
-  const placeholderPlaylist = useMemo(
-    () => (rotatingPlaceholders.length > 0 ? rotatingPlaceholders : [personalityPlaceholder]),
-    [personalityPlaceholder, rotatingPlaceholders],
-  );
-
-  // Keep the empty focused cursor attached to the editable area instead of
-  // relying on theme-specific padding and prompt-width constants.
-  usePositionUpdates(
-    showCliEmptyCursor,
-    () => {
-      const inputAreaEl = mentionContainerRef.current;
-      const wrapperEl = cliInputWrapperRef.current;
-      if (!inputAreaEl || !wrapperEl) return;
-
-      const inputAreaRect = inputAreaEl.getBoundingClientRect();
-      const wrapperRect = wrapperEl.getBoundingClientRect();
-      setCursorLeft(inputAreaRect.left - wrapperRect.left);
-    },
-    mentionContainerRef,
-    cliInputWrapperRef,
-  );
+  const showCliPlaceholder = !hasCliInputContent;
 
   // Check if user is near the bottom of the scroll container
   const isNearBottom = useCallback((element: HTMLElement, threshold = 100) => {
@@ -7146,7 +6794,9 @@ function MainContentComponent({
               className="mention-autocomplete-icon"
               style={{ backgroundColor: option.color || "#64748b" }}
             >
-              <ThemeIcon emoji={option.icon || "👥"} icon={<UsersIcon size={16} />} />
+              <InlineIcon>
+                <UsersIcon size={16} />
+              </InlineIcon>
             </span>
           )}
           <div className="mention-autocomplete-details">
@@ -8854,29 +8504,26 @@ function MainContentComponent({
               </span>
             </button>
           </div>
-          {/* Terminal has a link for this below its message box. */}
-          {!isTerminal && (
-            <div className="overflow-menu-item" role="none">
-              <button
-                className="goal-mode-toggle menu-tooltip-target"
-                style={{ margin: 0 }}
-                onClick={() => {
-                  setOverflowSubmenu(null);
-                  setShowOverflowMenu(false);
-                  // The row goes with the menu, so closing the gallery returns here instead.
-                  overflowToggleBtnRef.current?.focus();
-                  setUseCasesOpen(true);
-                }}
-                data-tooltip="Finished work and prompts to start from"
-                role="menuitem"
-                data-overflow-menu-item
-              >
-                <span className="goal-mode-toggle-text">
-                  <span className="goal-mode-label">Browse examples</span>
-                </span>
-              </button>
-            </div>
-          )}
+          <div className="overflow-menu-item" role="none">
+            <button
+              className="goal-mode-toggle menu-tooltip-target"
+              style={{ margin: 0 }}
+              onClick={() => {
+                setOverflowSubmenu(null);
+                setShowOverflowMenu(false);
+                // The row goes with the menu, so closing the gallery returns here instead.
+                overflowToggleBtnRef.current?.focus();
+                setUseCasesOpen(true);
+              }}
+              data-tooltip="Finished work and prompts to start from"
+              role="menuitem"
+              data-overflow-menu-item
+            >
+              <span className="goal-mode-toggle-text">
+                <span className="goal-mode-label">Browse examples</span>
+              </span>
+            </button>
+          </div>
         </div>
       )}
       {showOverflowMenu && renderWelcomeOverflowSubmenu()}
@@ -8885,7 +8532,6 @@ function MainContentComponent({
 
   if (!task) {
     const hasToday = isCalm && homeToday !== EMPTY_HOME_TODAY;
-    const modelOnLeft = isTerminal && uiDensity !== "focused";
     const showRepository = Boolean(repository && onDraftPatch && createTask);
     const folderPicker = (
       <div className="workspace-dropdown-container launch-folder" ref={workspaceDropdownRef}>
@@ -8958,14 +8604,12 @@ function MainContentComponent({
         agents={
           agentSessions.forNewSession && { ...agentSessions.forNewSession, chosen: agentChosen }
         }
-        variant={modelOnLeft ? "button" : "label"}
-        align={modelOnLeft ? "left" : "right"}
+        variant="label"
+        align="right"
       />
     );
     return (
-      <div
-        className={`main-content${isCalm ? " calm-main calm-welcome" : ""}${isTerminal ? "" : " work-home"}`}
-      >
+      <div className={`main-content${isCalm ? " calm-main calm-welcome" : ""} work-home`}>
         {useCasesOpen && (
           <Suspense fallback={null}>
             <UseCasesGallery
@@ -8981,224 +8625,10 @@ function MainContentComponent({
           <div
             className={`welcome-content cli-style${uiDensity === "focused" ? " welcome-content-focused" : ""}${showRepository ? " repository-start" : ""}`}
           >
-            {!isTerminal && (
-              <HomeHeading
-                name={agentContext.userName}
-                returning={hasToday || homeSessions.hasRecent || homeSessions.needsYou.length > 0}
-              />
-            )}
-
-            {isTerminal && showRepository ? (
-              <div className="repository-terminal-heading">
-                <h1>New session</h1>
-                <p>{agentContext.getMessage("disclaimer")}</p>
-              </div>
-            ) : (
-              <div className="terminal-only">
-                <div className="welcome-logo">
-                  <img
-                    src="./cowork-os-sl-dark-logo.png"
-                    alt="CoWork OS"
-                    className="welcome-logo-img welcome-brand-wordmark logo-for-dark"
-                  />
-                  <img
-                    src="./cowork-os-sl-color-logo.png"
-                    alt="CoWork OS"
-                    className="welcome-logo-img welcome-brand-wordmark logo-for-light"
-                  />
-                </div>
-
-                {/* ASCII Terminal Header */}
-                <div className="cli-header">
-                  <pre className="ascii-art">{`
-  ██████╗ ██████╗ ██╗    ██╗ ██████╗ ██████╗ ██╗  ██╗      ██████╗ ███████╗
- ██╔════╝██╔═══██╗██║    ██║██╔═══██╗██╔══██╗██║ ██╔╝     ██╔═══██╗██╔════╝
- ██║     ██║   ██║██║ █╗ ██║██║   ██║██████╔╝█████╔╝      ██║   ██║███████╗
- ██║     ██║   ██║██║███╗██║██║   ██║██╔══██╗██╔═██╗      ██║   ██║╚════██║
- ╚██████╗╚██████╔╝╚███╔███╔╝╚██████╔╝██║  ██║██║  ██╗     ╚██████╔╝███████║
-  ╚═════╝ ╚═════╝  ╚══╝╚══╝  ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═╝      ╚═════╝ ╚══════╝`}</pre>
-                  <div className="cli-version">{appVersion ? `v${appVersion}` : ""}</div>
-                </div>
-
-                {/* Terminal Info */}
-                <div className="cli-info">
-                  <div className="cli-line">
-                    <span className="cli-prompt">$</span>
-                    <span className="cli-text" title={agentContext.getMessage("welcome")}>
-                      {agentContext.getMessage("welcome")}
-                    </span>
-                  </div>
-                  <div className="cli-line cli-line-secondary">
-                    <span className="cli-prompt">&gt;</span>
-                    <span className="cli-text">{agentContext.getMessage("welcomeSubtitle")}</span>
-                  </div>
-                  <div className="cli-line cli-line-disclosure">
-                    <span className="cli-prompt">#</span>
-                    <span
-                      className="cli-text cli-text-muted"
-                      title={agentContext.getMessage("disclaimer")}
-                    >
-                      {agentContext.getMessage("disclaimer")}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Quick Start */}
-            {isTerminal && !showRepository && (
-              <div className="cli-commands">
-                {uiDensity !== "focused" && (
-                  <div className="cli-commands-header">
-                    <span className="cli-prompt">&gt;</span>
-                    <span className="terminal-only">QUICK START</span>
-                    <span className="modern-only">Quick start</span>
-                  </div>
-                )}
-                {uiDensity === "focused" ? (
-                  <div className="quick-start-grid focused-cards">
-                    {focusedCards.map((card) => {
-                      const handleClick = () => {
-                        if (card.action.type === "prompt") {
-                          handleQuickAction(card.action.prompt);
-                        } else {
-                          onOpenSettings?.(card.action.tab);
-                        }
-                      };
-                      return (
-                        <button
-                          key={card.id}
-                          className={`quick-start-card ${card.category !== "task" ? "card-" + card.category : ""}`}
-                          onClick={handleClick}
-                          title={card.desc}
-                        >
-                          <ThemeIcon
-                            className="quick-start-icon"
-                            emoji={card.emoji}
-                            icon={renderFocusedCardIcon(card.iconName, 22)}
-                          />
-                          <span className="quick-start-title">{card.title}</span>
-                          <span className="quick-start-desc">{card.desc}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  <div className="quick-start-grid">
-                    <button
-                      className="quick-start-card"
-                      onClick={() =>
-                        handleQuickAction(
-                          "Let's organize the files in this folder together. Sort them by type and rename them with clear, consistent names.",
-                        )
-                      }
-                      title="Let's sort and tidy up the workspace"
-                    >
-                      <ThemeIcon
-                        className="quick-start-icon"
-                        emoji="📁"
-                        icon={<FolderIcon size={22} />}
-                      />
-                      <span className="quick-start-title">Organize files</span>
-                      <span className="quick-start-desc">Let's sort and tidy up the workspace</span>
-                    </button>
-                    <button
-                      className="quick-start-card"
-                      onClick={() =>
-                        handleQuickAction(
-                          "Let's write a document together. I'll describe what I need and we can create it.",
-                        )
-                      }
-                      title="Co-create reports, summaries, or notes"
-                    >
-                      <ThemeIcon
-                        className="quick-start-icon"
-                        emoji="📝"
-                        icon={<EditIcon size={22} />}
-                      />
-                      <span className="quick-start-title">Write together</span>
-                      <span className="quick-start-desc">
-                        Co-create reports, summaries, or notes
-                      </span>
-                    </button>
-                    <button
-                      className="quick-start-card"
-                      onClick={() =>
-                        handleQuickAction(
-                          "Let's analyze the data files in this folder together. We'll summarize the key findings and create a report.",
-                        )
-                      }
-                      title="Work through spreadsheets or data files"
-                    >
-                      <ThemeIcon
-                        className="quick-start-icon"
-                        emoji="📊"
-                        icon={<ChartIcon size={22} />}
-                      />
-                      <span className="quick-start-title">Analyze data</span>
-                      <span className="quick-start-desc">
-                        Work through spreadsheets or data files
-                      </span>
-                    </button>
-                    <button
-                      className="quick-start-card"
-                      onClick={() =>
-                        handleQuickAction(
-                          "Let's generate documentation for this project together. We can create a README, API docs, or code comments as needed.",
-                        )
-                      }
-                      title="Build documentation for the project"
-                    >
-                      <ThemeIcon
-                        className="quick-start-icon"
-                        emoji="📖"
-                        icon={<BookIcon size={22} />}
-                      />
-                      <span className="quick-start-title">Generate docs</span>
-                      <span className="quick-start-desc">Build documentation for the project</span>
-                    </button>
-                    <button
-                      className="quick-start-card"
-                      onClick={() =>
-                        handleQuickAction(
-                          "Research the top 3-5 competitors in a market I'll describe. For each, find their positioning, key features, pricing, strengths, and weaknesses. Then identify gaps I could exploit.",
-                        )
-                      }
-                      title="Analyze a market and find opportunities"
-                    >
-                      <ThemeIcon
-                        className="quick-start-icon"
-                        emoji="🏁"
-                        icon={<SearchIcon size={22} />}
-                      />
-                      <span className="quick-start-title">Research competitors</span>
-                      <span className="quick-start-desc">
-                        Analyze a market and find opportunities
-                      </span>
-                    </button>
-                    <button
-                      className="quick-start-card"
-                      onClick={() =>
-                        handleQuickAction(
-                          "Help me validate a business idea. I'll describe the concept, and you'll assess the market size, competitors, unique angle, and give a go/no-go recommendation.",
-                        )
-                      }
-                      title="Market size, competitors, and a go/no-go call"
-                    >
-                      <ThemeIcon
-                        className="quick-start-icon"
-                        emoji="💡"
-                        icon={<ZapIcon size={22} />}
-                      />
-                      <span className="quick-start-title">Validate an idea</span>
-                      <span className="quick-start-desc">
-                        Market size, competitors, and a go/no-go call
-                      </span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+            <HomeHeading
+              name={agentContext.userName}
+              returning={hasToday || homeSessions.hasRecent || homeSessions.needsYou.length > 0}
+            />
 
             {renderLlmWikiVaultPanel()}
 
@@ -9218,7 +8648,6 @@ function MainContentComponent({
               {renderModeSuggestionBar()}
               <div
                 className="cli-input-wrapper"
-                ref={cliInputWrapperRef}
                 onMouseDown={(event) => {
                   if (
                     event.target instanceof HTMLElement &&
@@ -9231,31 +8660,19 @@ function MainContentComponent({
                   promptInputRef.current?.focus();
                 }}
               >
-                <span className="cli-input-prompt">~$</span>
                 <div className="mention-autocomplete-wrapper" ref={mentionContainerRef}>
-                  {showCliPlaceholder &&
-                    (isTerminal ? (
-                      showRepository ? (
-                        <span className="repository-placeholder" aria-hidden="true">
-                          Describe the task or type / for skills…
-                        </span>
-                      ) : (
-                        <TypewriterPlaceholder phrases={placeholderPlaylist} />
-                      )
-                    ) : (
-                      <span className="work-home-placeholder" aria-hidden="true">
-                        {displayedInteractionMode.mode === "chat"
-                          ? "Ask a question or share an idea…"
-                          : displayedInteractionMode.executionOverride === "plan"
-                            ? "What would you like to plan?"
-                            : "Describe a task, drop files or type / for skills…"}
-                      </span>
-                    ))}
+                  {showCliPlaceholder && (
+                    <span className="work-home-placeholder" aria-hidden="true">
+                      {displayedInteractionMode.mode === "chat"
+                        ? "Ask a question or share an idea…"
+                        : displayedInteractionMode.executionOverride === "plan"
+                          ? "What would you like to plan?"
+                          : "Describe a task, drop files or type / for skills…"}
+                    </span>
+                  )}
                   <PromptComposerInput
                     ref={promptInputRef}
                     className={`welcome-input cli-input input-textarea${
-                      !hasCliInputContent ? " input-textarea-empty-placeholder" : ""
-                    }${
                       inputValue.length > 0 && !hasCliInputContent ? " input-whitespace-only" : ""
                     }`}
                     value={inputValue}
@@ -9273,16 +8690,11 @@ function MainContentComponent({
                     }}
                     onPaste={handlePaste}
                     onContentPresenceChange={setHasCliInputDomContent}
-                    onFocus={() => setIsCliInputFocused(true)}
-                    onBlur={() => setIsCliInputFocused(false)}
                     onCursorChange={handleInputCursorChange}
                   />
                   {renderMentionDropdown()}
                   {renderSlashDropdown()}
                 </div>
-                {showCliEmptyCursor && (
-                  <span className="cli-cursor active" style={{ left: cursorLeft }} />
-                )}
               </div>
 
               <BrowserProfileNotice
@@ -9478,7 +8890,6 @@ function MainContentComponent({
                       {renderWelcomeOverflowMenu()}
                     </>
                   )}
-                  {modelOnLeft && welcomeModel}
                 </div>
                 <div className="input-right-actions">
                   {uiDensity === "focused" ? (
@@ -9569,7 +8980,7 @@ function MainContentComponent({
                     </>
                   ) : (
                     <>
-                      {!modelOnLeft && welcomeModel}
+                      {welcomeModel}
                       {/* Skills Menu Button */}
                       <div className="skills-menu-container" ref={skillsMenuRef}>
                         <button
@@ -9871,7 +9282,7 @@ function MainContentComponent({
                 }}
               />
             )}
-            {!isTerminal && onSelectTask && (
+            {onSelectTask && (
               <HomeWork
                 sessions={homeSessions}
                 hasToday={hasToday}
@@ -9882,25 +9293,8 @@ function MainContentComponent({
               />
             )}
             {renderWelcomeTaskSuggestions()}
-            {isTerminal && (
-              <button
-                type="button"
-                className="use-cases-link use-cases-welcome-link"
-                onClick={() => setUseCasesOpen(true)}
-              >
-                See how people use CoWork OS
-              </button>
-            )}
           </div>
         </div>
-
-        {/* Suggestion hint in focused mode */}
-        {uiDensity === "focused" && isTerminal && !showRepository && (
-          <p className="welcome-hint">
-            Try: &quot;Help me organize my project files&quot; or &quot;Write a summary report
-            about...&quot;
-          </p>
-        )}
 
         {/* Modal for skills with parameters - Welcome View */}
         {selectedSkillForParams && (

@@ -14,7 +14,7 @@ CoWork talks to the agent over the [Agent Client Protocol](https://agentclientpr
 ## Set it up
 
 1. Install a supported program and sign in with it. CoWork doesn't download, bundle or update these programs. Check the [required command](#what-cowork-starts) for your version.
-2. On first start, choose **Review programs** under **Installed programs**. Later, open **Settings > AI & Models > Agents** and choose **Refresh programs** if needed. Discovery only finds the executable. It cannot verify your plan, account or the program's support for this protocol.
+2. On first start, choose **Use** beside the program, then **Turn on**. This adds it, checks it and picks it for new sessions, so go on with step 5. Later, open **Settings > AI & Models > Agents** and choose **Refresh programs** if needed. Discovery only finds the executable. It cannot verify your plan, account or the program's support for this protocol.
 3. Choose **Add** beside the program. CoWork starts it in an empty folder and asks for its version, available models and account status. No task is sent. If sign-in is required for Codex ACP, Antigravity or Muse Code, use the program in your own terminal, then choose **Check again** in Settings. Other agents can offer a sign-in command or browser flow. CoWork uses the sign-in you already have in Cursor, whose page opens in your browser only after you choose **Sign in**. Cursor also works only in folders you trust in it: if it refuses one, run `cursor-agent` in that folder in a terminal and choose to trust it. CoWork doesn't do that for you; it tells Cursor to trust only the empty folder of the check.
 4. Choose **Open workspace** if prompted. In New session or Build, open the model menu and choose the agent beside the providers, then one of its models. **Shift + Down** on the model button opens the full list. **Default** leaves the choice to the agent. Options such as reasoning effort appear when the agent offers them.
 5. Choose **Full access** in the access menu (the shield), or **Ask for approval** for OpenCode. CoWork never switches it for you.
@@ -70,7 +70,7 @@ To go on with a chat you had in the agent outside CoWork, see [Continuing a chat
 | [Kiro CLI](https://kiro.dev/docs/cli/acp/) | `kiro-cli acp` |
 | [Pi](https://github.com/svkozak/pi-acp) | `pi-acp` |
 
-**Codex ACP** requires the separately installed Agent Client Protocol adapter. It bundles a compatible Codex app server. CoWork omits the optional `CODEX_PATH` override. The ordinary `codex` command can appear as an installed helper for [delegated work](acp-acpx-integration.md). It does not satisfy the direct session check. A ChatGPT provider connection in CoWork is a separate choice.
+**Codex ACP** requires the separately installed Agent Client Protocol adapter. It bundles a compatible Codex app server. CoWork omits the optional `CODEX_PATH` override. The ordinary `codex` command is offered for [delegated work](acp-acpx-integration.md). It does not satisfy the direct session check. A ChatGPT provider connection in CoWork is a separate choice.
 
 **Antigravity** requires a CLI version that supports `agy acp`. **Muse Code** offers experimental ACP. The command can change or disappear, and some releases or configurations disable it. Check availability with `agy acp --help` or `muse acp --help` in your terminal. CoWork does not pass extra trust flags or enable unavailable features.
 

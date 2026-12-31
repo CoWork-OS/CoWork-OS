@@ -31,8 +31,8 @@ irm https://coworkosapp.com/install.ps1 | iex
 
 The macOS and Windows installers fetch the latest release from GitHub, verify its checksum, and open the app. No Git checkout or compiler is needed. If you would rather download the DMG or EXE in a browser, follow [macOS Installation](macos-installation.md) or [Windows Installation](windows-installation.md) for the one-time security prompt. For the terminal interface see the [CLI guide](cli.md); to build from source see the [development guide](development.md).
 
-First launch opens one page, **Welcome to CoWork**. Connect an AI: accounts already
-signed in on your computer are listed, and **Add more agents** has the rest. If you
+First launch opens one page, **Welcome to CoWork OS**. Connect an AI: accounts and
+agents found on your computer have one button each, and **More ways to connect** has the rest. If you
 use Claude Code or Codex, **Find my projects** brings in the folders you work in.
 Write a first task if you like, then choose **Start**. Everything on the page is
 optional, and **Personalize first** opens a longer guided setup. See [First-result onboarding](first-result-onboarding.md).

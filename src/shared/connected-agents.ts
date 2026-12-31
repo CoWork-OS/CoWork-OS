@@ -304,6 +304,19 @@ export function connectedAgentAccessFor(
   return profile.sandbox === "danger-full-access" ? "full" : null;
 }
 
+/** What to say before one program is turned on, with what is true for this one. */
+export const connectedAgentNotice = (program: ConnectedAgentKind): readonly string[] => [
+  "It runs outside CoWork OS's sandbox, with its own sign-in, settings and tools. Usage counts against its own account.",
+  ...(canAskFirst(program)
+    ? [
+        "With Ask for approval, it asks you before every change, command and web page. CoWork OS relies on it to ask.",
+      ]
+    : [
+        "It decides itself what it asks about, so it works only in sessions with Full access. CoWork OS can't see or stop what it doesn't ask about.",
+      ]),
+  "It works only on messages you send yourself in this app.",
+];
+
 export const connectedAgentAccessMessage = (name: string, program?: ConnectedAgentKind): string =>
   canAskFirst(program)
     ? `${name} runs outside CoWork OS's sandbox, so it works only with Ask for approval or Full access, without folder or site rules. Choose one of them, or pick another model.`

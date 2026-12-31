@@ -3,8 +3,14 @@ import {
   CLAUDE_CODE_RUNTIME_CONFIG,
   withClaudeCodeOptions,
 } from "../../shared/claude-code-runtime";
+import {
+  canAskFirst,
+  personalRuntimeName,
+  type ConnectedAgentKind,
+} from "../../shared/connected-agents";
 import { ONBOARDING_FIRST_TASK_OPTIONS } from "../../shared/onboarding";
 import type { LLMProviderType, Task } from "../../shared/types";
+import { ConnectedAgentsStore } from "../agent/connected-agents/settings";
 import type { TaskRepository } from "../database/repository-facades";
 
 type TaskRequest = Omit<Task, "id" | "createdAt" | "updatedAt">;
@@ -31,6 +37,8 @@ export function admitFirstTask(
   submissionId: string,
   task: TaskRequest,
   route: { currentProvider: LLMProviderType; currentModel: string },
+  addedProgram: (agentId: string) => ConnectedAgentKind | undefined = (agentId) =>
+    ConnectedAgentsStore.get(agentId)?.program,
 ) {
   const config = task.agentConfig;
   if (
@@ -49,18 +57,21 @@ export function admitFirstTask(
   }
   const runtime = config.externalRuntime;
   if (runtime) {
-    // Only the person's own Claude Code, with nothing but its model and effort chosen. Whether it
-    // may start is decided by admitClaudeCodeTurn, as for any other session.
-    if (
-      runtime.kind !== "acpx" ||
-      !isDeepStrictEqual(runtime, withClaudeCodeOptions(CLAUDE_CODE_RUNTIME_CONFIG, runtime)) ||
-      config.modelKey ||
-      config.providerType
-    ) {
+    // Only the person's own Claude Code, with nothing but its model and effort chosen, or an agent
+    // they added that can keep to Ask for approval, which is what a first task always runs with.
+    // Whether it may start is decided by admitClaudeCodeTurn or admitConnectedAgentTurn, as for any
+    // other session.
+    const allowed =
+      runtime.kind === "agent"
+        ? canAskFirst(addedProgram(runtime.agentId))
+        : isDeepStrictEqual(runtime, withClaudeCodeOptions(CLAUDE_CODE_RUNTIME_CONFIG, runtime));
+    if (!allowed || config.modelKey || config.providerType) {
       throw new Error("This submission ID requires the original onboarding access settings.");
     }
     if (config.collaborativeMode) {
-      throw new Error("Claude Code can't run a team session. Change the request, then start it.");
+      throw new Error(
+        `${personalRuntimeName(config)} can't run a team session. Change the request, then start it.`,
+      );
     }
   } else if (
     !config.modelKey ||

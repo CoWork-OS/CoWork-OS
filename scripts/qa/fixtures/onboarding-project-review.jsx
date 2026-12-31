@@ -147,6 +147,11 @@ window.electronAPI = {
   getClaudeCodeState: async () => installedClaude,
   checkClaudeCode: async () => installedClaude,
   setClaudeCodeEnabled: async () => { throw new Error("Unexpected agent change"); },
+  getConnectedAgents: async () => ({
+    agents: [],
+    chosen: null,
+    programs: installedClaude ? [{ program: "opencode", installed: true }] : [],
+  }),
   checkCodexSignIn: async () => (route === "/projects" || installedClaude ? "chatgpt" : "none"),
   listInstalledAgents: async () => (route === "/projects" || installedClaude ? ["claude", "codex"] : []),
   findProjects: async (request) => {

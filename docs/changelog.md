@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The start page gives each agent on your computer one row with one button, instead of paragraphs. **Use** says what applies to that agent, checks its account and starts new sessions in it. If you only have OpenCode, your first task can run in it with Ask for approval. Before, it needed a model or Claude Code.
 - When an agent asks to change a file, the card shows the lines it would remove and add, in color, with the buttons on top. A file that would be written whole is compared with the one you have, and a new file says so. While a card is open, nothing around it repeats that the task waits for you.
 - Steps say what they are about: "Reading total.js" while it runs, and "Couldn't read total.js" or "Ran 3 commands, 1 failed" when something didn't work. Before, a step that failed could just say "Worked".
 - A turn that went well ends with one line, its files, instead of two. **See changes** in that line opens the changes beside the conversation.

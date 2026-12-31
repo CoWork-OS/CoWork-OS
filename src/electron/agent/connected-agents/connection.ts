@@ -1,8 +1,9 @@
 /**
  * One running agent program and its conversation. It stays up for a while after a turn, because
  * some need many seconds to start; after that, or in another process, the conversation is resumed
- * by its id. CoWork offers the agent no file or terminal access of its own. Only an agent in a
- * film's crew gets something from it: the connection to the Studio's tools.
+ * by its id. CoWork offers the agent no file or terminal access of its own. An agent in a film's
+ * crew gets a connection to the Studio's tools, and one the person shares their connectors and
+ * skills with gets a connection to those.
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -136,7 +137,7 @@ export class AgentConnection {
     readonly cwd: string,
     readonly key: string,
     readonly child: ChildProcessWithoutNullStreams,
-    /** The Studio's tools for this one agent; its token must not reach a log. */
+    /** The tools CoWork offers this one agent; the token must not reach a log. */
     private readonly studio?: StudioMcpAccess,
   ) {
     live.add(this);
@@ -177,7 +178,7 @@ export class AgentConnection {
       signingIn?: boolean;
       /** `cwd` is an empty folder CoWork just made, so the agent may trust it. */
       emptyFolder?: boolean;
-      /** The session is an agent of a film's crew. */
+      /** The Studio's tools, or the person's connectors and skills. */
       studio?: StudioMcpAccess;
     } = {},
   ): Promise<AgentConnection> {
@@ -322,10 +323,15 @@ export class AgentConnection {
   }
 
   get studioServer(): string | undefined {
-    return this.studio?.name;
+    return this.studio?.offers ? undefined : this.studio?.name;
   }
 
-  /** What CoWork adds to the agent's own tools: nothing, or the Studio. */
+  /** The same for the person's connectors and skills. */
+  get sharedServer(): string | undefined {
+    return this.studio?.offers === "shared" ? this.studio.name : undefined;
+  }
+
+  /** What CoWork adds to the agent's own tools: nothing, the Studio, or what the person shares. */
   private mcpServers(): Array<Record<string, unknown>> {
     if (!this.studio) return [];
     const { name: server, http, stdio } = this.studio;

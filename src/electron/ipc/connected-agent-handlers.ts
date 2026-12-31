@@ -44,6 +44,7 @@ const updateSchema = z
     id: agentId,
     name: z.string().max(MAX_CONNECTED_AGENT_NAME).optional(),
     enabled: z.boolean().optional(),
+    sharesTools: z.boolean().optional(),
     setVariable: z
       .object({ name: z.string().max(100), value: z.string().max(MAX_AGENT_VARIABLE_VALUE) })
       .strict()

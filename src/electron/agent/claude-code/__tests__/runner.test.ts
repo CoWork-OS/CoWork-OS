@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Workspace } from "../../../../shared/types";
 import { STUDIO_TOOL_NAMES, STUDIO_TOOLS } from "../../../studio/tools";
+import { SHARED_TOOL_NAMES, sharedTools } from "../../shared-tools/definitions";
 import {
   buildAutoModeSettings,
   buildClaudeArgs,
@@ -1027,6 +1028,51 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
       await runner.cancel();
       expect((await running).stopReason).toBe("cancelled");
       expect(stopped).toBe(true);
+    });
+  });
+
+  describe("with the person's connectors and skills", () => {
+    const TOOL = "mcp__cowork__connector_call";
+    const input = { tool: "mcp_close_ticket", input: { id: "T-1" } };
+    const sharedWith = () => {
+      const call = vi.fn(async () => ({ ok: true, text: "closed" }));
+      const end = vi.fn();
+      return { call, end, getShared: vi.fn(async () => ({ tools: sharedTools(), call, end })) };
+    };
+
+    it("offers them for the turn, without a card of its own, and ends them with it", async () => {
+      steps(
+        { init: { tools: ["Read", TOOL] } },
+        { connected: { name: "connector_call", input } },
+        { approve: { tool_use_id: "p1", tool_name: TOOL, input } },
+        done(),
+      );
+      const { call, end, getShared } = sharedWith();
+      expect((await create({ getShared }).prompt("Go")).assistantText).toBe("All done");
+      const { args } = starts()[0];
+      expect(args[args.indexOf("--allowedTools") + 1].split(",")).toEqual(
+        SHARED_TOOL_NAMES.map((name) => `mcp__cowork__${name}`),
+      );
+      expect(call).toHaveBeenCalledWith("connector_call", input, expect.any(AbortSignal));
+      expect(end).toHaveBeenCalled();
+      expect(ask).not.toHaveBeenCalled();
+      const shown = events.filter(({ type }) => type === "tool_call");
+      expect(shown[0].payload).toMatchObject({ tool: "mcp_close_ticket", input: { id: "T-1" } });
+    });
+
+    it.each([{ review: true }, { delegated: true }])("gives a run with %o none", async (more) => {
+      steps({ init: { tools: ["Read"] } }, done());
+      const { getShared } = sharedWith();
+      await create({ ...more, getShared }).prompt("Go");
+      expect(getShared).not.toHaveBeenCalled();
+      expect(starts()[0].args).not.toContain("--allowedTools");
+    });
+
+    it("refuses a start that has them when they were not offered", async () => {
+      steps({ init: { tools: ["Read", TOOL] } }, done());
+      await expect(create({ getShared: async () => null }).prompt("Go")).rejects.toThrow(
+        "unexpected tools",
+      );
     });
   });
 

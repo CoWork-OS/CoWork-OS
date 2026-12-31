@@ -32,6 +32,7 @@ import {
   type AgentVerdict,
 } from "./permission";
 import { isRecord, RpcClosedError, text, type RpcParams } from "./rpc";
+import type { SharedToolsForAgent } from "./shared-tools";
 import type { SavedAgent } from "./settings";
 import { AgentTurn } from "./turn";
 
@@ -68,6 +69,10 @@ export interface ConnectedAgentRunnerInput {
   earlierConversation: () => string;
   /** The Studio's tools when the session is an agent of a film's crew; asked for every turn. */
   getStudio?: () => Promise<StudioForAgent | null>;
+  /** The person's connectors and skills, when they share them with this agent. */
+  getShared?: (turn: {
+    oneAtATime: <T>(action: () => Promise<T>) => Promise<T>;
+  }) => Promise<SharedToolsForAgent | null>;
   env?: NodeJS.ProcessEnv;
   locate?: LocateOptions;
   timeouts?: { idleMs?: number; keepMs?: number; cancelMs?: number };
@@ -77,8 +82,21 @@ interface ActiveTurn {
   abort: AbortController;
   connection?: AgentConnection;
   turn?: AgentTurn;
-  /** From here on the Studio takes no more calls of this turn. */
+  /** From here on the tools CoWork offers take no more calls of this turn. */
   endStudio?: () => void;
+  /** CoWork shows one card at a time in a task. */
+  oneAtATime: <T>(action: () => Promise<T>) => Promise<T>;
+  /** Something happened in the turn. */
+  touch?: () => void;
+}
+
+function cardQueue(): ActiveTurn["oneAtATime"] {
+  let queue: Promise<unknown> = Promise.resolve();
+  return (action) => {
+    const next = queue.then(action, action);
+    queue = next.catch(() => {});
+    return next;
+  };
 }
 
 export class ConnectedAgentRunner {
@@ -142,7 +160,7 @@ export class ConnectedAgentRunner {
     if (admitted === "stopped") return { assistantText: "", stopReason: "cancelled" };
     if (admitted === "no") throw connectedAgentErrors.notPersonStarted(agent.name);
     if (this.active) throw connectedAgentErrors.startup(agent.name, "another turn still runs.");
-    const active: ActiveTurn = { abort: new AbortController() };
+    const active: ActiveTurn = { abort: new AbortController(), oneAtATime: cardQueue() };
     this.active = active;
     try {
       return await this.runTurn(agent, prompt, images, active);
@@ -199,16 +217,28 @@ export class ConnectedAgentRunner {
     }
 
     const studio = await this.studioForTurn(agent);
+    // A film's crew works with the project's own tools only.
+    const shared = studio
+      ? null
+      : await this.input.getShared?.({ oneAtATime: active.oneAtATime }).catch((error) => {
+          log.warn("Could not offer connectors and skills:", error);
+          this.say(`${agent.name} works without your connectors and skills this time.`);
+          return null;
+        });
     if (signal.aborted) throw new RpcClosedError();
     // The program calls them by itself, so the access is checked here and not only on its cards.
-    active.endStudio = studio?.openTurn(() => this.input.assertAccess());
-    let connection = takeConnection(taskId, connectionKey(agent, cwd, studio?.access));
+    const offered = studio ?? shared ?? undefined;
+    active.endStudio = offered?.openTurn(() => {
+      active.touch?.();
+      this.input.assertAccess();
+    });
+    let connection = takeConnection(taskId, connectionKey(agent, cwd, offered?.access));
     if (!connection) {
       this.say(`Starting ${agent.name}`);
       connection = await AgentConnection.start(agent, cwd, {
         source: this.input.env,
         locate: this.input.locate,
-        studio: studio?.access,
+        studio: offered?.access,
         onStarted: (started) => {
           active.connection = started;
           if (signal.aborted) void started.stop();
@@ -324,7 +354,7 @@ export class ConnectedAgentRunner {
   ): Promise<{ stopReason: string }> {
     const { signal } = active.abort;
     const { sessionId } = connection;
-    const turn = new AgentTurn(connection.cwd, this.input.emitEvent);
+    const turn = new AgentTurn(connection.cwd, this.input.emitEvent, connection.sharedServer);
     active.turn = turn;
     // Cards of this turn are withdrawn when it ends for any reason.
     const cards = new AbortController();
@@ -340,13 +370,8 @@ export class ConnectedAgentRunner {
         void connection.stop();
       }, idleMs);
     };
-    // CoWork shows one card at a time in a task.
-    let queue: Promise<unknown> = Promise.resolve();
-    const oneAtATime = (action: () => Promise<boolean>): Promise<boolean> => {
-      const next = queue.then(action, action);
-      queue = next.catch(() => {});
-      return next;
-    };
+    active.touch = touch;
+    const { oneAtATime } = active;
     const onPermission = async (params: RpcParams) => {
       onAccepted();
       openRequests += 1;
@@ -358,8 +383,7 @@ export class ConnectedAgentRunner {
           cards.signal,
           (question) =>
             oneAtATime(async () => !cards.signal.aborted && this.input.ask(question, cards.signal)),
-          connection.studioServer,
-          connection.studioKind,
+          connection,
         );
         if (cards.signal.aborted) return { outcome: "cancelled" };
         const outcome = permissionOutcome(params, verdict);
@@ -432,8 +456,7 @@ export class ConnectedAgentRunner {
     call: Parameters<typeof decideAgentPermission>[0],
     signal: AbortSignal,
     ask: (question: AgentQuestion) => Promise<boolean>,
-    studio: string | undefined,
-    studioKind?: import("../../../shared/studio").StudioProjectKind,
+    connection: AgentConnection,
   ): Promise<AgentVerdict> {
     try {
       this.input.assertAccess();
@@ -443,8 +466,9 @@ export class ConnectedAgentRunner {
         workspace,
         signal,
         ask,
-        studio,
-        studioKind,
+        studio: connection.studioServer,
+        studioKind: connection.studioKind,
+        shared: connection.sharedServer,
       });
       // The person may have narrowed the access while the card was open.
       this.input.assertAccess();

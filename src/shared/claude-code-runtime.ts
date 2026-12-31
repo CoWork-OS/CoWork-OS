@@ -17,6 +17,7 @@ export const CLAUDE_CODE_IPC_CHANNELS = {
   GET_LIMITS: "claudeCode:getLimits",
   SET_TASK_OPTIONS: "claudeCode:setTaskOptions",
   SET_NEW_SESSION: "claudeCode:setNewSession",
+  SET_SHARES_TOOLS: "claudeCode:setSharesTools",
   SEND_QUEUED_NOW: "claudeCode:sendQueuedNow",
   /** Main process to the window: limits changed during a run. */
   LIMITS_UPDATED: "claudeCode:limitsUpdated",
@@ -116,6 +117,8 @@ export interface ClaudeCodeState {
   /** It was on, and is off until the person accepts the current notice. */
   noticeChanged?: boolean;
   newSession: ClaudeCodeNewSession;
+  /** It may use the person's connectors and skills. */
+  sharesTools?: boolean;
   /** Null until the first check. */
   status: ClaudeCodeStatus | null;
   limits: ClaudeCodeLimits;

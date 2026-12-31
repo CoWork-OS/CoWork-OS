@@ -169,6 +169,8 @@ export interface ConnectedAgentView {
   command?: string;
   name: string;
   enabled: boolean;
+  /** It may use the person's connectors and skills. */
+  sharesTools?: boolean;
   variables: string[];
   status: ConnectedAgentStatus;
   options: ConnectedAgentOption[];
@@ -212,6 +214,7 @@ export interface ConnectedAgentUpdate {
   id: string;
   name?: string;
   enabled?: boolean;
+  sharesTools?: boolean;
   setVariable?: { name: string; value: string };
   removeVariable?: string;
 }

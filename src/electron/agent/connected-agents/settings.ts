@@ -40,6 +40,8 @@ export interface SavedAgent {
   launch?: RegistryLaunch;
   name: string;
   enabled: boolean;
+  /** It may use the person's connectors and skills. Off until they turn it on. */
+  sharesTools?: boolean;
   /** Values never leave the main process, except into the agent's own environment. */
   variables: Record<string, string>;
   status: ConnectedAgentStatus;
@@ -91,6 +93,7 @@ function readAgent(value: unknown): SavedAgent | null {
       cleanName(text(value.name)) ||
       (known ? CONNECTED_AGENT_PROGRAM_LABELS[known] : (launch?.id ?? "")),
     enabled: value.enabled === true,
+    ...(value.sharesTools === true ? { sharesTools: true } : {}),
     variables: allowsAgentVariables(program) ? savedVariables(value.variables) : {},
     status: isRecord(value.status) ? (value.status as unknown as ConnectedAgentStatus) : UNCHECKED,
     options: Array.isArray(value.options) ? (value.options as ConnectedAgentOption[]) : [],
@@ -176,6 +179,7 @@ export class ConnectedAgentsStore {
         ...agent,
         name,
         enabled: change.enabled ?? agent.enabled,
+        sharesTools: change.sharesTools ?? agent.sharesTools,
         variables,
         ...(change.setVariable || change.removeVariable ? { modelOptions: undefined } : {}),
       };

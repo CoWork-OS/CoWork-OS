@@ -10,6 +10,7 @@ import { GuardrailManager } from "../../guardrails/guardrail-manager";
 import { evaluateWorkspaceFilesystemAccess } from "../../security/access-profile-paths";
 import type { StudioProjectKind } from "../../../shared/studio";
 import { studioToolsFor } from "../../studio/tools";
+import { sharedTools } from "../shared-tools/definitions";
 import { absoluteTarget, credentialStoreUnder, NobodyAnswered } from "../claude-code/permission";
 import { redactForHistory } from "../claude-code/process";
 import { isRecord, text, type RpcParams } from "./rpc";
@@ -32,6 +33,8 @@ export interface AgentPermissionDeps {
   /** Name of the Studio's MCP server when this conversation was given its tools. */
   studio?: string;
   studioKind?: StudioProjectKind;
+  /** Name of the server with the person's connectors and skills, when it was offered. */
+  shared?: string;
 }
 
 export type AgentVerdict = { allow: true } | { allow: false; reason: string };
@@ -210,7 +213,7 @@ const searchesOwnFolder = (call: AgentToolCall): boolean =>
   );
 
 /** How agents write a tool of a server: Claude's adapter, Grok, OpenCode and Cursor in turn. */
-const studioTitles = (server: string, tool: string): string[] => [
+const serverTitles = (server: string, tool: string): string[] => [
   `mcp__${server}__${tool}`,
   `${server}__${tool}`,
   `${server}_${tool}`,
@@ -218,39 +221,47 @@ const studioTitles = (server: string, tool: string): string[] => [
 ];
 
 /**
- * Whether a request is for one of the Studio's tools and nothing else. The title alone could be
- * words of the model, for example the description of a command, so everything else the request
- * says has to fit that tool too: no files, addresses or changes, and only inputs the tool has.
+ * Which of a server's tools a request is for, when it is for that and nothing else. The title
+ * alone could be words of the model, for example the description of a command, so everything else
+ * the request says has to fit that tool too: no files, addresses or changes, and only inputs the
+ * tool has.
  * `server` is the name this one conversation was given, which no other server has.
  */
-export function isStudioToolCall(
+export function isServerToolCall<Name extends string>(
   call: AgentToolCall,
   server: string,
-  kind?: StudioProjectKind,
-): boolean {
-  const tool = studioToolsFor(kind).find(({ name }) =>
-    studioTitles(server, name).includes(call.title),
-  );
-  if (!tool || call.kind !== "other" || call.url || call.changes.length > 0) return false;
+  tools: ReadonlyArray<{
+    name: Name;
+    inputSchema: { properties: Record<string, unknown>; required?: string[] };
+  }>,
+): Name | undefined {
+  const tool = tools.find(({ name }) => serverTitles(server, name).includes(call.title));
+  if (!tool || call.kind !== "other" || call.url || call.changes.length > 0) return undefined;
   let { input } = call;
   // Cursor's form: the server, the tool and its input.
   if ("providerIdentifier" in input || "toolName" in input) {
     const { providerIdentifier, toolName, args, ...rest } = input;
-    if (providerIdentifier !== server || toolName !== tool.name) return false;
-    if (Object.keys(rest).length > 0 || (args !== undefined && !isRecord(args))) return false;
+    if (providerIdentifier !== server || toolName !== tool.name) return undefined;
+    if (Object.keys(rest).length > 0 || (args !== undefined && !isRecord(args))) return undefined;
     input = args ?? {};
   }
   // The only path may be the one the tool takes, not a place the request acts on.
-  if (call.paths.some((path) => path !== input.path)) return false;
+  if (call.paths.some((path) => path !== input.path)) return undefined;
   const given = Object.keys(input);
   // OpenCode asks with the name alone.
-  if (given.length === 0) return true;
+  if (given.length === 0) return tool.name;
   const { properties, required = [] } = tool.inputSchema;
-  return (
-    given.every((key) => Object.hasOwn(properties, key)) &&
+  return given.every((key) => Object.hasOwn(properties, key)) &&
     required.every((key) => given.includes(key))
-  );
+    ? tool.name
+    : undefined;
 }
+
+export const isStudioToolCall = (
+  call: AgentToolCall,
+  server: string,
+  kind?: StudioProjectKind,
+): boolean => isServerToolCall(call, server, studioToolsFor(kind)) !== undefined;
 
 export async function decideAgentPermission(
   call: AgentToolCall,
@@ -260,6 +271,8 @@ export async function decideAgentPermission(
     if (deps.signal.aborted) return no("the task was stopped");
     // They act only inside the film, and the Studio checks what this agent may do there.
     if (deps.studio && isStudioToolCall(call, deps.studio, deps.studioKind)) return YES;
+    // These ask in CoWork's own way when they are called, so one question is enough.
+    if (deps.shared && isServerToolCall(call, deps.shared, sharedTools())) return YES;
     const verdict = await (() => {
       if (call.command) return decideCommand(call, deps);
       const files = call.paths.length > 0;

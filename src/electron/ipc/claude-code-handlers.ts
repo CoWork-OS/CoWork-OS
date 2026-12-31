@@ -27,6 +27,7 @@ const enabledSchema = z.discriminatedUnion("enabled", [
   z.object({ enabled: z.literal(true), acceptedDisclosureVersion: z.number().int() }).strict(),
   z.object({ enabled: z.literal(false) }).strict(),
 ]);
+const sharesToolsSchema = z.object({ sharesTools: z.boolean() }).strict();
 const limitsSchema = z.object({ refresh: z.boolean() }).strict();
 const taskOptionsSchema = z
   .object({
@@ -93,6 +94,7 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
     enabled: ClaudeCodeSettingsManager.isEnabled(),
     noticeChanged: ClaudeCodeSettingsManager.needsNewConsent(),
     newSession: ClaudeCodeSettingsManager.getNewSession(),
+    sharesTools: ClaudeCodeSettingsManager.sharesTools(),
     status,
     limits: claudeCodeUsageLimits.get(),
   });
@@ -158,6 +160,12 @@ export function setupClaudeCodeHandlers(deps: ClaudeCodeIpcDeps): void {
       ClaudeCodeSettingsManager.disable();
       claudeCodeUsageLimits.reset();
     }
+    return state();
+  });
+
+  handle(CLAUDE_CODE_IPC_CHANNELS.SET_SHARES_TOOLS, RATE_LIMIT_CONFIGS.standard, (raw) => {
+    const { sharesTools } = validateInput(sharesToolsSchema, raw, "Claude Code setting");
+    ClaudeCodeSettingsManager.setSharesTools(sharesTools);
     return state();
   });
 

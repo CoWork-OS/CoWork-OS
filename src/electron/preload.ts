@@ -4944,6 +4944,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(OUTSIDE_CHAT_IPC_CHANNELS.LIST, data),
   openOutsideChat: (data: import("../shared/outside-chats").OutsideChatToOpen) =>
     ipcRenderer.invoke(OUTSIDE_CHAT_IPC_CHANNELS.OPEN, data),
+  setClaudeCodeSharesTools: (data: { sharesTools: boolean }) =>
+    ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SET_SHARES_TOOLS, data),
   setClaudeCodeEnabled: (
     data: { enabled: true; acceptedDisclosureVersion: number } | { enabled: false },
   ) => ipcRenderer.invoke(CLAUDE_CODE_IPC_CHANNELS.SET_ENABLED, data),
@@ -9347,6 +9349,9 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   /** Desktop only: the person's own Claude Code as a runtime. Status fields only, no account. */
   getClaudeCodeState?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
   checkClaudeCode?: () => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
+  setClaudeCodeSharesTools?: (data: {
+    sharesTools: boolean;
+  }) => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;
   setClaudeCodeEnabled?: (
     data: { enabled: true; acceptedDisclosureVersion: number } | { enabled: false },
   ) => Promise<import("../shared/claude-code-runtime").ClaudeCodeState>;

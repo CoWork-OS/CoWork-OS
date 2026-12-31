@@ -35,8 +35,31 @@ const RECEIVE_MS = 15_000;
 export const SHIM_URL_ENV = "COWORK_STUDIO_MCP_URL";
 export const SHIM_TOKEN_ENV = "COWORK_STUDIO_MCP_TOKEN";
 
+/** What a server offers when it is not the Studio's: another catalog under another name. */
+export interface McpCatalog {
+  name: string;
+  /** Starts the name each agent's connection gets. */
+  prefix: string;
+  tools(seatId: string): ReadonlyArray<{
+    name: string;
+    description: string;
+    inputSchema: Record<string, unknown>;
+    readOnly: boolean;
+  }>;
+  call(input: {
+    seatId: string;
+    tool: string;
+    input: unknown;
+    signal: AbortSignal;
+  }): Promise<StudioToolResult>;
+  turnOver: string;
+  notAllowed: string;
+}
+
 export interface StudioMcpDeps {
   call: CrewPort["call"];
+  /** Offers this instead of the Studio's tools. */
+  catalog?: McpCatalog;
   now?: () => number;
   keepaliveMs?: number;
   rateLimit?: { max: number; windowMs: number };
@@ -120,7 +143,7 @@ export class StudioMcpServer {
       const token = randomBytes(32).toString("hex");
       access = {
         kind,
-        name: `studio_${randomBytes(4).toString("hex")}`,
+        name: `${this.deps.catalog?.prefix ?? "studio"}_${randomBytes(4).toString("hex")}`,
         token,
         digest: digestOf(token),
         recent: [],
@@ -216,7 +239,7 @@ export class StudioMcpServer {
     });
     this.server = server;
     this.port = (server.address() as AddressInfo).port;
-    logger.info("The Studio tools are ready for programs on this computer.");
+    logger.info(`The ${this.deps.catalog?.name ?? "Studio"} tools are ready for programs here.`);
     return this.port;
   }
 
@@ -288,7 +311,7 @@ export class StudioMcpServer {
         await this.answerCall(seatId, access, message, request, response);
         return;
       }
-      const answer = this.answer(message.method, message.params, access.kind);
+      const answer = this.answer(message.method, message.params, seatId, access.kind);
       response
         .writeHead(200, { "content-type": "application/json", "cache-control": "no-store" })
         .end(JSON.stringify({ jsonrpc: "2.0", id: message.id, ...answer }));
@@ -301,6 +324,7 @@ export class StudioMcpServer {
   private answer(
     method: string,
     params: unknown,
+    seatId: string,
     kind: StudioProjectKind,
   ): { result: unknown } | { error: { code: number; message: string } } {
     switch (method) {
@@ -310,12 +334,20 @@ export class StudioMcpServer {
           result: {
             protocolVersion: typeof requested === "string" ? requested : "2025-06-18",
             capabilities: { tools: {} },
-            serverInfo: { name: "studio", version: "1" },
+            serverInfo: { name: this.deps.catalog?.name ?? "studio", version: "1" },
           },
         };
       }
       case "tools/list":
-        return { result: { tools: toolList(kind) } };
+        return {
+          result: {
+            tools:
+              this.deps.catalog?.tools(seatId).map(({ readOnly, ...tool }) => ({
+                ...tool,
+                annotations: { readOnlyHint: readOnly, openWorldHint: !readOnly },
+              })) ?? toolList(kind),
+          },
+        };
       case "ping":
         return { result: {} };
       default:
@@ -387,17 +419,18 @@ export class StudioMcpServer {
     signal: AbortSignal,
   ): Promise<StudioToolResult> {
     const { name } = params;
+    const { catalog } = this.deps;
     if (
       typeof name !== "string" ||
-      !isStudioToolName(name) ||
-      !studioToolsFor(access.kind).some((tool) => tool.name === name)
+      !(catalog?.tools(seatId) ?? studioToolsFor(access.kind)).some((tool) => tool.name === name)
     ) {
-      return { ok: false, text: "The Studio has no tool with this name." };
+      return { ok: false, text: `${catalog?.name ?? "The Studio"} has no tool with this name.` };
     }
     if (access.turns.size === 0) {
       return {
         ok: false,
-        text: "Your turn is over. The Studio's tools work again in the next one.",
+        text:
+          catalog?.turnOver ?? "Your turn is over. The Studio's tools work again in the next one.",
       };
     }
     try {
@@ -405,9 +438,20 @@ export class StudioMcpServer {
     } catch {
       return {
         ok: false,
-        text: "This session may not use the Studio's tools any more: it was stopped, or it no longer has Full access. End your turn.",
+        text:
+          catalog?.notAllowed ??
+          "This session may not use the Studio's tools any more: it was stopped, or it no longer has Full access. End your turn.",
       };
     }
+    if (catalog) {
+      try {
+        return await catalog.call({ seatId, tool: name, input: params.arguments, signal });
+      } catch (error) {
+        logger.warn(`${name} failed:`, error instanceof Error ? error.message : String(error));
+        return { ok: false, text: `${name} did not work. Go on without it.` };
+      }
+    }
+    if (!isStudioToolName(name)) return { ok: false, text: "The Studio has no such tool." };
     const input = name === "studio_wait" ? shortWait(params.arguments) : params.arguments;
     try {
       return await this.deps.call({ seatId, tool: name, input, signal });

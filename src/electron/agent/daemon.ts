@@ -10726,6 +10726,8 @@ export class AgentDaemon extends EventEmitter {
       toolName: string;
       details?: Any;
       allowPersistence?: boolean;
+      /** The caller shows its card in Full access too (see requestApproval's option). */
+      askInFullAccess?: boolean;
     },
   ): Promise<PermissionEvaluationResult> {
     const result = await this.evaluatePermissionRequest(
@@ -10734,8 +10736,8 @@ export class AgentDaemon extends EventEmitter {
       {
         ...(opts.details && typeof opts.details === "object" ? opts.details : {}),
         tool: opts.toolName,
-        // Only requestApproval sets this (see its option).
-        askInFullAccess: undefined,
+        // Never taken from the details, which a tool's input can reach.
+        askInFullAccess: opts.askInFullAccess === true ? true : undefined,
         allowOrdinaryDeletes: undefined,
       },
       opts.allowPersistence !== false,

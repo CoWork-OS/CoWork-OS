@@ -114,6 +114,13 @@ describe("a finished follow-up", () => {
     expect(offer).toHaveBeenCalledTimes(1);
   });
 
+  it("offers a draft for a wish about the answer, also as the first message after a restart", async () => {
+    const wish = "In my reports the totals always come first";
+    await followUp(createExecutor(), wish);
+    expect(offer).toHaveBeenCalledTimes(1);
+    expect(offeredWith().correction).toBe(wish);
+  });
+
   it("does not take words the person did not type as a correction", async () => {
     await followUp(createExecutor(), CORRECTION, {});
     expect(offer).not.toHaveBeenCalled();
@@ -270,6 +277,51 @@ describe("TypedMessageLog", () => {
     log.startTurn(CORRECTION, { continues: false });
     log.startTurn("Now the chart", { continues: false });
     expect(log.takeTurn().correction).toBeUndefined();
+  });
+});
+
+describe("a wish about the result", () => {
+  const WISH = "No, please put the totals first";
+
+  it("counts in a new turn and while that turn runs", () => {
+    const log = new TypedMessageLog();
+    log.startTurn(WISH, { continues: false });
+    expect(log.takeTurn().correction).toBe(WISH);
+    log.startTurn("Now the chart", { continues: false });
+    log.add(WISH);
+    expect(log.takeTurn().correction).toBe(WISH);
+  });
+
+  it("does not count while the agent works on its first answer, unlike a clear correction", () => {
+    const log = new TypedMessageLog();
+    log.add(WISH);
+    expect(log.takeTurn()).toEqual({ messages: [WISH] });
+    log.add("That's not right, use column F");
+    expect(log.takeTurn().correction).toBe("That's not right, use column F");
+  });
+
+  it("does not count in the reply to a question of the agent", () => {
+    const log = new TypedMessageLog();
+    log.startTurn("Now the chart", { continues: false });
+    log.startTurn("No, the blue one", { continues: true });
+    expect(log.takeTurn().correction).toBeUndefined();
+    log.startTurn(WISH, { continues: false });
+    // The same message again, after a turn limit.
+    log.startTurn(WISH, { continues: true });
+    expect(log.takeTurn()).toEqual({
+      correction: WISH,
+      messages: ["Now the chart", "No, the blue one"],
+    });
+  });
+
+  it("does not replace the correction the turn already has", () => {
+    const log = new TypedMessageLog();
+    log.startTurn(CORRECTION, { continues: false });
+    log.add("The title should be blue");
+    expect(log.takeTurn().correction).toBe(CORRECTION);
+    log.startTurn(WISH, { continues: false });
+    log.add(CORRECTION);
+    expect(log.takeTurn().correction).toBe(CORRECTION);
   });
 });
 

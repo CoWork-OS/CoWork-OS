@@ -144,12 +144,12 @@ export default async function skillDrafts(context) {
   await open(seeded.task.id);
   const report = await start("Suggest an outline for the weekly sales report");
   assert.equal(written.length, 0, "A first request is no reason for a draft");
-  await send("No, use day.month.year dates in the report");
+  await send("No, please use day.month.year dates in the report");
   await card().waitFor();
   assert.equal(written.length, 1);
-  assert(written[0].includes("No, use day.month.year dates in the report"));
+  assert(written[0].includes("No, please use day.month.year dates in the report"));
   await card()
-    .getByText("From your correction: “No, use day.month.year dates in the report”")
+    .getByText("From your correction: “No, please use day.month.year dates in the report”")
     .waitFor();
   assert.deepEqual(skills(), [], "Nothing is saved before Save");
   const status = () => page.evaluate((id) => window.electronAPI.getTask(id), report);

@@ -49,6 +49,33 @@ describe("Linux desktop state", () => {
     expect(describeLinuxDesktop("x11", []).kind).toBe("unavailable");
   });
 
+  it("says that GNOME and KDE on Wayland show no single window", () => {
+    // What the driver reports there: its check passes, but only for the whole screen.
+    const portal = {
+      name: "screen_capture_capability",
+      status: "pass",
+      message:
+        "Wayland session: no native screencopy globals, but xdg-desktop-portal Screenshot is reachable; capture will go through the portal (one consent prompt per session).",
+    };
+    const others = (backend: string) => [
+      { name: "ax_capability", status: "pass" },
+      { name: "wayland_backend", status: backend },
+    ];
+    const state = describeLinuxDesktop("wayland", [portal, ...others("fail")]);
+    expect(state).toMatchObject({
+      kind: "unavailable",
+      title: "Not possible in this Wayland session",
+    });
+    expect(linuxDesktopProblem(state)).toMatch(/choose an X11/);
+    // A helper in the desktop, or a desktop that hands out windows itself, makes it possible.
+    expect(describeLinuxDesktop("wayland", [portal, ...others("pass")]).kind).toBe("limited");
+    const native = {
+      ...portal,
+      message: "Wayland session: ext-image-copy-capture-v1 advertised; capture is functional.",
+    };
+    expect(describeLinuxDesktop("wayland", [native, ...others("fail")]).kind).toBe("limited");
+  });
+
   it("tells a missing part from a processor that isn't supported", () => {
     expect(driverFileState("x11", new LinuxDriverFileError("missing")).kind).toBe("missing");
     expect(driverFileState("x11", new LinuxDriverFileError("changed")).kind).toBe("missing");

@@ -368,7 +368,11 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
       const { data } = await this.client.call("health_report", {});
       const checks = (Array.isArray(data.checks) ? data.checks : [])
         .filter(isRecord)
-        .map((check): DriverCheck => ({ name: str(check.name), status: str(check.status) }));
+        .map((check): DriverCheck => ({
+          name: str(check.name),
+          status: str(check.status),
+          message: str(check.message),
+        }));
       return describeLinuxDesktop(session, checks);
     } catch (error) {
       if (error instanceof LinuxDriverFileError) return driverFileState(session, error);

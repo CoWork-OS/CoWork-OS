@@ -6,6 +6,7 @@ import type { LinuxDriverFileError } from "./driver-binary";
 export interface DriverCheck {
   name: string;
   status: string;
+  message?: string;
 }
 
 const SIGN_IN_X11 =
@@ -48,12 +49,24 @@ export const NO_DESKTOP: LinuxDesktopState = {
     "CoWork OS is running without a desktop, for example over a remote connection, so there are no apps to control.",
 };
 
+/**
+ * Whether the driver can take a picture of one window. On Wayland its check also passes when only
+ * the desktop portal or X11 is left, and those show the whole screen. That is what GNOME and KDE
+ * offer. A passed `wayland_backend` means that the desktop has a helper that knows its windows.
+ */
+function canPictureWindows(session: "x11" | "wayland", checks: DriverCheck[]): boolean {
+  const passed = (name: string) => checks.find((c) => c.name === name && c.status === "pass");
+  const capture = passed("screen_capture_capability");
+  if (!capture || session === "x11") return Boolean(capture);
+  return !capture.message?.includes("xdg-desktop-portal") || Boolean(passed("wayland_backend"));
+}
+
 export function describeLinuxDesktop(
   session: "x11" | "wayland",
   checks: DriverCheck[],
 ): LinuxDesktopState {
   const passed = (name: string) => checks.some((c) => c.name === name && c.status === "pass");
-  if (!passed("screen_capture_capability")) {
+  if (!canPictureWindows(session, checks)) {
     return session === "wayland"
       ? {
           kind: "unavailable",

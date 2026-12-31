@@ -250,6 +250,20 @@ describe("session diagnostics", () => {
       const wordy = buildIssueReportUrl(task(), {}, { note: "字".repeat(1_000) });
       expect(wordy.length).toBeLessThanOrEqual(7_000);
       expect(new URL(wordy).searchParams.get("body")).toMatch(/字{300,}…/);
+
+      const both = buildIssueReportUrl(
+        task(),
+        {},
+        {
+          events: [event("error", { error: "错".repeat(600) })],
+          note: "字".repeat(1_000),
+          includeErrors: true,
+        },
+      );
+      expect(both.length).toBeLessThanOrEqual(7_000);
+      const bothText = new URL(both).searchParams.get("body") ?? "";
+      expect(bothText).toMatch(/字{50,}…/);
+      expect(bothText).toMatch(/错{300,}/);
     });
   });
 });

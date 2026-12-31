@@ -55,32 +55,28 @@ export function redactDiagnosticsText(text: string): string {
         return /\b[a-z]/i.test(previous + scheme) ? `${scheme}[redacted]@` : match;
       },
     );
-  return (
-    redactEmailAddresses(withoutLinkSignIns)
-      .replace(/\/(Users|home|Volumes)\/[^/\s"'`]+/g, "/$1/…")
-      .replace(/\/private\/var\/folders\/[^\s"'`]+/g, "/private/var/folders/…")
-      .replace(/([A-Za-z]:[\\/]Users[\\/])[^\\/\s"'`]+/g, "$1…")
-      .replace(/\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g, "[redacted]")
-      .replace(
-        /([?&](?:[a-z_]*(?:token|key|secret|sig|signature|auth|password|code|credential)[a-z_]*)=)[^&\s"'#]+/gi,
-        "$1[redacted]",
-      )
-      .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [redacted]")
-      .replace(
-        /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bxox[abposr]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{30,}/g,
-        "[redacted]",
-      )
-      .replace(
-        /\b(api[_-]?key|access[_-]?token|token|secret|password|passwd|authorization)(["']?\s*[:=]\s*["']?)[^\s"',}]{3,}/gi,
-        "$1$2[redacted]",
-      )
-      // Long unbroken runs of letters and digits are usually keys or signed URLs.
-      .replace(
-        /(?<![\w-])(-*)(\w[\w-]{38,}\w)\b/g,
-        (match: string, prefix: string, token: string) =>
-          /\d/.test(token) && /[a-z]/i.test(token) ? `${prefix}[redacted]` : match,
-      )
-  );
+  return redactEmailAddresses(withoutLinkSignIns)
+    .replace(/\/(Users|home|Volumes)\/[^/\s"'`]+/g, "/$1/…")
+    .replace(/\/private\/var\/folders\/[^\s"'`]+/g, "/private/var/folders/…")
+    .replace(/([A-Za-z]:[\\/]Users[\\/])[^\\/\s"'`]+/g, "$1…")
+    .replace(/\beyJ[\w-]{5,}\.[\w-]{5,}\.[\w-]*/g, "[redacted]")
+    .replace(
+      /([?&](?:[a-z_]*(?:token|key|secret|sig|signature|auth|password|code|credential)[a-z_]*)=)[^&\s"'#]+/gi,
+      "$1[redacted]",
+    )
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, "Bearer [redacted]")
+    .replace(
+      /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}|\bxox[abposr]-[A-Za-z0-9-]{10,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{30,}/g,
+      "[redacted]",
+    )
+    .replace(
+      /\b(api[_-]?key|access[_-]?token|token|secret|password|passwd|authorization)(["']?\s*[:=]\s*["']?)[^\s"',}]{3,}/gi,
+      "$1$2[redacted]",
+    )
+    // Long unbroken runs of letters and digits are usually keys or signed URLs.
+    .replace(/(?<![\w-])(-*)(\w[\w-]{38,}\w)\b/g, (match: string, prefix: string, token: string) =>
+      /\d/.test(token) && /[a-z]/i.test(token) ? `${prefix}[redacted]` : match,
+    );
 }
 
 function clip(text: string): string {
@@ -324,11 +320,17 @@ export function buildIssueReportUrl(
     return `${ISSUE_TRACKER_NEW_ISSUE_URL}?${new URLSearchParams({ title, body }).toString()}`;
   };
   const shown = includeErrors ? errors : [];
-  // The latest error says the most, so the older ones go first when it gets too long.
-  while (shown.length > 0 && link(shown).length > MAX_ISSUE_URL_CHARS) shown.pop();
-  // Letters outside the Latin alphabet take up to nine characters each in an address.
-  while (written.length > 1 && link(shown).length > MAX_ISSUE_URL_CHARS)
-    written = [...written.slice(0, Math.floor(written.length * 0.8)), "…"];
+  const tooLong = () => link(shown).length > MAX_ISSUE_URL_CHARS;
+  const shorter = (text: readonly string[]) => [
+    ...text.slice(0, Math.floor(text.length * 0.8)),
+    "…",
+  ];
+  // Letters outside the Latin alphabet take up to nine characters each in an address. Older
+  // errors go first, then the end of the note. The latest error says the most, so some of it
+  // always stays: the person chose to share it.
+  while (shown.length > 1 && tooLong()) shown.pop();
+  while (written.length > 100 && tooLong()) written = shorter(written);
+  while (shown[0] && shown[0].length > 100 && tooLong()) shown[0] = shorter([...shown[0]]).join("");
   return link(shown);
 }
 

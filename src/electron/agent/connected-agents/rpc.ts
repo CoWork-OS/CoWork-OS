@@ -184,3 +184,6 @@ export class RpcConnection {
     }
   }
 }
+
+/** What the rest of CoWork uses of a connection. codex-rpc.ts is another one, for Codex. */
+export type AgentRpc = Pick<RpcConnection, "isClosed" | "request" | "notify">;

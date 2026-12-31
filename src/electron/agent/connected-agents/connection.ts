@@ -20,6 +20,7 @@ import {
   readSessionMode,
   type AskFirstStart,
 } from "./ask-first";
+import { CodexRpc } from "./codex-rpc";
 import { ConnectedAgentError, connectedAgentErrors } from "./errors";
 import { readSessionOptions, type SessionOption } from "./options";
 import { buildAgentEnvironment, locateAgent, programOf } from "./programs";
@@ -32,6 +33,8 @@ import {
   RpcClosedError,
   RpcTimeoutError,
   text,
+  type AgentRpc,
+  type RpcHandlers,
   type RpcParams,
 } from "./rpc";
 import type { SavedAgent } from "./settings";
@@ -122,7 +125,7 @@ export function olderTerminalCommand(
 const live = new Set<AgentConnection>();
 
 export class AgentConnection {
-  readonly rpc: RpcConnection;
+  readonly rpc: AgentRpc;
   /** Set while a turn runs. Outside one, updates are ignored and requests are declined. */
   turn: AgentTurnHandlers | undefined;
   sessionId: string | undefined;
@@ -146,7 +149,8 @@ export class AgentConnection {
     readonly child: ChildProcessWithoutNullStreams,
     /** The tools CoWork offers this one agent; the token must not reach a log. */
     private readonly studio?: StudioMcpAccess,
-    /** Set when it was started to ask before every change. */
+    access: ConnectedAgentAccess = "full",
+    /** OpenCode's own agent that asks before every change, when it was started with one. */
     readonly askFirst?: string,
   ) {
     live.add(this);
@@ -161,18 +165,19 @@ export class AgentConnection {
       this.stderr = (this.stderr + chunk.toString("utf8")).slice(-MAX_STDERR_CHARS);
       this.turn?.onActivity();
     });
-    this.rpc = new RpcConnection(
-      child,
-      {
-        onActivity: () => this.turn?.onActivity(),
-        onRequest: (method, params) => this.answer(method, params),
-        onNotification: (method, params) => {
-          if (method !== "session/update" || params.sessionId !== this.sessionId) return;
-          if (isRecord(params.update)) this.turn?.onUpdate(params.update);
-        },
+    const handlers: RpcHandlers = {
+      onActivity: () => this.turn?.onActivity(),
+      onRequest: (method, params) => this.answer(method, params),
+      onNotification: (method, params) => {
+        if (method !== "session/update" || params.sessionId !== this.sessionId) return;
+        if (isRecord(params.update)) this.turn?.onUpdate(params.update);
       },
-      () => void this.stop(),
-    );
+    };
+    const stop = () => void this.stop();
+    this.rpc =
+      programOf(agent).protocol === "codex"
+        ? new CodexRpc(child, handlers, stop, agent.name, access === "ask")
+        : new RpcConnection(child, handlers, stop);
   }
 
   /** Starts the program and agrees on the protocol. `onStarted` gets it early, to stop it. */
@@ -200,10 +205,13 @@ export class AgentConnection {
       excludedRoots: [cwd, ...(input.locate?.excludedRoots ?? [])],
     });
     if (!launcher) throw connectedAgentErrors.notInstalled(agent.name);
-    const { args, savedSignIn, folderTrust } = programOf(agent);
+    const { args, savedSignIn, folderTrust, protocol } = programOf(agent);
     const plain = buildAgentEnvironment(source, launcher, agent);
+    // Codex is told in every conversation and message that it has to ask, not when it starts.
     const askFirst: AskFirstStart | undefined =
-      input.access === "ask" ? await askFirstStart(agent.name, launcher, cwd, plain) : undefined;
+      input.access === "ask" && protocol !== "codex"
+        ? await askFirstStart(agent.name, launcher, cwd, plain)
+        : undefined;
     const child = spawnClaude(launcher, (input.emptyFolder && folderTrust?.args) || args, {
       cwd,
       env: {
@@ -211,9 +219,10 @@ export class AgentConnection {
         ...(input.signingIn ? {} : savedSignIn?.quiet),
       },
     });
-    const { studio } = input;
-    const key = connectionKey(agent, cwd, studio, input.access);
-    const connection = new AgentConnection(agent, cwd, key, child, studio, askFirst?.profile);
+    const { studio, access } = input;
+    const key = connectionKey(agent, cwd, studio, access);
+    const profile = askFirst?.profile;
+    const connection = new AgentConnection(agent, cwd, key, child, studio, access, profile);
     input.onStarted?.(connection);
     try {
       await connection.initialize();
@@ -499,6 +508,11 @@ export class AgentConnection {
     const next = readSessionOptions(result);
     if (next.length > 0) this.options = next;
     else option.current = value;
+  }
+
+  /** Why it can't keep to Ask for approval on this computer, when it says so before a turn. */
+  async askProblem(): Promise<string | undefined> {
+    return this.rpc instanceof CodexRpc ? this.rpc.askProblem() : undefined;
   }
 
   /** Drops the conversation that a check made, where the agent can do that. */

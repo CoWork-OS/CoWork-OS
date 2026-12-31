@@ -47,8 +47,9 @@ export default async function ({ relaunch, seeded, profile, model, shot }) {
   fs.copyFileSync(new URL("./fixtures/installed-comparison.mjs", import.meta.url), fixture);
   fs.chmodSync(fixture, 0o700);
   fs.symlinkSync(process.execPath, path.join(bin, "node"));
+  // Without `codex`: beside it, its adapter isn't offered.
   for (const program of adapterPair
-    ? ["claude", "codex", ...Object.keys(adapterLabels)]
+    ? ["claude", ...Object.keys(adapterLabels)]
     : ["claude", "opencode"])
     fs.symlinkSync("fixture.mjs", path.join(bin, program));
   const events = () =>

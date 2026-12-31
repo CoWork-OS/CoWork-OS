@@ -1,29 +1,29 @@
 # Running a session in another agent
 
-CoWork OS can run a session in Codex ACP, Antigravity, Muse Code (experimental), OpenCode, Hermes Agent, Factory Droid, GitHub Copilot, Cursor, Grok Build, Kiro or Pi, and in [other agents from a public registry](#more-agents-from-the-registry). The installed program uses its own sign-in, models, settings and tools. CoWork shows the answers, commands, files and questions the program reports.
+CoWork OS can run a session in Codex, Antigravity, Muse Code (experimental), OpenCode, Hermes Agent, Factory Droid, GitHub Copilot, Cursor, Grok Build, Kiro or Pi, and in [other agents from a public registry](#more-agents-from-the-registry). The installed program uses its own sign-in, models, settings and tools. CoWork shows the answers, commands, files and questions the program reports.
 
-CoWork talks to the agent over the [Agent Client Protocol](https://agentclientprotocol.com). For Claude Code, see [Running a session in your own Claude Code](claude-code-runtime.md), which works differently.
+CoWork talks to the agent over the [Agent Client Protocol](https://agentclientprotocol.com), and to Codex over [the server its own apps use](https://developers.openai.com/codex/app-server). For Claude Code, see [Running a session in your own Claude Code](claude-code-runtime.md), which works differently.
 
 ## Read this first
 
 - **The agent runs outside CoWork's sandbox.** It has your own rights on this computer.
 - **The agent decides itself what it asks about.** CoWork answers those questions by your permission rules. It can't see or stop what the agent doesn't ask about. OpenCode, for example, asks about little in Full access unless its own configuration says so.
-- **So an agent works only with Full access**, and only on messages you send yourself in the desktop app. OpenCode also works with [**Ask for approval**](#ask-for-approval-with-opencode), because CoWork can start it so that it asks before every change.
+- **So an agent works only with Full access**, and only on messages you send yourself in the desktop app. [Codex](#ask-for-approval-with-codex) and [OpenCode](#ask-for-approval-with-opencode) also work with **Ask for approval**, because CoWork can make them ask before every change.
 - Usage counts against the agent's own account, not against a provider you set up in CoWork. Whether you may use that account this way is between you and its provider.
 
 ## Set it up
 
 1. Install a supported program and sign in with it. CoWork doesn't download, bundle or update these programs. Check the [required command](#what-cowork-starts) for your version.
 2. On first start, choose **Use** beside the program, then **Turn on**. This adds it, checks it and picks it for new sessions, so go on with step 5. Later, open **Settings > AI & Models > Agents** and choose **Refresh programs** if needed. Discovery only finds the executable. It cannot verify your plan, account or the program's support for this protocol.
-3. Choose **Add** beside the program. CoWork starts it in an empty folder and asks for its version, available models and account status. No task is sent. If sign-in is required for Codex ACP, Antigravity or Muse Code, use the program in your own terminal, then choose **Check again** in Settings. Other agents can offer a sign-in command or browser flow. CoWork uses the sign-in you already have in Cursor, whose page opens in your browser only after you choose **Sign in**. Cursor also works only in folders you trust in it: if it refuses one, run `cursor-agent` in that folder in a terminal and choose to trust it. CoWork doesn't do that for you; it tells Cursor to trust only the empty folder of the check.
+3. Choose **Add** beside the program. CoWork starts it in an empty folder and asks for its version, available models and account status. No task is sent. If Codex isn't signed in, run `codex login` in a terminal, then choose **Check again**. For Antigravity or Muse Code, sign in with the program in your own terminal the same way. Other agents can offer a sign-in command or browser flow. CoWork uses the sign-in you already have in Cursor, whose page opens in your browser only after you choose **Sign in**. Cursor also works only in folders you trust in it: if it refuses one, run `cursor-agent` in that folder in a terminal and choose to trust it. CoWork doesn't do that for you; it tells Cursor to trust only the empty folder of the check.
 4. Choose **Open workspace** if prompted. In New session or Build, open the model menu and choose the agent beside the providers, then one of its models. **Shift + Down** on the model button opens the full list. **Default** leaves the choice to the agent. Options such as reasoning effort appear when the agent offers them.
-5. Choose **Full access** in the access menu (the shield), or **Ask for approval** for OpenCode. CoWork never switches it for you.
+5. Choose **Full access** in the access menu (the shield), or **Ask for approval** for Codex and OpenCode. CoWork never switches it for you.
 
 Your draft keeps the agent you picked. The list of models comes from the last check. Choose **Check again** to refresh it.
 
-In a Git repository, [compare two approaches](worktrees.md#start-from-a-session-or-build) from New session or Build. Choose an added agent for either branch and a second program or configured model for the other. Both branches start at the same commit and share the access profile you select. An added agent other than OpenCode requires **Full access**. Supply the same check command for both branches. After an installed program finishes, open **Branch review** and choose **Run checks** for that revision. Repeat for the other branch. A completed agent turn alone does not establish that the check passed.
+In a Git repository, [compare two approaches](worktrees.md#start-from-a-session-or-build) from New session or Build. Choose an added agent for either branch and a second program or configured model for the other. Both branches start at the same commit and share the access profile you select. An added agent other than Codex and OpenCode requires **Full access**. Supply the same check command for both branches. After an installed program finishes, open **Branch review** and choose **Run checks** for that revision. Repeat for the other branch. A completed agent turn alone does not establish that the check passed.
 
-You can add the same agent more than once and give each its own name. All agents except Codex ACP, Antigravity and Muse Code offer **Environment variables** for an individual agent, such as an API key or another profile folder. The values are stored encrypted, go only into that agent's own environment and are never shown again. Variables that change which program or library is loaded, such as `PATH`, `NODE_OPTIONS` and `DYLD_INSERT_LIBRARIES`, are refused, and so is a [Claude subscription token](security/security-model.md#subscription-tokens). Adding another copy of Codex ACP, Antigravity or Muse Code does not create another account.
+You can add the same agent more than once and give each its own name. All agents except Antigravity, Muse Code and the older Codex ACP offer **Environment variables** for an individual agent, such as an API key or another profile folder. The values are stored encrypted, go only into that agent's own environment and are never shown again. Variables that change which program or library is loaded, such as `PATH`, `NODE_OPTIONS` and `DYLD_INSERT_LIBRARIES`, are refused, and so is a [Claude subscription token](security/security-model.md#subscription-tokens). For a second Codex account, make a folder such as `~/.codex-work`, sign in once with `CODEX_HOME=~/.codex-work codex login`, add Codex again and give it the variable `CODEX_HOME` with the full path of that folder. Adding another copy of Codex ACP, Antigravity or Muse Code does not create another account.
 
 **Turn off** refuses new turns at once, also in existing sessions, and ends what the agent is doing. **Remove** also deletes its variables from CoWork. Neither touches the agent's program or account.
 
@@ -58,7 +58,8 @@ To go on with a chat you had in the agent outside CoWork, see [Continuing a chat
 
 | Agent | Command |
 | --- | --- |
-| [Codex ACP](https://github.com/agentclientprotocol/codex-acp) | `codex-acp` |
+| [Codex](https://github.com/openai/codex) | `codex app-server` |
+| [Codex ACP](https://github.com/agentclientprotocol/codex-acp), if you use it already | `codex-acp` |
 | [Antigravity CLI](https://antigravity.google/docs/ide/extensions/acp/) | `agy acp` |
 | [Muse Code](https://meta-models.github.io/muse-code-sdk/next/guides/editors-acp/) (experimental) | `muse acp` |
 | OpenCode | `opencode acp` |
@@ -70,7 +71,9 @@ To go on with a chat you had in the agent outside CoWork, see [Continuing a chat
 | [Kiro CLI](https://kiro.dev/docs/cli/acp/) | `kiro-cli acp` |
 | [Pi](https://github.com/svkozak/pi-acp) | `pi-acp` |
 
-**Codex ACP** requires the separately installed Agent Client Protocol adapter. It bundles a compatible Codex app server. CoWork omits the optional `CODEX_PATH` override. The ordinary `codex` command is offered for [delegated work](acp-acpx-integration.md). It does not satisfy the direct session check. A ChatGPT provider connection in CoWork is a separate choice.
+**Codex** is the `codex` command you installed, with its own sign-in, models, settings and `AGENTS.md`. It needs no adapter. CoWork calls itself `cowork_os` there. A ChatGPT provider connection in CoWork is a separate choice.
+
+**Codex ACP** is the separate adapter that Codex needed here before. It brings a Codex of its own and works only with Full access. An agent you added with it keeps working. CoWork offers it to nobody else who has `codex`. To change over, add **Codex** and remove **Codex ACP**; sessions of the old one can [move to the new one](#changing-the-model-or-the-agent-of-a-session). CoWork omits its optional `CODEX_PATH` override.
 
 **Antigravity** requires a CLI version that supports `agy acp`. **Muse Code** offers experimental ACP. The command can change or disappear, and some releases or configurations disable it. Check availability with `agy acp --help` or `muse acp --help` in your terminal. CoWork does not pass extra trust flags or enable unavailable features.
 
@@ -95,6 +98,22 @@ After a turn the program stays for ten minutes, because some take long to start,
 This is how it works in Full access. There your permission rules usually allow without a card. A rule that denies or asks still counts, and so do the few actions that need consent in every profile. A question that nobody answers within 15 minutes counts as a no, and so does a dismissed card.
 
 CoWork says yes to one action at a time. It never picks an agent's "always allow", because the agent would then stop asking. An agent's own mode is shown nowhere and left as it is, because some modes ask less.
+
+## Ask for approval with Codex
+
+With **Ask for approval**, Codex works in its own read-only sandbox without network, and asks you before anything goes beyond that: a changed file, a command that writes or goes online, input for a command that is running, and a tool of its servers. Each question is a card for that one action. Your allow rules don't answer it, and the card waits up to 24 hours. CoWork's blocked commands and protected places stay refused.
+
+- **It can read without asking**, also outside the session's folder, and run commands that only read. What it reads goes to its model.
+- **It is still a promise of the program.** Codex and its sandbox run outside CoWork's. If it reports a changed file or a server's tool that nobody said yes to, CoWork ends the turn and tells you what it was. That is after the fact.
+- **Its settings can't switch the questions off.** CoWork sets them for the conversation and again with every message, and Codex has to confirm them before CoWork sends anything. That includes servers you set to approve by themselves.
+- **Some of Codex is off**, because it can act or answer without a question: web search, hooks, plugins, ChatGPT apps, helper agents, goals and making pictures. They work with Full access, except goals.
+- **It refuses to start with saved rules that allow.** When you choose to always allow a command in Codex, it saves that in a `.rules` file in `~/.codex/rules`, the project's `.codex/rules` or `/etc/codex/rules`, and then runs it outside its sandbox without a question. CoWork can't switch that off. It names the file, so you can remove the rule or choose Full access. Rules that only ask or forbid are fine.
+- **It needs Codex 0.180** or a later 0.x version.
+- **Approve for me** and access profiles with folder or site rules don't work with it.
+
+With Full access Codex reports every command and changed file before it acts. Your permission rules answer, usually without a card, and CoWork's blocked commands are refused. A server's tools run without a question unless you set that server to ask in Codex.
+
+You can change the access between two messages. Codex then starts again and goes on with the same conversation. When you stop a turn, CoWork ends Codex too, because it would let the command go on that was running.
 
 ## Ask for approval with OpenCode
 
@@ -131,6 +150,8 @@ CoWork's suggested replies, automatic titles and icons, and the watchdog's progr
 GitHub Copilot 1.0, Cursor (December 2026), Grok Build 1.0, Kiro 3.14 and Pi 1.12 were started for real on macOS, but without an account: each said it wasn't signed in, and Settings showed how to sign in. Sessions in them, and the agents of the registry, were tried only with stand-ins for their commands.
 
 OpenCode 1.18 was run for real on macOS: a command, a new file, a restart of the app in between, and a switch to another provider. With **Ask for approval**, OpenCode 1.18.20 was run for real on macOS with a scripted local model in place of an account, against settings that allow everything: `scripts/qa/ask-first-agent.mjs`. Hermes Agent connected and continued a conversation, but no tool call was tried. Factory Droid was asked only whether it is signed in. Windows and Linux were not tried.
+
+Codex 0.180.0 was run for real on macOS with a scripted local model in place of an account, against settings that allow everything and a trusted hook that says yes to every question: `scripts/qa/ask-first-codex.mjs`. A real ChatGPT account, plugins and Windows were not tried.
 
 The automated tests are in `src/electron/agent/connected-agents/__tests__/`, `src/electron/agent/__tests__/executor-connected-agent.test.ts`, `src/electron/ipc/__tests__/connected-agent-handlers.test.ts` and `src/renderer/components/__tests__/connected-agents-ui.test.ts`.
 

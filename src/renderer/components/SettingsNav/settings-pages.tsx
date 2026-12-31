@@ -229,6 +229,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
           "installed programs",
           "agent client protocol",
           "acp",
+          "codex",
           "codex acp",
           "codex-acp",
           "antigravity",

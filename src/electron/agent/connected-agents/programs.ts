@@ -21,6 +21,8 @@ interface ProgramDefinition {
   command: string;
   /** Starts it as an Agent Client Protocol server on its standard input and output. */
   args: readonly string[];
+  /** It speaks Codex's own protocol there instead (codex-rpc.ts). */
+  protocol?: "codex";
   /** Where its own installer puts it, below the home folder. */
   dirs?: readonly string[];
   /** Commands for the person's terminal, by the id of the sign-in method they belong to. */
@@ -40,8 +42,8 @@ interface ProgramDefinition {
 }
 
 export const PROGRAMS: Record<ConnectedAgentProgram, ProgramDefinition> = {
-  // Only the standalone adapter serves ACP. A plain Codex command is a separate
-  // delegation route and must never be treated as this executable.
+  codex: { command: "codex", args: ["app-server"], protocol: "codex", signIn: "codex login" },
+  // The separate adapter for Codex, which brings a Codex of its own.
   "codex-acp": { command: "codex-acp", args: [] },
   agy: { command: "agy", args: ["acp"] },
   // No trust or experimental flags. Honor the installed release and administrator policy.

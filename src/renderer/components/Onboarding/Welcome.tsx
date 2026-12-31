@@ -21,6 +21,8 @@ import { InstalledAgents, listAgentRows } from "./InstalledAgents";
 import { claudeCodeSetupHint, MoreAgents } from "./MoreAgents";
 import { OfflineExample } from "./OfflineExample";
 import { getBuiltinAccessProfile } from "../../../shared/access-profiles";
+import { capitalized } from "../../../shared/code-host";
+import { askFirstWords } from "../../../shared/connected-agents";
 import { describeClaudeCodeAccess } from "../../claude-code/composer";
 import { providerAccess } from "../MainContent/ProviderCapacity";
 import { checkoutAccessDescription } from "../MainContent/repository-launch";
@@ -315,7 +317,7 @@ export function Welcome({
                 {listed.claudeInUse
                   ? describeClaudeCodeAccess(accessProfile)
                   : agentInUse
-                    ? "Asks you before every change, command and web page."
+                    ? capitalized(askFirstWords(agentInUse.program))
                     : checkoutAccessDescription(accessProfile)}
               </>
             ) : access.problem ? (

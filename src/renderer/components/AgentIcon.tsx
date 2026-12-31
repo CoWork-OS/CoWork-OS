@@ -4,6 +4,7 @@ import { BrandLogo } from "./llm-provider-icons";
 
 /** Each program's own logo, by file name in `assets/provider-icons/`. */
 const AGENT_LOGOS: Record<ConnectedAgentProgram, string> = {
+  codex: "codex.svg",
   "codex-acp": "codex.svg",
   agy: "antigravity.svg",
   muse: "muse.svg",

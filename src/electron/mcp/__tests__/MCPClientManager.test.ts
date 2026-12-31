@@ -307,6 +307,35 @@ describe("MCPClientManager startup optimizations", () => {
       expect(MCPSettingsManager.updateServer).toHaveBeenCalledWith("jira-1", { enabled: false });
     });
 
+    it("leaves a service nobody has signed in to on, without contacting it", async () => {
+      const service = (id: string, auth: Record<string, unknown>) => ({
+        id,
+        // Linear is also the name of a bundled connector, which is turned off without its key.
+        name: `Linear ${id}`,
+        enabled: true,
+        transport: "streamable-http",
+        url: "https://mcp.example.test/mcp",
+        auth: { type: "bearer", ...auth },
+      });
+      const signsIn = { grant: "authorization_code", dynamicClientRegistration: true };
+      mockServers = [
+        service("new", { oauth: signsIn }),
+        service("registered", { clientId: "client", oauth: signsIn }),
+        { ...service("signed-in", { token: "fixture", oauth: signsIn }), name: "Depot" },
+        { ...service("agent-key", { oauth: { grant: "jwt_bearer" } }), name: "Payroll" },
+      ];
+
+      await manager.initialize();
+
+      expect(manager.getStatus().map(({ id, status }) => [id, status])).toEqual([
+        ["new", "disconnected"],
+        ["registered", "disconnected"],
+        ["signed-in", "connected"],
+        ["agent-key", "connected"],
+      ]);
+      expect(MCPSettingsManager.updateServer).not.toHaveBeenCalled();
+    });
+
     it("should auto-connect configured enterprise connectors", async () => {
       mockServers = [
         {

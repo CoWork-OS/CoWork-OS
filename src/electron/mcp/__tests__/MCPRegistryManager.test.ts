@@ -178,7 +178,8 @@ describe("MCPRegistryManager install defaults", () => {
 
     expect(config).toMatchObject({
       name: "Sentry",
-      enabled: false,
+      // On, because Sign in is unavailable while a server is off.
+      enabled: true,
       transport: "streamable-http",
       url: "https://mcp.sentry.dev/mcp",
       registryId: "sentry",

@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The database grows more slowly. Conversation snapshots are stored once instead of twice, and the 90-day clean-up of finished sessions now covers both copies.
 - Giving freed database space back to the disk no longer freezes the window.
 - A connector over Streamable HTTP reconnects by itself when its server ends the session, for example after a server restart. Before, its tool calls could keep failing while it still showed as connected. The call that found the session ended is not sent again.
+- A hosted MCP server that you sign in to, such as Notion or Sentry, is turned on when you install it, so **Sign in** works at once. Before, it was off and **Sign in** was grayed out without a reason. CoWork doesn't contact it at startup until you have signed in.
 
 ## [0.5.70]
 

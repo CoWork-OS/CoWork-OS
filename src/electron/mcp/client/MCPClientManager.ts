@@ -157,6 +157,8 @@ export class MCPClientManager extends EventEmitter {
           autoConnectServers.push(server);
           continue;
         }
+        // Stays on: signing in connects it.
+        if (this.awaitsFirstSignIn(server)) continue;
 
         const connectorId = this.detectConnectorId(server);
         if (connectorId) {
@@ -1052,7 +1054,21 @@ export class MCPClientManager extends EventEmitter {
     }
   }
 
+  /**
+   * True for a server a person signs in to and nobody has yet. Connecting could only fail, and
+   * each start would then notify them about a sign-in they never made.
+   */
+  private awaitsFirstSignIn({ auth }: MCPServerConfig): boolean {
+    return (
+      auth?.oauth?.grant === "authorization_code" &&
+      !auth.token?.trim() &&
+      !auth.refreshToken?.trim()
+    );
+  }
+
   private shouldAutoConnect(server: MCPServerConfig): boolean {
+    if (this.awaitsFirstSignIn(server)) return false;
+
     const connectorId = this.detectConnectorId(server);
     if (!connectorId) {
       return true;

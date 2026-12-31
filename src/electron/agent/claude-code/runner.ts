@@ -60,6 +60,7 @@ import {
   stopCommand,
 } from "./process";
 import { ClaudeCodeProgress } from "./progress";
+import { projectInstructionsMessage, readProjectInstructions } from "./project-instructions";
 import { ClaudeCodeSettingsManager } from "./settings";
 import { isSupportedVersion, readClaudeVersion } from "./status";
 import {
@@ -161,6 +162,8 @@ const WINDOW_NOTE = [
 
 export function buildClaudeArgs(input: {
   mcpConfigPath: string;
+  /** Holds the window note and the project's instructions: they don't belong in the process list. */
+  systemPromptPath?: string;
   /** Starts auto mode with this settings file, which holds the turn's token. */
   autoSettingsPath?: string;
   resume?: string;
@@ -195,7 +198,11 @@ export function buildClaudeArgs(input: {
     "--permission-prompt-tool",
     `mcp__${APPROVAL_SERVER_NAME}__${APPROVAL_TOOL_NAME}`,
     // It is about files the person opens, and a second opinion makes none.
-    ...(input.review ? [] : ["--append-system-prompt", WINDOW_NOTE]),
+    ...(input.review
+      ? []
+      : input.systemPromptPath
+        ? ["--append-system-prompt-file", input.systemPromptPath]
+        : ["--append-system-prompt", WINDOW_NOTE]),
     "--disable-slash-commands",
     "--no-chrome",
     "--tools",
@@ -715,12 +722,38 @@ export class ClaudeCodeRunner {
         const settings = buildAutoModeSettings({ url: server.hookUrl, token: server.token });
         await fs.writeFile(autoSettingsPath, JSON.stringify(settings), { mode: 0o600, flag: "wx" });
       }
+      // A second opinion judges one reply and gets nothing else.
+      const instructions = review ? null : readProjectInstructions(workspace);
+      const systemPromptPath = instructions ? path.join(directory, "instructions.md") : undefined;
+      if (instructions && systemPromptPath) {
+        const text = `${WINDOW_NOTE}\n\n${instructions.text}\n`;
+        await fs.writeFile(systemPromptPath, text, { mode: 0o600, flag: "wx" });
+      }
       if (signal.aborted) return { result: { assistantText: "", stopReason: "cancelled" } };
+      if (instructions && !resume) {
+        this.input.emitEvent("progress_update", {
+          phase: "claude_code_runtime",
+          message: projectInstructionsMessage(instructions),
+          state: "active",
+        });
+        // That line goes when the turn ends. As files it read, they stay among its steps.
+        for (const name of instructions.files) {
+          const step = { tool: "read_file", toolUseId: randomUUID(), ownRow: true };
+          const input = { path: path.join(workspace.path, name) };
+          this.input.emitEvent("tool_call", { ...step, input });
+          this.input.emitEvent("tool_result", {
+            ...step,
+            success: true,
+            result: { output: "", ...whatItWasFor({ tool: step.tool, input }) },
+          });
+        }
+      }
 
       const child = spawnClaude(
         launcher,
         buildClaudeArgs({
           mcpConfigPath,
+          systemPromptPath,
           autoSettingsPath,
           review,
           resume,

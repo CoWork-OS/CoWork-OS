@@ -134,6 +134,16 @@ Claude Code loads a file named as `@file` without asking. CoWork leaves such a m
 
 **There is no CoWork sandbox.** Native sessions run commands in a sandbox; here an approved command runs with your own rights. Read each command before you allow it.
 
+### Project instructions
+
+Claude Code follows the instruction files at the top of the session's folder: `AGENTS.md`, `CLAUDE.md`, `.claude/CLAUDE.md` and `CLAUDE.local.md`. The first turn of a conversation lists the files among its steps, as files it read. Your own `~/.claude/CLAUDE.md` applies too.
+
+- When there are several, it gets all of them; a copy or a link to another one counts once. Together they may be 40,000 characters long. The rest is left out, and the session says so.
+- A file named in them, such as `@docs/guide.md`, isn't added. Claude Code is told to read it when it matters, and to look for the instruction files of a subfolder before it changes files there.
+- A link that leads out of the project is not followed, and values that look like secrets are masked.
+- Claude Code keeps what it got for the whole conversation. When you change a file, start a new session to use the new text.
+- They are instructions, not permissions: what Claude Code may do still follows your access mode. A [second opinion](second-opinion.md) doesn't get them.
+
 ### The command line
 
 | Option | Why |
@@ -141,12 +151,12 @@ Claude Code loads a file named as `@file` without asking. CoWork leaves such a m
 | `-p`, `--input-format stream-json`, `--output-format stream-json`, `--verbose` | One turn with structured messages, and no prompt text in the process list |
 | `--replay-user-messages` | Tells CoWork when a message was read, so **Send now** neither loses nor repeats one, and a turn after a restart is not taken as done too early |
 | `--permission-mode manual`, or `auto` with **Approve for me** | Nothing is accepted without CoWork, or its own auto mode decides |
-| `--setting-sources user` | Your settings are needed for sign-in helpers. The project's own settings and `CLAUDE.md` are not loaded |
+| `--setting-sources user` | Your settings are needed for sign-in helpers. The project's own settings are not loaded, so a repository can't change what Claude Code may do. CoWork passes the [project's instructions](#project-instructions) itself |
 | `--strict-mcp-config`, `--mcp-config <file>` | The approval connection also carries project tools for an agent in [Studio](studio.md), and the four tools for [your connectors and skills](#your-connectors-and-skills) when you turned them on. No other MCP servers are offered. The file is readable by you alone and removed after the turn |
 | `--permission-prompt-tool mcp__cowork__approve` | Sends each request to CoWork |
 | `--tools <list>` | Only the ten tools CoWork has a decision for; for a second opinion only the three that read |
 | `--allowedTools <list>` | Only the named Studio tools available to an agent in its project, or the four tools for your connectors and skills. CoWork asks about a connector call itself, so there is one card and not two |
-| `--append-system-prompt <note>` | Says that you read the conversation in a window that shows files and plays videos, so it doesn't hand you terminal commands to open them |
+| `--append-system-prompt <note>`, or `--append-system-prompt-file <file>` when the project has instructions | Gives the [project's instructions](#project-instructions) from a file that is readable by you alone and removed after the turn. Also says that you read the conversation in a window that shows files and plays videos, so it doesn't hand you terminal commands to open them |
 | `--disable-slash-commands`, `--no-chrome` | None of its own skills or browser control that would act another way |
 | `--settings <json>` | Asks for every tool, turns off bypass mode, hooks and automatic approval of sandboxed commands, and denies reading credential stores. In auto mode this is a private file, removed after the turn, with a hook that sends each action to CoWork first instead of the asking rule |
 | `--resume <id>` | Continues the conversation. If Claude Code no longer has it, a new one starts and CoWork says so |

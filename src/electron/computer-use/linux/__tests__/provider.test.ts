@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ComputerUseSessionManager } from "../../session-manager";
 import type { DriverResult } from "../driver-client";
 import { LinuxDriverFileError } from "../driver-binary";
+import type { AppTextField } from "../password-fields";
 import { LinuxBackgroundRefusedError, LinuxDesktopProvider } from "../provider";
 
 type Any = any; // oxlint-disable-line typescript-eslint/no-explicit-any
@@ -40,6 +41,7 @@ function setup(
   answers: Record<string, Any> = {},
   env: NodeJS.ProcessEnv = { DISPLAY: ":0" },
   driver: () => Promise<string> = async () => "/driver",
+  textFields: () => Promise<AppTextField[][] | null> = async () => [],
 ) {
   let running = false;
   const replies: Record<string, Any> = {
@@ -85,7 +87,7 @@ function setup(
       ...(pid === 42 ? { bundleId: "usr.bin.mousepad" } : {}),
     })),
   };
-  const provider = new LinuxDesktopProvider(client, apps as Any, env, driver);
+  const provider = new LinuxDesktopProvider(client, apps as Any, env, driver, textFields);
   const sent = (tool: string) =>
     call.mock.calls.filter(([name]) => name === tool).map(([, args]) => args);
   return { provider, client, call, sent };
@@ -614,6 +616,80 @@ describe("typing on Linux", () => {
       expect(sent("type_text")).toEqual([]);
     },
   );
+
+  describe("in an app that gives a password field the name of any text field", () => {
+    const box = (token: string, y: number, more: Any = {}) =>
+      element(token, "text box", [10, y, 200, 30], { frame: { x: 0, y, w: 200, h: 30 }, ...more });
+    const boxes = (focused: string) => ({
+      get_window_state: ok(
+        {
+          screenshot_width: 400,
+          screenshot_height: 300,
+          elements: ["name", "secret"].map((token, at) =>
+            box(token, 10 + 40 * at, { focused: token === focused }),
+          ),
+        },
+        PNG,
+      ),
+    });
+    const field = (password: boolean) => ({ role: "text box", password, width: 200, height: 30 });
+    const login = async () => [[field(false), field(true)]];
+    const X11 = { DISPLAY: ":0" };
+
+    it.each(["background", "foreground"] as const)(
+      "types into the name and never into the password in the %s",
+      async (delivery) => {
+        const name = setup(boxes("name"), X11, undefined, login);
+        await name.provider.type(WINDOW, "Ada", delivery);
+        expect(name.sent("type_text")).toHaveLength(1);
+        const secret = setup(boxes("secret"), X11, undefined, login);
+        await expect(secret.provider.type(WINDOW, "hunter2", delivery)).rejects.toThrow(
+          /doesn't type into password fields/,
+        );
+        const letter = { key: "h", modifiers: [] };
+        await expect(secret.provider.press(WINDOW, letter, delivery)).rejects.toThrow(/password/);
+        expect(secret.sent("type_text")).toEqual([]);
+        expect(secret.sent("press_key")).toEqual([]);
+      },
+    );
+
+    it.each([{ label: "Password" }, { label: "Wi-Fi", value: "••••" }, { description: "Şifre" }])(
+      "types nothing into a field that gives itself away by %o",
+      async (more) => {
+        const elements = [box("secret", 10, { focused: true, ...more })];
+        const { provider, sent } = setup({
+          get_window_state: ok({ screenshot_width: 400, screenshot_height: 300, elements }, PNG),
+        });
+        await expect(provider.type(WINDOW, "hunter2", "background")).rejects.toThrow(
+          /doesn't type into password fields/,
+        );
+        expect(sent("type_text")).toEqual([]);
+      },
+    );
+
+    it("types nothing when the app doesn't say which field is which", async () => {
+      const { provider, sent } = setup(boxes("name"), X11, undefined, async () => null);
+      await expect(provider.type(WINDOW, "Ada", "background")).rejects.toThrow(/may be a password/);
+      expect(sent("type_text")).toEqual([]);
+    });
+
+    it("types nothing after a stop while the app was asked", async () => {
+      let say = (_fields: never[]) => {};
+      const { provider, sent } = setup(
+        boxes("name"),
+        X11,
+        undefined,
+        () => new Promise((resolve) => (say = resolve)),
+      );
+      const typing = provider.type(WINDOW, "Ada", "background");
+      await vi.waitFor(() => expect(sent("get_window_state")).toHaveLength(1));
+      await Promise.resolve();
+      provider.stop();
+      say([]);
+      await expect(typing).rejects.toThrow(/stopped/);
+      expect(sent("type_text")).toEqual([]);
+    });
+  });
 });
 
 describe("Linux actions on Wayland", () => {

@@ -38,6 +38,13 @@ import {
   type DriverCheck,
 } from "./desktop-status";
 import type { LinuxKeyCombo } from "./key-combos";
+import {
+  isUnclear,
+  markPasswordFields,
+  readTextFields,
+  saysPassword,
+  type ListedField,
+} from "./password-fields";
 
 const log = createLogger("LinuxDesktop");
 
@@ -77,9 +84,8 @@ interface Frame {
   h: number;
 }
 
-interface LinuxElement {
+interface LinuxElement extends ListedField {
   token: string;
-  role: string;
   focused: boolean;
   enabled: boolean;
   actions: string[];
@@ -118,7 +124,8 @@ const COVERED_NOTE =
   "Other windows cover part of this one. If an area of the picture is black, it is one of those parts and not what the app shows.";
 /** Base64 length of a 32 MB PNG; anything larger is refused. */
 const MAX_PICTURE_LENGTH = Math.ceil((32 * 1024 * 1024) / 3) * 4;
-const TEXT_ROLES = /^(text|entry|editbar|spin button|document text|paragraph|password text)$/i;
+const TEXT_ROLES =
+  /^(text|text box|search box|entry|editbar|spin button|document text|paragraph|password text)$/i;
 const PASSWORD_ROLE = /password/i;
 /** As key presses these can move on to another field, and the text after them goes there. */
 const TEXT_AFTER_BREAK = /[\t\r\n][^\t\r\n]/;
@@ -223,6 +230,11 @@ function parseElements(
       {
         token,
         role: str(record.role),
+        ...(frame ? { size: { w: frame.w, h: frame.h } } : {}),
+        ...(isUnclear({ role: str(record.role) }) &&
+        saysPassword(`${str(record.label)} ${str(record.description)}`, str(record.value))
+          ? { password: "yes" as const }
+          : {}),
         focused: record.focused === true,
         enabled: record.enabled !== false,
         actions: Array.isArray(record.actions)
@@ -249,7 +261,8 @@ function elementAt(elements: LinuxElement[], point: LinuxPoint): LinuxElement | 
 const isText = (element: LinuxElement | undefined): element is LinuxElement =>
   Boolean(element?.enabled) && TEXT_ROLES.test(element!.role);
 
-const isPassword = ({ enabled, role }: LinuxElement) => enabled && PASSWORD_ROLE.test(role);
+const isPassword = ({ enabled, role, password }: LinuxElement) =>
+  enabled && (PASSWORD_ROLE.test(role) || password !== undefined);
 
 /** Whether keys could end up in a password field, also when nothing says where the focus is. */
 function passwordMayHaveFocus(elements: LinuxElement[]): boolean {
@@ -317,6 +330,7 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
     private readonly apps: LinuxAppIdentifier = new LinuxAppIdentifier(),
     private readonly env: NodeJS.ProcessEnv = process.env,
     private readonly driverPath: () => Promise<string> = resolveLinuxDriver,
+    private readonly textFields: typeof readTextFields = readTextFields,
   ) {}
 
   get session(): LinuxDesktopState["session"] {
@@ -623,6 +637,17 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
     return view;
   }
 
+  /** The same, before text is entered: also finds out which fields hold passwords. */
+  private async freshFields(window: LinuxWindow): Promise<WindowView> {
+    const view = await this.fresh(window);
+    if (view.elements.some(isUnclear)) {
+      const { stops } = this;
+      markPasswordFields(view.elements, await this.textFields(window.pid, this.env));
+      this.assertNotStopped(stops);
+    }
+    return view;
+  }
+
   private async act(tool: string, args: Json, cutShort = false): Promise<LinuxActionEffect> {
     const { data } = await this.call(tool, args, cutShort);
     const effect = str(data.effect);
@@ -865,16 +890,18 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
   ): Promise<LinuxActionEffect> {
     return await this.inTurn(async () => {
       this.assertPossible(delivery);
-      const { elements } = await this.fresh(window);
+      const { elements } = await this.freshFields(window);
       const fields = elements.filter(isText);
       const chosen = this.chosenField(window, elements);
       const field =
         chosen?.field ??
         fields.find((element) => element.focused) ??
         (fields.length === 1 ? fields[0] : undefined);
-      if (field && PASSWORD_ROLE.test(field.role)) {
+      if (field && isPassword(field)) {
         throw new HelperCommandError(
-          "CoWork OS doesn't type into password fields. Ask the person to enter it.",
+          field.password === "maybe"
+            ? "This may be a password field and the app doesn't say so clearly, so nothing was typed. Ask the person to enter it."
+            : "CoWork OS doesn't type into password fields. Ask the person to enter it.",
           "secure_field",
         );
       }
@@ -924,7 +951,7 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
         `Only part of this was done: the first ${typed} of ${total} characters were typed. Then: ${reason} Don't repeat the whole action.`,
         code,
       );
-    const next = await this.fresh(window).catch((error: unknown) => {
+    const next = await this.freshFields(window).catch((error: unknown) => {
       if (!(error instanceof HelperCommandError)) throw error;
       throw partly(error.message, error.code === "computer_use_stopped" ? error.code : undefined);
     });
@@ -965,7 +992,9 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
   ): Promise<LinuxActionEffect> {
     return await this.inTurn(async () => {
       this.assertPossible(delivery);
-      const { elements } = await this.fresh(window);
+      const { elements } = await (entersText(combo)
+        ? this.freshFields(window)
+        : this.fresh(window));
       // Keys go to the focus, and a field that was only noted doesn't have it.
       const chosen = this.chosenText.get(window.windowId)?.clicked
         ? undefined

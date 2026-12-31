@@ -27,6 +27,18 @@ const ask = (method, params) =>
     send({ id, method, params });
   });
 
+/** Asks the first MCP server CoWork offered. */
+let servers = [];
+async function callServer(method, params) {
+  const [{ url, headers }] = servers;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: Object.fromEntries(headers.map(({ name, value }) => [name, value])),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  return (await response.json()).result;
+}
+
 const known = () => ({
   ...(options ? { configOptions: options } : {}),
   ...(plan.models ? { models: plan.models } : {}),
@@ -51,6 +63,7 @@ async function play(sessionId) {
       const { method, params } = step.request;
       note({ answer: await ask(method, { sessionId, ...params }) });
     }
+    if (step.mcp) note({ mcp: await callServer("tools/call", step.mcp) });
     if ("stop" in step) return step.stop;
   }
   return "end_turn";
@@ -131,6 +144,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   if (message.id === undefined) return;
   try {
     const handler = handlers[message.method];
+    servers = message.params?.mcpServers ?? servers;
     if (!handler) throw { code: -32601, message: "Unknown method" };
     send({ id: message.id, result: await handler(message.params) });
   } catch (error) {

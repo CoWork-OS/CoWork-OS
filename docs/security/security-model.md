@@ -372,6 +372,18 @@ paths and blocked commands are refused in every one, and profiles with limits th
 outside the sandbox can't be held to are refused as a whole. Only messages the person sends in the desktop window can start a turn. The checks and
 their tests are in [Running a session in your own Claude Code](../claude-code-runtime.md).
 
+### Connectors and Skills in Other Agents
+
+Claude Code and added agents can use the person's MCP connectors and skills only after the person turns
+that on for the agent. Each call goes through a `ToolRegistry` of the session
+(`src/electron/agent/shared-tools/turn-tools.ts`), so policy, permission rules, connector switches and
+spending limits apply. A card allows one call and ends with the turn. Added agents have only Full access,
+so for them every call that changes something needs a card unless a rule of the person's allows it. The
+agent never gets a connector's address or sign-in. Added agents reach the tools on `127.0.0.1` with one
+random token for each session, which answers only while a turn runs. The setting is read again before
+every call. Tests: `src/electron/agent/shared-tools/__tests__/turn-tools.test.ts` and
+`src/electron/agent/connected-agents/__tests__/shared-tools.test.ts`.
+
 ### Sessions in Other Agents
 
 Installed programs using the Agent Client Protocol run outside CoWork's sandbox and decide themselves

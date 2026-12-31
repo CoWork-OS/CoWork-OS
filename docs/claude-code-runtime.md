@@ -87,6 +87,20 @@ You can change the choice during a session. It applies from your next message.
 
 In **Full access**, a request that nobody answers within 15 minutes counts as a no. The card says so. Claude Code is told that you are away, goes on with everything that doesn't need that step, and says at the end what it left out. The step itself is never done without your yes. In the other choices a request waits up to 24 hours. A question that Claude Code asks you also waits.
 
+### Your connectors and skills
+
+Turn on **Let Claude Code use my connectors and skills** in its settings to let its sessions use the MCP connectors and the skills you have in CoWork. It is off until you do. A session then gets four tools:
+
+| Tool | What it does |
+| --- | --- |
+| `connector_tools` | Lists the connected services, or finds their tools |
+| `connector_call` | Calls one tool of a connector |
+| `skill_find`, `skill_read` | Finds a skill and reads its instructions |
+
+A call runs in CoWork, through the same policy, permission rules, spending limits and connector switches as a call by CoWork's own agent. What your access mode or your rules allow runs at once: with **Full access** that is most calls. Anything else shows one card, and there is no "Always allow" on it. In **Full access** a card without an answer for 15 minutes counts as no. A rule that denies a call is never asked about.
+
+Claude Code gets the result, never a connector's address or sign-in, so what a connector returns goes to Anthropic like the rest of the conversation. The tools work only while a turn runs. Second opinions, work handed over by another agent and Studio crews don't get them. Connectors that control the Mac or pay for things are left out, and so are built-in integrations that are not MCP connectors.
+
 ### Deletes in Full access
 
 In Full access Claude Code deletes files and folders with `rm`, and puts back files that `git checkout <branch> -- <file>` or `git restore <file>` names, without asking. There is no undo for these. It still asks before `rm` on:
@@ -111,6 +125,7 @@ Text that a command only writes to a source file, or that a Python program holds
 | Open a page or search the web | One card for each request, after CoWork's domain settings |
 | A simple question for you | Shown as a CoWork question. Other questions are asked in the reply |
 | Protected system folders, `.git/`, `.cowork/policy/`, credential stores, commands on the blocked list | Refused without asking |
+| One of your connectors, when you [turned them on](#your-connectors-and-skills) | One card for each call that your access mode or rules don't already allow |
 | Any other tool | Not offered to the program, and refused if requested |
 
 Only **Ask for approval** shows these cards. There is no "Always allow" here. A card that is dismissed, fails or belongs to a stopped session counts as no. Your own allow rules in Claude Code do not skip the cards, and hooks from your settings do not run. In auto mode both apply, as in your terminal, but neither can lift what CoWork refuses.
@@ -127,12 +142,12 @@ Claude Code loads a file named as `@file` without asking. CoWork leaves such a m
 | `--replay-user-messages` | Tells CoWork when a message was read, so **Send now** neither loses nor repeats one, and a turn after a restart is not taken as done too early |
 | `--permission-mode manual`, or `auto` with **Approve for me** | Nothing is accepted without CoWork, or its own auto mode decides |
 | `--setting-sources user` | Your settings are needed for sign-in helpers. The project's own settings and `CLAUDE.md` are not loaded |
-| `--strict-mcp-config`, `--mcp-config <file>` | The approval connection also carries project tools for an agent in [Studio](studio.md). No other MCP servers are offered. The file is readable by you alone and removed after the turn |
+| `--strict-mcp-config`, `--mcp-config <file>` | The approval connection also carries project tools for an agent in [Studio](studio.md), and the four tools for [your connectors and skills](#your-connectors-and-skills) when you turned them on. No other MCP servers are offered. The file is readable by you alone and removed after the turn |
 | `--permission-prompt-tool mcp__cowork__approve` | Sends each request to CoWork |
 | `--tools <list>` | Only the ten tools CoWork has a decision for; for a second opinion only the three that read |
-| `--allowedTools <list>` | Only the named Studio tools available to an agent in its project can run this way without a card |
+| `--allowedTools <list>` | Only the named Studio tools available to an agent in its project, or the four tools for your connectors and skills. CoWork asks about a connector call itself, so there is one card and not two |
 | `--append-system-prompt <note>` | Says that you read the conversation in a window that shows files and plays videos, so it doesn't hand you terminal commands to open them |
-| `--disable-slash-commands`, `--no-chrome` | No skills or browser control that would act another way |
+| `--disable-slash-commands`, `--no-chrome` | None of its own skills or browser control that would act another way |
 | `--settings <json>` | Asks for every tool, turns off bypass mode, hooks and automatic approval of sandboxed commands, and denies reading credential stores. In auto mode this is a private file, removed after the turn, with a hook that sends each action to CoWork first instead of the asking rule |
 | `--resume <id>` | Continues the conversation. If Claude Code no longer has it, a new one starts and CoWork says so |
 

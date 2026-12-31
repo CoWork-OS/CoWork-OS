@@ -349,7 +349,8 @@ export async function decidePermission(
 ): Promise<PermissionDecision> {
   try {
     if (deps.signal.aborted) return deny("The task was stopped.");
-    // They act only inside the film, and the Studio checks what this agent may do there.
+    // The Studio's act only inside the film, and it checks what this agent may do there. The
+    // shared ones ask in CoWork's own way when they are called.
     if (!deps.delegated && deps.studioTools?.has(tool)) {
       return { behavior: "allow", updatedInput: input };
     }

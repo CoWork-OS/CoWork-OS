@@ -15,7 +15,9 @@ import type { AgentDaemon } from "../daemon";
 import { resolveClaudeCodeTaskAccess } from "./access";
 import { ClaudeCodeError } from "./errors";
 import { NobodyAnswered } from "./permission";
+import { createSharedTurnTools, type SharedToolsDaemon } from "../shared-tools/turn-tools";
 import { ClaudeCodeRunner } from "./runner";
+import { ClaudeCodeSettingsManager } from "./settings";
 import { studioToolsForTask } from "./studio-tools";
 import {
   earlierConversation,
@@ -29,6 +31,7 @@ import {
 } from "./history";
 
 type TaskDaemon = Pick<AgentDaemon, "requestApproval" | "requestUserInput"> &
+  Partial<SharedToolsDaemon> &
   Partial<
     Pick<
       AgentDaemon,
@@ -137,6 +140,26 @@ export function createClaudeCodeTaskRunner(input: {
         [SESSION_FIELD]: { id, cwd: input.getWorkspace().path },
       }),
     getStudio: () => studioToolsForTask(taskId),
+    getShared: async ({ oneAtATime }) => {
+      if (!ClaudeCodeSettingsManager.sharesTools()) return null;
+      const access = () =>
+        resolveClaudeCodeTaskAccess(
+          input.getTask(),
+          input.getWorkspace().permissions,
+          loadPolicies().runtime,
+        );
+      return createSharedTurnTools({
+        daemon: daemon as SharedToolsDaemon,
+        getTask: input.getTask,
+        getWorkspace: input.getWorkspace,
+        oneAtATime,
+        answerWithinMs: () => (access() === "full" ? UNATTENDED_ANSWER_MS : undefined),
+        assertAllowed: () => {
+          access();
+          if (!ClaudeCodeSettingsManager.sharesTools()) throw new Error("Turned off.");
+        },
+      });
+    },
     originalPrompt: review ? reviewRequest : input.originalPrompt,
     earlierHistory: () => {
       // It gets one reply to judge, not the conversation of the session it is about.

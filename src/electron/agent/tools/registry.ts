@@ -873,6 +873,7 @@ export class ToolRegistry {
     onResult: (result: MCPCallResult) => void;
   };
   /** MCP servers the user turned off for this conversation (agentConfig.connectorsOff). */
+  private asksInFullAccess = false;
   private connectorsOff: ReadonlySet<string> = new Set();
   /** MCP servers whose tools are deferred to tool_search (see getMCPToolDefinitions). */
   private deferredMcpServers: Array<{ name: string; toolCount: number }> = [];
@@ -1026,6 +1027,14 @@ export class ToolRegistry {
     // individual tool names (e.g., "read_clipboard").
     this.toolRestrictionSet = parseToolRestrictions(restrictions);
     this.invalidateToolCaches();
+  }
+
+  /**
+   * For calls another program makes (agent/shared-tools): what would need an answer is asked in
+   * Full access too, instead of being refused there. The host's own card has to allow for it.
+   */
+  setAsksInFullAccess(asks: boolean): void {
+    this.asksInFullAccess = asks;
   }
 
   /**
@@ -3740,6 +3749,7 @@ export class ToolRegistry {
             ? "allow_if_authorized"
             : undefined,
         inlineApprovalAvailable: personCanAnswer || coveredByGpuConsent || asksOnMainTask,
+        asksInFullAccess: this.asksInFullAccess,
       });
 
       if (pipeline.decision === "deny") {

@@ -69,6 +69,9 @@ import {
   studioToolOf,
   type StudioTurnTools,
 } from "./studio-tools";
+import { sharedCallForHistory } from "../shared-tools/history";
+import type { SharedTurnTools } from "../shared-tools/turn-tools";
+import { CLAUDE_CODE_SHARED_TOOLS, sharedToolOf } from "./shared-tools";
 import { TurnFiles } from "./turn-files";
 import { claudeCodeUsageLimits, type ClaudeCodeUsageLimits } from "./usage-limits";
 
@@ -166,7 +169,7 @@ export function buildClaudeArgs(input: {
   review?: boolean;
   /** Bedrock and the like name models their own way; Claude Code translates only the family. */
   cloud?: boolean;
-  /** The session is an agent of a film's crew: the Studio tools need no question. */
+  /** Tools CoWork offers and checks itself: the Studio's (`true`: all of them), or the shared ones. */
   studio?: boolean | ReadonlySet<string>;
 }): string[] {
   // Saved tasks are read back unchecked, so only known names ever reach the command line.
@@ -229,7 +232,7 @@ export function findUnsafeStart(
   init: Message,
   auto = false,
   review = false,
-  /** Only for a turn that was given the Studio tools. */
+  /** Only for a turn that was given tools of CoWork's own. */
   studio: boolean | ReadonlySet<string> = false,
 ): string | null {
   const servers = Array.isArray(init.mcp_servers) ? init.mcp_servers.filter(isRecord) : [];
@@ -289,6 +292,8 @@ function describeToolUse(
     default: {
       const studio = studioToolOf(name);
       if (studio) return { tool: studio, input: studioInputForHistory(input) };
+      const shared = sharedToolOf(name);
+      if (shared) return sharedCallForHistory(shared, input);
       return { tool: name.slice(0, 80), input: {} };
     }
   }
@@ -373,6 +378,10 @@ export interface ClaudeCodeRunnerInput {
   earlierHistory?: () => string;
   /** The Studio tools when the session is an agent of a film's crew; asked for every turn. */
   getStudio?: () => Promise<StudioTurnTools | null>;
+  /** The person's connectors and skills, when they turned that on; asked for every turn. */
+  getShared?: (turn: {
+    oneAtATime: <T>(action: () => Promise<T>) => Promise<T>;
+  }) => Promise<SharedTurnTools | null>;
   limits?: Pick<ClaudeCodeUsageLimits, "observe" | "refresh">;
   isEnabled?: () => boolean;
   env?: NodeJS.ProcessEnv;
@@ -532,7 +541,7 @@ export class ClaudeCodeRunner {
   }
 
   /** The Studio tools for this turn. Without an answer the turn still runs, and says so. */
-  private async studioForTurn(): Promise<StudioTurnTools | null> {
+  private async studioForTurn(): Promise<StudioTurnTools | "no answer" | null> {
     // A second opinion and a brief of another agent only read.
     if (this.input.review || this.input.delegated) return null;
     try {
@@ -544,7 +553,7 @@ export class ClaudeCodeRunner {
         message: "The Studio did not answer, so Claude Code works without its tools this time.",
         state: "active",
       });
-      return null;
+      return "no answer";
     }
   }
 
@@ -596,11 +605,20 @@ export class ClaudeCodeRunner {
       return readsOnly ? "ask" : access;
     };
     const auto = currentAccess() === "auto";
-    const studio = await this.studioForTurn();
+    const asked = await this.studioForTurn();
+    const studio = asked === "no answer" ? null : asked;
     if (restoreContext && studio?.briefing) {
       prompt = `Current Studio project context:\n${await studio.briefing()}\n\n${prompt}`;
     }
-    const studioTools = studio ? allowedStudioTools(studio) : undefined;
+    // A crew works with the project's own tools only, also when the Studio could not say whether
+    // this session is in one. What only reads gets none.
+    const shared =
+      asked || readsOnly ? null : ((await this.input.getShared?.({ oneAtATime })) ?? null);
+    const studioTools = studio
+      ? allowedStudioTools(studio)
+      : shared
+        ? CLAUDE_CODE_SHARED_TOOLS
+        : undefined;
     let hookSeen = false;
     const onHook = async (event: HookEvent): Promise<HookAnswer> => {
       hookSeen = true;
@@ -643,16 +661,24 @@ export class ClaudeCodeRunner {
         touch();
       }
     };
-    const callStudio = async (
-      crew: StudioTurnTools,
-      ...[tool, input, gone]: Parameters<StudioTurnTools["call"]>
+    const callOffered = async <Tool extends string>(
+      offered: {
+        call(
+          tool: Tool,
+          input: unknown,
+          signal: AbortSignal,
+        ): Promise<{ ok: boolean; text: string }>;
+      },
+      tool: Tool,
+      input: unknown,
+      gone: AbortSignal,
     ) => {
-      // While an agent waits for a message, its turn is not silent.
+      // While an agent waits for a message or an answer, its turn is not silent.
       openRequests += 1;
       try {
         // Throws when the person took the access away during the turn.
         this.input.getAccess();
-        return await crew.call(tool, input, AbortSignal.any([gone, signal]));
+        return await offered.call(tool, input, AbortSignal.any([gone, signal]));
       } catch (error) {
         if (!signal.aborted) log.warn(`${tool} failed:`, error);
         throw error;
@@ -664,8 +690,9 @@ export class ClaudeCodeRunner {
     const server = await startApprovalServer(decide, {
       ...(auto ? { onHook } : {}),
       ...(studio
-        ? { studio: { tools: studio.tools, call: (...call) => callStudio(studio, ...call) } }
+        ? { studio: { tools: studio.tools, call: (...call) => callOffered(studio, ...call) } }
         : {}),
+      ...(shared ? { shared: { ...shared, call: (...call) => callOffered(shared, ...call) } } : {}),
     });
 
     let directory: string | undefined;
@@ -747,6 +774,7 @@ export class ClaudeCodeRunner {
       active.stopCommand = undefined;
       active.addMessage = undefined;
       stopTurn();
+      shared?.end();
       active.abort.signal.removeEventListener("abort", stopTurn);
       await server.close();
       if (directory) await fs.rm(directory, { recursive: true, force: true }).catch(() => {});

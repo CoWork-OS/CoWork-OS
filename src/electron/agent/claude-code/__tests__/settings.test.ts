@@ -27,13 +27,20 @@ describe("saving the Claude Code setting", () => {
     } as never);
     const manager = ClaudeCodeSettingsManager;
     expect(manager.getNewSession()).toEqual({ chosen: false });
+    expect(manager.sharesTools()).toBe(false);
+    manager.setSharesTools(true);
     manager.enable(CLAUDE_CODE_DISCLOSURE_VERSION);
     manager.setNewSession({ chosen: true, model: "opus", effort: "high" });
     expect(manager.isEnabled()).toBe(true);
+    expect(manager.sharesTools()).toBe(true);
     manager.disable();
     expect(manager.isEnabled()).toBe(false);
     expect(manager.getNewSession()).toEqual({ chosen: true, model: "opus", effort: "high" });
-    data = { newSession: { chosen: "yes", model: "--resume", effort: "low" } };
+    data = {
+      newSession: { chosen: "yes", model: "--resume", effort: "low" },
+      sharesTools: "yes",
+    };
+    expect(manager.sharesTools()).toBe(false);
     expect(manager.getNewSession()).toEqual({ chosen: false, effort: "low" });
   });
 

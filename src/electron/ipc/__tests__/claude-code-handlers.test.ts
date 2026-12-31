@@ -27,6 +27,8 @@ vi.mock("../../agent/claude-code/settings", () => ({
     needsNewConsent: () => false,
     getNewSession: () => ({ chosen: false }),
     setNewSession: vi.fn(),
+    sharesTools: () => false,
+    setSharesTools: vi.fn(),
     enable: vi.fn(() => {
       store.enabled = true;
     }),
@@ -171,6 +173,15 @@ describe("Claude Code IPC", () => {
     expect(ClaudeCodeSettingsManager.setNewSession).toHaveBeenCalledTimes(1);
   });
 
+  it("shares connectors and skills only on a plain yes or no", async () => {
+    await call(CHANNELS.SET_SHARES_TOOLS, { sharesTools: true });
+    expect(ClaudeCodeSettingsManager.setSharesTools).toHaveBeenCalledWith(true);
+    for (const raw of [undefined, {}, { sharesTools: "yes" }, { sharesTools: true, a: 1 }]) {
+      await expect(call(CHANNELS.SET_SHARES_TOOLS, raw)).rejects.toThrow();
+    }
+    expect(ClaudeCodeSettingsManager.setSharesTools).toHaveBeenCalledTimes(1);
+  });
+
   it("turns on only with the accepted notice and refuses unknown fields", async () => {
     for (const bad of [
       undefined,
@@ -259,6 +270,7 @@ describe("Claude Code IPC", () => {
       "limits",
       "newSession",
       "noticeChanged",
+      "sharesTools",
       "status",
     ]);
     expect(Object.keys(state.status).sort()).toEqual([

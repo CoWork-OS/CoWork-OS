@@ -14,6 +14,8 @@ export interface StudioMcpAccess {
    */
   name: string;
   kind?: StudioProjectKind;
+  /** Set when the server is not the Studio's: it offers the person's connectors and skills. */
+  offers?: "shared";
   /** Loopback address and the token of this one agent. */
   http: { url: string; token: string };
   /** For programs that speak MCP only over standard input and output. */

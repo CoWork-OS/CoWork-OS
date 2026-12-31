@@ -938,6 +938,33 @@ describe("ToolPolicyPipeline", () => {
       }
     });
 
+    it("asks where the profile never asks only for a caller that shows its own card", async () => {
+      const decide = async (more: Record<string, unknown>) =>
+        (
+          await evaluateToolPolicyPipeline({
+            workspace: {
+              ...onRequestWorkspace,
+              permissions: { ...onRequestWorkspace.permissions, accessApprovalPolicy: "never" },
+            },
+            toolName: "mcp_close_ticket",
+            toolInput: {},
+            permissionEvaluation: networkAsk,
+            ...more,
+          })
+        ).decision;
+      expect(await decide({ inlineApprovalAvailable: true })).toBe("deny");
+      expect(await decide({ asksInFullAccess: true })).toBe("deny");
+      expect(await decide({ inlineApprovalAvailable: true, asksInFullAccess: true })).toBe(
+        "require_approval",
+      );
+      const denied = {
+        permissionEvaluation: async () => ({ decision: "deny", reason: { summary: "A rule" } }),
+        inlineApprovalAvailable: true,
+        asksInFullAccess: true,
+      };
+      expect(await decide(denied)).toBe("deny");
+    });
+
     it("routes workspace-policy and runtime approval requirements to the inline card", async () => {
       vi.mocked(evaluateMontyToolPolicy).mockResolvedValueOnce({
         decision: "require_approval",

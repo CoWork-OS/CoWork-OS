@@ -22,6 +22,7 @@ import { ipcErrorMessage } from "../utils/ipc-error-message";
 import { AgentIcon } from "./AgentIcon";
 import { AgentRegistry } from "./AgentRegistry";
 import { TerminalCommand } from "./ClaudeCodeSettings";
+import { SharedToolsSwitch } from "./SharedToolsSwitch";
 import "./claude-code.css";
 import "./connected-agents.css";
 
@@ -290,6 +291,17 @@ export function AgentCard({
           ))}
         </ul>
       )}
+      <SharedToolsSwitch
+        agent={agent.name}
+        checked={agent.sharesTools === true}
+        asksBeforeChanges
+        disabled={busy !== undefined}
+        onChange={(sharesTools) =>
+          run("shares", () =>
+            window.electronAPI.updateConnectedAgent?.({ id: agent.id, sharesTools }),
+          )
+        }
+      />
       {allowsAgentVariables(agent.program) && <AgentVariables agent={agent} act={act} />}
     </section>
   );

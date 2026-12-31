@@ -14,10 +14,13 @@ import {
 import { NobodyAnswered } from "../claude-code/permission";
 import type { AgentDaemon } from "../daemon";
 import { ENTERED_AGENT_FIELD, findSavedAgentSession, SAVED_SESSION_FIELD } from "./history";
+import { createSharedTurnTools, type SharedToolsDaemon } from "../shared-tools/turn-tools";
 import { ConnectedAgentRunner } from "./runner";
 import { ConnectedAgentsStore } from "./settings";
+import { ANSWER_CALL_WITHIN_MS, sharedToolsForAgent } from "./shared-tools";
 
-type TaskDaemon = Pick<AgentDaemon, "requestApproval" | "getAgentReplayEvents" | "getTask">;
+type TaskDaemon = Pick<AgentDaemon, "requestApproval" | "getAgentReplayEvents" | "getTask"> &
+  Partial<SharedToolsDaemon>;
 
 export function createConnectedAgentTaskRunner(input: {
   daemon: TaskDaemon;
@@ -84,6 +87,23 @@ export function createConnectedAgentTaskRunner(input: {
           : undefined,
         openTurn: (check) => bridge.openMcpTurn(seat.seatId, check),
       };
+    },
+    getShared: async ({ oneAtATime }) => {
+      const shares = () => ConnectedAgentsStore.get(runtime()?.agentId ?? "")?.sharesTools === true;
+      if (!shares()) return null;
+      const tools = await createSharedTurnTools({
+        daemon: daemon as SharedToolsDaemon,
+        getTask: input.getTask,
+        getWorkspace: input.getWorkspace,
+        oneAtATime,
+        asksBeforeChanges: true,
+        answerWithinMs: () => UNATTENDED_ANSWER_MS,
+        answerCallWithinMs: ANSWER_CALL_WITHIN_MS,
+        assertAllowed: () => {
+          if (!shares()) throw new Error("Turned off.");
+        },
+      });
+      return sharedToolsForAgent(taskId, tools);
     },
     earlierConversation: () => {
       const task = input.getTask();

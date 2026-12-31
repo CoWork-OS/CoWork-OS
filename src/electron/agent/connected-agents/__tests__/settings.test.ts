@@ -46,6 +46,16 @@ describe("the added agents", () => {
     expect(() => ConnectedAgentsStore.add("hermes")).toThrow("Remove one first");
   });
 
+  it("shares connectors and skills with one agent only when the person says so", () => {
+    const [first, second] = [1, 2].map(() => ConnectedAgentsStore.add("opencode").id);
+    ConnectedAgentsStore.update({ id: first, sharesTools: true });
+    ConnectedAgentsStore.update({ id: first, enabled: true });
+    expect(toView(ConnectedAgentsStore.get(first)!).sharesTools).toBe(true);
+    expect(ConnectedAgentsStore.get(second)!.sharesTools).not.toBe(true);
+    ConnectedAgentsStore.update({ id: first, sharesTools: false });
+    expect(ConnectedAgentsStore.get(first)!.sharesTools).not.toBe(true);
+  });
+
   it("never shows the window the value of a variable", () => {
     const { id } = ConnectedAgentsStore.add("opencode");
     ConnectedAgentsStore.update({ id, setVariable: { name: "API_KEY", value: "s3cret" } });

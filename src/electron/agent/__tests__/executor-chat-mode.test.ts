@@ -1220,7 +1220,6 @@ describe("TaskExecutor chat mode", () => {
     };
     executor.hasUploadedPdfAttachmentContext = () => true;
     expect(executor.shouldUseReadOnlyPdfAttachmentMode()).toBe(false);
-    expect(executor.resolveConversationMode("Run npm install")).toBe("chat");
     expect(executor.getEffectiveExecutionMode()).toBe("chat");
   });
   const createInferredChatExecutor = (
@@ -1736,7 +1735,6 @@ describe("TaskExecutor chat mode", () => {
       updateTask: vi.fn(),
     };
     executor.emitEvent = vi.fn();
-    executor.buildChatOrThinkSystemPrompt = vi.fn().mockReturnValue("system prompt");
     executor.getRoleContextPrompt = vi.fn().mockReturnValue("");
     executor.buildUserProfileBlock = vi.fn().mockReturnValue("");
     executor.buildUserContent = vi.fn().mockResolvedValue("Say hello");

@@ -322,7 +322,7 @@ export class ComputerUseTools {
   private provider: ComputerUseProvider | null = null;
 
   constructor(
-    private workspace: Workspace,
+    _workspace: Workspace,
     private daemon: AgentDaemon,
     private taskId: string,
   ) {
@@ -334,10 +334,6 @@ export class ComputerUseTools {
   static resetForTesting(): void {
     ComputerUseTools.persistedState.clear();
     ComputerUseTools.visibleControlGrants.clear();
-  }
-
-  setWorkspace(workspace: Workspace): void {
-    this.workspace = workspace;
   }
 
   private helper(): ComputerUseProvider {

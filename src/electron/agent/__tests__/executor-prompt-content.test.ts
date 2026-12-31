@@ -219,7 +219,6 @@ function makeStepExecutor(options: ExecutorOptions) {
     _suppressNextUserMessageEvent: false,
     planRevisionCount: 0,
     maxPlanRevisions: 5,
-    failedApproaches: new Set(),
     totalInputTokens: 0,
     totalOutputTokens: 0,
     totalCost: 0,

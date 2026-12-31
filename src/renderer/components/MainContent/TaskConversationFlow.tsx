@@ -1,4 +1,5 @@
 import { messageMenuRef } from "./message-menu-source";
+import { FeedRowNodeCache } from "./feed-row-node-cache";
 import { getFollowUpHold } from "../../utils/task-working-state";
 import { classifyRunOutcome } from "../../../shared/run-outcome";
 import { useUsageLimitWait } from "../../state/usage-limit-store";
@@ -2443,18 +2444,11 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         reasoningPanelState.activeStreamText,
       ].join("::")
     : "";
-  const feedRowRenderCacheRef = useRef<Map<string, { signature: string; node: React.ReactNode }>>(
-    new Map(),
-  );
+  const [feedRowNodes] = useState(() => new FeedRowNodeCache<React.ReactNode>());
 
   useEffect(() => {
-    const activeKeys = new Set(visibleFeedRows.map((row) => row.key));
-    for (const key of feedRowRenderCacheRef.current.keys()) {
-      if (!activeKeys.has(key)) {
-        feedRowRenderCacheRef.current.delete(key);
-      }
-    }
-  }, [visibleFeedRows]);
+    feedRowNodes.keepOnly(new Set(visibleFeedRows.map((row) => row.key)));
+  }, [feedRowNodes, visibleFeedRows]);
   const lastActionBlockTimelineIndex = useMemo(() => {
     for (let i = timelineItems.length - 1; i >= 0; i -= 1) {
       if (timelineItems[i].kind === "action_block") return i;
@@ -4450,16 +4444,12 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 row.key === searchRowKey
                   ? `${rowSignature}:search:${searchJump?.requestId}`
                   : rowSignature;
-              const cached = feedRowRenderCacheRef.current.get(row.key);
-              if (cached && cached.signature === signature) {
-                return cached.node;
-              }
-
-              recordRendererRender("MainContent.feedRow", row.key, rendererPerfLoggingEnabled);
-              const node = renderFeedRow(row);
-              feedRowRenderCacheRef.current.set(row.key, { signature, node });
-              return node;
+              return feedRowNodes.read(row.key, signature, () => {
+                recordRendererRender("MainContent.feedRow", row.key, rendererPerfLoggingEnabled);
+                return renderFeedRow(row);
+              });
             };
+            feedRowNodes.startScope();
 
             return (
               <TaskConversationRenderedRows
@@ -4583,6 +4573,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       task?.status,
       task?.terminalStatus,
       feedRows,
+      feedRowNodes,
       transcriptMode,
       feedTranscriptMode,
       defaultTranscriptMode,

@@ -5,7 +5,6 @@ import {
   CoreTraceRepository,
 } from "./core-repository-facades";
 import { AutomationProfileRepository } from "../agents/agent-repository-facades";
-import { WorkspaceRepository } from "../database/repository-facades";
 
 import { MemoryService } from "../memory/MemoryService";
 
@@ -15,7 +14,6 @@ import type {
   RunCoreMemoryDistillNowRequest,
 } from "../../shared/types";
 
-import { CoreMemoryScopeResolver } from "./CoreMemoryScopeResolver";
 import { coreCandidateFingerprint } from "./core-memory-hygiene";
 
 /** Runtime signals with no memory value: recorded as `skipped`, never written. */
@@ -39,8 +37,6 @@ export class CoreMemoryDistiller {
     private readonly distillRunRepo: CoreMemoryDistillRunRepository,
     private readonly scopeStateRepo: CoreMemoryScopeStateRepository,
     private readonly automationProfileRepo: AutomationProfileRepository,
-    private readonly workspaceRepo: WorkspaceRepository,
-    private readonly scopeResolver: CoreMemoryScopeResolver,
   ) {}
 
   async runHotPath(traceId: string): Promise<CoreMemoryDistillRun | undefined> {

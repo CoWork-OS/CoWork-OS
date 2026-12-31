@@ -30,6 +30,9 @@ const log = createLogger("SharedAgentTools");
 const MAX_FOUND_TOOLS = 8;
 const MAX_FOUND_SKILLS = 12;
 const MAX_SCHEMA_CHARS = 12_000;
+/** Claude Code puts a long answer in a file, and then asks the person for a command to read it. */
+const MAX_FOUND_CHARS = 24_000;
+const MAX_BRIEF_CHARS = 200;
 const MAX_RESULT_CHARS = 200_000;
 /** Paying is the person's to start, not another program's. */
 const NEVER_OFFERED = new Set(["x402_fetch"]);
@@ -130,8 +133,8 @@ function servicesOf(tools: readonly LLMTool[]): Array<{ service: string; tools: 
   return [...counts].map(([service, count]) => ({ service, tools: count }));
 }
 
-function shown(tool: LLMTool): Record<string, unknown> {
-  const schema = JSON.stringify(tool.input_schema);
+/** What the server says of its tool, and the person's rules for that server. */
+function describedBy(tool: LLMTool): { own: string; rules: string } {
   // The person's rules end the description. In Full access they are all that holds the agent back,
   // so only the server's own words are cut.
   const { servers, toolNamePrefix } = MCPSettingsManager.loadSettings();
@@ -144,6 +147,12 @@ function shown(tool: LLMTool): Record<string, unknown> {
     rules && tool.description.endsWith(rules)
       ? tool.description.slice(0, -rules.length)
       : tool.description;
+  return { own, rules };
+}
+
+function shown(tool: LLMTool): Record<string, unknown> {
+  const schema = JSON.stringify(tool.input_schema);
+  const { own, rules } = describedBy(tool);
   return {
     tool: tool.name,
     description: own.slice(0, 2_000) + rules,
@@ -152,6 +161,37 @@ function shown(tool: LLMTool): Record<string, unknown> {
         ? tool.input_schema
         : { note: "Too long to show.", required: tool.input_schema.required ?? [] },
   };
+}
+
+/**
+ * The best match in full, and the next ones while there is room. The rest are named only, each with
+ * the person's rules unless a tool above already shows the same ones.
+ */
+function foundText(found: readonly LLMTool[]): string {
+  const tools: Array<Record<string, unknown>> = [];
+  const others: Array<Record<string, unknown>> = [];
+  const rulesShown = new Set<string>();
+  let used = 0;
+  for (const tool of found) {
+    const { own, rules } = describedBy(tool);
+    const full = shown(tool);
+    const size = JSON.stringify(full).length;
+    if (tools.length === 0 || used + size <= MAX_FOUND_CHARS) {
+      tools.push(full);
+      used += size;
+    } else {
+      const brief = own.length > MAX_BRIEF_CHARS ? `${own.slice(0, MAX_BRIEF_CHARS)}…` : own;
+      others.push({ tool: tool.name, description: brief + (rulesShown.has(rules) ? "" : rules) });
+    }
+    rulesShown.add(rules);
+  }
+  return JSON.stringify({
+    tools,
+    ...(others.length > 0 && {
+      others,
+      note: "To see the input of one of the others, call connector_tools with its exact name.",
+    }),
+  });
 }
 
 function resultText(result: unknown): string {
@@ -306,13 +346,13 @@ export async function createSharedTurnTools(input: SharedToolsInput): Promise<Sh
       return { ok: true, text: JSON.stringify({ services: servicesOf(tools) }, null, 2) };
     }
     const exact = tools.find((tool) => tool.name === query);
-    if (exact) return { ok: true, text: JSON.stringify({ tools: [shown(exact)] }, null, 2) };
+    if (exact) return { ok: true, text: foundText([exact]) };
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
     const found = new ToolSearchService(tools)
       .search(query, MAX_FOUND_TOOLS)
       .flatMap(({ name }) => byName.get(name) ?? []);
     return found.length > 0
-      ? { ok: true, text: JSON.stringify({ tools: found.map(shown) }, null, 2) }
+      ? { ok: true, text: foundText(found) }
       : {
           ok: true,
           text: `Nothing fits "${query.slice(0, 100)}". Connected: ${servicesOf(tools)

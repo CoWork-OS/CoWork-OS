@@ -236,23 +236,16 @@ import { shouldShowPersistentNeedsUserActionBanner } from "../../utils/task-comp
 import { getEffectiveTaskEventType } from "../../utils/task-event-compat";
 import { checkoutMergedOnGitHub } from "../../utils/task-run-update";
 import { buildTaskTranscriptMarkdown } from "./task-transcript-markdown";
+import { buildSessionCommands } from "./build-session-commands";
 import { announceSessionArchived } from "../../utils/session-archive-events";
 import {
   findTranscriptSearchEvent,
   isTranscriptOpeningPrompt,
   type TranscriptSearchJump,
 } from "./transcript-search-jump";
-import { SESSION_FIND_PROMPT_KEY, requestSessionFind } from "../../utils/session-find";
-import {
-  OPEN_IN_EDITOR_COMMAND,
-  publishSessionCommands,
-  type SessionCommand,
-} from "../../utils/session-commands";
-import {
-  TASK_DIAGNOSTICS_EVENT,
-  hasTaskDiagnostics,
-  requestTaskDiagnostics,
-} from "../../utils/task-diagnostics";
+import { SESSION_FIND_PROMPT_KEY } from "../../utils/session-find";
+import { publishSessionCommands, type SessionCommand } from "../../utils/session-commands";
+import { TASK_DIAGNOSTICS_EVENT, hasTaskDiagnostics } from "../../utils/task-diagnostics";
 import { TaskDiagnosticsDialog } from "./TaskDiagnosticsDialog";
 import { KeepFileCurrentDialog } from "../KeepFileCurrent/KeepFileCurrentDialog";
 import {
@@ -7811,7 +7804,9 @@ function MainContentComponent({
     () => resolveTaskOutputSummaryFromTask(task, events),
     [events, task],
   );
-  const taskMarkdown = useMemo(() => {
+  // Built only when someone copies it: rows keep what their render saw, so a ready-made copy of the
+  // whole session would stay in memory once per row.
+  const buildTaskMarkdown = () => {
     if (!task) return "";
     const promptText =
       cleanedDisplayPrompt || task.userPrompt || task.rawPrompt || task.prompt || "";
@@ -7832,14 +7827,7 @@ function MainContentComponent({
     ]
       .filter((line): line is string => line !== null)
       .join("\n");
-  }, [
-    agentContext.agentName,
-    botDeeplink,
-    cleanedDisplayPrompt,
-    events,
-    task,
-    taskWorkingDirectory,
-  ]);
+  };
   const botMascotForSender = useMemo(() => buildBotMascotLookup(agentRoles), [agentRoles]);
   const botConversationFirstMessageAt = useMemo(() => {
     if (!isBotConversation) return null;
@@ -7864,8 +7852,8 @@ function MainContentComponent({
     ),
     [answerMarkdownComponents, workspace?.path],
   );
-  const botTranscriptMarkdown = useMemo(() => {
-    if (!task || !isBotConversation) return taskMarkdown;
+  const buildSessionMarkdown = () => {
+    if (!task || !isBotConversation) return buildTaskMarkdown();
     const transcriptRows = filterBotConversationTranscriptEvents(events)
       .map((event) => {
         const type = getEffectiveTaskEventType(event);
@@ -7894,7 +7882,7 @@ function MainContentComponent({
       "",
       transcriptRows || "_No messages yet._",
     ].join("\n");
-  }, [botDeeplink, botName, events, isBotConversation, task, taskMarkdown]);
+  };
   const taskAutomationDefaultPrompt = useMemo(() => {
     if (!task) return "";
     if (isBotConversation) {
@@ -8258,8 +8246,7 @@ function MainContentComponent({
     fork: handleTaskHeaderFork,
     sideChat: handleTaskHeaderSideChat,
     routine: handleTaskHeaderAddAutomation,
-    copyMarkdown: () =>
-      copyTaskHeaderMenuText(isBotConversation ? botTranscriptMarkdown : taskMarkdown),
+    copyMarkdown: () => copyTaskHeaderMenuText(buildSessionMarkdown()),
     copyLink: () => copyTaskHeaderMenuText(botDeeplink),
     copyDirectory: () => copyTaskHeaderMenuText(taskWorkingDirectory),
   };
@@ -8268,137 +8255,49 @@ function MainContentComponent({
   const sessionCommandTaskId = task?.id;
   const sessionCommandPinned = Boolean(task?.pinned);
   const canMutateSessionFromMenu = !remoteSession && !taskHeaderTaskMutationUnavailableReason;
-  const sessionCommands = useMemo<SessionCommand[]>(() => {
-    if (!sessionCommandTaskId) return [];
-    const labels = getConversationActionLabels(isBotConversation);
-    const isMac = typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
-    const run = (name: keyof typeof sessionCommandRunnersRef.current) => () => {
-      void sessionCommandRunnersRef.current[name]();
-    };
-    const commands: SessionCommand[] = [
-      {
-        id: "session-find",
-        title: "Find in session",
-        keywords: ["search", "find", "messages", "transcript"],
-        shortcut: isMac ? "⌘F" : "Ctrl+F",
-        run: requestSessionFind,
-      },
-    ];
-    if (canMutateSessionFromMenu && hasHostMethod("renameTask")) {
-      commands.push({
-        id: "session-rename",
-        title: labels.rename,
-        keywords: ["title", "name", "session"],
-        run: run("rename"),
-      });
-    }
-    if (canMutateSessionFromMenu && hasHostMethod("toggleTaskPin")) {
-      commands.push({
-        id: "session-pin",
-        title: sessionCommandPinned ? labels.unpin : labels.pin,
-        keywords: ["pin", "favorite", "keep", "session"],
-        run: run("pin"),
-      });
-    }
-    if (!taskHeaderForkUnavailableReason) {
-      commands.push({
-        id: "session-fork",
-        title: labels.fork,
-        keywords: ["branch", "copy", "duplicate", "session"],
-        run: run("fork"),
-      });
-      if (onOpenSideChat) {
-        commands.push({
-          id: "session-side-chat",
-          title: "Open side chat",
-          keywords: ["side", "ask", "question", "session"],
-          run: run("sideChat"),
-        });
-      }
-    }
-    if (!taskHeaderRoutineUnavailableReason) {
-      commands.push({
-        id: "session-routine",
-        title: "Create routine from this session",
-        keywords: ["automation", "schedule", "repeat", "routine"],
-        run: run("routine"),
-      });
-    }
-    commands.push(
-      {
-        id: "session-copy-markdown",
-        title: "Copy session as Markdown",
-        keywords: ["export", "transcript", "clipboard"],
-        run: run("copyMarkdown"),
-      },
-      {
-        id: "session-copy-link",
-        title: labels.copyLink,
-        keywords: ["link", "deeplink", "url", "share", "clipboard"],
-        run: run("copyLink"),
-      },
-    );
-    if (canOpenPhoneScreen) {
-      commands.push({
-        id: "session-phone-screen",
-        title: "Open phone screen",
-        keywords: ["iphone", "ipad", "android", "simulator", "emulator", "mobile"],
-        run: () => openPhoneScreen(sessionCommandTaskId),
-      });
-    }
-    if (editorCommandTitle) {
-      commands.push({
-        id: OPEN_IN_EDITOR_COMMAND,
-        title: editorCommandTitle,
-        keywords: ["code editor", "ide", "folder", "project", "source"],
-        shortcut: openInEditorKeys,
-        run: run("openInEditor"),
-      });
-    }
-    if (!isBotConversation && taskWorkingDirectory) {
-      commands.push({
-        id: "session-copy-directory",
-        title: "Copy working directory",
-        keywords: ["path", "folder", "cwd", "clipboard"],
-        run: run("copyDirectory"),
-      });
-    }
-    if (sessionHasDiagnostics) {
-      commands.push({
-        id: "session-diagnostics",
-        title: "Show session diagnostics",
-        keywords: ["error", "failed", "report", "bug", "issue", "debug"],
-        run: requestTaskDiagnostics,
-      });
-    }
-    if (
-      canMutateSessionFromMenu &&
-      hasHostMethod("archiveTask") &&
-      !taskHeaderArchiveBlockedByRunningWork
-    ) {
-      commands.push({
-        id: "session-archive",
-        title: labels.archive,
-        keywords: ["hide", "remove", "close", "session"],
-        run: run("archive"),
-      });
-    }
-    return commands;
-  }, [
-    canMutateSessionFromMenu,
-    canOpenPhoneScreen,
-    editorCommandTitle,
-    isBotConversation,
-    onOpenSideChat,
-    openInEditorKeys,
-    sessionCommandPinned,
-    sessionCommandTaskId,
-    sessionHasDiagnostics,
-    taskHeaderArchiveBlockedByRunningWork,
-    taskHeaderForkUnavailableReason,
-    taskHeaderRoutineUnavailableReason,
-    taskWorkingDirectory,
-  ]);
+  const canFork = !taskHeaderForkUnavailableReason;
+  const canOpenSideChat = Boolean(onOpenSideChat);
+  const canCreateRoutine = !taskHeaderRoutineUnavailableReason;
+  const canArchive = !taskHeaderArchiveBlockedByRunningWork;
+  const hasWorkingDirectory = Boolean(taskWorkingDirectory);
+  const sessionCommands = useMemo<SessionCommand[]>(
+    () =>
+      sessionCommandTaskId
+        ? buildSessionCommands(
+            {
+              taskId: sessionCommandTaskId,
+              isBotConversation,
+              pinned: sessionCommandPinned,
+              canMutate: canMutateSessionFromMenu,
+              canFork,
+              canOpenSideChat,
+              canCreateRoutine,
+              canArchive,
+              canOpenPhoneScreen,
+              editorTitle: editorCommandTitle,
+              editorShortcut: openInEditorKeys,
+              hasWorkingDirectory,
+              hasDiagnostics: sessionHasDiagnostics,
+            },
+            sessionCommandRunnersRef,
+          )
+        : [],
+    [
+      canArchive,
+      canCreateRoutine,
+      canFork,
+      canMutateSessionFromMenu,
+      canOpenPhoneScreen,
+      canOpenSideChat,
+      editorCommandTitle,
+      hasWorkingDirectory,
+      isBotConversation,
+      openInEditorKeys,
+      sessionCommandPinned,
+      sessionCommandTaskId,
+      sessionHasDiagnostics,
+    ],
+  );
   useEffect(() => {
     publishSessionCommands(sessionCommands);
   }, [sessionCommands]);
@@ -10794,9 +10693,7 @@ function MainContentComponent({
                       role="menuitem"
                       onClick={() => {
                         closeTaskHeaderMenu();
-                        void copyTaskHeaderMenuText(
-                          isBotConversation ? botTranscriptMarkdown : taskMarkdown,
-                        );
+                        void copyTaskHeaderMenuText(buildSessionMarkdown());
                       }}
                     >
                       <ClipboardCopy size={17} aria-hidden="true" />

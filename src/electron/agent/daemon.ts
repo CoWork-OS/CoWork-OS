@@ -632,6 +632,7 @@ import {
 import { extractCanonicalTaskImpactMetrics } from "./canonical-task-impact";
 import { getBackgroundProcessManager } from "./tools/background-processes";
 import { ToolResultSpillStore } from "./tool-result-spill-store";
+import { toWindowTaskEvent } from "./window-task-event";
 import { emitCorrectionLearningSignal } from "../agents/heartbeat-signal-bus";
 import { InFlightWork } from "../utils/in-flight-work";
 import {
@@ -3520,6 +3521,7 @@ export class AgentDaemon extends EventEmitter {
   }
 
   flushTimelineProjections(taskId?: string, timeoutMs?: number): Promise<void> {
+    this.timelineWriter?.sendNow();
     return this.timelineProjection?.flush(taskId, timeoutMs) ?? Promise.resolve();
   }
 
@@ -6848,16 +6850,6 @@ export class AgentDaemon extends EventEmitter {
     }
   }
 
-  /** Keep team channels conversational while allowing task turns to use tools. */
-  private prepareBotTeamAgentConfig(agentConfig: AgentConfig, teamId: string): AgentConfig {
-    return (
-      normalizeBotConversationAgentConfig({ ...agentConfig, botTeamId: teamId }) || {
-        ...agentConfig,
-        botTeamId: teamId,
-      }
-    );
-  }
-
   private logTaskIntentRouted(
     taskId: string,
     derived: ReturnType<AgentDaemon["deriveTaskStrategy"]>,
@@ -9824,11 +9816,6 @@ export class AgentDaemon extends EventEmitter {
     this.finishQueueSlot(taskId);
   }
 
-  private async finishQueueSlotAsync(taskId: string): Promise<void> {
-    this.releaseComputerUseSession(taskId);
-    await this.queueManager.onTaskFinished(taskId);
-  }
-
   /**
    * Request approval from user for an action
    */
@@ -11764,6 +11751,7 @@ export class AgentDaemon extends EventEmitter {
    * so deliver it like a message typed into the composer: the running step
    * reads it at its next turn boundary.
    */
+  // oxlint-disable-next-line no-unused-private-class-members -- called through the prototype
   private relayApprovalReply(taskId: string, response: InputRequestResponse): void {
     if (response.status !== "submitted") return;
     const reply = Object.values(response.answers || {})
@@ -16960,11 +16948,12 @@ export class AgentDaemon extends EventEmitter {
     // Emit to renderer process via IPC
     if (!suppressRendererBroadcast) {
       const windows = getAllElectronWindows();
+      const windowEvent = toWindowTaskEvent(timelineEnvelope, effectiveType);
       windows.forEach((window) => {
         // Check if window is still valid before sending
         try {
           if (!window.isDestroyed() && window.webContents && !window.webContents.isDestroyed()) {
-            window.webContents.send(IPC_CHANNELS.TASK_EVENT, timelineEnvelope);
+            window.webContents.send(IPC_CHANNELS.TASK_EVENT, windowEvent);
             if (effectiveType === "learning_progress") {
               window.webContents.send(IPC_CHANNELS.TASK_LEARNING_EVENT, event.payload);
             }
@@ -17238,6 +17227,7 @@ export class AgentDaemon extends EventEmitter {
     if (key) this.externalFileApprovalGrants.set(key, Date.now() + APPROVAL_GRANT_TTL_MS);
   }
 
+  // oxlint-disable-next-line no-unused-private-class-members -- called through the prototype
   private recordApprovalDenial(
     taskId: string,
     type: string,

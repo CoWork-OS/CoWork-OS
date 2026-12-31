@@ -117,7 +117,6 @@ import { createMediaPlaybackUrl } from "../media";
 import { MCPSettingsManager } from "../mcp/settings";
 import { getBuiltinRegistryServer } from "../mcp/registry/MCPRegistryManager";
 import { ManagedAccountManager } from "../accounts/managed-account-manager";
-import { ImageGenProfileService } from "./ImageGenProfileService";
 import type { WorkContextService } from "../workspaces/workspaces-repository-facades";
 import {
   applyAccessProfileToWorkspace,
@@ -819,7 +818,6 @@ export class ManagedSessionService {
   private readonly teamItemRepo: AgentTeamItemRepository;
   private readonly agentRoleRepo: AgentRoleRepository;
   private readonly automationProfileRepo: AutomationProfileRepository;
-  private readonly imageGenProfileService: ImageGenProfileService;
 
   constructor(
     private readonly db: Database.Database,
@@ -848,7 +846,6 @@ export class ManagedSessionService {
     this.teamItemRepo = new AgentTeamItemRepository(db);
     this.agentRoleRepo = new AgentRoleRepository(db);
     this.automationProfileRepo = new AutomationProfileRepository(db);
-    this.imageGenProfileService = new ImageGenProfileService();
   }
 
   private buildReviewCheckpoints(studio?: ManagedAgentStudioConfig): string[] {

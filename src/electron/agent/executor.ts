@@ -273,14 +273,17 @@ import {
 import { ToolBatchExecutor } from "./runtime/tool-batch-executor";
 import { ToolScheduler, type ToolScheduleCallReport } from "./runtime/ToolScheduler";
 import {
+  WebToolLimits,
+  type WebFetchPolicyCheck,
+  type WebSearchBudgetCheck,
+} from "./executor-web-tool-limits";
+import {
   ToolExecutionCoordinator,
   type CoordinatedToolExecutionResult,
 } from "./runtime/ToolExecutionCoordinator";
 import { buildToolResultEnvelope } from "./runtime/tool-result-envelope";
 import { StreamingToolExecutor } from "./runtime/StreamingToolExecutor";
-import { DeferredToolCatalog } from "./runtime/DeferredToolCatalog";
 import { fitToolsToTokenBudget } from "./runtime/context-tool-budget";
-import { ToolSearchService } from "./runtime/ToolSearchService";
 import { createToolBatchSummaryGenerator } from "./runtime/ToolBatchSummaryGenerator";
 import { resolveDefaultRuntimeToolSchedulerSpec } from "./runtime/runtime-tool-scheduler-spec";
 import {
@@ -697,12 +700,12 @@ import {
 import { NO_PICTURE_CONSENT_MESSAGE, startTimerWithoutWaits } from "./picture-consent-cards";
 import { PictureConsentRefusedError } from "./sub-agent-picture-question";
 import { inspectedExistingFile } from "./read-only-check-evidence";
-import { GPU_CHANGE_TOOLS, isGpuToolName } from "../../shared/gpu-machines";
+import { isGpuToolName } from "../../shared/gpu-machines";
 import { requestsGpuMachine } from "../gpu-machines/request";
 import { studioPersonText } from "../../shared/runtime-notice-message";
 import { assertStudioDelivery, studioRoutes } from "../studio/provider-route";
 import { STUDIO_TOOL_NAMES, isStudioToolName } from "../studio/tools";
-import { STUDIO_CHANGE_TOOLS, studioToolTimeoutMs } from "./tools/studio-tools";
+import { studioToolTimeoutMs } from "./tools/studio-tools";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
 import { userTypedFollowUpText } from "./follow-up-provenance";
 import { userTypedWords } from "./user-typed-words";
@@ -831,7 +834,6 @@ import {
   responseHasVerificationSignal as responseHasVerificationSignalUtil,
   responseLooksOperationalOnly as responseLooksOperationalOnlyUtil,
   shouldPreserveExistingDeliverableForRecovery as shouldPreserveExistingDeliverableForRecoveryUtil,
-  shouldRequireExecutionEvidence as shouldRequireExecutionEvidenceUtil,
   detectReadOnlyConstraint as detectReadOnlyConstraintUtil,
   isPlainVerificationOk,
   readVerificationReply,
@@ -955,7 +957,6 @@ import {
   buildCanvasFallbackHtml as buildCanvasFallbackHtmlUtil,
   isCanvasPlaceholderHtml as isCanvasPlaceholderHtmlUtil,
   normalizeCanvasContent as normalizeCanvasContentUtil,
-  sanitizeForCanvasText as sanitizeForCanvasTextUtil,
 } from "./executor-canvas-utils";
 import {
   detectTestRequirement as detectTestRequirementUtil,
@@ -1335,94 +1336,6 @@ interface ToolBatchCorrelationMeta {
   groupId?: string;
 }
 
-interface ParallelExecutionJob {
-  correlation: ToolBatchCorrelationMeta;
-  toolName: string;
-  canonicalToolName: string;
-  input: Any;
-  run: () => Promise<{
-    result?: Any;
-    error?: Any;
-    durationMs: number;
-    resultJson: string;
-    envelope?: Any;
-    policyTrace?: Any;
-  }>;
-}
-
-interface ParallelExecutionOutcome {
-  correlation: ToolBatchCorrelationMeta;
-  toolName: string;
-  canonicalToolName: string;
-  input: Any;
-  result?: Any;
-  error?: Any;
-  durationMs: number;
-  resultJson: string;
-  envelope?: Any;
-  policyTrace?: Any;
-}
-
-interface ParallelBatchAttemptResult {
-  toolResults: LLMToolResult[];
-  skippedToolCallsByPolicy: number;
-  hasHardToolFailureAttempt: boolean;
-  hadRecoverableUnavailableAlternative: boolean;
-  hadToolError: boolean;
-  hadToolSuccessAfterError: boolean;
-  hadRecoverableVisionFallback: boolean;
-  hadAnyToolSuccess: boolean;
-  allToolErrorsInputDependent: boolean;
-  lastToolErrorReason: string;
-  stepToolCallsExecuted: number;
-  stepWebSearchCallsExecuted: number;
-  stepHadWebSearchCall: boolean;
-}
-
-const PARALLEL_TOOL_CALL_EXPLICIT_DENYLIST = new Set<string>([
-  // Keep asynchronous submission, polling and cancellation ordered for a given run.
-  "generate_video",
-  "get_video_generation_job",
-  "cancel_video_generation_job",
-  "run_command",
-  "run_applescript",
-  "schedule_task",
-  "wait_for_event",
-  "team_room",
-  // Each builds on what the one before it did on the machine.
-  ...GPU_CHANGE_TOOLS,
-  // A reservation comes before the work, and a wait after the message it waits on.
-  ...STUDIO_CHANGE_TOOLS,
-  "spawn_agent",
-  "orchestrate_agents",
-  "send_agent_message",
-  "switch_workspace",
-  "request_user_input",
-  // Waits on the person signing in; never run beside other calls.
-  "connect_integration",
-  // Waits on the person adding a secret.
-  "request_protected_credential",
-  "integration_setup",
-  "browser_click",
-  "browser_fill",
-  "browser_type",
-  "browser_press",
-  "browser_scroll",
-  "browser_select",
-  "browser_drag",
-  "browser_file_upload",
-  "browser_handle_dialog",
-  "browser_close",
-  "canvas_create",
-  "canvas_push",
-  "canvas_eval",
-  "write_clipboard",
-  "open_application",
-  "open_url",
-  "open_path",
-  "show_in_folder",
-]);
-
 const SAFE_INTEGRATION_MENTION_TOOL_ALLOWLIST = new Set<string>([
   "gmail_action",
   "gmail_search_emails",
@@ -1504,8 +1417,6 @@ export class TaskExecutor {
   private toolBatchSummaryGenerator = createToolBatchSummaryGenerator();
   private toolExecutionCoordinator!: ToolExecutionCoordinator;
   private streamingToolExecutor: StreamingToolExecutor | null = null;
-  private deferredToolCatalog: DeferredToolCatalog | null = null;
-  private toolSearchService: ToolSearchService | null = null;
   private readonly discoveredDeferredToolNames = new Set<string>();
   private sandboxRunner: SandboxRunner;
   private contextManager!: ContextManager;
@@ -3702,577 +3613,6 @@ export class TaskExecutor {
     };
   }
 
-  private isParallelToolCallEligible(toolName: string, input: Any): boolean {
-    if (!this.toolBatchParallelEnabled || this.toolBatchParallelMax <= 1) return false;
-    const canonicalToolName = canonicalizeToolNameUtil(toolName);
-    if (!canonicalToolName) return false;
-    if (PARALLEL_TOOL_CALL_EXPLICIT_DENYLIST.has(canonicalToolName)) return false;
-    const schedulerSpec = this.getSchedulerSpecForTool(canonicalToolName, input);
-    if (
-      schedulerSpec.concurrencyClass === "read_parallel" ||
-      schedulerSpec.concurrencyClass === "side_effect_parallel"
-    ) {
-      return (
-        schedulerSpec.idempotent &&
-        isEffectivelyIdempotentToolCallUtil({
-          toolName: canonicalToolName,
-          input,
-          isIdempotentTool: (candidateToolName) =>
-            ToolCallDeduplicator.isIdempotentTool(candidateToolName),
-        })
-      );
-    }
-    if (this.isFileMutationTool(canonicalToolName)) return false;
-    if (isArtifactGenerationToolNameUtil(canonicalToolName)) return false;
-    if (canonicalToolName.startsWith("canvas_")) return false;
-    if (canonicalToolName.startsWith("browser_")) return false;
-
-    // Keep strict safety defaults for side-effecting integrations.
-    if (canonicalToolName.endsWith("_action")) {
-      return false;
-    }
-
-    return isEffectivelyIdempotentToolCallUtil({
-      toolName: canonicalToolName,
-      input,
-      isIdempotentTool: (candidateToolName) =>
-        ToolCallDeduplicator.isIdempotentTool(candidateToolName),
-    });
-  }
-
-  private async runParallelJobsWithLimit(
-    jobs: ParallelExecutionJob[],
-  ): Promise<ParallelExecutionOutcome[]> {
-    if (jobs.length === 0) return [];
-    const maxConcurrency = Math.min(Math.max(1, this.toolBatchParallelMax), jobs.length);
-    const outcomes: ParallelExecutionOutcome[] = [];
-    let cursor = 0;
-    let peakConcurrency = 0;
-    let inFlight = 0;
-
-    const worker = async () => {
-      while (true) {
-        const nextIndex = cursor;
-        cursor += 1;
-        if (nextIndex >= jobs.length) break;
-        const job = jobs[nextIndex];
-        inFlight += 1;
-        if (inFlight > peakConcurrency) peakConcurrency = inFlight;
-        try {
-          const outcome = await job.run();
-          outcomes[nextIndex] = {
-            correlation: job.correlation,
-            toolName: job.toolName,
-            canonicalToolName: job.canonicalToolName,
-            input: job.input,
-            result: outcome.result,
-            error: outcome.error,
-            durationMs: outcome.durationMs,
-            resultJson: outcome.resultJson,
-            envelope: outcome.envelope,
-            policyTrace: outcome.policyTrace,
-          };
-        } catch (error: Any) {
-          outcomes[nextIndex] = {
-            correlation: job.correlation,
-            toolName: job.toolName,
-            canonicalToolName: job.canonicalToolName,
-            input: job.input,
-            error,
-            durationMs: 0,
-            resultJson: "",
-          };
-        } finally {
-          inFlight -= 1;
-        }
-      }
-    };
-
-    await Promise.all(Array.from({ length: maxConcurrency }, () => worker()));
-
-    this.emitEvent("log", {
-      metric: "parallel_peak_concurrency",
-      peak: peakConcurrency,
-      requested: jobs.length,
-      maxConfigured: this.toolBatchParallelMax,
-    });
-
-    return outcomes;
-  }
-
-  private async tryExecuteEligibleToolBatchInParallel(params: {
-    phase: "step" | "follow_up";
-    stepId: string;
-    stepDescription: string;
-    responseContent: Any[];
-    availableToolNames: Set<string>;
-    forceFinalizeWithoutTools: boolean;
-    stepMode: StepContractMode | "analysis_only";
-    targetPaths?: string[];
-    stepWebSearchCallCount: number;
-    toolErrors: Set<string>;
-    persistentToolFailures: Map<string, number>;
-    requiredTools: Set<string>;
-    requiredToolsAttempted: Set<string>;
-    requiredToolsSucceeded: Set<string>;
-    followUp?: boolean;
-    assistantText?: string;
-  }): Promise<ParallelBatchAttemptResult | null> {
-    if (!this.toolBatchParallelEnabled || this.toolBatchParallelMax <= 1) {
-      return null;
-    }
-    if (params.forceFinalizeWithoutTools) {
-      return null;
-    }
-    const toolUseBlocks = (params.responseContent || []).filter(
-      (content) => content?.type === "tool_use",
-    );
-    if (toolUseBlocks.length < 2) return null;
-
-    const groupId =
-      typeof this.currentToolBatchGroupId === "string" &&
-      this.currentToolBatchGroupId.trim().length > 0
-        ? this.currentToolBatchGroupId
-        : undefined;
-    const batchCreatedPaths = new Set<string>();
-    let projectedStepWebSearchCount = params.stepWebSearchCallCount;
-    let callIndex = 0;
-    const jobs: ParallelExecutionJob[] = [];
-    let skippedToolCallsByPolicy = 0;
-    let stepWebSearchCallsExecuted = 0;
-    let stepHadWebSearchCall = false;
-    let stepToolCallsExecuted = 0;
-
-    for (const content of params.responseContent || []) {
-      if (content?.type !== "tool_use") continue;
-      callIndex += 1;
-      const correlation = this.buildToolCorrelationMeta({
-        toolUseId: String(content.id || ""),
-        toolCallIndex: callIndex,
-        phase: params.phase,
-        groupId,
-      });
-
-      const preflight = await this.preflightToolInvocation({
-        content,
-        contextText: `${params.stepDescription}\n${this.getExecutionTaskPrompt()}`,
-        stepMode: params.stepMode,
-        stepId: params.stepId,
-        rewriteReason: params.followUp ? "tool_pre_execution_follow_up" : "tool_pre_execution",
-        followUp: params.followUp,
-      });
-      if (preflight.status === "blocked") {
-        return null;
-      }
-      const canonicalContentName = preflight.canonicalToolName;
-
-      if (params.requiredTools.has(canonicalContentName)) {
-        params.requiredToolsAttempted.add(canonicalContentName);
-      }
-      const policyDecision = evaluateToolPolicy(content.name, this.getToolPolicyContext());
-      if (policyDecision.decision !== "allow") return null;
-      if (this.toolFailureTracker.isDisabled(content.name, content.input)) return null;
-      if (!params.availableToolNames.has(content.name)) return null;
-      // Its call may wait for a person first; prepareCall does that.
-      if (this.toolRegistry?.isPictureToolHeld?.(content.name)) return null;
-
-      const duplicateCheck = this.toolCallDeduplicator.checkDuplicate(content.name, content.input);
-      if (duplicateCheck.isDuplicate) {
-        return null;
-      }
-
-      const fileOpCheck = this.checkFileOperation(content.name, content.input, batchCreatedPaths, {
-        preview: true,
-      });
-      if (fileOpCheck.blocked) {
-        return null;
-      }
-
-      if (content.name === "web_fetch") {
-        const webFetchPolicyCheck = this.evaluateWebFetchPolicy(content.input);
-        if (webFetchPolicyCheck.blocked) return null;
-      }
-      if (content.name === "web_search") {
-        const webSearchBudgetCheck = this.evaluateWebSearchPolicyAndBudget(
-          content.input,
-          projectedStepWebSearchCount,
-        );
-        if (webSearchBudgetCheck.blocked) return null;
-        projectedStepWebSearchCount += 1;
-      }
-
-      if (!this.isParallelToolCallEligible(content.name, content.input)) {
-        return null;
-      }
-
-      const run = async () => {
-        const startedAt = Date.now();
-        const toolTimeoutMs = this.getToolTimeoutMs(content.name, content.input);
-        let result: Any;
-        let envelope: Any;
-        let policyTrace: Any;
-        try {
-          const coordinated = await executeWithWorkspaceRecovery(
-            {
-              toolName: content.name,
-              input: content.input,
-              toolTimeoutMs,
-              stepId: params.stepId,
-              ...(params.phase === "step"
-                ? { targetPaths: params.targetPaths }
-                : { followUp: true }),
-            },
-            () => this.executeToolWithHeartbeat(content.name, content.input, toolTimeoutMs),
-            (request) => this.tryWorkspaceBoundaryRecovery(request),
-          );
-          result = coordinated.result;
-          envelope = coordinated.envelope;
-          policyTrace = coordinated.policyTrace;
-          content.input = coordinated.recoveredInput ?? content.input;
-        } catch (error) {
-          return { error, durationMs: Date.now() - startedAt, resultJson: "" };
-        }
-
-        return {
-          result,
-          durationMs: Date.now() - startedAt,
-          resultJson: JSON.stringify(result),
-          envelope,
-          policyTrace,
-        };
-      };
-
-      jobs.push({
-        correlation,
-        toolName: content.name,
-        canonicalToolName: canonicalContentName,
-        input: content.input,
-        run,
-      });
-    }
-
-    if (jobs.length !== toolUseBlocks.length) {
-      return null;
-    }
-
-    // Reserve budget deterministically in model order before dispatch.
-    for (const job of jobs) {
-      this.enforceToolBudget();
-      this.totalToolCallCount++;
-      stepToolCallsExecuted++;
-      if (job.toolName === "web_search") {
-        this.webSearchToolCallCount++;
-        stepWebSearchCallsExecuted++;
-        stepHadWebSearchCall = true;
-      }
-      this.emitEvent(
-        "tool_call",
-        this.attachToolCorrelationMetadata(
-          {
-            tool: job.toolName,
-            input: job.input,
-          },
-          job.correlation,
-        ),
-      );
-      this.emitToolLaneStarted(job.toolName, job.correlation);
-    }
-
-    const startedAt = Date.now();
-    this.emitEvent("log", {
-      metric: "parallel_batch_started",
-      phase: params.phase,
-      stepId: params.stepId,
-      candidateCount: jobs.length,
-      maxConcurrency: this.toolBatchParallelMax,
-    });
-    this.emitEvent("log", {
-      metric: "parallel_candidate_count",
-      phase: params.phase,
-      stepId: params.stepId,
-      count: jobs.length,
-    });
-
-    const toolResults: LLMToolResult[] = [];
-    let hasHardToolFailureAttempt = false;
-    let hadToolError = false;
-    let hadToolSuccessAfterError = false;
-    let hadRecoverableVisionFallback = false;
-    let hadAnyToolSuccess = false;
-    let hadRecoverableUnavailableAlternative = false;
-    let allToolErrorsInputDependent = true;
-    let lastToolErrorReason = "";
-    const successfulToolNames = new Set<string>();
-    const toolFailureReasons = new Map<string, string[]>();
-    const scheduledOutcome = await this.getToolScheduler().executeBatch({
-      calls: jobs.map((job, index) => ({
-        index,
-        toolUse: {
-          type: "tool_use",
-          id: job.correlation.toolUseId,
-          name: job.toolName,
-          input: job.input,
-        },
-      })),
-      maxParallel: this.toolBatchParallelMax,
-      shouldContinue: () => !this.cancelled && !this.taskCompleted,
-      summarizeBatch: (_batch, reports) =>
-        this.summarizeToolBatch(params.phase, reports, params.assistantText),
-      prepareCall: async (scheduledCall) => {
-        const job = jobs[scheduledCall.index]!;
-        return {
-          status: "scheduled" as const,
-          call: {
-            ...scheduledCall,
-            toolName: job.toolName,
-            input: job.input,
-            spec: this.getSchedulerSpecForTool(job.toolName, job.input),
-            run: async () => {
-              const outcome = await job.run();
-              return {
-                ...outcome,
-                metadata: {
-                  correlation: job.correlation,
-                  toolName: job.toolName,
-                  canonicalToolName: job.canonicalToolName,
-                  input: job.input,
-                },
-              };
-            },
-            finalize: async (rawOutcome) => {
-              const correlation = rawOutcome.metadata?.correlation as Any;
-              const toolName = String(rawOutcome.metadata?.toolName || job.toolName);
-              const canonicalToolName = String(
-                rawOutcome.metadata?.canonicalToolName || job.canonicalToolName,
-              );
-              const input = rawOutcome.metadata?.input ?? job.input;
-              const failureMessage =
-                (rawOutcome.error as Any)?.message ||
-                (rawOutcome.result && rawOutcome.result.success === false
-                  ? this.getToolFailureReason(rawOutcome.result, "unknown error")
-                  : "");
-
-              if (this.isCancelledToolOutcome(rawOutcome)) {
-                return this.finalizeCancelledToolExecution({
-                  toolName,
-                  toolUseId: String(job.correlation.toolUseId || ""),
-                  correlation: job.correlation,
-                });
-              }
-
-              if (rawOutcome.error) {
-                this.releaseBatchCreatedPathReservation(batchCreatedPaths, toolName, input);
-                hadToolError = true;
-                params.toolErrors.add(toolName);
-                lastToolErrorReason = `Tool ${toolName} failed: ${failureMessage}`;
-                toolFailureReasons.set(toolName, [
-                  ...(toolFailureReasons.get(toolName) || []),
-                  failureMessage,
-                ]);
-                if (!_isInputDependentError(failureMessage)) {
-                  allToolErrorsInputDependent = false;
-                }
-                const failureTracking = recordToolFailureOutcomeUtil({
-                  toolName,
-                  failureReason: failureMessage,
-                  result: { error: failureMessage },
-                  persistentToolFailures: params.persistentToolFailures,
-                  recordFailure: (candidateToolName, error) =>
-                    this.toolFailureTracker.recordFailure(
-                      candidateToolName,
-                      error,
-                      input,
-                      rawOutcome.error,
-                    ),
-                  isHardToolFailure: (candidateToolName, toolResult, error) =>
-                    this.isHardToolFailure(candidateToolName, toolResult, error),
-                });
-                this.crossStepToolFailures.set(
-                  canonicalToolName,
-                  (this.crossStepToolFailures.get(canonicalToolName) || 0) + 1,
-                );
-                if (failureTracking.shouldDisable || failureTracking.isHardFailure) {
-                  hasHardToolFailureAttempt = true;
-                }
-                if (this.isRecoverableVisionToolConfigurationFailure(toolName, failureMessage)) {
-                  hadRecoverableVisionFallback = true;
-                }
-                const disabledScope = this.getToolCooldownScope(
-                  toolName,
-                  input,
-                  failureTracking.shouldDisable,
-                );
-                this.emitEvent(
-                  "tool_error",
-                  this.attachToolCorrelationMetadata(
-                    {
-                      tool: toolName,
-                      error: failureMessage,
-                      disabled: Boolean(disabledScope),
-                      disabledScope,
-                    },
-                    correlation,
-                  ),
-                );
-                this.emitToolLaneFinished(
-                  toolName,
-                  correlation,
-                  "failed",
-                  failureMessage || "Tool execution failed",
-                );
-                return {
-                  toolResult: {
-                    type: "tool_result",
-                    tool_use_id: correlation.toolUseId,
-                    content: JSON.stringify({
-                      error: failureMessage || "Tool execution failed",
-                    }),
-                    is_error: true,
-                  },
-                };
-              }
-
-              const result = rawOutcome.result;
-              const resultStr = rawOutcome.resultJson || JSON.stringify(result);
-              this.toolCallDeduplicator.recordCall(toolName, input, resultStr);
-              this.recordFileOperation(toolName, input, result);
-
-              const toolSucceeded = !(result && result.success === false);
-              this.recordRunToolOutcome(toolName, input, result, toolSucceeded);
-              if (toolSucceeded) {
-                this.toolFailureTracker.recordSuccess(toolName, input);
-                hadAnyToolSuccess = true;
-                successfulToolNames.add(canonicalToolName);
-                if (hadToolError) {
-                  hadToolSuccessAfterError = true;
-                }
-                if (toolName === "Skill") {
-                  this.consumeResolvedSkillInvocationResult(
-                    result,
-                    String(input?.skill || ""),
-                    "model",
-                  );
-                }
-                this.recordToolUsage(toolName);
-                this.recordToolResult(toolName, result, input);
-                if (params.requiredTools.has(canonicalToolName)) {
-                  params.requiredToolsSucceeded.add(canonicalToolName);
-                }
-                const currentFailures = this.crossStepToolFailures.get(canonicalToolName) || 0;
-                if (currentFailures > 0) {
-                  this.crossStepToolFailures.set(canonicalToolName, currentFailures - 1);
-                }
-              } else {
-                this.releaseBatchCreatedPathReservation(batchCreatedPaths, toolName, input);
-                const reason = this.getToolFailureReason(result, "unknown error");
-                hadToolError = true;
-                params.toolErrors.add(toolName);
-                lastToolErrorReason = `Tool ${toolName} failed: ${reason}`;
-                toolFailureReasons.set(toolName, [
-                  ...(toolFailureReasons.get(toolName) || []),
-                  reason,
-                ]);
-                if (!_isInputDependentError(reason)) {
-                  allToolErrorsInputDependent = false;
-                }
-                const failureTracking = recordToolFailureOutcomeUtil({
-                  toolName,
-                  failureReason: reason,
-                  result,
-                  persistentToolFailures: params.persistentToolFailures,
-                  recordFailure: (candidateToolName, error) =>
-                    this.toolFailureTracker.recordFailure(candidateToolName, error, input, result),
-                  isHardToolFailure: (candidateToolName, toolResult, error) =>
-                    this.isHardToolFailure(candidateToolName, toolResult, error),
-                });
-                this.crossStepToolFailures.set(
-                  canonicalToolName,
-                  (this.crossStepToolFailures.get(canonicalToolName) || 0) + 1,
-                );
-                if (failureTracking.shouldDisable || failureTracking.isHardFailure) {
-                  hasHardToolFailureAttempt = true;
-                }
-                if (this.isRecoverableVisionToolConfigurationFailure(toolName, reason)) {
-                  hadRecoverableVisionFallback = true;
-                }
-                const disabledScope = this.getToolCooldownScope(
-                  toolName,
-                  input,
-                  failureTracking.shouldDisable,
-                );
-                this.emitEvent(
-                  "tool_error",
-                  this.attachToolCorrelationMetadata(
-                    {
-                      tool: toolName,
-                      error: reason,
-                      disabled: Boolean(disabledScope),
-                      ...(result ? { envelope: rawOutcome.metadata?.envelope } : {}),
-                      ...(result ? { policyTrace: rawOutcome.metadata?.policyTrace } : {}),
-                      disabledScope,
-                    },
-                    correlation,
-                  ),
-                );
-              }
-
-              return {
-                toolResult: this.emitNormalizedToolExecutionResult({
-                  toolName,
-                  toolUseId: correlation.toolUseId,
-                  result,
-                  rawResult: resultStr,
-                  correlation,
-                  envelope: rawOutcome.metadata?.envelope,
-                  policyTrace: rawOutcome.metadata?.policyTrace,
-                }),
-              };
-            },
-          },
-        };
-      },
-    });
-    toolResults.push(...scheduledOutcome.toolResults);
-
-    this.emitEvent("log", {
-      metric: "parallel_executed_count",
-      phase: params.phase,
-      stepId: params.stepId,
-      count: scheduledOutcome.callReports.length,
-    });
-    this.emitEvent("log", {
-      metric: "parallel_fallback_count",
-      phase: params.phase,
-      stepId: params.stepId,
-      count: 0,
-    });
-    this.emitEvent("log", {
-      metric: "parallel_batch_completed",
-      phase: params.phase,
-      stepId: params.stepId,
-      durationMs: Date.now() - startedAt,
-      count: scheduledOutcome.callReports.length,
-      successCount: toolResults.filter((entry) => !entry.is_error).length,
-      failCount: toolResults.filter((entry) => entry.is_error).length,
-    });
-
-    return {
-      toolResults,
-      skippedToolCallsByPolicy,
-      hasHardToolFailureAttempt,
-      hadRecoverableUnavailableAlternative,
-      hadToolError,
-      hadToolSuccessAfterError,
-      hadRecoverableVisionFallback,
-      hadAnyToolSuccess,
-      allToolErrorsInputDependent,
-      lastToolErrorReason,
-      stepToolCallsExecuted,
-      stepWebSearchCallsExecuted,
-      stepHadWebSearchCall,
-    };
-  }
-
   private emitEvent(type: string, payload: Any): void {
     let payloadObj: Record<string, unknown> =
       payload && typeof payload === "object" && !Array.isArray(payload)
@@ -6244,7 +5584,6 @@ export class TaskExecutor {
       this.normalizeOutOfWorkspaceDiscoveryPlanSteps(coalescedSteps),
     );
     const scaffoldRoot = this.inferScaffoldRootFromPlanSteps(executableSteps);
-    this.planScaffoldRoot = scaffoldRoot;
     const rootedSteps = scaffoldRoot
       ? executableSteps.map((step) => ({
           ...step,
@@ -6832,29 +6171,6 @@ export class TaskExecutor {
     nextContent[firstTextIndex] = { ...block, text: stripped };
     cloned[firstUserIndex] = { ...message, content: nextContent as LLMContent[] };
     return cloned;
-  }
-
-  private prependTextToFirstUserMessage(messages: LLMMessage[], prefix: string): void {
-    const trimmedPrefix = (prefix || "").trim();
-    if (!trimmedPrefix) return;
-    const firstUserIndex = messages.findIndex((msg) => msg.role === "user");
-    if (firstUserIndex === -1) return;
-
-    const message = messages[firstUserIndex];
-    if (typeof message.content === "string") {
-      messages[firstUserIndex] = {
-        ...message,
-        content: `${trimmedPrefix}\n\n${message.content}`,
-      };
-      return;
-    }
-
-    if (!Array.isArray(message.content)) return;
-
-    messages[firstUserIndex] = {
-      ...message,
-      content: [{ type: "text", text: `${trimmedPrefix}\n\n` }, ...message.content] as LLMContent[],
-    };
   }
 
   private emitExplicitChatCompactionLifecycle(
@@ -7814,15 +7130,11 @@ ${transcript}
   private planAlignmentReview?: { plan: Plan; misaligned: MisalignedStep[] };
   private planRevisionLimitLogged = false;
   private readonly maxPlanRevisions: number = 5;
-  private planScaffoldRoot: string | null = null;
   // Verification repair passes: findings by repair/re-check step id.
   private verificationRepairPassesUsed = 0;
   private verificationRepairFindingsByStepId: Map<string, string> = new Map();
   /** The closing message of each finished repair step, for the pass after it. */
   private verificationRepairReportsByStepId: Map<string, string> = new Map();
-
-  // Failed approach tracking to prevent retrying the same failed strategies
-  private failedApproaches: Set<string> = new Set();
 
   // Abort controller for cancelling LLM requests
   private abortController: AbortController = new AbortController();
@@ -7847,6 +7159,8 @@ ${transcript}
   private iterationCount: number = 0;
   private totalToolCallCount = 0;
   private webSearchToolCallCount = 0;
+  /** `webSearchToolCallCount` when the current message arrived: each message gets a full allowance. */
+  private webSearchCallsBeforeTurn = 0;
   private duplicatesBlockedCount = 0;
   private rateLimitBlockedCount = 0;
   private readonly webSearchMode: WebSearchMode;
@@ -9707,8 +9021,6 @@ ${transcript}
     this.toolRegistry = this.buildToolRegistry(workspace);
     this.toolScheduler = new ToolScheduler();
     this.toolExecutionCoordinator = new ToolExecutionCoordinator(this.toolRegistry);
-    this.deferredToolCatalog = new DeferredToolCatalog(this.toolRegistry.getTools());
-    this.toolSearchService = new ToolSearchService(this.toolRegistry.getDeferredTools());
     this.reloadAgentPolicy();
 
     // Initialize sandbox runner
@@ -10021,34 +9333,6 @@ ${transcript}
         : "",
     ].filter(Boolean);
     return sections.join("\n\n");
-  }
-
-  private resolveConversationMode(prompt: string, isInitialPrompt?: boolean): "task" | "chat" {
-    if (this.task.agentConfig?.interactionMode?.mode === "chat") return "chat";
-    const mode = this.task.agentConfig?.conversationMode ?? "hybrid";
-    if (mode === "task") return "task";
-    // "Think with me" mode — Socratic reasoning, restrict to chat (no tools)
-    if (mode === "think") {
-      if (!isInitialPrompt) {
-        // Allow follow-ups to escalate from think to task if explicitly requested
-        const reroute = IntentRouter.route("", prompt);
-        if (reroute.intent === "execution") return "task";
-      }
-      return "chat";
-    }
-    if (mode === "chat") {
-      // Respect explicit chat mode for the initial task prompt — it was set
-      // programmatically (e.g., synthesis sub-agents) and should not be re-routed.
-      if (isInitialPrompt) return "chat";
-      // Allow follow-ups to escalate from chat to task if the message
-      // clearly requires tool use (re-route through IntentRouter)
-      const reroute = IntentRouter.route("", prompt);
-      if (reroute.intent === "execution" || reroute.intent === "mixed") {
-        return "task";
-      }
-      return "chat";
-    }
-    return this.isCompanionPrompt(prompt) ? "chat" : "task";
   }
 
   private memoryContextBuilderInstance?: MemoryContextBuilderService;
@@ -10535,21 +9819,6 @@ ${transcript}
       }),
     );
     return changed ? { ...response, content } : response;
-  }
-
-  private buildChatOrThinkSystemPrompt(
-    isThinkMode: boolean,
-    ctx: {
-      identityPrompt: string;
-      roleContext: string;
-      profileContext: string;
-      personalityPrompt: string;
-      sharedHistory?: string;
-      relevantMemory?: string;
-      extraChatRules?: string[];
-    },
-  ): string {
-    return flattenSystemBlocks(this.buildChatOrThinkSystemBlocks(isThinkMode, ctx));
   }
 
   private buildSubAgentChatSystemBlocks(roleContext: string): LLMSystemBlock[] {
@@ -11942,14 +11211,11 @@ ${transcript}
     return candidate > 0 ? candidate : null;
   }
 
-  private getEffectiveWebSearchTaskLimit(input: Any): number {
+  /** The model's own `maxUses` caps the step, not the task: it cannot know what earlier steps used. */
+  private getEffectiveWebSearchTaskLimit(): number {
     let limit = this.webSearchMaxUsesPerTask;
     if (this.budgetContractsEnabled) {
       limit = Math.min(limit, this.budgetContract.maxWebSearchCalls);
-    }
-    const requestedMaxUses = this.resolveRequestedWebSearchMaxUses(input);
-    if (requestedMaxUses) {
-      limit = Math.min(limit, requestedMaxUses);
     }
     return Math.max(1, limit);
   }
@@ -11965,19 +11231,12 @@ ${transcript}
 
   private evaluateWebSearchPolicyAndBudget(
     input: Any,
-    stepWebSearchCallCount: number,
-  ): {
-    blocked: boolean;
-    reason?: string;
-    failureClass?: NonNullable<Task["failureClass"]>;
-    scope?: "mode" | "task" | "step";
-    used: number;
-    limit: number;
-    remaining: number;
-    stepUsed: number;
-    stepLimit: number;
-    stepRemaining: number;
-  } {
+    stepUsed: number,
+    reserved = 0,
+  ): WebSearchBudgetCheck {
+    const taskWebSearchCallCount =
+      this.webSearchToolCallCount - (this.webSearchCallsBeforeTurn || 0) + reserved;
+    const stepWebSearchCallCount = stepUsed + reserved;
     if (this.webSearchMode === "disabled") {
       return {
         blocked: true,
@@ -11985,7 +11244,7 @@ ${transcript}
           "web_search is disabled by policy mode. Set Guardrails > Web Search Policy > Mode to cached or live to enable it.",
         failureClass: "contract_error",
         scope: "mode",
-        used: this.webSearchToolCallCount,
+        used: taskWebSearchCallCount,
         limit: 0,
         remaining: 0,
         stepUsed: stepWebSearchCallCount,
@@ -11994,18 +11253,18 @@ ${transcript}
       };
     }
 
-    const taskLimit = this.getEffectiveWebSearchTaskLimit(input);
+    const taskLimit = this.getEffectiveWebSearchTaskLimit();
     const stepLimit = this.getEffectiveWebSearchStepLimit(input);
-    const taskRemaining = Math.max(0, taskLimit - this.webSearchToolCallCount);
+    const taskRemaining = Math.max(0, taskLimit - taskWebSearchCallCount);
     const stepRemaining = Math.max(0, stepLimit - stepWebSearchCallCount);
 
-    if (this.webSearchToolCallCount >= taskLimit) {
+    if (taskWebSearchCallCount >= taskLimit) {
       return {
         blocked: true,
-        reason: `web_search budget exhausted: ${this.webSearchToolCallCount}/${taskLimit}.`,
+        reason: `web_search budget exhausted: ${taskWebSearchCallCount}/${taskLimit}.`,
         failureClass: "budget_exhausted",
         scope: "task",
-        used: this.webSearchToolCallCount,
+        used: taskWebSearchCallCount,
         limit: taskLimit,
         remaining: taskRemaining,
         stepUsed: stepWebSearchCallCount,
@@ -12020,7 +11279,7 @@ ${transcript}
         reason: `web_search step budget exhausted: ${stepWebSearchCallCount}/${stepLimit}.`,
         failureClass: "budget_exhausted",
         scope: "step",
-        used: this.webSearchToolCallCount,
+        used: taskWebSearchCallCount,
         limit: taskLimit,
         remaining: taskRemaining,
         stepUsed: stepWebSearchCallCount,
@@ -12031,13 +11290,29 @@ ${transcript}
 
     return {
       blocked: false,
-      used: this.webSearchToolCallCount,
+      used: taskWebSearchCallCount,
       limit: taskLimit,
       remaining: taskRemaining,
       stepUsed: stepWebSearchCallCount,
       stepLimit,
       stepRemaining,
     };
+  }
+
+  /** The web tool limits for one plan step, or for one follow-up turn. */
+  private createWebToolLimits(stepId: string): WebToolLimits {
+    return new WebToolLimits({
+      stepId,
+      checkFetch: (input) => this.evaluateWebFetchPolicy(input),
+      checkSearch: (input, stepUsed, reserved) =>
+        this.evaluateWebSearchPolicyAndBudget(input, stepUsed, reserved),
+      countSearch: () => {
+        this.webSearchToolCallCount += 1;
+      },
+      recordBlockedSearch: (input, reason) =>
+        this.notCheckedLedger.recordBlocked("web_search", input, reason),
+      emitEvent: (type, payload) => this.emitEvent(type, payload),
+    });
   }
 
   private getWebFetchRequestCorpus(): string {
@@ -12049,6 +11324,19 @@ ${transcript}
     ]
       .join("\n")
       .toLowerCase();
+  }
+
+  private getEarlierUserMessageText(): string {
+    try {
+      return this.daemon
+        .getTaskEvents(this.task.id, { types: ["user_message"] })
+        .map((event) => String(event.payload?.message || ""))
+        .join("\n")
+        .toLowerCase();
+    } catch (error) {
+      logger.warn(`${this.logTag} Could not read earlier messages for the web_fetch check:`, error);
+      return "";
+    }
   }
 
   private normalizeUrlForCorpusMatch(url: string): string[] {
@@ -12063,12 +11351,7 @@ ${transcript}
     return Array.from(variants.values()).filter(Boolean);
   }
 
-  private evaluateWebFetchPolicy(input: Any): {
-    blocked: boolean;
-    reason?: string;
-    failureClass?: NonNullable<Task["failureClass"]>;
-    scope?: "mode";
-  } {
+  private evaluateWebFetchPolicy(input: Any): WebFetchPolicyCheck {
     if (this.webSearchMode !== "cached") {
       return { blocked: false };
     }
@@ -12087,6 +11370,12 @@ ${transcript}
     const corpus = this.getWebFetchRequestCorpus();
     const urlVariants = this.normalizeUrlForCorpusMatch(url);
     if (urlVariants.some((variant) => variant && corpus.includes(variant))) {
+      return { blocked: false };
+    }
+    // A page given earlier in the conversation stays open to the agent. Only the address counts
+    // here: the looser host match below would combine words from unrelated messages.
+    const earlierMessages = this.getEarlierUserMessageText();
+    if (urlVariants.some((variant) => variant && earlierMessages.includes(variant))) {
       return { blocked: false };
     }
 
@@ -12747,12 +12036,6 @@ ${transcript}
     const parts = String(fingerprint).split("::");
     if (parts.length < 2) return "";
     return `${parts[0]}::${parts[1]}`.slice(0, 1000);
-  }
-
-  private async maybeCompactBeforeContinuation(
-    assessment: ReturnType<typeof ProgressScoreEngine.assessWindow>,
-  ): Promise<void> {
-    await this.getSessionRuntime().maybeCompactBeforeContinuation(assessment);
   }
 
   private async recoverFromContextCapacityOverflow(opts: {
@@ -15508,10 +14791,6 @@ ${transcript}
     return buildsCanvas && makesMedia;
   }
 
-  private stepRequiresImageVerification(step: PlanStep): boolean {
-    return this.resolveVerificationModeForStep(step) === "image_file";
-  }
-
   private stepExplicitlyRequestsImageFileVerification(description: string): boolean {
     const desc = String(description || "").toLowerCase();
     if (!desc.trim()) return false;
@@ -17026,10 +16305,6 @@ ${transcript}
 
   private promptIsWatchSkipRecommendationTask(): boolean {
     return promptIsWatchSkipRecommendationTaskUtil(this.task.title, this.getContractPrompt());
-  }
-
-  private shouldRequireExecutionEvidence(): boolean {
-    return shouldRequireExecutionEvidenceUtil(this.task.title, this.getContractPrompt());
   }
 
   private getImageGenerationTaskText(): string {
@@ -20365,10 +19640,6 @@ ${transcript}
     return Array.from(hints).slice(0, 4);
   }
 
-  private sanitizeForCanvasText(raw: string): string {
-    return sanitizeForCanvasTextUtil(raw);
-  }
-
   private normalizeCanvasContent(payload: string, fallbackPrompt: string): string {
     return normalizeCanvasContentUtil(payload, fallbackPrompt);
   }
@@ -21089,58 +20360,6 @@ ${transcript}
       getMcpReadPolicy: (toolName: string) => this.getMcpToolPolicy(toolName),
       botWorksOn: this.resolveBotWorksOn(),
     };
-  }
-
-  private buildAvailableToolsCacheKey(params: {
-    disabledTools: string[];
-    restrictedTools: Set<string>;
-    allowedTools: Set<string>;
-    hasAllowlist: boolean;
-  }): string {
-    const currentStep =
-      this.currentStepId && this.plan?.steps
-        ? this.plan.steps.find((candidate) => candidate.id === this.currentStepId)
-        : undefined;
-    const usageCounts =
-      this.toolUsageCounts instanceof Map ? this.toolUsageCounts : new Map<string, number>();
-    const recentUsage = Array.from(usageCounts.entries())
-      .filter(([, count]) => count > 0)
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 16);
-    const daemon = this.daemon as Any | undefined;
-    const botMessagingContext =
-      typeof daemon?.getBotConversationMessagingContext === "function"
-        ? daemon.getBotConversationMessagingContext(this.task.id)
-        : undefined;
-
-    return JSON.stringify({
-      toolCatalogVersion:
-        this.toolRegistry && typeof (this.toolRegistry as Any).getToolCatalogVersion === "function"
-          ? (this.toolRegistry as Any).getToolCatalogVersion()
-          : "unknown",
-      stepId: this.currentStepId || "",
-      stepDescription: currentStep?.description?.slice(0, 220) || "",
-      executionMode: this.getEffectiveExecutionMode(),
-      taskDomain: this.getEffectiveTaskDomain(),
-      humanInputPolicy: this.humanInputPolicy,
-      workspaceProjectInput: allowsProjectInput(this.task.agentConfig),
-      taskIntent: this.task.agentConfig?.taskIntent || "",
-      botConversation: this.task.agentConfig?.botConversation === true,
-      botTeamId: botMessagingContext?.botTeamId || this.task.agentConfig?.botTeamId || "",
-      botMessagingAuthorized:
-        botMessagingContext?.authorized === true ||
-        (typeof daemon?.isBotConversationMessagingAuthorized === "function" &&
-          daemon.isBotConversationMessagingAuthorized(this.task.id) === true),
-      webSearchMode: this.webSearchMode,
-      visualCanvasTask: this.isVisualCanvasTask(),
-      hasAllowlist: params.hasAllowlist,
-      allowedTools: Array.from(params.allowedTools.values()).sort(),
-      restrictedTools: Array.from(params.restrictedTools.values()).sort(),
-      disabledTools: [...params.disabledTools].sort(),
-      recentUsage,
-      recoveryRequestActive: this.recoveryRequestActive,
-      lastAssistantOutput: this.lastAssistantOutput?.slice(0, 240) || "",
-    });
   }
 
   /** Sets userAuthoredTaskText from the task as it is now; the constructor calls it once. */
@@ -24166,16 +23385,6 @@ You are continuing a previous conversation. The context from the previous conver
       // Non-critical - don't fail if pruning fails
       logger.debug(`${this.logTag} Failed to prune old snapshots:`, error);
     }
-  }
-
-  /**
-   * Restore conversation history from the most recent snapshot in the database.
-   * Returns true if a snapshot was found and restored, false otherwise.
-   */
-  private restoreFromSnapshot(events: TaskEvent[]): boolean {
-    this.sessionKickoffSummarySettled = taskSessionKickoffIsSettled(events);
-    this.getSessionRuntime().restoreFromEvents(events);
-    return this.conversationHistory.length > 0;
   }
 
   /**
@@ -33459,21 +32668,6 @@ ${this.formatGoalStatusMessage()}`;
     };
   }
 
-  private queryContainsSkillInvocationPhrase(query: string, phrase: string): boolean {
-    const normalizedQuery = this.normalizeSkillInvocationQuery(query);
-    const normalizedPhrase = this.normalizeSkillInvocationQuery(phrase);
-    if (!normalizedQuery || !normalizedPhrase) return false;
-
-    const pattern = normalizedPhrase
-      .split(" ")
-      .filter(Boolean)
-      .map((segment) => this.escapeSkillInvocationPattern(segment))
-      .join("\\s+");
-    if (!pattern) return false;
-
-    return new RegExp(`(?:^|[^a-z0-9])${pattern}(?:$|[^a-z0-9])`, "i").test(normalizedQuery);
-  }
-
   private matchesExplicitSkillInvocationTarget(
     normalizedQuery: string,
     phrase: string,
@@ -33655,34 +32849,6 @@ ${this.formatGoalStatusMessage()}`;
       queryPreview: this.normalizeSkillInvocationQuery(query).slice(0, 160),
     });
     return true;
-  }
-
-  private getAutoRoutableSkill(
-    skillId: string,
-    query: string,
-  ): { skill: Any; reason?: string } | null {
-    const normalizedSkillId = String(skillId || "").trim();
-    if (!normalizedSkillId) return null;
-
-    const skillLoader = this.getSkillLoader();
-    const currentSkill = skillLoader.getSkill(normalizedSkillId);
-    if (!currentSkill) {
-      return {
-        skill: null,
-        reason: `Skill '${normalizedSkillId}' is no longer loaded.`,
-      };
-    }
-
-    if (!skillLoader.matchesSkillRoutingQuery(currentSkill, query)) {
-      return {
-        skill: currentSkill,
-        reason:
-          `Skipped auto-routing to skill '${normalizedSkillId}' because the current task text ` +
-          "does not satisfy its routing keyword gate.",
-      };
-    }
-
-    return { skill: currentSkill };
   }
 
   private async maybeHandleHighConfidenceSkillRouting(): Promise<boolean> {
@@ -34031,34 +33197,6 @@ ${this.formatGoalStatusMessage()}`;
     return true;
   }
 
-  /**
-   * Check whether the prompt is conversational and should be handled as a friendly chat
-   * instead of full task execution.
-   */
-  private isCompanionPrompt(prompt: string): boolean {
-    const raw = String(prompt || "").trim();
-    if (!raw) return false;
-    const lower = raw.toLowerCase();
-
-    if (lower.startsWith("/")) return false;
-    if (raw.length > 240) return false;
-    if (
-      this.isRecoveryIntent(lower) ||
-      this.isCapabilityUpgradeIntent(lower) ||
-      this.isInternalAppOrToolChangeIntent(lower)
-    ) {
-      return false;
-    }
-    if (this.isLikelyTaskRequest(lower)) {
-      return false;
-    }
-    if (this.isCasualCompanionPrompt(lower)) {
-      return true;
-    }
-
-    return this.isLikelyCompanionTask(lower);
-  }
-
   private isCasualCompanionPrompt(lower: string): boolean {
     const compact = lower.trim().replace(/\s+/g, " ");
 
@@ -34130,15 +33268,6 @@ ${this.formatGoalStatusMessage()}`;
     ]);
 
     return words.every((word) => casualWordSet.has(word));
-  }
-
-  private isLikelyCompanionTask(lower: string): boolean {
-    const likelyTaskPhrases = [
-      /\b(?:can|could|would|please)\s+(?:you|i)\s+(?:create|make|build|edit|write|find|search|check|show|open|run|fix|update|remove|set|configure|install|deploy|schedule|remind|summarize|analyze|review|start|stop|execute|inspect|watch|fetch)\b/i,
-      /\b(?:can|could|would|please|i need)\s+(?:help|assist)\s+with\b.*\b(?:file|files|folder|folders|repo|repository|project|code|codebase|document|task|issue|bug|script|web\s*site|website|page|workflow|setting|plan)\b/i,
-      /\b(?:create|make|build|open|read|write|edit|find|search|check|fix|update|install|configure|set|enable|disable|schedule|remind|summarize|analyze|review|start|stop|watch|fetch)\b/i,
-    ];
-    return likelyTaskPhrases.some((pattern) => pattern.test(lower));
   }
 
   private isLikelyTaskRequest(lower: string): boolean {
@@ -34720,14 +33849,6 @@ ${this.formatGoalStatusMessage()}`;
   private hasDirectAnswerReady(): boolean {
     const candidate = this.getBestFinalResponseCandidate();
     if (!candidate) return false;
-    return this.responseDirectlyAddressesPrompt(candidate, this.buildCompletionContract());
-  }
-
-  private shouldSuppressQuestionPause(): boolean {
-    const candidate = this.getBestFinalResponseCandidate();
-    if (!candidate) return false;
-    // Never suppress a pause when the candidate itself is a blocking question.
-    if (isAskingQuestion(candidate)) return false;
     return this.responseDirectlyAddressesPrompt(candidate, this.buildCompletionContract());
   }
 
@@ -38972,9 +38093,7 @@ Return ONLY a JSON object:
 
       const stepStartTime = Date.now();
       let stepToolCallCount = 0;
-      let stepHadWebSearchCall = false;
-      let stepWebSearchCallCount = 0;
-      let stepBudgetConstrainedByWebSearch = false;
+      const webToolLimits = this.createWebToolLimits(step.id);
       let iterStartTime = stepStartTime;
       let stepKernelSkipped = false;
       let stepKernelRetried = false;
@@ -40075,6 +39194,7 @@ Return ONLY a JSON object:
             }
 
             if (limitedToolBatch.executableCalls.length > 0) {
+              webToolLimits.startBatch();
               const scheduledOutcome = await this.getToolScheduler().executeBatch({
                 calls: limitedToolBatch.executableCalls,
                 maxParallel:
@@ -40845,123 +39965,23 @@ Return ONLY a JSON object:
                     };
                   }
 
-                  if (content.name === "web_fetch") {
-                    const webFetchPolicyCheck = this.evaluateWebFetchPolicy(content.input);
-                    if (webFetchPolicyCheck.blocked) {
-                      const reason =
-                        webFetchPolicyCheck.reason ||
-                        "web_fetch blocked by current web search policy mode.";
-                      hadToolError = true;
-                      allToolErrorsInputDependent = false;
-                      toolErrors.add(content.name);
-                      recordToolFailureReason(`Tool ${content.name} failed: ${reason}`);
-                      this.emitEvent("tool_error", {
-                        tool: content.name,
-                        error: reason,
-                        blocked: true,
-                        failureClass: webFetchPolicyCheck.failureClass,
-                        scope: webFetchPolicyCheck.scope,
-                      });
-                      if (isExecutionToolCall) {
-                        this.executionToolLastError = reason;
-                      }
-                      return {
-                        status: "immediate" as const,
-                        call: scheduledCall,
-                        effectiveToolName: content.name,
-                        outcome: {
-                          toolResult: {
-                            type: "tool_result",
-                            tool_use_id: content.id,
-                            content: JSON.stringify({
-                              error: reason,
-                              blocked: true,
-                              reason: "web_fetch_policy_mode",
-                              failureClass: webFetchPolicyCheck.failureClass,
-                            }),
-                            is_error: true,
-                          },
-                        },
-                      };
-                    }
-                  }
-
-                  if (content.name === "web_search") {
-                    const webSearchBudgetCheck = this.evaluateWebSearchPolicyAndBudget(
-                      content.input,
-                      stepWebSearchCallCount,
+                  const blockedWebTool = webToolLimits.check(content);
+                  if (blockedWebTool) {
+                    hadToolError = true;
+                    allToolErrorsInputDependent = false;
+                    toolErrors.add(content.name);
+                    recordToolFailureReason(
+                      `Tool ${content.name} failed: ${blockedWebTool.reason}`,
                     );
-                    if (webSearchBudgetCheck.blocked) {
-                      const reason =
-                        webSearchBudgetCheck.reason || "web_search blocked by web search policy.";
-                      this.notCheckedLedger.recordBlocked("web_search", content.input, reason);
-                      hadToolError = true;
-                      allToolErrorsInputDependent = false;
-                      toolErrors.add(content.name);
-                      recordToolFailureReason(`Tool ${content.name} failed: ${reason}`);
-                      if (webSearchBudgetCheck.failureClass === "budget_exhausted") {
-                        stepBudgetConstrainedByWebSearch = true;
-                        this.emitEvent("log", {
-                          metric: "web_search_budget_hit",
-                          stepId: step.id,
-                          scope: webSearchBudgetCheck.scope,
-                          used: webSearchBudgetCheck.used,
-                          limit: webSearchBudgetCheck.limit,
-                          stepUsed: webSearchBudgetCheck.stepUsed,
-                          stepLimit: webSearchBudgetCheck.stepLimit,
-                        });
-                      }
-                      this.emitEvent("log", {
-                        metric: "web_search_budget_remaining",
-                        stepId: step.id,
-                        scope: webSearchBudgetCheck.scope || "task",
-                        remaining: webSearchBudgetCheck.remaining,
-                        limit: webSearchBudgetCheck.limit,
-                        used: webSearchBudgetCheck.used,
-                        stepRemaining: webSearchBudgetCheck.stepRemaining,
-                        stepLimit: webSearchBudgetCheck.stepLimit,
-                        stepUsed: webSearchBudgetCheck.stepUsed,
-                      });
-                      this.emitEvent("tool_error", {
-                        tool: content.name,
-                        error: reason,
-                        blocked: true,
-                        failureClass: webSearchBudgetCheck.failureClass,
-                        scope: webSearchBudgetCheck.scope,
-                      });
-                      if (isExecutionToolCall) {
-                        this.executionToolLastError = reason;
-                      }
-                      return {
-                        status: "immediate" as const,
-                        call: scheduledCall,
-                        effectiveToolName: content.name,
-                        outcome: {
-                          toolResult: {
-                            type: "tool_result",
-                            tool_use_id: content.id,
-                            content: JSON.stringify({
-                              error: reason,
-                              blocked: true,
-                              reason:
-                                webSearchBudgetCheck.failureClass === "budget_exhausted"
-                                  ? "web_search_budget_exhausted"
-                                  : "web_search_policy_mode",
-                              failureClass: webSearchBudgetCheck.failureClass,
-                              budget: {
-                                used: webSearchBudgetCheck.used,
-                                limit: webSearchBudgetCheck.limit,
-                                remaining: webSearchBudgetCheck.remaining,
-                                stepUsed: webSearchBudgetCheck.stepUsed,
-                                stepLimit: webSearchBudgetCheck.stepLimit,
-                                stepRemaining: webSearchBudgetCheck.stepRemaining,
-                              },
-                            }),
-                            is_error: true,
-                          },
-                        },
-                      };
+                    if (isExecutionToolCall) {
+                      this.executionToolLastError = blockedWebTool.reason;
                     }
+                    return {
+                      status: "immediate" as const,
+                      call: scheduledCall,
+                      effectiveToolName: content.name,
+                      outcome: { toolResult: blockedWebTool.toolResult },
+                    };
                   }
 
                   const schedulerSpec = this.getSchedulerSpecForTool(content.name, content.input);
@@ -41007,24 +40027,7 @@ Return ONLY a JSON object:
                           mutationAttempted = true;
                         }
                         this.totalToolCallCount++;
-                        if (content.name === "web_search") {
-                          this.webSearchToolCallCount++;
-                          stepHadWebSearchCall = true;
-                          stepWebSearchCallCount++;
-                          const taskLimit = this.getEffectiveWebSearchTaskLimit(content.input);
-                          const stepLimit = this.getEffectiveWebSearchStepLimit(content.input);
-                          this.emitEvent("log", {
-                            metric: "web_search_budget_remaining",
-                            stepId: step.id,
-                            scope: "task",
-                            remaining: Math.max(0, taskLimit - this.webSearchToolCallCount),
-                            used: this.webSearchToolCallCount,
-                            limit: taskLimit,
-                            stepRemaining: Math.max(0, stepLimit - stepWebSearchCallCount),
-                            stepUsed: stepWebSearchCallCount,
-                            stepLimit,
-                          });
-                        }
+                        webToolLimits.onDispatched(content);
                       },
                       run: async () => {
                         const toolExecStart = Date.now();
@@ -43690,7 +42693,7 @@ Return ONLY a JSON object:
         });
       }
 
-      if (stepHadWebSearchCall) {
+      if (webToolLimits.searchCount > 0) {
         this.consecutiveSearchStepCount += 1;
       } else {
         this.consecutiveSearchStepCount = 0;
@@ -43717,7 +42720,7 @@ Return ONLY a JSON object:
         step.error = lastFailureReason;
         step.completedAt = Date.now();
         const budgetConstrainedStepFailure =
-          stepBudgetConstrainedByWebSearch ||
+          webToolLimits.hitSearchBudget ||
           /web_search (?:step )?budget exhausted/i.test(String(lastFailureReason || ""));
         if (budgetConstrainedStepFailure) {
           this.getBudgetConstrainedFailureStepIdSet().add(step.id);
@@ -46532,6 +45535,7 @@ Return ONLY a JSON object:
     // as "use write_file exactly once" must survive the user's reply.
     if (!recoveredFromTurnLimit && !shouldResumeAfterFollowup) {
       this.turnSuccessfulToolUsageCounts.clear();
+      this.webSearchCallsBeforeTurn = this.webSearchToolCallCount;
       this.finishHookGate?.startTurn(this.toolRegistry);
     } else if (shouldResumeAfterFollowup) {
       this.finishHookGate?.continueTurn();
@@ -47081,6 +46085,8 @@ Return ONLY a JSON object:
 
       const followUpStartTime = Date.now();
       let followUpToolCallCount = 0;
+      // One follow-up turn is one step for the per-step search limit.
+      const webToolLimits = this.createWebToolLimits(this.currentStepId || "follow_up");
       let iterStartTime = followUpStartTime;
 
       logger.info(
@@ -47617,6 +46623,7 @@ Return ONLY a JSON object:
             }
 
             if (limitedToolBatch.executableCalls.length > 0) {
+              webToolLimits.startBatch();
               const scheduledOutcome = await this.getToolScheduler().executeBatch({
                 calls: limitedToolBatch.executableCalls,
                 maxParallel:
@@ -48161,6 +47168,16 @@ Return ONLY a JSON object:
                     };
                   }
 
+                  const blockedWebTool = webToolLimits.check(content);
+                  if (blockedWebTool) {
+                    return {
+                      status: "immediate" as const,
+                      call: scheduledCall,
+                      effectiveToolName: content.name,
+                      outcome: { toolResult: blockedWebTool.toolResult },
+                    };
+                  }
+
                   const schedulerSpec = this.getSchedulerSpecForTool(content.name, content.input);
                   let toolCorrelation: ToolBatchCorrelationMeta | null = null;
                   let dispatchedToolCallIndex = 0;
@@ -48193,6 +47210,7 @@ Return ONLY a JSON object:
                         );
                         this.emitToolLaneStarted(content.name, toolCorrelation);
                         followUpToolCallCount = followUpToolCallIndex;
+                        webToolLimits.onDispatched(content);
                       },
                       run: async () => {
                         const toolExecStart = Date.now();

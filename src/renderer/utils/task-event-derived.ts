@@ -521,18 +521,16 @@ function getCompletionSummaryText(event: TaskEvent): string {
 }
 
 function normalizeCompletionTextForComparison(value: string): string {
-  return (
-    value
-      .replace(/\r\n?/g, "\n")
-      // Completion summaries are persisted after a separate LLM pass. Markdown
-      // renderers may re-indent fenced code blocks (for example, two spaces in
-      // the assistant event versus four in resultSummary) without changing the
-      // actual response. Collapse all whitespace for the duplicate check so the
-      // same answer is not rendered once as the assistant message and again as
-      // the persisted completion summary.
-      .replace(/\s+/g, " ")
-      .trim()
-  );
+  return value
+    .replace(/\r\n?/g, "\n")
+    // Completion summaries are persisted after a separate LLM pass. Markdown
+    // renderers may re-indent fenced code blocks (for example, two spaces in
+    // the assistant event versus four in resultSummary) without changing the
+    // actual response. Collapse all whitespace for the duplicate check so the
+    // same answer is not rendered once as the assistant message and again as
+    // the persisted completion summary.
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function getCompletionDeduplicationKey(event: TaskEvent, summary: string, turnKey: string): string {

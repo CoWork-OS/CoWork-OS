@@ -188,16 +188,12 @@ export class MailboxTools {
   private mailboxService: MailboxService;
 
   constructor(
-    private workspace: Workspace,
+    _workspace: Workspace,
     private daemon: AgentDaemon,
     private taskId: string,
     db: Database.Database,
   ) {
     this.mailboxService = new MailboxService(db);
-  }
-
-  setWorkspace(workspace: Workspace): void {
-    this.workspace = workspace;
   }
 
   isAvailable(): boolean {

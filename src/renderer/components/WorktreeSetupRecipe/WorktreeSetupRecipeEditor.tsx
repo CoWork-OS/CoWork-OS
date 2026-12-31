@@ -4,6 +4,8 @@ import {
   normalizeRecipeCopyFiles,
   type WorktreeSetupRecipe,
 } from "../../../shared/worktree-recipe";
+import { useText } from "../../i18n";
+import { worktree } from "../../i18n/en/worktree";
 import "./worktree-setup-recipe.css";
 
 interface WorkspaceOption {
@@ -24,6 +26,7 @@ export function WorktreeSetupRecipeEditor({
   disabled?: boolean;
   onSave: (workspaceId: string, recipe: WorktreeSetupRecipe) => void;
 }) {
+  const t = useText(worktree);
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
   const [workspaceId, setWorkspaceId] = useState("");
   const recipe = recipes[workspaceId] ?? {};
@@ -68,12 +71,9 @@ export function WorktreeSetupRecipeEditor({
   return (
     <div className="settings-field worktree-recipe">
       <div className="settings-field-header">
-        <label htmlFor="worktree-recipe-workspace">Setup for new worktrees</label>
+        <label htmlFor="worktree-recipe-workspace">{t("recipe")}</label>
         <p className="settings-field-description">
-          For each workspace: files to copy from the main checkout into every new task worktree,
-          such as <code>.env</code>, and a command the agent runs there first, such as{" "}
-          <code>npm install</code>. The command goes through the agent's usual approvals and
-          sandbox.
+          {t("recipeHint", { file: <code>.env</code>, command: <code>npm install</code> })}
         </p>
       </div>
       <select
@@ -90,7 +90,7 @@ export function WorktreeSetupRecipeEditor({
         ))}
       </select>
       <label className="worktree-recipe-label" htmlFor="worktree-recipe-files">
-        Files to copy (one per line, relative to the repository)
+        {t("recipeFiles")}
       </label>
       <textarea
         id="worktree-recipe-files"
@@ -104,7 +104,7 @@ export function WorktreeSetupRecipeEditor({
         onBlur={() => save({ files })}
       />
       <label className="worktree-recipe-label" htmlFor="worktree-recipe-command">
-        Setup command
+        {t("recipeCommand")}
       </label>
       <input
         id="worktree-recipe-command"

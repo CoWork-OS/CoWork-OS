@@ -7,6 +7,9 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const scenarios = [
   {

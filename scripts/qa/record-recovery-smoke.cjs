@@ -6,6 +6,8 @@ const path = require("node:path");
 const os = require("node:os");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
+
+require("./qa-temp.mjs").useQaTemp();
 const repo = path.resolve(__dirname, "../..");
 const built = (f) => path.join(repo, "dist/electron/electron", f);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

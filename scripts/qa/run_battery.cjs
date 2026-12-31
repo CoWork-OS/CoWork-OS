@@ -7,6 +7,8 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const WebSocket = require("ws");
 
+require("./qa-temp.mjs").useQaTemp();
+
 const {
   graderPrerequisites,
   verifyArtifact,

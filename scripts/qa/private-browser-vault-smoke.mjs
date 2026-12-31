@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { _electron as electron } from "playwright";
 import { launchCoworkDesktop } from "./electron-launch.mjs";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 // Real Electron + native Browser Workbench, disposable encrypted profile, synthetic accounts.
 // The op/bw executables below are fixture CLIs; no personal password manager is read.

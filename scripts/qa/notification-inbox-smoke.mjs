@@ -6,6 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import {spawn} from "node:child_process";
 import {createRequire} from "node:module";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 const require=createRequire(import.meta.url);
 const Database=require("better-sqlite3");
 const root=path.resolve(path.dirname(new URL(import.meta.url).pathname),"../..");

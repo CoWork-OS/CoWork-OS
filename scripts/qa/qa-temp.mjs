@@ -34,7 +34,11 @@ export function qaTempFolder({
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
     removeOldRuns(folder);
     return folder;
-  } catch {
+  } catch (error) {
+    const reason = String(error?.message ?? error).split("\n")[0];
+    console.warn(
+      `[qa-temp] Using the system's temporary folder, where antivirus software may stop at this run: ${reason}`,
+    );
     return os.tmpdir();
   }
 }

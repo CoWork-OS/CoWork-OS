@@ -6,6 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import { createServer } from "vite";
 import { _electron } from "playwright";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const root = process.cwd();
 const results = [];

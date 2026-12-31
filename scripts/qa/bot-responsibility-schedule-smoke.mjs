@@ -6,6 +6,9 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), "cowork-schedule-smoke-"));

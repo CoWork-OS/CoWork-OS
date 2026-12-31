@@ -6,6 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {randomUUID} from 'node:crypto';
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 const require=createRequire(import.meta.url);
 const directory=await fs.mkdtemp(path.join(os.tmpdir(),'cowork-channel-decision-'));
 process.env.COWORK_USER_DATA_DIR=directory;

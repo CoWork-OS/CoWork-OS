@@ -8,6 +8,9 @@ import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const productionRenderer = process.env.COWORK_QA_RENDERER === "production";
 const profile = await mkdtemp(path.join(tmpdir(), "cowork-queued-input-qa-"));

@@ -8,6 +8,9 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import WebSocket from "ws";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 const repoRoot = process.cwd();
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";

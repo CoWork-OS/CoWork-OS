@@ -5,6 +5,9 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {createRequire} from "node:module";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 const require=createRequire(import.meta.url);
 const directory=await fs.mkdtemp(path.join(os.tmpdir(),"cowork-bot-memory-"));
 process.env.COWORK_USER_DATA_DIR=directory;

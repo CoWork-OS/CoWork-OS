@@ -14,6 +14,8 @@ const path = require("node:path");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { BoundedControlPlaneClient } = require("./run_battery.cjs");
 
+require("./qa-temp.mjs").useQaTemp();
+
 const stored = process.argv.includes("--stored");
 const runtime = path.resolve(
   process.argv.slice(2).find((arg) => arg !== "--stored") || path.join(__dirname, "../.."),

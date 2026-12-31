@@ -4,6 +4,8 @@ const path = require("node:path");
 const net = require("node:net");
 const { spawn } = require("node:child_process");
 const assert = require("node:assert/strict");
+
+require("./qa-temp.mjs").useQaTemp();
 const root = path.resolve(__dirname, "../..");
 const daemonEntry = path.join(root, "dist/daemon/daemon/main.js");
 if (!fs.existsSync(daemonEntry))

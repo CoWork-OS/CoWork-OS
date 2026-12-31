@@ -5,6 +5,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { useQaTemp } from "./qa-temp.mjs";
+
+useQaTemp();
 
 /** Draws one landscape per frame with nothing but Python's own modules. */
 export const RENDER_PY = String.raw`#!/usr/bin/env python3

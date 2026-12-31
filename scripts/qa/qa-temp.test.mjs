@@ -33,10 +33,13 @@ test("a checkout and its worktrees share one folder beside the main checkout", (
   assert.equal(onMac(worktree), expected);
 });
 
-test("other systems, CI and a copy without git keep the system's folder", () => {
+test("other systems, CI and a copy without git keep the system's folder", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
   assert.equal(qaTempFolder({ repo: checkout, platform: "linux", ci: false }), os.tmpdir());
   assert.equal(qaTempFolder({ repo: checkout, platform: "darwin", ci: true }), os.tmpdir());
+  assert.equal(warn.mock.callCount(), 0);
   assert.equal(onMac(path.join(base, "missing")), os.tmpdir());
+  assert.match(warn.mock.calls[0].arguments[0], /system's temporary folder/);
   assert.equal(fs.existsSync(path.join(base, "projects", QA_TEMP_NAME)), false);
 });
 
@@ -51,17 +54,19 @@ test("removes only old runs", () => {
   assert.deepEqual(fs.readdirSync(folder).sort(), ["cowork-new", "other-old"]);
 });
 
-test("every script that starts an agent program or the app for steps uses the folder", () => {
-  // The compiled runners, and the harness that starts the app on a throwaway home. A steps file
-  // (one with a default export) runs inside that harness, so it is covered there.
-  const starts = /electron\/agent\/(claude-code|connected-agents)|"cowork-drive-"\)\)/;
+test("every script with throwaway files uses the folder", () => {
+  const scripts = path.dirname(qa.replace(/\/$/, ""));
   const missing = fs
-    .readdirSync(qa)
-    .filter((name) => /\.(mjs|cjs)$/.test(name) && !name.includes(".test."))
+    .readdirSync(scripts, { recursive: true })
+    .map((name) => name.replaceAll(path.sep, "/"))
+    .filter((name) => /^(qa\/.*|[^/]*smoke[^/]*)\.(mjs|cjs)$/.test(name))
+    .filter((name) => !name.includes(".test.") && name !== "qa/qa-temp.mjs")
     .filter((name) => {
-      const source = fs.readFileSync(path.join(qa, name), "utf8");
-      if (/^export default /m.test(source) || !/mkdtemp/.test(source)) return false;
-      return starts.test(source) && !/^ *useQaTemp\(\);$/m.test(source);
+      const source = fs.readFileSync(path.join(scripts, name), "utf8");
+      // A steps file (one with a default export) runs inside drive-desktop.mjs, which calls it.
+      if (/^export default /m.test(source)) return false;
+      const makesFolder = /mkdtemp/.test(source) && /\btmpdir\(\)/.test(source);
+      return makesFolder && !/useQaTemp\(\);$/m.test(source);
     });
   assert.deepEqual(missing, [], "Call useQaTemp() from qa-temp.mjs before making a folder");
 });

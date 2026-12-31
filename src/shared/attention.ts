@@ -14,6 +14,7 @@ import type { TodayPrepState } from "./today-prep";
 import type { MemoryCurationChange } from "./memory-review-types";
 import { AWAITING_EVENT_REASON, classifyRunOutcome } from "./run-outcome";
 import { describeOutcomeFollowUp } from "./run-outcome-presentation";
+import { sessionTitle } from "./session-title";
 import { deriveCanonicalTaskStatus, isIdleFork } from "./task-status";
 import { LOCAL_MANAGED_DEVICE_NODE_ID } from "./types";
 import type {
@@ -334,7 +335,7 @@ function clip(text: string | undefined, max: number): string {
 }
 
 function taskName(task: Task | undefined): string {
-  return clip(task?.title, 120) || "A session";
+  return (task && clip(sessionTitle(task), 120)) || "A session";
 }
 
 function taskFields(task: Task | undefined, taskId: string, context: AttentionTaskContext) {

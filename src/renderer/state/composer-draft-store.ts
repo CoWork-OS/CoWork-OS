@@ -1,3 +1,4 @@
+import { sameDraftCheckout } from "../../shared/draft-checkout";
 import {
   buildComposerDraftKey,
   composerDraftMatchesOwner,
@@ -14,6 +15,7 @@ import {
   type DraftAttachmentRef,
 } from "../../shared/composer-drafts";
 import { mergeConnectorsOff } from "../../shared/connectors-off";
+import { sameDraftModel, sameDraftProgram } from "../../shared/draft-model";
 
 export interface ComposerDraftTransport {
   get?: (request: ComposerDraftGetRequest) => Promise<ComposerDraft | null>;
@@ -88,7 +90,7 @@ export class ComposerDraftStore {
   async load(input: ComposerDraftKeyInput): Promise<ComposerDraft | null> {
     const key = buildComposerDraftKey(input);
     try {
-      if (isNewLocalMainDraft(input)) {
+      if (isLaunchDraft(input)) {
         this.restoredNewTasks.delete(key);
         return await this.readForSubmission(input);
       }
@@ -101,7 +103,7 @@ export class ComposerDraftStore {
 
   async readForSubmission(input: ComposerDraftKeyInput): Promise<ComposerDraft | null> {
     const key = buildComposerDraftKey(input);
-    if (!isNewLocalMainDraft(input) || !this.transport.get || this.restoredNewTasks.has(key)) {
+    if (!isLaunchDraft(input) || !this.transport.get || this.restoredNewTasks.has(key)) {
       return this.get(key);
     }
     let read = this.newTaskReads.get(key);
@@ -142,7 +144,7 @@ export class ComposerDraftStore {
     } else if (!this.drafts.has(key)) {
       this.emit(key, null);
     }
-    if (isNewLocalMainDraft(input)) this.restoredNewTasks.add(key);
+    if (isLaunchDraft(input)) this.restoredNewTasks.add(key);
     return this.get(key);
   }
 
@@ -191,7 +193,7 @@ export class ComposerDraftStore {
       revision: current.revision + 1,
       updatedAt: this.now(),
     };
-    if (isNewLocalMainDraft(input)) {
+    if (isLaunchDraft(input)) {
       const edits = this.newTaskEdits.get(current.draftKey) ?? {
         patch: {},
         connectorStates: new Map<string, boolean>(),
@@ -205,7 +207,22 @@ export class ComposerDraftStore {
         for (const id of before) if (!after.has(id)) edits.connectorStates.set(id, false);
         next.connectorsOff = ids;
       }
-      Object.assign(edits.patch, otherFields);
+      if (this.restoredNewTasks.has(current.draftKey) && Object.keys(otherFields).length) {
+        // A second window can save a new route while this one is typing. Once loaded, keep
+        // each window's visible message and launch choices together on a revision conflict.
+        // A first restore still needs the untouched fields from storage.
+        Object.assign(edits.patch, {
+          text: next.text,
+          mentions: next.mentions,
+          attachments: next.attachments,
+          quotedAssistantMessage: next.quotedAssistantMessage,
+          model: next.model,
+          program: next.program,
+          checkout: next.checkout,
+        });
+      } else {
+        Object.assign(edits.patch, otherFields);
+      }
       this.newTaskEdits.set(current.draftKey, edits);
     }
     this.drafts.set(next.draftKey, next);
@@ -251,7 +268,7 @@ export class ComposerDraftStore {
       .then(async () => {
         // A fast keystroke or toggle must not overwrite exclusions still loading from disk.
         const owner = ownerOfDraft(draft);
-        if (isNewLocalMainDraft(owner)) await this.readForSubmission(owner);
+        if (isLaunchDraft(owner)) await this.readForSubmission(owner);
         const current = this.drafts.get(key);
         if (!current || !this.dirtyRevisions.has(key)) return;
         // A queued flush writes the latest edit, not the revision that queued
@@ -267,7 +284,7 @@ export class ComposerDraftStore {
           !result.accepted &&
           result.draft &&
           latest &&
-          (latest.revision === revision || isNewLocalMainDraft(owner))
+          (latest.revision === revision || isLaunchDraft(owner))
         ) {
           this.rebase(latest, result.draft);
         } else if (result?.accepted && latest?.revision === revision) {
@@ -418,6 +435,9 @@ export class ComposerDraftStore {
     const submittedOff = new Set(submitted.connectorsOff);
     const connectorsChanged =
       latestOff.length !== submittedOff.size || latestOff.some((id) => !submittedOff.has(id));
+    const modelChanged =
+      !sameDraftModel(latest.model, submitted.model) ||
+      !sameDraftProgram(latest.program, submitted.program);
     const sentRefIds = new Set(submitted.attachments.map((attachment) => attachment.refId));
     const remainder: ComposerDraft = {
       ...latest,
@@ -426,12 +446,20 @@ export class ComposerDraftStore {
       quotedAssistantMessage: textChanged ? latest.quotedAssistantMessage : undefined,
       attachments: latest.attachments.filter((attachment) => !sentRefIds.has(attachment.refId)),
       connectorsOff: connectorsChanged ? latest.connectorsOff : undefined,
+      model: modelChanged ? latest.model : undefined,
+      program: modelChanged ? latest.program : undefined,
+      checkout: sameDraftCheckout(latest.checkout, submitted.checkout)
+        ? undefined
+        : latest.checkout,
     };
     if (isEmptyComposerDraft(remainder)) return false;
     if (
       remainder.text === latest.text &&
       remainder.attachments.length === latest.attachments.length &&
-      remainder.connectorsOff === latest.connectorsOff
+      remainder.connectorsOff === latest.connectorsOff &&
+      remainder.model === latest.model &&
+      remainder.program === latest.program &&
+      remainder.checkout === latest.checkout
     ) {
       return true;
     }
@@ -441,6 +469,9 @@ export class ComposerDraftStore {
       attachments: remainder.attachments,
       quotedAssistantMessage: remainder.quotedAssistantMessage,
       connectorsOff: remainder.connectorsOff,
+      model: remainder.model,
+      program: remainder.program,
+      checkout: remainder.checkout,
     });
     return true;
   }
@@ -456,7 +487,9 @@ export class ComposerDraftStore {
     if (fromKey === toKey) return false;
     const source = await this.readForSubmission(from);
     if (!source || isEmptyComposerDraft(source)) return false;
-    await this.readForSubmission(to);
+    const destination = await this.readForSubmission(to);
+    // Each folder may already have its own unsubmitted Build. Never overwrite it.
+    if (to.surface === "build" && destination && !isEmptyComposerDraft(destination)) return false;
     await this.flush(fromKey);
 
     const attachments: DraftAttachmentRef[] = [];
@@ -466,6 +499,25 @@ export class ComposerDraftStore {
     }
     const connectorsOff = mergeConnectorsOff(this.get(toKey)?.connectorsOff, source.connectorsOff);
     const patch: ComposerDraftPatch = { connectorsOff };
+    if (source.model || source.program || hasComposerDraftMessage(source)) {
+      // Changing folders carries the submitted route along with the prompt. Never combine
+      // the source's text with another draft's provider or independent program.
+      patch.model = source.model;
+      patch.program = source.program;
+      // Branches, transfer paths and check commands belong to the previous folder.
+      // Keep guest builds on a guest and isolated tasks isolated.
+      patch.checkout = source.checkout
+        ? {
+            mode: source.checkout.mode,
+            ...(source.checkout.computer ? { computer: source.checkout.computer } : {}),
+            ...(source.checkout.alternative ? { alternative: source.checkout.alternative } : {}),
+            ...(source.checkout.alternativeProgram
+              ? { alternativeProgram: source.checkout.alternativeProgram }
+              : {}),
+            ...(source.checkout.variants ? { variants: source.checkout.variants } : {}),
+          }
+        : undefined;
+    }
     if (hasComposerDraftMessage(source)) {
       Object.assign(patch, {
         text: source.text,
@@ -510,6 +562,19 @@ export class ComposerDraftStore {
     }
   }
 
+  /**
+   * Drops a session's saved drafts from memory, because another window edits them from now on.
+   * The next load reads them again. An edit that is not saved yet stays.
+   */
+  forgetTask(taskId: string): void {
+    for (const [key, draft] of this.drafts) {
+      if (draft.taskId !== taskId || this.dirtyRevisions.has(key)) continue;
+      this.drafts.delete(key);
+      this.loadGenerations.set(key, (this.loadGenerations.get(key) ?? 0) + 1);
+      this.emit(key, null);
+    }
+  }
+
   async flushAll(): Promise<void> {
     await Promise.all([...this.drafts.keys()].map((key) => this.flush(key)));
   }
@@ -530,8 +595,21 @@ export class ComposerDraftStore {
   }
 }
 
+function isLaunchDraft(input: ComposerDraftKeyInput): boolean {
+  return (
+    isNewLocalMainDraft(input) ||
+    (input.surface === "build" && input.scope === "local" && !input.taskId)
+  );
+}
+
 function isEmptyComposerDraft(draft: ComposerDraft): boolean {
-  return !hasComposerDraftMessage(draft) && !draft.connectorsOff?.length;
+  return (
+    !hasComposerDraftMessage(draft) &&
+    !draft.connectorsOff?.length &&
+    !draft.model &&
+    !draft.program &&
+    !draft.checkout
+  );
 }
 
 function hasComposerDraftMessage(draft: ComposerDraft): boolean {

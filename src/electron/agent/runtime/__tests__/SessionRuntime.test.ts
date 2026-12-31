@@ -4,6 +4,8 @@ import * as path from "path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import type { TaskEvent } from "../../../../shared/types";
+import { deleteQueuedFollowUp } from "../../queued-task-input";
 import type { LLMMessage } from "../../llm";
 import { ContextManager, estimateTotalTokens } from "../../context-manager";
 import { parallelReadExchange } from "../../llm/__tests__/fixtures/parallel-read-exchange";
@@ -613,12 +615,13 @@ describe("SessionRuntime", () => {
     queue("After this run", true);
     queue("Then this");
     expect(harness.runtime.drainPendingFollowUp()?.message).toBe("Steer now");
+    // Sent to steer, so the waiting message before it does not hold it back.
+    expect(harness.runtime.drainPendingFollowUp()?.message).toBe("Then this");
     expect(harness.runtime.drainPendingFollowUp()).toBeUndefined();
     expect(harness.runtime.takeNextFollowUpAtTurnBoundary()).toMatchObject({
       message: "After this run",
       waitForTurn: true,
     });
-    expect(harness.runtime.drainPendingFollowUp()?.message).toBe("Then this");
   });
   it("preserves scoped Claude context and signed thinking through real snapshot save and restoration", () => {
     const source = createHarness();
@@ -1141,6 +1144,94 @@ describe("SessionRuntime", () => {
       expect(restored.runtime.state.queues.pendingFollowUps[0].message).toBe(fullMessage);
     },
   );
+
+  it("keeps a deleted follow-up out of an older queue snapshot after runtime eviction", () => {
+    const { runtime } = createHarness();
+    const removed = { messageId: "remove", message: "old", deliveryMode: "follow_up" as const };
+    const kept = { ...removed, messageId: "keep" };
+    const snapshot = createV2Snapshot({
+      queues: { pendingFollowUps: [removed, kept], stepFeedbackSignal: null },
+    });
+    const taskId = "task-1";
+    deleteQueuedFollowUp(
+      {
+        taskId,
+        kind: "follow_up",
+        id: removed.messageId,
+        expectedRevision: 0,
+        expectedMessage: "old",
+      },
+      [
+        {
+          id: "receipt",
+          taskId,
+          schemaVersion: 2,
+          timestamp: 1,
+          type: "user_message",
+          payload: { ...removed, deliveryStatus: "queued" },
+        },
+      ],
+      undefined,
+      (deleted) =>
+        runtime.restoreFromEvents([
+          deleted,
+          {
+            id: "snapshot",
+            taskId,
+            schemaVersion: 2,
+            timestamp: 2,
+            type: "conversation_snapshot",
+            payload: snapshot,
+          },
+        ]),
+    );
+    expect(runtime.state.queues.pendingFollowUps).toEqual([kept]);
+  });
+
+  it("restores a promoted correction and a later queued message from their latest receipts", () => {
+    const restored = createHarness();
+    const correction = {
+      messageId: "correct",
+      message: "Change the date",
+      deliveryMode: "follow_up" as const,
+      waitForTurn: true,
+    };
+    const snapshot = createV2Snapshot({
+      queues: { pendingFollowUps: [correction], stepFeedbackSignal: null },
+    });
+    restored.setCheckpointPayload(snapshot);
+    restored.runtime.restoreFromEvents([
+      {
+        id: "correction",
+        taskId: "task-1",
+        timestamp: 1,
+        type: "user_message",
+        payload: {
+          ...correction,
+          deliveryStatus: "queued",
+          waitForTurn: false,
+          queuedEditRevision: 1,
+        },
+      },
+      {
+        id: "later",
+        taskId: "task-1",
+        timestamp: 2,
+        type: "user_message",
+        payload: {
+          ...correction,
+          messageId: "later",
+          message: "Write the final summary",
+          deliveryStatus: "queued",
+          waitForTurn: true,
+        },
+      },
+    ] as TaskEvent[]);
+    expect(restored.runtime.drainPendingFollowUp()?.messageId).toBe("correct");
+    restored.runtime.removeFollowUpAtTurnBoundary("correct");
+    expect(restored.runtime.drainPendingFollowUp()).toBeUndefined();
+    expect(restored.runtime.takeNextFollowUpAtTurnBoundary()?.messageId).toBe("later");
+  });
 
   it("restores edited queued text from its receipt when the older snapshot won the crash race", () => {
     const first = createHarness();

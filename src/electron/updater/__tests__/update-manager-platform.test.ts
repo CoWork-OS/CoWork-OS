@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   checkForUpdates: vi.fn(),
   downloadUpdate: vi.fn(),
   updaterOn: vi.fn(),
+  quitAndInstall: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -26,7 +27,8 @@ vi.mock("electron-updater", () => ({
     on: mocks.updaterOn,
     checkForUpdates: mocks.checkForUpdates,
     downloadUpdate: mocks.downloadUpdate,
-    quitAndInstall: vi.fn(),
+    removeListener: vi.fn(),
+    quitAndInstall: mocks.quitAndInstall,
   },
   CancellationToken: class {
     cancelled = false;
@@ -75,6 +77,26 @@ describe("UpdateManager platform compatibility", () => {
     expect(autoUpdater.autoInstallOnAppQuit).toBe(false);
     expect(autoUpdater.quitAndInstall).not.toHaveBeenCalled();
   });
+  it.each([
+    ["Command pkexec exited with code 126", /password window was closed/],
+    [
+      "Command pkexec exited with code 1",
+      /couldn't be installed: Command pkexec exited with code 1/,
+    ],
+  ])("tells the person why a Linux package did not install (%s)", async (message, expected) => {
+    const manager = new UpdateManager("linux", () => "6.8.0");
+    vi.spyOn(manager as Any, "getVersionInfo").mockResolvedValue({ isGitRepo: false });
+    (manager as Any).pendingUpdateInfo = updateInfo({ supported: true });
+    (manager as Any).updateReadyToInstall = true;
+    mocks.quitAndInstall.mockImplementationOnce(() => {
+      const listeners = mocks.updaterOn.mock.calls.filter((call) => call[0] === "error");
+      listeners[listeners.length - 1]![1](new Error(message));
+    });
+    await expect(manager.installUpdateAndRestart()).rejects.toThrow(expected);
+    // The download is still good: the person can press the button again.
+    expect(manager.isUpdateReadyToInstall()).toBe(true);
+  });
+
   it("retains installation denial after artifact verification fails", async () => {
     const manager = new UpdateManager("darwin", () => "24.0.0");
     vi.spyOn(manager as Any, "verifyDownloadedArtifact").mockResolvedValue({

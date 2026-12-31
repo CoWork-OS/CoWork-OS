@@ -70,6 +70,8 @@ export interface BuildExecutionPromptParams {
   taskDomain: TaskDomain;
   webSearchModeContract: string;
   worktreeBranch?: string;
+  /** The repositories in the session's folder, when its project holds several. */
+  worktreeRepositories?: string[];
   /** The workspace's worktree setup command, which the agent runs first in a new worktree. */
   worktreeSetupCommand?: string;
   totalBudgetTokens: number;
@@ -198,8 +200,11 @@ export class ContentBuilder {
     const setupNote = params.worktreeBranch
       ? worktreeSetupPromptNote(params.worktreeSetupCommand)
       : "";
+    const repositoriesNote = params.worktreeRepositories?.length
+      ? ` It is checked out in each repository of this folder: ${params.worktreeRepositories.join(", ")}.\n- Only files inside these repositories are saved on the branch. Files beside them are copies from the project folder, and its other folders are not here.`
+      : "";
     const worktreeContext = params.worktreeBranch
-      ? `GIT WORKTREE CONTEXT:\n- Active branch: "${params.worktreeBranch}".\n- Changes stay isolated until explicitly merged.${setupNote ? `\n${setupNote}` : ""}`
+      ? `GIT WORKTREE CONTEXT:\n- Active branch: "${params.worktreeBranch}".${repositoriesNote}\n- Changes stay isolated until explicitly merged.${setupNote ? `\n${setupNote}` : ""}`
       : "";
 
     const useLegacyContract =

@@ -1,0 +1,123 @@
+/* Settings > Keyboard shortcuts: flat rows under the shared group headings. */
+
+.shortcut-settings {
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.shortcut-settings-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.shortcut-settings-header .settings-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.shortcut-settings-header .settings-button {
+  flex-shrink: 0;
+}
+
+/* Read aloud only: the row itself shows the result. */
+.shortcut-settings-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shortcut-settings-empty {
+  color: var(--color-text-secondary);
+}
+
+.shortcut-settings-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shortcut-settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  min-height: 40px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.shortcut-settings-list:last-child > .shortcut-settings-row:last-child {
+  border-bottom: none;
+}
+
+.shortcut-settings-action {
+  display: flex;
+  flex: 1 1 240px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+.shortcut-settings-place {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.shortcut-settings-keys {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.shortcut-settings-keys kbd {
+  padding: 3px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+  color: var(--color-text-secondary);
+  font: 500 12px/1 var(--font-ui);
+  white-space: nowrap;
+}
+
+.shortcut-settings-button {
+  padding: 4px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text-secondary);
+  font: 500 13px/1.2 var(--font-ui);
+  cursor: pointer;
+}
+
+.shortcut-settings-button:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
+}
+
+.shortcut-settings-button.is-recording {
+  background: var(--color-bg-input);
+  box-shadow: inset 0 0 0 1px var(--color-accent);
+  color: var(--color-text);
+}
+
+.shortcut-settings-problem {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--color-error);
+  font-size: 12px;
+  text-align: right;
+}
+
+.shortcut-settings-header ~ .shortcut-settings-problem {
+  margin: -16px 0 16px;
+  text-align: left;
+}

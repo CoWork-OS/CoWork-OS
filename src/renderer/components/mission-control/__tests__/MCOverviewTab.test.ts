@@ -188,11 +188,11 @@ describe("MCOverviewTab", () => {
     );
   });
 
-  it("gives the header Calm's serif title and pill buttons only under visual-calm", () => {
+  it("gives the header Calm's page title and pill buttons only under visual-calm", () => {
     const styles = readFileSync(stylesPath, "utf8");
 
     expect(styles).toMatch(
-      /html\.visual-calm \.mc-v2-topbar h1\s*\{[^}]*font-family:\s*var\(--calm-font-display\)/s,
+      /html\.visual-calm \.mc-v2-topbar h1\s*\{[^}]*font:\s*var\(--calm-page-title\)/s,
     );
     expect(styles).toMatch(
       /html\.visual-calm \.mc-v2 \.mc-v2-icon-btn\s*\{[^}]*padding:\s*0 14px;[^}]*border-radius:\s*var\(--calm-radius-pill\)/s,

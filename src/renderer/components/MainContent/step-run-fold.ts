@@ -1,5 +1,7 @@
 import type { CommandOutputSession } from "../../utils/task-event-derived";
+import type { ActivityIconKind } from "../timeline/activity-icons";
 import type { TaskFeedRow } from "./task-feed-logic";
+import { summarizeStepActions, type StepAction } from "./step-run-summary";
 
 /** What one feed row adds to a run of steps. */
 export interface StepRunPart {
@@ -7,8 +9,11 @@ export interface StepRunPart {
   lines: number;
   /** Actions the row stands for, for the count. */
   steps: number;
-  /** The newest action, as it reads on the folded line. */
+  /** What those actions were, for the line of a finished run. */
+  actions?: StepAction[];
+  /** The newest action, as it reads on the line while the run goes on. */
   label: string;
+  icon?: ActivityIconKind;
   isRunning: boolean;
   /** The person has something in the row open, so folding it away would close it on them. */
   isOpen?: boolean;
@@ -16,7 +21,11 @@ export interface StepRunPart {
 
 export interface StepRun {
   id: string;
+  /** The newest step while the run goes on, and what all of them did once it is over. */
   label: string;
+  icon?: ActivityIconKind;
+  /** The label is one step of the run, so the line also says how many there are. */
+  namesNewest: boolean;
   isRunning: boolean;
   steps: number;
   expanded: boolean;
@@ -24,18 +33,22 @@ export interface StepRun {
   opensByDefault: boolean;
 }
 
-/** One command as a line: "Ran git status". */
+/** One command as a line: what the agent said it is for, or else "Ran git status". */
 export function commandStepLabel(
-  session: Pick<CommandOutputSession, "command" | "isRunning" | "stopped">,
+  session: Pick<CommandOutputSession, "command" | "description" | "isRunning" | "stopped">,
 ): string {
+  if (session.description) {
+    return session.stopped ? `Stopped: ${session.description}` : session.description;
+  }
   const firstLine = session.command.trim().split("\n")[0] ?? "";
   const verb = session.isRunning ? "Running" : session.stopped ? "Stopped" : "Ran";
   return `${verb} ${firstLine}`.trim();
 }
 
 /**
- * Folds the steps between two messages into one line that names the newest step. Opening the
- * line lists all of them below it. A single line is left as it is: folding it would save nothing.
+ * Folds the steps between two messages into one line. It names the newest step while the agent
+ * works on them, and says what they did once a message follows. Opening it lists all of them.
+ * A single line is left as it is: folding it would save nothing.
  */
 export function foldStepRuns(
   rows: readonly TaskFeedRow[],
@@ -45,6 +58,8 @@ export function foldStepRuns(
      * row says what goes on now: it neither ends the run nor folds, and is drawn below it.
      */
     describe: (row: TaskFeedRow) => StepRunPart | "status" | null;
+    /** The agent is at work, so the last run can still grow. */
+    isWorking?: boolean;
     isExpanded: (runId: string, opensByDefault: boolean) => boolean;
     /** A row that must be in view, such as a search match. */
     revealRowKey?: string | null;
@@ -53,7 +68,7 @@ export function foldStepRuns(
   const folded: TaskFeedRow[] = [];
   let run: Array<{ row: TaskFeedRow; part: StepRunPart }> = [];
   let status: TaskFeedRow[] = [];
-  const endRun = () => {
+  const endRun = (isLive = false) => {
     const drawn = run.filter(({ part }) => part.lines > 0);
     const lines = drawn.reduce((sum, { part }) => sum + part.lines, 0);
     if (lines <= 1) {
@@ -63,11 +78,17 @@ export function foldStepRuns(
       // Steps are added at the end, so the first row names the run for as long as it grows.
       const id = `step-run:${drawn[0].row.key}`;
       const opensByDefault = run.some(({ part }) => part.isOpen);
+      const steps = drawn.reduce((sum, { part }) => sum + part.steps, 0) || lines;
+      const summary = isLive
+        ? undefined
+        : summarizeStepActions(drawn.flatMap(({ part }) => part.actions ?? []));
       const stepRun: StepRun = {
         id,
-        label: newest.label,
+        label: summary?.label ?? newest.label,
+        icon: summary ? summary.icon : newest.icon,
+        namesNewest: !summary,
         isRunning: newest.isRunning,
-        steps: drawn.reduce((sum, { part }) => sum + part.steps, 0),
+        steps,
         opensByDefault,
         expanded:
           options.isExpanded(id, opensByDefault) ||
@@ -81,6 +102,8 @@ export function foldStepRuns(
         estimatedHeight: 32,
         revision: [
           stepRun.label,
+          stepRun.icon,
+          stepRun.namesNewest,
           stepRun.isRunning,
           stepRun.steps,
           stepRun.expanded,
@@ -111,7 +134,7 @@ export function foldStepRuns(
     endRun();
     folded.push(row);
   }
-  endRun();
+  endRun(options.isWorking);
   return folded;
 }
 

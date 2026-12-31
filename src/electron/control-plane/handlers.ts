@@ -1,4 +1,10 @@
+import { ROOM } from "../../shared/team-room";
+import { rooms, closeRooms } from "./room-bridge";
+import { startRooms, registerRoomMethods } from "./room-service";
 import { taskRunSummaryFields } from "../../shared/run-outcome-presentation";
+import { DeviceRunCoordinator, DeviceOfflineError } from "./device-run-coordinator";
+import { DEVICE_RUN, DEVICE_RUN_COORDINATOR } from "../../shared/device-run";
+import { deviceRunRequest, registerDeviceRunMethods } from "./device-run";
 import { registerLiveVoiceMethods } from "./registerLiveVoiceMethods";
 import type {
   ManagedEnvironment,
@@ -1386,6 +1392,27 @@ function disconnectManagedRemoteDevice(deviceId: string): RemoteGatewayStatus {
   return fleetManager.getStatus(deviceId);
 }
 
+let runCoordinator: DeviceRunCoordinator | undefined;
+
+async function sendRunRequest(deviceId: string, method: string, params: unknown) {
+  if (deviceId === LOCAL_MANAGED_DEVICE_ID) return routeLocalDeviceProxyRequest(method, params);
+  const device = findManagedDeviceById(deviceId);
+  if (!device || device.role !== "remote") throw new Error("Missing device");
+  const fleet = ensureFleetManager();
+  const client = fleet.getClient(device.id);
+  if (!client || fleet.getStatus(device.id).state !== "connected")
+    throw new DeviceOfflineError("Device offline");
+  // An exchange can inspect a full outbox and the last chunk verifies the
+  // complete revision. Allow slower disks without relaxing other RPC timeouts.
+  const fileOperation =
+    method === DEVICE_RUN.exchange ||
+    method === DEVICE_RUN.publishFolder ||
+    method === DEVICE_RUN.receiveChunk ||
+    method === DEVICE_RUN.describeFile ||
+    method === DEVICE_RUN.readChunk;
+  return client.request(method, params, fileOperation ? 1200000 : 15000);
+}
+
 async function routeLocalDeviceProxyRequest(method: string, params?: unknown): Promise<Any> {
   if (!controlPlaneDeps?.dbManager) {
     throw new Error("No database");
@@ -1402,6 +1429,45 @@ async function routeLocalDeviceProxyRequest(method: string, params?: unknown): P
   const channelGateway = controlPlaneDeps.channelGateway;
 
   switch (method) {
+    case ROOM.directory:
+    case ROOM.identify:
+    case ROOM.command:
+    case ROOM.create:
+    case ROOM.list:
+    case ROOM.pauseOrg:
+    case ROOM.stopOrg:
+      return rooms().local(method, params);
+    case DEVICE_RUN_COORDINATOR.exportKit:
+    case DEVICE_RUN_COORDINATOR.verifyKit:
+    case DEVICE_RUN_COORDINATOR.importKit:
+    case DEVICE_RUN_COORDINATOR.recoveryKey:
+    case DEVICE_RUN_COORDINATOR.withdraw:
+    case DEVICE_RUN_COORDINATOR.enroll:
+    case DEVICE_RUN_COORDINATOR.catalog:
+    case DEVICE_RUN_COORDINATOR.bucket:
+    case DEVICE_RUN_COORDINATOR.restore:
+    case DEVICE_RUN_COORDINATOR.watch:
+    case DEVICE_RUN_COORDINATOR.inspect:
+    case DEVICE_RUN_COORDINATOR.forget:
+    case DEVICE_RUN_COORDINATOR.pause:
+    case DEVICE_RUN_COORDINATOR.resume:
+    case DEVICE_RUN_COORDINATOR.stop:
+      if (!runCoordinator) throw new Error("Coordinator unavailable");
+      return runCoordinator.command(method, params);
+    case DEVICE_RUN.pulse:
+    case DEVICE_RUN.probe:
+    case DEVICE_RUN.publishFolder:
+    case DEVICE_RUN.describeFile:
+    case DEVICE_RUN.readChunk:
+    case DEVICE_RUN.receiveChunk:
+    case DEVICE_RUN.deliver:
+    case DEVICE_RUN.exchange:
+    case DEVICE_RUN.accept:
+    case DEVICE_RUN.release:
+    case DEVICE_RUN.start:
+    case DEVICE_RUN.get:
+    case DEVICE_RUN.respond:
+      return deviceRunRequest(db, controlPlaneDeps.agentDaemon, method, params);
     case Methods.CONFIG_GET:
       return getLocalConfigSnapshot();
     case Methods.WORKSPACE_LIST: {
@@ -2925,6 +2991,8 @@ export function registerTaskAndWorkspaceMethods(
   const isAdminClient = (client: Pick<ControlPlaneClient, "hasScope">) =>
     !!client?.hasScope?.("admin");
 
+  registerDeviceRunMethods(server, db, agentDaemon, requireScope);
+  registerRoomMethods(server, requireScope);
   registerLiveVoiceMethods({
     server,
     listTasks: () =>
@@ -3280,7 +3348,9 @@ export function registerTaskAndWorkspaceMethods(
     requireScope(client, "admin");
     // The service validates the request with SessionHandoffImportRequestSchema; the manifest must
     // sit in the target environment's workspace under .cowork/handoffs/.
-    const result = await managedSessions.importHandoff(params ?? {});
+    const result = server.isLocalCheckoutClient?.(client)
+      ? await managedSessions.importHandoff(params ?? {}, true)
+      : await managedSessions.importHandoff(params ?? {});
     if (result.session) {
       server.broadcastToOperators(Events.MANAGED_SESSION_CREATED, {
         sessionId: result.session.id,
@@ -4020,6 +4090,31 @@ export function setupControlPlaneHandlers(
   ControlPlaneSettingsManager.initialize();
   TailscaleSettingsManager.initialize();
   ensureFleetManager();
+
+  runCoordinator?.close();
+  runCoordinator = new DeviceRunCoordinator(sendRunRequest, undefined, undefined, {
+    ids: () => [
+      LOCAL_MANAGED_DEVICE_ID,
+      ...listStoredManagedDevices()
+        .filter(
+          (d) => d.role === "remote" && ensureFleetManager().getStatus(d.id).state === "connected",
+        )
+        .map((d) => d.id),
+    ],
+    identify: (device) => rooms().local(ROOM.identify, { device }),
+  });
+  runCoordinator.start();
+  if (deps)
+    startRooms(deps.dbManager.getDatabase(), deps.agentDaemon, {
+      ids: () =>
+        listStoredManagedDevices()
+          .filter(
+            (d) =>
+              d.role === "remote" && ensureFleetManager().getStatus(d.id).state === "connected",
+          )
+          .map((d) => d.id),
+      send: sendRunRequest,
+    });
 
   // Returns the raw token on purpose: the Settings panel shows it behind a
   // show/hide toggle so the user can copy it into the CLI. This channel is
@@ -5025,6 +5120,9 @@ export function setupControlPlaneHandlers(
  * Call this during app quit
  */
 export async function shutdownControlPlane(): Promise<void> {
+  runCoordinator?.close();
+  runCoordinator = undefined;
+  closeRooms();
   // Shutdown SSH tunnel
   shutdownSSHTunnelManager();
 

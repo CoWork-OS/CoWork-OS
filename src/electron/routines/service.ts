@@ -331,6 +331,7 @@ export class RoutineService {
       approved: request.approved,
       approvalId: request.approvalId,
       reviewDigest: request.reviewDigest,
+      linkedReviewUpdatedAt: request.linkedReviewUpdatedAt,
     });
     await this.refreshRoutineRunFromWorkflow(updated.id);
     return updated;

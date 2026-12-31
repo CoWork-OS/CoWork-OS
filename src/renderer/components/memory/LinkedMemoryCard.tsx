@@ -103,7 +103,7 @@ export interface LinkedMemoryViewProps {
   ) => void;
   /** Replace the stored API key of a Supermemory or Letta source. */
   onReplaceKey?: (source: LinkedMemorySourceStatus, apiKey: string) => void;
-  /** The Notion integration is connected (Settings > Integrations). */
+  /** The Notion integration is connected (Settings > Tools & Integrations > Connectors). */
   notionConnected?: boolean;
   /** The MCP servers offered in the add form, loaded when "MCP server" is chosen. */
   mcpServers?: LinkedMcpServersState;
@@ -494,8 +494,8 @@ function McpAddForm(props: {
       ) : servers.length === 0 ? (
         <p className="settings-form-hint">
           {props.preset === "gbrain"
-            ? "No GBrain server is set up yet. Add it in Settings > MCP Servers (see above), then come back here."
-            : "No MCP servers are set up. Add one in Settings > MCP Servers first."}
+            ? "No GBrain server is set up yet. Add it in Settings > Tools & Integrations > MCP Servers (see above), then come back here."
+            : "No MCP servers are set up. Add one in Settings > Tools & Integrations > MCP Servers first."}
         </p>
       ) : (
         <>
@@ -752,8 +752,8 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
                 </p>
               ) : (
                 <p className="settings-form-hint linked-memory-warning" role="status">
-                  Notion is not connected. Connect it in Settings &gt; Integrations &gt; Notion,
-                  then link it here.
+                  Notion is not connected. Connect it in Settings &gt; Tools & Integrations &gt;
+                  Connectors &gt; Notion, then link it here.
                 </p>
               )}
               <div className="memory-hub-stack-gap">
@@ -863,8 +863,8 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
           {option === "gbrain" && (
             <div className="linked-memory-git-form" data-testid="linked-memory-gbrain-form">
               <p className="settings-form-hint">
-                GBrain is linked through its MCP server. Add it first in Settings &gt; MCP Servers,
-                named gbrain:
+                GBrain is linked through its MCP server. Add it first in Settings &gt; Tools &
+                Integrations &gt; MCP Servers, named gbrain:
               </p>
               <ul className="linked-memory-unusable">
                 <li className="settings-form-hint">

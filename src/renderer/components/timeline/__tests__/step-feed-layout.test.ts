@@ -60,10 +60,17 @@ describe("StepFeed layout styles", () => {
   });
 
   it("keeps the icon of every activity row no larger than the text the rows share", () => {
-    const px = (name: string) =>
-      Number(timelineCss.match(new RegExp(`--cw-transcript-${name}: ([\\d.]+)px;`))?.[1]);
-    expect(px("icon-size")).toBeGreaterThan(0);
-    expect(px("icon-size")).toBeLessThanOrEqual(px("activity-size"));
+    // Both dimensions must use the same interface scale at every font size.
+    const basePixels = (name: string) => {
+      const rule = new RegExp(
+        String.raw`--cw-transcript-${name}: calc\(([\d.]+)px \* var\(--cw-ui-scale, 1\)\);`,
+      );
+      expect(timelineCss).toMatch(rule);
+      return Number(timelineCss.match(rule)?.[1]);
+    };
+    const iconPixels = basePixels("icon-size");
+    expect(iconPixels).toBeGreaterThan(0);
+    expect(iconPixels).toBeLessThanOrEqual(basePixels("activity-size"));
 
     const iconSize = /width: var\(--cw-transcript-icon-size\);/;
     const textSize = /font-size: var\(--cw-transcript-activity-size\);/;

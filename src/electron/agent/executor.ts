@@ -228,12 +228,15 @@ function withSurfaceOriginNote(
 }
 import { hasAnswerSurfaceBlock } from "../../shared/answer-surfaces/blocks";
 import { AnswerSurfaceStateStore } from "../answer-surfaces/AnswerSurfaceStateStore";
+import { ConnectorScreenStore } from "../connector-screens/ConnectorScreenStore";
+import { formatConnectorScreenReports } from "../connector-screens/screen-reports";
 import { buildUserMessageAttachmentMetadata } from "../../shared/user-message-attachments";
 import * as fs from "fs";
 import * as fsPromises from "fs/promises";
 import * as path from "path";
 import * as os from "os";
 import { createHash, randomUUID } from "crypto";
+import { scopedReviewRequest } from "./second-opinion/review-request";
 import { execFile } from "child_process";
 import { promisify } from "util";
 import { AgentDaemon } from "./daemon";
@@ -344,6 +347,7 @@ import {
   type ToolResultSpillSink,
 } from "./tool-result-spill";
 import { ToolResultSpillStore } from "./tool-result-spill-store";
+import { deviceRunGuidance } from "./device-run-migration";
 import { buildTaskIdentityLine } from "../../shared/task-origin-refs";
 import { TurnOutputEvidence } from "./runtime/turn-output-evidence";
 import { readArtifactBrief } from "./artifact-review/brief";
@@ -351,7 +355,7 @@ import { artifactReviewKind } from "./artifact-review/inspect";
 import { readExportFigures } from "./artifact-review/figures";
 import { ArtifactReviewSession } from "./artifact-review/session";
 import type { LLMResponse } from "./llm/types";
-import { normalizeExternalRuntimeAgent } from "../../shared/types";
+import { normalizeExternalRuntimeAgent, type ExternalRuntimeConfig } from "../../shared/types";
 import {
   assertOutputBudgetAvailable,
   outputBudgetDiagnostics,
@@ -370,6 +374,7 @@ import {
   LLMRefusalError,
   classifyProviderError,
   resolveProviderRetryDelayMs,
+  type ProviderErrorClassification,
 } from "./llm/provider-error-classifier";
 import {
   providerResponseStop,
@@ -534,7 +539,14 @@ import {
 } from "./skill-invocation-utils";
 import { COMPILE_LATEX_TOOL_TIMEOUT_MS } from "../utils/document-generators/latex-compiler";
 import { createLogger } from "../utils/logger";
+import {
+  recreateMissingTempWorkspaceDirectorySync,
+  TEMP_FOLDER_LOST_MESSAGE,
+  TEMP_FOLDER_LOST_NOTE,
+} from "../utils/temp-workspace";
 import { relativePathEscapes } from "../utils/path-containment";
+import { listRepositoryFolders } from "../git/project-repositories";
+import { MAX_PROJECT_REPOSITORIES } from "../../shared/project-repositories";
 import {
   initialUntrustedSourcesForTask,
   linkedMemorySource,
@@ -556,14 +568,25 @@ import {
   getAcpxAgentDisplayName,
   type AcpxPromptResult,
 } from "./AcpxRuntimeRunner";
-import { resolveClaudeCodeAccess } from "./claude-code/access";
+import { resolveClaudeCodeTaskAccess } from "./claude-code/access";
 import { admitClaudeCodeTurn, type ClaudeCodeTurn } from "./claude-code/admission";
-import { claudeCodeTurnPermits } from "./claude-code/provenance";
+import { ClaudeCodeError } from "./claude-code/errors";
+import { CHATGPT_PLAN, CLAUDE_CODE_PLAN } from "../../shared/usage-limit-wait";
+import { canAddToClaudeCodeTurn, claudeCodeTurnPermits } from "./claude-code/provenance";
 import { CONTINUE_AFTER_RESTART_PROMPT, continueAfterRestart } from "./claude-code/resume";
 import type { ClaudeCodeRunner } from "./claude-code/runner";
 import { createClaudeCodeTaskRunner, loadClaudeImages } from "./claude-code/task-runner";
 import { createNoProvider } from "./claude-code/no-provider";
+import { resolveInWorkspace } from "./claude-code/turn-files";
+import { admitConnectedAgentTurn } from "./connected-agents/admission";
+import type { ConnectedAgentRunner } from "./connected-agents/runner";
+import { createConnectedAgentTaskRunner } from "./connected-agents/task-runner";
 import { isClaudeCodeRuntime } from "../../shared/claude-code-runtime";
+import {
+  getConnectedAgentRuntime,
+  isPersonalRuntime,
+  personalRuntimeName,
+} from "../../shared/connected-agents";
 import {
   classifyAcpPromptResult,
   safeAcpStopReason,
@@ -638,6 +661,7 @@ import {
 import { maybeApplyQualityPasses as maybeApplyQualityPassesUtil } from "./executor-llm-turn-utils";
 import { ProgressScoreEngine } from "./progress-score-engine";
 import { processAssistantResponseText as processAssistantResponseTextUtil } from "./executor-assistant-output-utils";
+import { STATUS_ONLY_REPLIES, selectTurnAnswer } from "./executor-turn-answer";
 import {
   buildTaskKickoffSummary,
   responseHasAssistantText,
@@ -674,9 +698,14 @@ import { PictureConsentRefusedError } from "./sub-agent-picture-question";
 import { inspectedExistingFile } from "./read-only-check-evidence";
 import { GPU_CHANGE_TOOLS, isGpuToolName } from "../../shared/gpu-machines";
 import { requestsGpuMachine } from "../gpu-machines/request";
+import { studioPersonText } from "../../shared/runtime-notice-message";
+import { assertStudioDelivery, studioRoutes } from "../studio/provider-route";
+import { STUDIO_TOOL_NAMES, isStudioToolName } from "../studio/tools";
+import { STUDIO_CHANGE_TOOLS, studioToolTimeoutMs } from "./tools/studio-tools";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
 import { userTypedFollowUpText } from "./follow-up-provenance";
 import { userTypedWords } from "./user-typed-words";
+import { buildWorkspaceRequest } from "../../shared/build-task";
 import { listAttachedFilePaths } from "./runtime/composer-draft-sent-check";
 import { isTaskPromptFromUser } from "./task-prompt-provenance";
 
@@ -877,7 +906,7 @@ import {
   descriptionNamesCodeSourceFile,
   extractArtifactExtensionsFromText,
   extractArtifactPathCandidates,
-  extractExtensionlessAbsolutePaths,
+  extractUnlistedAbsolutePaths,
   extractArtifactPathAlternativeGroups,
   hasArtifactExtensionMention,
   isReadOnlyConstraintOnlyStep,
@@ -894,6 +923,12 @@ import {
   REMOTE_ACTION_CONTRACT_REASON,
   REMOTE_ACTION_MODE_LABEL,
 } from "./remote-step-contract";
+import {
+  commandChangesFilesDirectly,
+  namedScriptFiles,
+  restOfScriptRunStep,
+  scriptRunNeedsShell,
+} from "./script-run-step";
 import { stepReadsOnlyImages } from "./step-image-inputs";
 import {
   describeRequiredToolsForNudge,
@@ -1227,6 +1262,8 @@ interface StepExecutionContract {
   requiredExtensions: string[];
   enforcementLevel: StepContractEnforcementLevel;
   contractReason: string;
+  /** The step is to run a script, and only a command can do that. */
+  runsScript?: boolean;
   verificationMode: StepVerificationMode;
   artifactKind: StepArtifactKind;
   verificationPathDecisions?: VerificationArtifactPathDecision[];
@@ -1240,6 +1277,10 @@ interface MutationEvidence {
   fs_exists: boolean;
   mtime_after_step_start: boolean;
   size_bytes: number | null;
+  /** When the file was last written, to tell later whether another step wrote it again. */
+  mtime_ms?: number;
+  /** The shell command that wrote the file. */
+  command?: string;
   observed_event_type?: string | null;
 }
 
@@ -1346,8 +1387,11 @@ const PARALLEL_TOOL_CALL_EXPLICIT_DENYLIST = new Set<string>([
   "run_applescript",
   "schedule_task",
   "wait_for_event",
+  "team_room",
   // Each builds on what the one before it did on the machine.
   ...GPU_CHANGE_TOOLS,
+  // A reservation comes before the work, and a wait after the message it waits on.
+  ...STUDIO_CHANGE_TOOLS,
   "spawn_agent",
   "orchestrate_agents",
   "send_agent_message",
@@ -1429,6 +1473,14 @@ const execFileAsync = promisify(execFile);
 const VIDEO_ATTACHMENT_MIME_TYPES = new Set(["video/mp4", "video/quicktime", "video/webm"]);
 const VIDEO_FRAME_SAMPLE_LIMIT = 10;
 
+interface WorkspaceGitInfo {
+  isRepo: boolean;
+  branch?: string;
+  detachedHead?: boolean;
+  /** The folders of the repositories in it, when it is none itself. */
+  repositories?: string[];
+}
+
 /**
  * TaskExecutor handles the execution of a single task
  * It implements the plan-execute-observe agent loop
@@ -1437,6 +1489,8 @@ const VIDEO_FRAME_SAMPLE_LIMIT = 10;
 export class TaskExecutor {
   private _runtime?: SessionRuntime;
   private provider!: LLMProvider;
+  /** A Studio wake grants no permission to use a plan. Replaced on each new turn. */
+  private studioTurn?: AgentConfig["studioInitialTurn"];
   /** The route and saved connection settings `provider` was built from. */
   private providerConnection?: {
     type: LLMProviderType;
@@ -1464,7 +1518,7 @@ export class TaskExecutor {
   private matchingDocumentGuard?: MatchingDocumentFormatsGuard;
   private matchingDocumentDecisions?: WeakMap<object, MatchingDocumentDecision>;
   private activeBasePromptRoutingBlocks?: Set<BasePromptRoutingBlock>;
-  private workspaceGitInfo?: { isRepo: boolean; branch?: string; detachedHead?: boolean };
+  private workspaceGitInfo?: WorkspaceGitInfo;
   private lastWebFetchFailure: {
     timestamp: number;
     tool: "web_fetch" | "http_request";
@@ -1565,6 +1619,8 @@ export class TaskExecutor {
   } | null = null;
   private readonly promptSectionCache = new Map<string, string | null>();
   private lastUserMessage: string;
+  /** The latest follow-up as the conversation shows it, without what the host added for the model. */
+  private lastFollowUpText?: string;
   /**
    * The words the user typed in the latest message to this task, or "" when that message was
    * injected: an automation, heartbeat, trigger or webhook follow-up, another agent's message,
@@ -1598,6 +1654,8 @@ export class TaskExecutor {
   // Skill ids named in the planning hint; null until planning (or a resumed step) computes them.
   private planningHintedSkillIds: string[] | null = null;
   private taskContextNotes: string[] = [];
+  /** For the next message to the model: its temporary folder was gone and is empty now. */
+  private lostFolderNote: string | null = null;
   private recoveryRequestActive: boolean = false;
   private capabilityUpgradeRequested: boolean = false;
   private redirectRequested: boolean = false;
@@ -1703,6 +1761,8 @@ export class TaskExecutor {
     | null = null;
   private lastToolDisabledScope: "provider" | "global" | null = null;
   private lastAssistantText: string | null = null;
+  /** What the current follow-up has said so far, oldest first. Its answer comes only from these. */
+  private turnReplies: string[] = [];
   private explicitChatSummaryBlock: string | null = null;
   private explicitChatSummaryCreatedAt: number = 0;
   private explicitChatSummarySourceMessageCount: number = 0;
@@ -1800,31 +1860,17 @@ export class TaskExecutor {
 
   /** Follow-up messages queued while the executor is busy (mutex held). */
   private pendingFollowUps: TaskFollowUpInput[] = [];
+  /** Waiting messages that were added to the running Claude Code turn and not read yet. */
+  private readonly sendingNow = new Set<string>();
+  /** Messages for the running Claude Code turn that it could not take yet. */
+  private readonly steeringNext = new Set<string>();
+  private steeringChain: Promise<void> = Promise.resolve();
   private transientQueuedConfigActive = false;
   /** When true, sendMessageUnified skips emitting user_message (already emitted by daemon). */
   private _suppressNextUserMessageEvent = false;
 
   private static readonly MIN_RESULT_SUMMARY_LENGTH = 20;
   private static readonly MAX_ASSISTANT_CONTEXT_CHARS = 4000;
-  private static readonly RESULT_SUMMARY_PLACEHOLDERS = new Set<string>([
-    "i understand. let me continue.",
-    "done.",
-    "done",
-    "task complete.",
-    "task complete",
-    "task completed.",
-    "task completed",
-    "task completed successfully.",
-    "task completed successfully",
-    "complete.",
-    "complete",
-    "completed.",
-    "completed",
-    "all set.",
-    "all set",
-    "finished.",
-    "finished",
-  ]);
 
   private promptRequestsConciseResultSummary(): boolean {
     const prompt = `${this.task.title || ""}\n${this.getContractPrompt()}`.toLowerCase();
@@ -1841,7 +1887,7 @@ export class TaskExecutor {
   private isUsefulResultSummaryCandidate(text: string): boolean {
     const trimmed = text.trim();
     if (!trimmed) return false;
-    if (TaskExecutor.RESULT_SUMMARY_PLACEHOLDERS.has(trimmed.toLowerCase())) return false;
+    if (STATUS_ONLY_REPLIES.has(trimmed.toLowerCase())) return false;
     if (
       trimmed.length < TaskExecutor.MIN_RESULT_SUMMARY_LENGTH &&
       !this.promptRequestsConciseResultSummary()
@@ -1883,6 +1929,19 @@ export class TaskExecutor {
   private hasUserAddressedRequiredDecision(text: string): boolean {
     const key = this.getRequiredDecisionPromptKey(text);
     return key.length > 0 && this.getAddressedRequiredDecisionPromptSet().has(key);
+  }
+
+  /**
+   * A follow-up reached a paused session: the person's words settle what it asked and join the
+   * request. `personText` is their part of a handover in a film's crew (`studioPersonText`).
+   */
+  private takeUserAnswer(message: string, personText: string | null): void {
+    if (personText === "") return;
+    // A reply from the person acknowledges a workspace preflight pause. A crew handover
+    // without such a reply must leave that question open.
+    if (this.lastPauseReason?.startsWith("workspace_")) this.workspacePreflightAcknowledged = true;
+    this.markRequiredDecisionAddressedByUserInput();
+    this.task.prompt = `${this.task.prompt}\n\nUSER UPDATE:\n${personText ?? message}`;
   }
 
   private markRequiredDecisionAddressedByUserInput(): void {
@@ -2067,7 +2126,7 @@ export class TaskExecutor {
     }
   }
 
-  private ensureSessionKickoffBeforeTechnicalActivity(firstToolName = ""): void {
+  private ensureSessionKickoffBeforeTechnicalActivity(): void {
     if (this.sessionKickoffSummarySettled || this.emittingSessionKickoffSummary) return;
 
     const currentStep =
@@ -2077,10 +2136,10 @@ export class TaskExecutor {
     const message = buildTaskKickoffSummary({
       currentStepDescription: currentStep?.description,
       planSteps: this.plan?.steps,
-      firstToolName,
     });
 
     this.sessionKickoffSummarySettled = true;
+    if (!message) return;
     this.emittingSessionKickoffSummary = true;
     try {
       this.emitEvent("assistant_message", {
@@ -2449,7 +2508,7 @@ export class TaskExecutor {
     if (this.cancelled || this.task.runId !== expectedRunId) return;
     const committed = await this.daemon.completeTask(this.task.id, trimmedSummary || undefined, {
       expectedRunId,
-      followUp: { message, userMessage: this.lastUserMessage },
+      followUp: { message, userMessage: this.lastFollowUpText ?? this.lastUserMessage },
       ...reviewMetadata,
       terminalStatus: clearFailureAfterGoal
         ? "ok"
@@ -2489,11 +2548,31 @@ export class TaskExecutor {
     return true;
   }
 
-  private buildFollowUpResultSummary(): string {
-    return this.prepareFollowUpAnswer().text;
+  /**
+   * Records something this turn told the person as its answer. Each path that ends a follow-up
+   * with its own words calls this; warnings added beside an answer do not.
+   */
+  private recordTurnReply(text: string): void {
+    this.turnReplies ??= [];
+    this.turnReplies.push(text);
+  }
+
+  /** Ends a follow-up with words of the app itself: shown, kept in the conversation, the answer. */
+  private replyInTurn(messages: LLMMessage[], message: string): void {
+    this.emitEvent("assistant_message", { message });
+    messages.push({ role: "assistant", content: [{ type: "text", text: message }] });
+    this.recordTurnReply(message);
   }
 
   private prepareFollowUpAnswer(): { text: string; sources: AnswerCitationSource[] } {
+    // This value is persisted and rendered as the final answer. Keep it
+    // lossless; only prompt-context copies are bounded.
+    const answer = selectTurnAnswer(this.turnReplies ?? []);
+    return answer ? this.prepareAnswerCitations(answer) : { text: "", sources: [] };
+  }
+
+  /** The answer quoted in a plan run's written report. */
+  private buildReportAnswer(): string {
     const candidates = [
       this.getLatestAssistantConversationText(),
       this.lastAssistantText,
@@ -2507,12 +2586,10 @@ export class TaskExecutor {
       const trimmed = String(candidate).trim();
       if (readVerificationReply(trimmed)) continue;
       if (!this.isUsefulResultSummaryCandidate(trimmed)) continue;
-      // This value is persisted and rendered as the final answer. Keep it
-      // lossless; only prompt-context copies are bounded below.
-      return this.prepareAnswerCitations(trimmed);
+      return this.prepareAnswerCitations(trimmed).text;
     }
 
-    return { text: "", sources: [] };
+    return "";
   }
 
   /** A delayed response has no authority over a later run or a cancelled turn. */
@@ -4202,9 +4279,7 @@ export class TaskExecutor {
         : {};
 
     if (type === "tool_call") {
-      this.ensureSessionKickoffBeforeTechnicalActivity(
-        typeof payloadObj.tool === "string" ? payloadObj.tool : "",
-      );
+      this.ensureSessionKickoffBeforeTechnicalActivity();
     } else if (
       type === "assistant_message" &&
       payloadObj.internal !== true &&
@@ -4460,20 +4535,27 @@ export class TaskExecutor {
     if (!externalRuntime) return null;
     return {
       runtime: externalRuntime.kind,
-      runtimeAgent: externalRuntime.agent,
+      runtimeAgent:
+        externalRuntime.kind === "agent"
+          ? personalRuntimeName(this.task.agentConfig)
+          : externalRuntime.agent,
     };
   }
 
-  private getAcpxExternalRuntimeConfig(): AgentConfig["externalRuntime"] | null {
+  private getAcpxExternalRuntimeConfig(): ExternalRuntimeConfig | null {
     const runtime = this.task?.agentConfig?.externalRuntime;
     return runtime?.kind === "acpx" ? runtime : null;
   }
 
+  /** Whether an outside program does this task's work, however CoWork reaches it. */
   private isAcpxExternalRuntimeTask(): boolean {
-    return this.getAcpxExternalRuntimeConfig() !== null;
+    return (
+      this.getAcpxExternalRuntimeConfig() !== null || isPersonalRuntime(this.task?.agentConfig)
+    );
   }
 
   private getAcpxRuntimeAgentDisplayName(): string {
+    if (isPersonalRuntime(this.task.agentConfig)) return personalRuntimeName(this.task.agentConfig);
     const runtime = this.getAcpxExternalRuntimeConfig();
     return runtime ? getAcpxAgentDisplayName(runtime.agent) : "External agent";
   }
@@ -4481,15 +4563,16 @@ export class TaskExecutor {
   /** How the selected runtime is reached, for labels: "Codex CLI via ACP", "Claude Code". */
   private getExternalRuntimeLabel(): string {
     const name = this.getAcpxRuntimeAgentDisplayName();
-    return isClaudeCodeRuntime(this.task.agentConfig) ? name : `${name} via ACP`;
+    return isPersonalRuntime(this.task.agentConfig) ? name : `${name} via ACP`;
   }
 
-  /** Claude Code runs only turns a person started here; every other runtime needs no permit. */
+  /** A person's own program runs only turns they started here; acpx agents need no permit. */
   private admitExternalRuntimeTurn(turn: ClaudeCodeTurn): void {
-    if (!isClaudeCodeRuntime(this.task.agentConfig)) return;
-    admitClaudeCodeTurn(this.task, turn);
+    if (!isPersonalRuntime(this.task.agentConfig)) return;
+    if (isClaudeCodeRuntime(this.task.agentConfig)) admitClaudeCodeTurn(this.task, turn);
+    else admitConnectedAgentTurn(this.task, turn);
     const runner = this.getAcpxRuntimeRunner();
-    if ("admitTurn" in runner) runner.admitTurn();
+    if ("admitTurn" in runner) runner.admitTurn(turn.kind === "initial");
   }
 
   private async promptExternalRuntime(
@@ -4497,18 +4580,49 @@ export class TaskExecutor {
     images: ImageAttachment[] | undefined,
   ): Promise<AcpxPromptResult> {
     const runner = this.getAcpxRuntimeRunner(); // Rechecks scope after the asynchronous setup.
-    return "admitTurn" in runner
-      ? runner.prompt(prompt, await loadClaudeImages(images))
-      : runner.prompt(prompt);
+    if (!("admitTurn" in runner)) return runner.prompt(prompt);
+    try {
+      const result = await runner.prompt(
+        prompt,
+        await loadClaudeImages(images, this.getExternalRuntimeLabel()),
+      );
+      this.daemon.reportUsageLimit?.(this.task.id, null);
+      return result;
+    } catch (error) {
+      const reached = error instanceof ClaudeCodeError && error.reason === "limit_reached";
+      this.daemon.reportUsageLimit?.(
+        this.task.id,
+        reached ? { provider: CLAUDE_CODE_PLAN, resetsAt: error.limitResetsAt } : null,
+      );
+      throw error;
+    }
   }
 
-  private getAcpxRuntimeRunner(): AcpxRuntimeRunner | ClaudeCodeRunner {
+  /** The runner of an agent the person added; it checks the access itself, on every turn. */
+  private getConnectedAgentRunner(agentId: string): ConnectedAgentRunner {
+    const scope = JSON.stringify([this.workspace.id, this.workspace.path, agentId]);
+    if (this.acpxRuntimeRunner && this.acpxRuntimeScope !== scope) {
+      throw new Error("The agent or workspace of this session changed. Start a new session.");
+    }
+    this.acpxRuntimeScope = scope;
+    this.acpxRuntimeRunner ??= createConnectedAgentTaskRunner({
+      daemon: this.daemon,
+      getTask: () => this.task,
+      getWorkspace: () => this.workspace,
+      emitEvent: (type, payload) => this.emitEvent(type, payload),
+    });
+    return this.acpxRuntimeRunner as ConnectedAgentRunner;
+  }
+
+  private getAcpxRuntimeRunner(): AcpxRuntimeRunner | ClaudeCodeRunner | ConnectedAgentRunner {
+    const connected = getConnectedAgentRuntime(this.task.agentConfig);
+    if (connected) return this.getConnectedAgentRunner(connected.agentId);
     // Recheck on every follow-up, including when an adapter session already
     // exists, so a narrowed task cannot reuse broader delegated authority.
     const runtime = this.getAcpxExternalRuntimeConfig();
     if (!runtime) throw new Error("Missing ACP runtime configuration.");
     if (runtime.agent === "claude") {
-      resolveClaudeCodeAccess(this.workspace.permissions, loadPolicies().runtime);
+      resolveClaudeCodeTaskAccess(this.task, this.workspace.permissions, loadPolicies().runtime);
     } else {
       assertAcpxExecutionAuthority(this.workspace.permissions, loadPolicies().runtime);
     }
@@ -4536,6 +4650,7 @@ export class TaskExecutor {
               getWorkspace: () => this.workspace,
               emitEvent: (type, payload) => this.emitEvent(type, payload),
               originalPrompt: () => this.getContractPrompt(),
+              onReady: () => this.sendSteeringMessages(),
             })
           : new AcpxRuntimeRunner({
               taskId: this.task.id,
@@ -4554,7 +4669,10 @@ export class TaskExecutor {
   ): Promise<void> {
     this.assertProviderTurnOpen();
     const target = this.getAcpxExternalRuntimeConfig()?.agent;
-    if (!target || normalizeExternalRuntimeAgent(target) !== target) {
+    if (
+      !getConnectedAgentRuntime(this.task.agentConfig) &&
+      (!target || normalizeExternalRuntimeAgent(target) !== target)
+    ) {
       throw new Error("Missing or unsupported ACP agent.");
     }
     if (this.task.agentConfig?.interactionMode?.mode === "chat") {
@@ -4651,6 +4769,7 @@ export class TaskExecutor {
       this.bestKnownOutcome = undefined;
       this.lastAssistantOutput = null;
       this.lastNonVerificationOutput = null;
+      this.lastAssistantText = null;
       this.nativeOutputCheck = undefined;
       this.windowStartEventCount = this.getTaskEventCount(current.id);
     }
@@ -4784,7 +4903,7 @@ export class TaskExecutor {
       ...(outcome.kind !== "completed" ? { reason: outcome.reason } : {}),
     });
 
-    const completionName = isClaudeCodeRuntime(this.task.agentConfig) ? "Claude Code" : "acpx";
+    const completionName = isPersonalRuntime(this.task.agentConfig) ? runtimeLabel : "acpx";
     const completionLabel =
       phase === "initial"
         ? `${completionName} runtime completed`
@@ -4833,7 +4952,7 @@ export class TaskExecutor {
     const root = path.resolve(this.workspace.path);
     const verified: string[] = [];
     for (const candidate of paths) {
-      const resolved = path.resolve(root, candidate);
+      const resolved = resolveInWorkspace(root, candidate);
       const relative = path.relative(root, resolved);
       if (!relative || relativePathEscapes(relative)) continue;
       const access = evaluateWorkspaceFilesystemAccess(this.workspace, resolved, "read");
@@ -4903,8 +5022,8 @@ export class TaskExecutor {
   private async closeAcpxRuntimeSession(reason: string): Promise<void> {
     if (!this.isAcpxExternalRuntimeTask() || !this.acpxRuntimeRunner) return;
     this.emitEvent("log", {
-      message: isClaudeCodeRuntime(this.task.agentConfig)
-        ? `Claude Code turn closed after ${reason}.`
+      message: isPersonalRuntime(this.task.agentConfig)
+        ? `${this.getExternalRuntimeLabel()} turn closed after ${reason}.`
         : `Closing acpx session after ${reason}.`,
     });
     await this.acpxRuntimeRunner.closeSession();
@@ -7867,13 +7986,16 @@ ${transcript}
   private readonly logTag: string;
   private agentPolicyConfig: AgentPolicyConfig | null = null;
   private agentPolicyFilePath: string | null = null;
-  private acpxRuntimeRunner: AcpxRuntimeRunner | ClaudeCodeRunner | null = null;
+  private acpxRuntimeRunner: AcpxRuntimeRunner | ClaudeCodeRunner | ConnectedAgentRunner | null =
+    null;
   private acpxRuntimeScope?: string;
   private lastRoutingState: LLMRoutingRuntimeState | null = null;
   private cachedLlmSettings: ReturnType<typeof LLMProviderFactory.loadSettings> | null = null;
   private jevLoopDecisionService: DecisionService | null | undefined;
   private jevP2DecisionService: DecisionService | null | undefined;
   private jevOutputGuardrailAttempts = 0;
+  /** The run and route that a plan's usage limit refused last; see reportUsageLimit. */
+  private usageLimitHit?: { runId: string; route: string };
   private providerFailoverSelections: Array<
     ReturnType<typeof LLMProviderFactory.resolveTaskModelSelection>
   > = [];
@@ -9278,6 +9400,7 @@ ${transcript}
     private workspace: Workspace,
     private daemon: AgentDaemon,
   ) {
+    this.studioTurn = task.agentConfig?.studioInitialTurn;
     this.eventEmitter = new ExecutorEventEmitter((type, payload) => {
       this.daemon.logEvent(this.task.id, type, {
         ...payload,
@@ -9529,6 +9652,7 @@ ${transcript}
     this.guardrailPhaseBEnabled = isFeatureEnabled("COWORK_GUARDRAIL_PHASE_B", true);
     const canonicalPrompt = this.getContractPrompt();
     this.lastUserMessage = canonicalPrompt;
+    this.lastFollowUpText = undefined;
     this.captureUserAuthoredTaskText();
     this.getSessionRuntime().setRecoveryRequestActive(this.isRecoveryIntent(this.lastUserMessage));
     this.capabilityUpgradeRequested = this.isCapabilityUpgradeIntent(this.lastUserMessage);
@@ -10307,6 +10431,7 @@ ${transcript}
       // Everything below can change between chats or messages. It stays out of the cached
       // prefix, so the fixed instructions above are reused (#1205).
       buildSystemBlock("chat_workspace", `WORKSPACE: ${this.workspace.path}`, "turn", false),
+      buildSystemBlock("device_run", deviceRunGuidance(this.task), "turn", false),
       buildSystemBlock("chat_shared_history", ctx.sharedHistory || "", "turn", false),
       buildSystemBlock("chat_relevant_memory", ctx.relevantMemory || "", "turn", false),
       buildSystemBlock(
@@ -10786,6 +10911,7 @@ ${transcript}
         if (!this.isCurrentProviderRun(expectedRunId)) throw new Error("Request cancelled");
         this.assertProviderTurnOpen();
         this.recordProviderStop(this.requireUsableProviderResponse(response));
+        this.reportUsageLimit();
         const elapsedMs = Date.now() - attemptStart;
         const stopReason = response?.stopReason;
         const contentBlocks = Array.isArray(response?.content) ? response.content.length : 0;
@@ -10895,6 +11021,7 @@ ${transcript}
         if (!isRetryable || attempt === maxAttempts - 1) {
           const stop = providerErrorStop(classification);
           if (stop) this.recordProviderStop(stop);
+          this.reportUsageLimit(classification, errorMessage);
           logger.info(
             `${this.logTag}[LLM ${llmCallId}] terminal failure: ${operation} ` +
               `(attempt ${attemptNumber}/${maxAttempts}, ${elapsedMs}ms, retryable=${isRetryable}) -> ${errorMessage}`,
@@ -10941,6 +11068,41 @@ ${transcript}
     }
 
     throw lastError || new Error(`${operation} failed after ${maxRetries + 1} attempts`);
+  }
+
+  /**
+   * Tells the daemon whether the model's last answer in this session was "your plan is used up",
+   * so the session can continue after the reset. Called without a failure after a good answer.
+   * Another failure in the refused run says nothing new; in a later run, it is what the person
+   * has to see now.
+   */
+  private reportUsageLimit(failure?: ProviderErrorClassification, message = ""): void {
+    const runId = this.task.runId ?? this.task.id;
+    const route = JSON.stringify([this.provider?.type, this.modelId]);
+    if (failure?.reason === "usage_limit") {
+      this.usageLimitHit = { runId, route };
+      this.daemon.reportUsageLimit?.(this.task.id, {
+        provider:
+          this.provider.type === "openai" && /chatgpt/i.test(message)
+            ? CHATGPT_PLAN
+            : this.provider.type,
+        modelKey: this.modelKey || this.modelId,
+        ...(failure.limitResetsAt !== undefined ? { resetsAt: failure.limitResetsAt } : {}),
+      });
+      return;
+    }
+    if (failure) {
+      if (failure.reason === "cancelled" || this.usageLimitHit?.runId === runId) return;
+      this.daemon.reportUsageLimit?.(this.task.id, {
+        failed: true,
+        modelKey: this.modelKey || this.modelId,
+      });
+      return;
+    }
+    // While a refused turn winds down, another model may still write its summary.
+    if (this.usageLimitHit?.runId === runId && this.usageLimitHit.route !== route) return;
+    this.usageLimitHit = undefined;
+    this.daemon.reportUsageLimit?.(this.task.id, null);
   }
 
   private normalizePositiveTokenLimit(value: unknown): number | null {
@@ -11152,6 +11314,8 @@ ${transcript}
     const expectedRunId = this.task?.runId ?? this.task?.id;
     // Pace model calls while timeline projections in the database worker catch up.
     await this.daemon?.waitForTimelineCapacity?.();
+    // Settings can change during a tool call or while waiting for the timeline.
+    if (this.studioTurn) this.assertStudioTurn();
     this.refreshProviderIfSettingsChanged();
     const parentSignal = this.abortController.signal;
     const requestAbort = new AbortController();
@@ -11171,6 +11335,14 @@ ${transcript}
       : undefined;
 
     try {
+      if (this.task?.agentConfig?.secondOpinion?.patch) {
+        request = scopedReviewRequest(
+          request,
+          this.task.agentConfig.secondOpinion,
+          effectiveProvider.type,
+          this.modelKey,
+        );
+      }
       const normalizedMessages = assertNormalizedTurnTranscript(request.messages, (message) =>
         this.emitEvent("log", { message }),
       );
@@ -11446,7 +11618,7 @@ ${transcript}
     eventPayload?: Record<string, unknown>;
     updateLastAssistantText?: boolean;
   }): { assistantText: string; assistantAskedQuestion: boolean; hasMeaningfulText: boolean } {
-    return processAssistantResponseTextUtil({
+    const processed = processAssistantResponseTextUtil({
       ...opts,
       sanitizeAssistantText: (text) => {
         const sanitized = sanitizeToolCallTextFromAssistant(text);
@@ -11474,6 +11646,8 @@ ${transcript}
         this.lastAssistantText = text;
       },
     });
+    if (processed.hasMeaningfulText) this.recordTurnReply(processed.assistantText);
+    return processed;
   }
 
   /**
@@ -12278,6 +12452,7 @@ ${transcript}
       stepFailureReason === "rate_limited" ||
       stepFailureReason === "quota_exhausted" ||
       providerReason === "rate_limited" ||
+      providerReason === "usage_limit" ||
       providerReason === "quota_exhausted"
     ) {
       return "provider_quota";
@@ -12869,6 +13044,10 @@ ${transcript}
         normalizedSettingsTimeout ??
         gpuToolTimeoutMs(toolName, toolInput, TaskExecutor.APPROVAL_GATED_TOOL_TIMEOUT_MS)
       );
+    }
+
+    if (isStudioToolName(toolName)) {
+      return normalizedSettingsTimeout ?? studioToolTimeoutMs(toolName, toolInput);
     }
 
     // Private input and approvals wait for a human; cancellation is forwarded to the credential service.
@@ -15510,8 +15689,28 @@ ${transcript}
       return "none";
     }
 
+    // "resolves sqlite3 on PATH" is about the environment variable, unless the step also gives
+    // the file's own path. "The response has the JSON keys" is about a response, unless the plan
+    // saves a JSON file.
+    const namesWorkspaceFile = extractUnlistedAbsolutePaths(step.description).some((candidate) =>
+      this.isPathInsideWorkspace(candidate),
+    );
+    let fileDescription = namesWorkspaceFile
+      ? description
+      : String(step.description || "")
+          .replace(/\bPATH\b/g, " ")
+          .toLowerCase();
+    const planSavesJson = this.plan?.steps?.some((candidate) =>
+      candidate.outputs?.some((output) => /\.jsonl?$/i.test(output)),
+    );
+    if (
+      !planSavesJson &&
+      /https?:\/\/|\b(?:endpoint|api|requests?|responses?)\b/.test(description)
+    ) {
+      fileDescription = fileDescription.replace(/(?<![.\w-])json\s+(?:keys?|fields?)\b/g, " ");
+    }
     // "...and no file-writing operations" forbids a file; it does not ask to verify one.
-    const positiveDescription = description.replace(
+    const positiveDescription = fileDescription.replace(
       /\b(?:no|without|never|do\s+not|don't|must\s+not|should\s+not)\b(?:[^,.;!?\n]|\.(?=[a-z0-9_/-]))*/g,
       " ",
     );
@@ -15786,6 +15985,15 @@ ${transcript}
     }
   }
 
+  /** Whether this task is offered `run_command`, so that a step can be held to using it. */
+  private canRequireCommand(): boolean {
+    return (
+      this.isRegistryToolAvailable("run_command") &&
+      !this.isToolRestrictedByPolicy("run_command") &&
+      !this.hasExplicitBotTeamDelegationRequest()
+    );
+  }
+
   private resolveStepExecutionContract(step: PlanStep): StepExecutionContract {
     const descriptionRaw = String(step.description || "");
     const description = descriptionRaw.toLowerCase();
@@ -15868,20 +16076,29 @@ ${transcript}
       this.promptHasReadOnlyConstraint(`${this.task?.title || ""}\n${this.getContractPrompt()}`);
     const artifactPreparationDeferred =
       !outputsDeclared && this.isArtifactPreparationDeferredToLaterWrite(step);
-    // "Read X", "Inspect A, B, and C": the files a read-only step names are its
+    // "Read X", "Inspect A, B, and C", "Run check.py on X": the files such a step names are its
     // inputs. Forcing a write there made the model touch them or bootstrap a stub.
-    const readOnlyInspectionStep =
-      !declaresOutputs &&
-      !verificationStep &&
-      isReadOnlyInspectionStep(descriptionRaw) &&
-      !this.isSinglePlanStepForTaskArtifactOutput(step);
+    const mayBeInputsOnly =
+      !declaresOutputs && !verificationStep && !this.isSinglePlanStepForTaskArtifactOutput(step);
+    const onlyRunsScript = mayBeInputsOnly && this.onlyRunsScript(step);
+    const inputsOnlyStep =
+      onlyRunsScript || (mayBeInputsOnly && isReadOnlyInspectionStep(descriptionRaw));
+    // No file shows that the script ran, so the command itself has to. A plan that declared the
+    // step's outputs or tools has said how it is done.
+    const runsScript =
+      onlyRunsScript &&
+      !outputsDeclared &&
+      requiredTools.size === 0 &&
+      scriptRunNeedsShell(descriptionRaw) &&
+      this.canRequireCommand();
+    if (runsScript) requiredTools.add("run_command");
     // Mutation constraints such as "Do not create or modify the target before
     // the wait" describe when a write must happen, not a separate edit action.
     // Keep those negated clauses out of the direct-edit tool inference so a
     // shell write is not followed by a spurious required edit_file call.
     const positiveMutationDescription = stripNegatedClauses(description);
     const applicationWriteIntent =
-      !readOnlyInspectionStep &&
+      !inputsOnlyStep &&
       !nativePresentation &&
       !nativeUiOperation &&
       hasNativeApplicationOutputIntent(this.getContractPrompt()) &&
@@ -15899,7 +16116,7 @@ ${transcript}
       requiredTools.add("application_operation");
     }
     const requiresArtifactEvidence =
-      hasReadOnlyConstraint || nativeUiOperation || readOnlyInspectionStep
+      hasReadOnlyConstraint || nativeUiOperation || inputsOnlyStep
         ? false
         : artifactPreparationDeferred
           ? false
@@ -15910,10 +16127,10 @@ ${transcript}
     const artifactWriteRequired = artifactContractMode === "artifact_write_required";
     const softwareArtifactExtensionMentioned = hasArtifactExtensionMention(description);
     const scaffoldIntent = descriptionHasScaffoldIntent(description);
-    const hasWriteIntent = !readOnlyInspectionStep && descriptionHasWriteIntent(description);
+    const hasWriteIntent = !inputsOnlyStep && descriptionHasWriteIntent(description);
     const directFileMutationIntent =
       !outputsDeclared &&
-      !readOnlyInspectionStep &&
+      !inputsOnlyStep &&
       !nativePresentation &&
       !nativeUiOperation &&
       !applicationWriteIntent &&
@@ -16095,7 +16312,7 @@ ${transcript}
         // The plan says a command writes the file ("run the export script"), or a GPU machine.
         (declaresOutputs &&
           Array.from(requiredTools).some(
-            (name) => name === "run_command" || isGpuToolName(name),
+            (name) => name === "run_command" || isGpuToolName(name) || name === "studio_job_start",
           )) ||
         requiredTools.has("create_document") ||
         requiredTools.has("generate_document") ||
@@ -16146,6 +16363,7 @@ ${transcript}
       requiredExtensions: Array.from(requiredExtensions.values()),
       enforcementLevel: modeDetails.enforcementLevel,
       contractReason: modeDetails.contractReason,
+      runsScript,
       verificationMode,
       artifactKind,
       verificationPathDecisions,
@@ -17728,6 +17946,8 @@ ${transcript}
     });
     // Persistent goals use the runtime checks at finalization as their verification contract.
     if (activeGoal) contract.requiresVerificationEvidence = false;
+    // An agent of a film's crew hands its work over in the channel; others and the person check it.
+    if (this.toolRegistry?.hasFilmSeat?.()) contract.requiresVerificationEvidence = false;
     return this.scopeCompletionContractToWorkerRole(contract);
   }
 
@@ -18273,8 +18493,7 @@ ${transcript}
       const absolute = path.resolve(this.workspace.path, candidatePath);
       if (!this.canReadWorkspacePath(absolute)) return false;
       const stats = fs.statSync(absolute);
-      // File clocks can be coarser than Date.now(), so allow a second of slack.
-      return stats.isFile() && stats.size > 0 && stats.mtimeMs + 1000 >= since;
+      return stats.isFile() && stats.size > 0 && modifiedSince(stats.mtimeMs, since);
     } catch {
       return false;
     }
@@ -19799,6 +20018,16 @@ ${transcript}
    */
   private async autoGenerateReport(): Promise<void> {
     if (!this.task.agentConfig?.autoReportEnabled) return;
+    // A background summary writes into the very checkout being committed.
+    // Its timing and the project's ignore rules must never decide the patch.
+    // The run summary is already saved with the task. Reports the user asked
+    // the agent to produce still go through its regular file tools.
+    if (
+      this.task.worktreePath ||
+      this.task.agentConfig.requireWorktree ||
+      this.task.agentConfig.worktreeMode === "worktree"
+    )
+      return;
     const reportRunId = this.task.runId;
     // Child lanes (collab members, verifiers, synthesis) hand their output to
     // the parent; writing a report file for each surfaced internal notes as
@@ -19831,7 +20060,7 @@ ${transcript}
 
       const seenResultEvidence = new Set<string>();
       const resultEvidence = [
-        ["Final answer", this.buildFollowUpResultSummary()],
+        ["Final answer", this.buildReportAnswer()],
         ["Persisted task summary", this.task.resultSummary],
         ["Best-known outcome summary", this.bestKnownOutcome?.resultSummary],
         ["Last substantive assistant response", this.lastNonVerificationOutput],
@@ -20660,6 +20889,10 @@ ${transcript}
     // Swarm members keep swarm_note under an inherited allowlist; explicit restrictions
     // (verifiers) still win (phase 5 §2).
     if (this.swarmForTools && !allowlist.has("*")) allowlist.add("swarm_note");
+    // Likewise an agent of a film's crew keeps its way to the others.
+    if (this.toolRegistry?.hasStudioSeat?.() === true && !allowlist.has("*")) {
+      for (const name of STUDIO_TOOL_NAMES) allowlist.add(name);
+    }
 
     return allowlist;
   }
@@ -20852,6 +21085,7 @@ ${transcript}
       botTeamId: botMessagingContext?.botTeamId || this.task.agentConfig?.botTeamId,
       botMessagingAuthorized,
       swarmMember: this.swarmForTools !== null,
+      roomMember: !!this.task.agentConfig?.roomJob,
       getMcpReadPolicy: (toolName: string) => this.getMcpToolPolicy(toolName),
       botWorksOn: this.resolveBotWorksOn(),
     };
@@ -21598,6 +21832,7 @@ ${transcript}
       this.buildExecutionEnvironmentPrompt(),
       // This task's own ID and the IDs it links to (Chain of Recall); stable per task.
       buildTaskIdentityLine(this.task),
+      deviceRunGuidance(this.task),
     ]
       .filter(Boolean)
       .join("\n");
@@ -21628,7 +21863,9 @@ ${transcript}
       ? `Git: repository on branch "${git.branch}" at task start.`
       : git?.detachedHead
         ? "Git: repository with a detached HEAD at task start."
-        : "";
+        : git?.repositories?.length
+          ? `Git: this folder is not a repository itself. It holds these: ${git.repositories.join(", ")}. Run Git in the repository's own folder, or name it in the git tools.`
+          : "";
     const game = this.getGameActivation();
     const gameLine = game.active ? gameEnvironmentLine(this.gameWorkspaceProbe) : "";
     return [environment, gitLine, gameLine].filter(Boolean).join("\n");
@@ -21653,9 +21890,9 @@ ${transcript}
    * running `git` here could execute repository-configured hooks or filters outside
    * the sandbox and tool policy.
    */
-  private getWorkspaceGitInfo(): { isRepo: boolean; branch?: string; detachedHead?: boolean } {
+  private getWorkspaceGitInfo(): WorkspaceGitInfo {
     if (this.workspaceGitInfo) return this.workspaceGitInfo;
-    let info: { isRepo: boolean; branch?: string; detachedHead?: boolean } = { isRepo: false };
+    let info: WorkspaceGitInfo = { isRepo: false };
     try {
       const gitPath = path.join(this.workspace.path, ".git");
       if (
@@ -21673,6 +21910,14 @@ ${transcript}
           if (branch) info.branch = branch;
           else if (/^[0-9a-f]{40,64}$/i.test(head)) info.detachedHead = true;
         }
+      } else if (this.workspace.permissions.read && !this.workspace.isTemp) {
+        // Folder names go into the prompt, so only plain ones do.
+        info.repositories = listRepositoryFolders(this.workspace.path).filter(
+          (name) =>
+            /^[\p{L}\p{N}_.@+/-]{1,100}$/u.test(name) &&
+            this.canReadWorkspacePath(path.join(this.workspace.path, name)),
+        );
+        if (info.repositories.length > MAX_PROJECT_REPOSITORIES) delete info.repositories;
       }
     } catch {
       // Best-effort context; leave unknown repository details out of the prompt.
@@ -21690,9 +21935,12 @@ ${transcript}
     }
     if (taskDomain === "code") return true;
     // Unclassified or ops work inside a repository is usually code work too.
-    return (
-      (taskDomain === "general" || taskDomain === "operations") && this.getWorkspaceGitInfo().isRepo
-    );
+    return (taskDomain === "general" || taskDomain === "operations") && this.isInRepository();
+  }
+
+  private isInRepository(): boolean {
+    const { isRepo, repositories } = this.getWorkspaceGitInfo();
+    return isRepo || Boolean(repositories?.length);
   }
 
   private hasExplicitLiveVisualSurfaceIntent(text: string): boolean {
@@ -21983,6 +22231,15 @@ ${transcript}
         changes.map((change) => change.key),
       );
       return formatAnswerSurfaceChanges(changes);
+    } catch {
+      return "";
+    }
+  }
+
+  /** What happened in connectors' screens since the last turn, as a note reported once. */
+  private async takeConnectorScreenReports(): Promise<string> {
+    try {
+      return formatConnectorScreenReports(await ConnectorScreenStore.takeReports(this.task.id));
     } catch {
       return "";
     }
@@ -22459,6 +22716,9 @@ ${transcript}
       taskDomain: params.taskDomain,
       webSearchModeContract: this.buildWebSearchModeContract(),
       worktreeBranch: this.task.worktreeBranch,
+      worktreeRepositories: this.task.worktreeBranch
+        ? this.getWorkspaceGitInfo().repositories
+        : undefined,
       worktreeSetupCommand: this.task.worktreeBranch ? this.worktreeSetupCommand() : undefined,
       // The surface reference adds its own share instead of crowding out other sections.
       totalBudgetTokens:
@@ -22710,6 +22970,10 @@ ${transcript}
       const sendTool = tools.find((tool) => tool.name === "send_agent_message");
       if (sendTool && !filtered.includes(sendTool)) filtered.push(sendTool);
     }
+    // Offered only to an agent of a film's crew, which needs them whatever the message is about.
+    for (const tool of tools) {
+      if (isStudioToolName(tool.name) && !filtered.includes(tool)) filtered.push(tool);
+    }
     if (
       this.hasMessagingChannelIntent(
         [this.task.title, this.task.prompt, this.getExecutionTaskPrompt()]
@@ -22798,6 +23062,7 @@ ${transcript}
     }
     const botTeamDelegationRequested = this.hasExplicitBotTeamDelegationRequest();
 
+    if (this.task.agentConfig?.roomJob) always.add("team_room");
     if (this.swarmForTools) {
       // Any step may share a finding with the other agents on the same goal (phase 5 §2).
       always.add("swarm_note");
@@ -23499,6 +23764,8 @@ ${transcript}
       // GPU machine tools likewise: the task's own words admitted them, and a plan step such as
       // "Compile the renderer" does not say where it runs.
       if (isGpuToolName(name)) return true;
+      // The Studio tools are offered only to an agent of a film's crew, for any step.
+      if (isStudioToolName(name)) return true;
       return allowlist.has(name);
     });
 
@@ -23854,7 +24121,9 @@ ${transcript}
       fallbackTaskDomain,
     );
     const fallbackWebSearchModeContract = this.buildWebSearchModeContract();
-    const fallbackIdentityLine = buildTaskIdentityLine(this.task);
+    const fallbackIdentityLine = [buildTaskIdentityLine(this.task), deviceRunGuidance(this.task)]
+      .filter(Boolean)
+      .join("\n");
     this.systemPrompt = `You are an AI assistant helping with tasks. Use the available tools to complete the work.
 Current time: ${getCurrentDateTimeContext()}
 Workspace: ${this.workspace.path}
@@ -24381,7 +24650,7 @@ You are continuing a previous conversation. The context from the previous conver
         parentTask: this.task,
         parentSummary: this.buildResultSummary() || "(no result summary available)",
         outputSummary: this.buildTaskOutputSummary(),
-        timeoutMs: 120_000,
+        workspacePath: this.workspace.path,
         explicit: true,
       });
       if (this.cancelled) {
@@ -24420,7 +24689,7 @@ You are continuing a previous conversation. The context from the previous conver
         message: "Verification agent timed out",
         childTaskId: result.childTaskId,
       });
-      logger.info(`${this.logTag} Verification agent timed out after 120000ms`);
+      logger.info(`${this.logTag} Verification agent timed out`);
     } catch (error: Any) {
       logger.error(
         `${this.logTag} Verification agent error (non-blocking):`,
@@ -24976,7 +25245,8 @@ You are continuing a previous conversation. The context from the previous conver
       toolName === "run_applescript" ||
       // Commands on the person's GPU machine.
       toolName === "gpu_run_command" ||
-      toolName === "gpu_job_start"
+      toolName === "gpu_job_start" ||
+      toolName === "studio_job_start"
     );
   }
 
@@ -26062,6 +26332,9 @@ You are continuing a previous conversation. The context from the previous conver
     // Attached file names and their text are not a request for a project: "config.json" in the
     // attachment list matched the file pattern and paused a new session to ask for a folder.
     raw = userTypedWords(raw);
+    // Build adds "Fix what you find" for preview verification. It says nothing about
+    // whether the person asked to change an existing repository.
+    if (this.task?.agentConfig?.taskOrigin === "build") raw = buildWorkspaceRequest(raw);
 
     const text = raw.toLowerCase().trim();
 
@@ -28924,6 +29197,48 @@ You are continuing a previous conversation. The context from the previous conver
     return "artifact_write_required";
   }
 
+  /** The step runs an existing script or command and names no file that is still to be made. */
+  private onlyRunsScript(step: PlanStep): boolean {
+    const rest = restOfScriptRunStep(step.description);
+    if (rest === null) return false;
+    // A script that is not there yet has to be written before it can run.
+    if (!namedScriptFiles(step.description).every((file) => this.scriptMayExist(file)))
+      return false;
+    const restStep = { ...step, description: rest };
+    return (
+      this.extractStepPathCandidates(restStep).length === 0 ||
+      this.stepNamesOnlyExistingFiles(restStep)
+    );
+  }
+
+  /** False only when the script is surely missing. A step may name one in a subfolder by its name. */
+  private scriptMayExist(file: string): boolean {
+    const root = this.workspace?.path;
+    if (!root || file.startsWith("~")) return true;
+    const absolute = path.resolve(root, file);
+    if (!this.canReadWorkspacePath(absolute) || fs.existsSync(absolute)) return true;
+    if (path.isAbsolute(file)) return false;
+    const suffix = path.sep + path.normalize(file);
+    let entriesLeft = 2000;
+    const pending = [root];
+    for (let folder = pending.shift(); folder; folder = pending.shift()) {
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(folder, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (entriesLeft-- <= 0) return true;
+        const child = path.join(folder, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name !== "node_modules" && entry.name !== ".git") pending.push(child);
+        } else if (child.endsWith(suffix)) return true;
+      }
+    }
+    return false;
+  }
+
   /** Every file the step names already exists and is readable in the workspace. */
   private stepNamesOnlyExistingFiles(step: PlanStep): boolean {
     const candidates = this.extractStepPathCandidates(step);
@@ -28964,15 +29279,25 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   /**
-   * "Confirm /app/sqlite/sqlite3 exists" names a program, which has no file extension, so the
-   * artifact path patterns never see it. The step is about that file when every path it names
-   * this way exists and at least one is a non-empty file in the workspace.
+   * "Confirm /app/sqlite/sqlite3 exists" names a program without a file extension, and
+   * "/app/meeting.ics" a type the artifact path patterns don't list, so they never see it. The
+   * step is about that program when every one it names exists and at least one is a non-empty
+   * file in the workspace. A file of an unlisted type counts only when the check opens with it:
+   * later in the sentence it may be an input, or a file that should be gone.
    */
-  private stepReferencesExistingExtensionlessFile(step: PlanStep): boolean {
+  private stepReferencesExistingUnlistedFile(step: PlanStep): boolean {
     let namesWorkspaceFile = false;
-    for (const candidate of extractExtensionlessAbsolutePaths(step.description)) {
+    const subject = String(step.description || "").replace(
+      /^\s*verify\b:?\s*(?:(?:confirm|check|ensure|that)\s+)*["'`]?/i,
+      "",
+    );
+    const namesListedFile = extractArtifactPathCandidates(step.description).length > 0;
+    for (const candidate of extractUnlistedAbsolutePaths(step.description)) {
+      const hasExtension = path.posix.extname(candidate) !== "";
+      if (hasExtension && (namesListedFile || !subject.startsWith(candidate))) continue;
       if (!this.isPathInsideWorkspace(candidate) || !this.canReadWorkspacePath(candidate)) continue;
       const stat = fs.statSync(candidate, { throwIfNoEntry: false });
+      if (!stat && hasExtension) continue;
       if (!stat) return false;
       if (stat.isFile() && stat.size > 0) namesWorkspaceFile = true;
     }
@@ -30160,7 +30485,8 @@ You are continuing a previous conversation. The context from the previous conver
   private buildObservedMutationEvidence(params: {
     canonicalToolName: string;
     reportedPath: string;
-    thresholdMs: number;
+    /** When the work that may have written the file began. */
+    since: number;
     observedEventType?: string | null;
     observedEventTimestamp?: number | null;
     /** The step itself names this file, so it may live outside the workspace (/etc, /usr/local/bin). */
@@ -30182,11 +30508,13 @@ You are continuing a previous conversation. The context from the previous conver
     }
     if (!stats.isFile()) return null;
 
-    const mtimeAfterStepStart = stats.mtimeMs >= params.thresholdMs;
+    const mtimeAfterStepStart =
+      modifiedSince(stats.mtimeMs, params.since) &&
+      !this.isUnchangedSinceEarlierStep(resolvedReportedPath, stats);
     const observedEventAfterStart =
       typeof params.observedEventTimestamp === "number" &&
       Number.isFinite(params.observedEventTimestamp) &&
-      params.observedEventTimestamp >= params.thresholdMs;
+      params.observedEventTimestamp >= params.since;
     if (!mtimeAfterStepStart && !observedEventAfterStart) {
       return null;
     }
@@ -30208,8 +30536,24 @@ You are continuing a previous conversation. The context from the previous conver
       fs_exists: true,
       mtime_after_step_start: mtimeAfterStepStart || observedEventAfterStart,
       size_bytes: stats.size,
+      mtime_ms: stats.mtimeMs,
       observed_event_type: params.observedEventType || null,
     };
+  }
+
+  /**
+   * The file is as an earlier step left it. The clock alone can't tell when one step starts within
+   * the allowance of `modifiedSince` after another step's write.
+   */
+  private isUnchangedSinceEarlierStep(filename: string, stats: fs.Stats): boolean {
+    const key = this.normalizeArtifactPathForComparison(filename);
+    const entry = key ? this.ensureArtifactMutationLedger()[key] : undefined;
+    return (
+      entry !== undefined &&
+      entry.stepId !== this.currentStepId &&
+      entry.evidence.mtime_ms === stats.mtimeMs &&
+      entry.evidence.size_bytes === stats.size
+    );
   }
 
   private collectShellMutationTargetPaths(
@@ -30237,7 +30581,6 @@ You are continuing a previous conversation. The context from the previous conver
 
   private getWorkspaceMutationEventsSince(sinceTs: number, limit?: number): TaskEvent[] {
     try {
-      const threshold = Math.max(0, sinceTs - 1000);
       const events =
         this.daemon?.getWorkspaceMutationEvents?.(this.task.id, limit) ??
         this.daemon?.getTaskEvents?.(this.task.id, {
@@ -30263,7 +30606,7 @@ You are continuing a previous conversation. The context from the previous conver
             typeof event.timestamp === "number" && Number.isFinite(event.timestamp)
               ? event.timestamp
               : 0;
-          return eventTimestamp >= threshold;
+          return eventTimestamp >= sinceTs;
         })
         .sort((a: TaskEvent, b: TaskEvent) => {
           const aTs =
@@ -30299,7 +30642,7 @@ You are continuing a previous conversation. The context from the previous conver
   }
 
   /** A step may name a folder ("create the repository at /git/server"): find a file written in it. */
-  private findFreshFileInDeclaredFolder(target: string, thresholdMs: number): string | null {
+  private findFreshFileInDeclaredFolder(target: string, since: number): string | null {
     const folder = target && path.resolve(this.workspace.path, target);
     if (!folder || !this.canReadWorkspacePath(folder)) return null;
     let entriesLeft = 2000;
@@ -30315,7 +30658,13 @@ You are continuing a previous conversation. The context from the previous conver
           if (entry.isDirectory()) pending.push(child);
           else if (entry.isFile()) {
             const stats = fs.statSync(child);
-            if (stats.size > 0 && stats.mtimeMs >= thresholdMs) return child;
+            if (
+              stats.size > 0 &&
+              modifiedSince(stats.mtimeMs, since) &&
+              !this.isUnchangedSinceEarlierStep(child, stats)
+            ) {
+              return child;
+            }
           }
         }
       }
@@ -30338,12 +30687,11 @@ You are continuing a previous conversation. The context from the previous conver
   ): MutationEvidence | null {
     if (stepContract?.mode !== "mutation_required") return null;
     for (const targetPath of stepContract.targetPaths || []) {
-      const thresholdMs = Math.max(0, writtenSince - 1000);
       const target = String(targetPath || "").trim();
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
-        reportedPath: this.findFreshFileInDeclaredFolder(target, thresholdMs) ?? target,
-        thresholdMs,
+        reportedPath: this.findFreshFileInDeclaredFolder(target, writtenSince) ?? target,
+        since: writtenSince,
         declaredTarget: true,
       });
       if (evidence && !(commandFailed && !evidence.size_bytes)) return evidence;
@@ -30374,7 +30722,6 @@ You are continuing a previous conversation. The context from the previous conver
     );
     if (declaredTarget || !toolSuccess) return declaredTarget;
 
-    const thresholdMs = Math.max(0, mutationStartTs - 1000);
     const candidatePaths = this.collectShellMutationTargetPaths(opts.input, opts.stepContract);
     let scratchEvidence: MutationEvidence | null = null;
 
@@ -30382,7 +30729,7 @@ You are continuing a previous conversation. The context from the previous conver
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
         reportedPath: candidatePath,
-        thresholdMs,
+        since: mutationStartTs,
       });
       if (!evidence) continue;
       if (opts.stepContract && this.isAnalysisScratchMutation(evidence, opts.stepContract)) {
@@ -30400,7 +30747,7 @@ You are continuing a previous conversation. The context from the previous conver
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
         reportedPath,
-        thresholdMs,
+        since: mutationStartTs,
         observedEventType: eventType,
         observedEventTimestamp: eventTimestamp,
       });
@@ -30447,7 +30794,7 @@ You are continuing a previous conversation. The context from the previous conver
       const evidence = this.buildObservedMutationEvidence({
         canonicalToolName: "run_command",
         reportedPath,
-        thresholdMs: Math.max(0, opts.startedAt - 1000),
+        since: opts.startedAt,
       });
       if (!evidence || this.isAnalysisScratchMutation(evidence, opts.stepContract)) continue;
       this.recordArtifactMutationLedgerEntry(evidence.reported_path, {
@@ -30667,7 +31014,7 @@ You are continuing a previous conversation. The context from the previous conver
         const evidence = this.buildObservedMutationEvidence({
           canonicalToolName,
           reportedPath: observed.reportedPath,
-          thresholdMs: Math.max(0, opts.stepStartedAt - 1000),
+          since: opts.stepStartedAt,
           observedEventType: observed.eventType,
           observedEventTimestamp: observed.eventTimestamp,
         });
@@ -30677,15 +31024,14 @@ You are continuing a previous conversation. The context from the previous conver
       // original operation admitted during this step can also prove delivery,
       // but only with tracked artifacts and current bytes matching native SHA.
       const operation = opts.result?.operation;
-      const threshold = Math.max(0, opts.stepStartedAt - 1000);
       const checkedAt = operation?.verificationResult?.checkedAt;
       if (
         typeof operation?.createdAt !== "number" ||
         !Number.isFinite(operation.createdAt) ||
-        operation.createdAt < threshold ||
+        operation.createdAt < opts.stepStartedAt ||
         typeof checkedAt !== "number" ||
         !Number.isFinite(checkedAt) ||
-        checkedAt < threshold
+        checkedAt < opts.stepStartedAt
       )
         return null;
       for (const filename of this.fileOperationTracker?.getCreatedFiles?.() || []) {
@@ -30702,7 +31048,7 @@ You are continuing a previous conversation. The context from the previous conver
         const evidence = this.buildObservedMutationEvidence({
           canonicalToolName,
           reportedPath: filename,
-          thresholdMs: threshold,
+          since: opts.stepStartedAt,
           observedEventType: "native_verified_delivery",
           observedEventTimestamp: checkedAt,
         });
@@ -30720,7 +31066,7 @@ You are continuing a previous conversation. The context from the previous conver
       return this.buildObservedMutationEvidence({
         canonicalToolName,
         reportedPath: file,
-        thresholdMs: Math.max(0, (opts.toolStartedAt ?? opts.stepStartedAt) - 1000),
+        since: opts.toolStartedAt ?? opts.stepStartedAt,
       });
     }
     if (!this.isFileMutationTool(canonicalToolName)) {
@@ -30752,12 +31098,14 @@ You are continuing a previous conversation. The context from the previous conver
     let fsExists = false;
     let mtimeAfterStepStart = false;
     let sizeBytes: number | null = null;
+    let mtimeMs: number | undefined;
     if (reportedPath && this.canReadWorkspacePath(reportedPath)) {
       try {
         const stats = fs.statSync(reportedPath);
         fsExists = true;
         sizeBytes = stats.isFile() ? stats.size : null;
-        mtimeAfterStepStart = stats.mtimeMs >= Math.max(0, opts.stepStartedAt - 1000);
+        mtimeMs = stats.mtimeMs;
+        mtimeAfterStepStart = modifiedSince(stats.mtimeMs, opts.stepStartedAt);
       } catch {
         fsExists = false;
       }
@@ -30802,6 +31150,7 @@ You are continuing a previous conversation. The context from the previous conver
       fs_exists: fsExists,
       mtime_after_step_start: mtimeAfterStepStart,
       size_bytes: sizeBytes,
+      mtime_ms: mtimeMs,
     };
   }
 
@@ -31440,6 +31789,7 @@ You are continuing a previous conversation. The context from the previous conver
     this.lastAssistantOutput = message;
     this.lastNonVerificationOutput = message;
     this.lastAssistantText = message;
+    this.recordTurnReply(message);
   }
 
   private updateGoalAgentConfig(agentConfig: AgentConfig): void {
@@ -34596,9 +34946,39 @@ ${this.formatGoalStatusMessage()}`;
     }
   }
 
+  /**
+   * A command cannot start in a folder that is gone, so a session without a folder of its own
+   * gets an empty one again. The runner of a person's own program does this itself.
+   */
+  private restoreLostTemporaryFolder(): void {
+    if (!this.workspace?.isTemp || isPersonalRuntime(this.task.agentConfig)) return;
+    if (!recreateMissingTempWorkspaceDirectorySync(this.workspace.path)) return;
+    this.emitEvent("progress_update", {
+      phase: "workspace",
+      message: TEMP_FOLDER_LOST_MESSAGE,
+      state: "active",
+    });
+    this.lostFolderNote = TEMP_FOLDER_LOST_NOTE;
+    this.appendTaskContextNote("LOST FILES:", TEMP_FOLDER_LOST_NOTE);
+  }
+
+  private assertStudioTurn(): void {
+    assertStudioDelivery(
+      this.task.agentConfig,
+      studioRoutes(LLMProviderFactory),
+      this.studioTurn === "automatic",
+    );
+  }
+
   async execute(): Promise<void> {
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
+      // The first task can wait in the daemon's queue long after Studio accepted it.
+      this.studioTurn = this.task.agentConfig?.studioInitialTurn;
+      if (this.studioTurn) this.assertStudioTurn();
+      this.restoreLostTemporaryFolder();
+      this.appendTaskContextNote("BEFORE YOU START:", this.task.agentConfig?.startNote ?? "");
+      await this.toolRegistry?.refreshStudioSeat?.();
       await this.toolRegistry?.refreshUnreachableTools?.();
       await this.executeUnlocked();
     });
@@ -34862,7 +35242,9 @@ ${this.formatGoalStatusMessage()}`;
       }
 
       if (this.isAcpxExternalRuntimeTask()) {
-        await this.runSelectedAcpx("initial", () => this.executeWithAcpxRuntime(initialPrompt));
+        const startNote = this.task.agentConfig?.startNote;
+        const firstMessage = startNote ? `${initialPrompt}\n\n${startNote}` : initialPrompt;
+        await this.runSelectedAcpx("initial", () => this.executeWithAcpxRuntime(firstMessage));
         return;
       }
 
@@ -35370,7 +35752,10 @@ ${this.formatGoalStatusMessage()}`;
       const goalAgentConfig = this.applyGoalTerminalState(rawError, "failed");
       const committed = this.daemon.failTask(
         this.task.id,
-        formatProviderErrorForDisplay(rawError, { task: this.task }),
+        formatProviderErrorForDisplay(rawError, {
+          task: this.task,
+          providerReason: classifyProviderError(error).reason,
+        }),
         {
           expectedRunId: this.task.runId ?? this.task.id,
           ...(goalAgentConfig ? { agentConfig: goalAgentConfig } : {}),
@@ -37640,6 +38025,7 @@ Return ONLY a JSON object:
 
   private async executeStepUnified(step: PlanStep): Promise<void> {
     const verificationRewindAlreadyAttempted = (step as Any).__verificationRewindAttempted === true;
+    await this.toolRegistry?.refreshStudioSeat?.();
     await this.toolRegistry?.refreshUnreachableTools?.();
     // Planning uses the strong profile, but ordinary execution should prefer the
     // cheap/execution profile. Verification stays on strong when profile routing
@@ -38333,7 +38719,7 @@ Return ONLY a JSON object:
           artifactVerificationTargets,
           requiredArtifactExtensions,
         );
-        if (this.stepReferencesExistingExtensionlessFile(step)) {
+        if (this.stepReferencesExistingUnlistedFile(step)) {
           foundArtifactVerificationEvidence = true;
         }
         if (priorReadExtensions.size > 0) {
@@ -38434,6 +38820,7 @@ Return ONLY a JSON object:
       // that answers in text three times will not write on the next nudge either;
       // without a cap every remaining iteration became another model call.
       let textOnlyMutationNudgeCount = 0;
+      let scriptRunNudgeInjected = false;
       const expectsImageVerification = stepContract.verificationMode === "image_file";
       const imageVerificationSince =
         typeof this.task.createdAt === "number"
@@ -39454,6 +39841,39 @@ Return ONLY a JSON object:
                         ? `Perform the required mutation now: ${describeRequiredToolsForNudge(pendingRequiredTools).join("; ")}. `
                         : "Perform a write_file/edit_file/create_document/canvas mutation now. ") +
                       "After the mutation succeeds, then provide the final confirmation.",
+                  ),
+                },
+              ],
+            });
+            continueLoop = true;
+            state.messages = messages;
+            return { continueLoop, emptyResponseCount };
+          }
+          if (
+            response.stopReason === "end_turn" &&
+            stepContract.runsScript &&
+            !requiredToolsAttempted.has("run_command") &&
+            !responseHasToolUse &&
+            !endsTurnToWait &&
+            !assistantAskedQuestion &&
+            !scriptRunNudgeInjected
+          ) {
+            // One reminder before the step fails: the script may have run in an earlier step, or
+            // the answer may be made up.
+            scriptRunNudgeInjected = true;
+            emptyResponseCount = appendAssistantResponseToConversationUtil(
+              messages,
+              response,
+              emptyResponseCount,
+            );
+            messages.push({
+              role: "user",
+              content: [
+                {
+                  type: "text",
+                  text: this.sanitizeFallbackInstruction(
+                    "This step is to run a script, and no command ran in it. Run the script now with run_command, " +
+                      "also when it ran in an earlier step, then report what it printed.",
                   ),
                 },
               ],
@@ -41217,6 +41637,9 @@ Return ONLY a JSON object:
                             const mutationAttemptObserved =
                               this.isFileMutationTool(content.name) || Boolean(evidence);
                             if (evidence) {
+                              if (canonicalizeToolNameUtil(content.name) === "run_command") {
+                                evidence.command = String(content.input?.command ?? "");
+                              }
                               mutationEvidence.push(evidence);
                               this.emitEvent("log", {
                                 metric: "mutation_evidence_recorded",
@@ -42193,6 +42616,7 @@ Return ONLY a JSON object:
                 (toolName) =>
                   toolName === "run_command" ||
                   isGpuToolName(toolName) ||
+                  toolName === "studio_job_start" ||
                   SUB_AGENT_TOOLS.has(toolName),
               )) &&
             !mutationSatisfiedForCheckpoint
@@ -42700,12 +43124,21 @@ Return ONLY a JSON object:
         (decision) => decision.role !== "optional_output_inline",
       );
 
+      // A step told to run a script answers for what else it writes, not for the script's files.
+      const onlyItsScriptWrote =
+        mutationEvidence.length > 0 &&
+        mutationEvidence.every(
+          (evidence) =>
+            evidence.canonical_tool === "run_command" &&
+            !commandChangesFilesDirectly(evidence.command ?? ""),
+        ) &&
+        restOfScriptRunStep(step.description) !== null;
       if (
         !stepFailed &&
         !this.isVerificationStep(step) &&
         stepContract.mode === "analysis_only" &&
         this.shouldEnforceAnalysisOnlyMutationGuard(step) &&
-        (stepSucceededWithFileMutation || stepSucceededWithCanvasMutation)
+        ((stepSucceededWithFileMutation && !onlyItsScriptWrote) || stepSucceededWithCanvasMutation)
       ) {
         stepFailed = true;
         if (!lastFailureReason) {
@@ -43716,7 +44149,7 @@ Return ONLY a JSON object:
         this.buildObservedMutationEvidence({
           canonicalToolName: "run_command",
           reportedPath,
-          thresholdMs: since,
+          since,
           observedEventType: eventType,
           observedEventTimestamp: eventTimestamp,
         });
@@ -43830,6 +44263,7 @@ Return ONLY a JSON object:
   ): Promise<void> {
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
+      this.restoreLostTemporaryFolder();
       await this.resumeAfterInterruptionUnlocked(recoveredBotHandoff);
     });
   }
@@ -43847,7 +44281,7 @@ Return ONLY a JSON object:
     >,
   ): Promise<void> {
     try {
-      if (isClaudeCodeRuntime(this.task.agentConfig)) {
+      if (isPersonalRuntime(this.task.agentConfig)) {
         await this.runSelectedAcpx("follow_up", () => this.continueClaudeCodeTurn());
         return;
       }
@@ -44092,6 +44526,7 @@ Return ONLY a JSON object:
       String(guidanceMessage || "").trim() ||
       "The model exhausted its output budget before producing a usable answer.";
     this.emitEvent("assistant_message", { message });
+    this.recordTurnReply(message);
     return message;
   }
 
@@ -44876,8 +45311,12 @@ Return ONLY a JSON object:
         "Check the API key in Settings, then send your message again."
       );
     }
-    if (providerReason === "quota_exhausted" || providerReason === "rate_limited") {
-      return formatProviderErrorForDisplay(raw, { task: this.task });
+    if (
+      providerReason === "quota_exhausted" ||
+      providerReason === "usage_limit" ||
+      providerReason === "rate_limited"
+    ) {
+      return formatProviderErrorForDisplay(raw, { task: this.task, providerReason });
     }
 
     return (
@@ -45295,9 +45734,9 @@ Return ONLY a JSON object:
     selection: ReturnType<typeof LLMProviderFactory.resolveTaskModelSelection>,
   ): void {
     const modelOptions = taskModelOptionsFor(this.modelSelectionConfig(), selection);
-    const inClaudeCode = isClaudeCodeRuntime(this.task.agentConfig);
-    this.provider = inClaudeCode
-      ? createNoProvider(selection.providerType)
+    const inOwnProgram = isPersonalRuntime(this.task.agentConfig);
+    this.provider = inOwnProgram
+      ? createNoProvider(selection.providerType, personalRuntimeName(this.task.agentConfig))
       : LLMProviderFactory.createProvider({
           type: selection.providerType,
           model: selection.modelId,
@@ -45308,7 +45747,7 @@ Return ONLY a JSON object:
       model: selection.modelId,
       ...(modelOptions ? { modelOptions } : {}),
       // Without a key the client is never rebuilt from settings.
-      key: inClaudeCode
+      key: inOwnProgram
         ? undefined
         : readProviderConnectionKey(selection.providerType, selection.modelId),
     };
@@ -45330,15 +45769,18 @@ Return ONLY a JSON object:
     opts?: { requiresImageInput?: boolean },
   ): void {
     this.providerFailoverRequiresImageInput = opts?.requiresImageInput === true;
-    this.providerFailoverSelections = LLMProviderFactory.resolveProviderFailoverChain(
-      primarySelection,
-      this.modelSelectionConfig(),
-      {
-        forceProfile,
-        isVerificationTask: this.isVerificationTaskRoute(),
-        requiresImageInput: this.providerFailoverRequiresImageInput,
-      },
-    );
+    this.providerFailoverSelections =
+      this.task?.agentConfig?.secondOpinion?.patch || this.task?.agentConfig?.agentHandoff
+        ? [primarySelection]
+        : LLMProviderFactory.resolveProviderFailoverChain(
+            primarySelection,
+            this.modelSelectionConfig(),
+            {
+              forceProfile,
+              isVerificationTask: this.isVerificationTaskRoute(),
+              requiresImageInput: this.providerFailoverRequiresImageInput,
+            },
+          );
     this.providerFailoverIndex = 0;
     this.providerFailoverPreserveUntil = 0;
   }
@@ -45367,7 +45809,12 @@ Return ONLY a JSON object:
     const message = String(error?.message || "").toLowerCase();
     const errorCode = String(error?.code || error?.cause?.code || "").toLowerCase();
     const classifiedReason = classifyProviderError(error).reason;
-    if (error?.status === 429 || message.includes("rate limit") || message.includes("quota")) {
+    if (
+      error?.status === 429 ||
+      classifiedReason === "usage_limit" ||
+      message.includes("rate limit") ||
+      message.includes("quota")
+    ) {
       return "quota";
     }
     if (
@@ -45464,7 +45911,10 @@ Return ONLY a JSON object:
     const cooldownMs = Number.isFinite(cooldownSeconds)
       ? Math.max(0, Math.min(3600, Math.floor(cooldownSeconds))) * 1000
       : DEFAULT_FAILOVER_PRIMARY_RETRY_COOLDOWN_MS;
-    this.providerFailoverPreserveUntil = Date.now() + cooldownMs;
+    // A primary route at its plan's limit refuses every request until the stated reset.
+    const limitResetsAt =
+      this.providerFailoverIndex === 1 ? classifyProviderError(error).limitResetsAt : undefined;
+    this.providerFailoverPreserveUntil = Math.max(Date.now() + cooldownMs, limitResetsAt ?? 0);
     this.applyResolvedProviderSelection(nextSelection);
     this.emitRoutingState({
       routeReason,
@@ -45692,6 +46142,7 @@ Return ONLY a JSON object:
           this.task.workspaceId,
         );
       options?.assertRunCurrent?.();
+      this.restoreLostTemporaryFolder();
       const persistedAgentConfig =
         this.daemon.getTask(this.task.id)?.agentConfig ?? this.task.agentConfig;
       try {
@@ -45742,7 +46193,7 @@ Return ONLY a JSON object:
     if (this.isAcpxExternalRuntimeTask()) {
       this.nativeOutputCheck = undefined;
       const acceptsQueued =
-        isClaudeCodeRuntime(this.task.agentConfig) && options?.messageSource !== "agent";
+        isPersonalRuntime(this.task.agentConfig) && options?.messageSource !== "agent";
       if (options?.onAccepted && !acceptsQueued) {
         throw new Error(
           "Queued agent message delivery is unavailable for external ACP runtimes because they do not expose a durable prompt-acceptance boundary.",
@@ -45987,6 +46438,7 @@ Return ONLY a JSON object:
       // A new user message is a new request (the user may have fixed the
       // environment), so failures from earlier turns no longer block tools.
       this.crossStepToolFailures = new Map();
+      this.turnReplies = [];
     }
     const persistedTask = this.daemon.getTask(this.task.id);
     if (persistedTask) {
@@ -46006,6 +46458,17 @@ Return ONLY a JSON object:
       this.task.awaitingUserInputReasonCode.trim().length > 0
         ? this.task.awaitingUserInputReasonCode
         : this.lastAwaitingUserInputReasonCode;
+    // A queued or recovered Studio message can outlive the account that admitted it.
+    // The person's next explicit turn may use a plan, including after an automatic first turn.
+    const studioWake =
+      opts?.messageContext?.messageSource === "agent" &&
+      opts.messageContext.notificationKind === "studio";
+    this.studioTurn = studioWake
+      ? "automatic"
+      : this.task.agentConfig?.studioInitialTurn && this.task.agentConfig.modelPinned
+        ? "person"
+        : undefined;
+    if (this.studioTurn) this.assertStudioTurn();
     this.refreshProviderIfSettingsChanged();
     this.ensureProviderFailoverSelectionsContext(this.hasImageAttachments(images));
     const previousStatus = persistedTask?.status || this.task.status;
@@ -46033,12 +46496,14 @@ Return ONLY a JSON object:
     if (shouldStartNewCanvasSession && !recoveredFromTurnLimit) {
       this.csvArithmeticVerifier = undefined;
       this.csvReportEvidenceVerifier = undefined;
+      this.createdImageAnswer = null;
     }
     let resumeAttempted = false;
     let pausedForUserInput = false;
     this.waitingForUserInput = false;
     this.paused = false;
     this.lastUserMessage = message;
+    this.lastFollowUpText = opts?.messageContext?.typedText ?? message;
     // Every follow-up arrives here looking like a user message: automation and heartbeat
     // prompts, another agent's handoff, answer buttons and page code included. Only a message
     // its send path marked "user_typed" counts as the user's words for the admin lane.
@@ -46095,13 +46560,21 @@ Return ONLY a JSON object:
     }
     this.recordSubAgentEvent(opts?.messageContext, message);
     // Both the chat path and the task path below add this to the message the model sees.
-    const answerSurfaceNote = await this.takeAnswerSurfaceChanges();
+    const answerSurfaceNote = [
+      await this.takeAnswerSurfaceChanges(),
+      await this.takeConnectorScreenReports(),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     const modelHandoffNote =
       recoveredFromTurnLimit || opts?.transcriptAlreadyContainsMessage
         ? null
         : this.takeModelHandoffNote();
+    const lostFolderNote = this.lostFolderNote;
+    this.lostFolderNote = null;
     const withAnswerState = (text: string) => {
-      const noted = withSurfaceOriginNote(text, opts?.messageContext?.surfaceOrigin);
+      const sent = withSurfaceOriginNote(text, opts?.messageContext?.surfaceOrigin);
+      const noted = lostFolderNote ? `${lostFolderNote}\n\n${sent}` : sent;
       const withHandoff = modelHandoffNote ? `${modelHandoffNote}\n\n${noted}` : noted;
       return answerSurfaceNote ? `${withHandoff}\n\n${answerSurfaceNote}` : withHandoff;
     };
@@ -46118,8 +46591,15 @@ Return ONLY a JSON object:
       await this.bootstrapDebugRuntimeIfNeeded();
     }
 
+    await this.toolRegistry?.refreshStudioSeat?.();
+    // An agent of a film's crew can get other agents' messages with the person's click. Only the
+    // person's own words in them may answer what the session asked or change the task.
+    const personText = this.toolRegistry?.hasStudioSeat?.()
+      ? studioPersonText(opts?.messageContext?.typedText ?? message)
+      : null;
+
     if (this.lastPauseReason?.startsWith("shell_permission_")) {
-      const decision = this.classifyShellPermissionDecision(message);
+      const decision = this.classifyShellPermissionDecision(personText ?? message);
       if (decision === "continue_without_shell") {
         this.allowExecutionWithoutShell = true;
         executionMessage =
@@ -46199,7 +46679,7 @@ Return ONLY a JSON object:
         await notifyExecutionAccepted();
         await acceptFollowUp();
       }
-      const pendingOutcome = await this.handlePendingSkillParameterReply(message);
+      const pendingOutcome = await this.handlePendingSkillParameterReply(personText ?? message);
       if (pendingOutcome === "paused") {
         return;
       }
@@ -46241,13 +46721,7 @@ Return ONLY a JSON object:
     }
 
     if (shouldResumeAfterFollowup) {
-      // If we paused on a workspace preflight gate, treat any user response as acknowledgement.
-      // This prevents an infinite pause/resume loop when the user wants to proceed anyway.
-      if (this.lastPauseReason?.startsWith("workspace_")) {
-        this.workspacePreflightAcknowledged = true;
-      }
-      this.markRequiredDecisionAddressedByUserInput();
-      this.task.prompt = `${this.task.prompt}\n\nUSER UPDATE:\n${executionMessage}`;
+      this.takeUserAnswer(executionMessage, personText);
     }
     await this.toolRegistry?.refreshUnreachableTools?.();
     this.toolRegistry.setCanvasSessionCutoff(shouldStartNewCanvasSession ? Date.now() : null);
@@ -46908,9 +47382,9 @@ Return ONLY a JSON object:
             return { continueLoop, emptyResponseCount };
           }
           if (maxTokensDecision.action === "exhausted") {
-            this.emitEvent("assistant_message", {
-              message: buildMaxTokensExhaustedNoticeUtil(response),
-            });
+            const notice = buildMaxTokensExhaustedNoticeUtil(response);
+            this.emitEvent("assistant_message", { message: notice });
+            this.recordTurnReply(notice);
             continueLoop = false;
             return { continueLoop, emptyResponseCount };
           }
@@ -48283,13 +48757,7 @@ Return ONLY a JSON object:
               // A denial is an explicit user decision, not a recoverable tool
               // failure. Stop this model turn before it can retry the same
               // command (or spend another turn asking for an equivalent one).
-              this.emitEvent("assistant_message", {
-                message: approvalBlockedForFollowUp.message,
-              });
-              messages.push({
-                role: "assistant",
-                content: [{ type: "text", text: approvalBlockedForFollowUp.message }],
-              });
+              this.replyInTurn(messages, approvalBlockedForFollowUp.message);
               hasProvidedTextResponse = true;
               continueLoop = false;
               wantsToEnd = true;
@@ -48372,13 +48840,7 @@ Return ONLY a JSON object:
                       "More tool retries were unlikely to help in this cycle."
                     : "I stopped this follow-up to prevent repeated tool-only looping. " +
                       "No additional reliable evidence could be gathered in this cycle.";
-                this.emitEvent("assistant_message", {
-                  message: forcedStopMessage,
-                });
-                messages.push({
-                  role: "assistant",
-                  content: [{ type: "text", text: forcedStopMessage }],
-                });
+                this.replyInTurn(messages, forcedStopMessage);
                 hasProvidedTextResponse = true;
                 continueLoop = false;
                 state.messages = messages;
@@ -48837,6 +49299,7 @@ Return ONLY a JSON object:
               });
               // The answer so far describes work that is about to change.
               hasProvidedTextResponse = false;
+              this.turnReplies = [];
               continueLoop = true;
               wantsToEnd = false;
             }
@@ -48916,13 +49379,7 @@ Return ONLY a JSON object:
             : "Execution did not complete because no command execution tool was used."
           : "Execution did not complete because the current access profile does not permit command tools. Switch to Ask for approval, Approve for me, or Full access and rerun to execute commands end-to-end.";
         unmetActions.push(blockerMessage);
-        this.emitEvent("assistant_message", {
-          message: blockerMessage,
-        });
-        messages.push({
-          role: "assistant",
-          content: [{ type: "text", text: blockerMessage }],
-        });
+        this.replyInTurn(messages, blockerMessage);
         if (shellDisabled) {
           this.waitingForUserInput = true;
           pausedForUserInput = true;
@@ -48934,13 +49391,7 @@ Return ONLY a JSON object:
           ? `Canvas action did not complete. The latest canvas blocker was: ${lastCanvasToolError}`
           : "Canvas action did not complete because no canvas tool was used.";
         unmetActions.push(blockerMessage);
-        this.emitEvent("assistant_message", {
-          message: blockerMessage,
-        });
-        messages.push({
-          role: "assistant",
-          content: [{ type: "text", text: blockerMessage }],
-        });
+        this.replyInTurn(messages, blockerMessage);
       }
 
       // Save updated conversation history
@@ -49219,7 +49670,131 @@ Return ONLY a JSON object:
     return this.toolRegistry.killShellProcess(force);
   }
 
-  /** Stop one command that Claude Code runs in this task. */
+  /**
+   * Where a waiting message stands: "can_send" and "sending" are about adding it to the running
+   * Claude Code turn, "steering" means CoWork's own agent reads it at its next step.
+   */
+  queuedMessageState(
+    messageId: string,
+  ): "can_send" | "can_steer" | "sending" | "steering" | "waiting" {
+    if (this.sendingNow.has(messageId)) return "sending";
+    if (this.steeringNext.has(messageId) && this.isRunning) return "sending";
+    const runner = this.acpxRuntimeRunner;
+    const runtime = this.getSessionRuntime();
+    const pending = runtime.state.queues.pendingFollowUps.find(
+      (followUp) => followUp.messageId === messageId,
+    );
+    if (pending && this.isRunning && !this.task.agentConfig?.externalRuntime) {
+      if (runtime.changesInteractionMode(pending)) return "waiting";
+      if (!pending.waitForTurn) return "steering";
+      // Only a local human follow-up can be promoted. A change of interaction
+      // mode ahead of it prevents the native loop reaching it on this turn.
+      if (
+        pending.deliveryMode !== "follow_up" ||
+        pending.messageSource === "agent" ||
+        pending.surfaceOrigin ||
+        pending.senderTaskId ||
+        this.cancelled ||
+        this.shutdownRequested ||
+        this.wrapUpRequested ||
+        this.paused
+      )
+        return "waiting";
+      for (const queued of runtime.state.queues.pendingFollowUps) {
+        if (queued === pending) break;
+        if (!queued.waitForTurn && runtime.changesInteractionMode(queued)) return "waiting";
+      }
+      return "can_steer";
+    }
+    return pending &&
+      this.isRunning &&
+      runner &&
+      "addMessage" in runner &&
+      isClaudeCodeRuntime(this.task.agentConfig) &&
+      canAddToClaudeCodeTurn(this.task.id, pending) &&
+      !runtime.changesInteractionMode(pending)
+      ? "can_send"
+      : "waiting";
+  }
+
+  /**
+   * Gives a message sent to steer to the running Claude Code turn, in the order they were sent.
+   * One that comes before the turn takes messages is added as soon as it does.
+   */
+  steerClaudeCodeTurn(messageId: string): void {
+    if (this.queuedMessageState(messageId) !== "can_send") return;
+    this.steeringNext.add(messageId);
+    this.sendSteeringMessages();
+  }
+
+  private sendSteeringMessages(): void {
+    this.steeringChain = this.steeringChain.then(async () => {
+      // One that is refused goes back into the set, so this round works from a copy.
+      const waiting = [...this.steeringNext];
+      for (const messageId of waiting) {
+        this.steeringNext.delete(messageId);
+        // It may have started a turn of its own, or been changed so that it has to.
+        if (this.queuedMessageState(messageId) !== "can_send") continue;
+        try {
+          await this.sendQueuedMessageNow(messageId);
+        } catch {
+          // Not taken yet, or no more: it goes in when a turn is ready, or starts the next one.
+          this.steeringNext.add(messageId);
+        }
+      }
+    });
+  }
+
+  /**
+   * Adds a waiting message to the running Claude Code turn. It leaves the queue only once Claude
+   * Code has read it. If the turn ends before that, it starts as the next turn as usual.
+   */
+  async sendQueuedMessageNow(messageId: string, reviewedMessage?: string): Promise<void> {
+    const state = this.queuedMessageState(messageId);
+    if (state === "sending") return;
+    const runner = this.acpxRuntimeRunner;
+    const runtime = this.getSessionRuntime();
+    const find = () =>
+      runtime.state.queues.pendingFollowUps.find((followUp) => followUp.messageId === messageId);
+    const unavailable = () =>
+      new Error("Claude Code can't take this message right now. It stays in the queue.");
+    if (state !== "can_send" || !runner || !("addMessage" in runner)) throw unavailable();
+    this.sendingNow.add(messageId);
+    let added = false;
+    try {
+      const images = await loadClaudeImages(find()?.images);
+      // Read after the wait: the turn may have ended and taken the message meanwhile.
+      const pending = find();
+      if (!pending || !this.isRunning || runner !== this.acpxRuntimeRunner) throw unavailable();
+      if (reviewedMessage !== undefined && pending.message !== reviewedMessage)
+        throw new Error("This queued message changed. Check the updated message and try again.");
+      if (!canAddToClaudeCodeTurn(this.task.id, pending) || runtime.changesInteractionMode(pending))
+        throw unavailable();
+      const text = this.buildQuotedAssistantContextMessage(
+        pending.message,
+        pending.quotedAssistantMessage,
+      );
+      added = runner.addMessage(text, images, (read) => {
+        this.sendingNow.delete(messageId);
+        if (!read) return;
+        // At once, so that the end of the turn doesn't find the message still waiting.
+        runtime.markFollowUpMessageConsumed(messageId);
+        runtime.removeFollowUpAtTurnBoundary(messageId);
+        runtime.saveSnapshot();
+        claudeCodeTurnPermits.takeMessage(this.task.id, pending.message, messageId);
+        void this.daemon
+          .markQueuedUserFollowUpRead(this.task.id, messageId)
+          .catch((error: unknown) =>
+            logger.warn(`${this.logTag} Could not record that a message was read:`, error),
+          );
+      });
+      if (!added) throw unavailable();
+    } finally {
+      if (!added) this.sendingNow.delete(messageId);
+    }
+  }
+
+  /** Stop one command that the outside program runs in this task. */
   async stopRuntimeCommand(commandId: string, force?: boolean): Promise<boolean> {
     const runner = this.acpxRuntimeRunner;
     return runner && "stopCommand" in runner ? runner.stopCommand(commandId, force) : false;
@@ -49360,6 +49935,7 @@ Return ONLY a JSON object:
     await this.getLifecycleMutex().runExclusive(async () => {
       if (this.shutdownRequested) return;
       this.paused = false;
+      this.restoreLostTemporaryFolder();
       if (this.waitingForUserInput) {
         // Resume implies the user acknowledged any workspace preflight warning.
         if (this.lastPauseReason?.startsWith("workspace_")) {

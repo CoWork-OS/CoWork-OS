@@ -161,6 +161,40 @@ describe("AppearanceManager settings", () => {
     );
   });
 
+  it("preserves typography across unrelated saves and ignores invalid font choices", () => {
+    const typography = {
+      interfaceFont: "georgia",
+      interfaceSize: 18,
+      monospaceFont: "courier",
+      monospaceSize: 15,
+      wordWrap: false,
+    } as const;
+    AppearanceManager.saveSettings({ typography });
+    AppearanceManager.saveSettings({ themeMode: "light" });
+    AppearanceManager.clearCache();
+    expect(AppearanceManager.loadSettings().typography).toEqual(typography);
+    AppearanceManager.saveSettings({
+      typography: { ...typography, interfaceFont: "unknown" as never, monospaceSize: 999 },
+    });
+    AppearanceManager.clearCache();
+    expect(AppearanceManager.loadSettings().typography).toEqual(typography);
+  });
+
+  it("enables wrapping for older typography preferences and ignores malformed values", () => {
+    mocks.storedSettings = {
+      themeMode: "system",
+      visualTheme: "warm",
+      accentColor: "cyan",
+      typography: { interfaceSize: 18 },
+    };
+    expect(AppearanceManager.loadSettings().typography).toMatchObject({
+      interfaceSize: 18,
+      wordWrap: true,
+    });
+    AppearanceManager.saveSettings({ typography: { wordWrap: "false" } as never });
+    expect(AppearanceManager.loadSettings().typography?.wordWrap).toBe(true);
+  });
+
   it("persists power density across a cache reset", () => {
     AppearanceManager.saveSettings({ uiDensity: "power" });
     AppearanceManager.clearCache();

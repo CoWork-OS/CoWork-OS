@@ -15,8 +15,16 @@ export const PULL_REQUEST_STATUS_FRESH_MS = 20_000;
 const GH_TIMEOUT_MS = 20_000;
 const MAX_CACHE_ENTRIES = 200;
 
+export interface GhOptions {
+  /** Sent on standard input: text a person wrote never shows in the list of processes. */
+  input?: string;
+  /** Room for a long answer. */
+  maxBuffer?: number;
+}
+
 export type RunGh = (
   args: string[],
+  options?: GhOptions,
 ) => Promise<{ code: number | null; stdout: string; stderr: string; missing?: boolean }>;
 
 /**
@@ -54,7 +62,7 @@ export function resolveGh(
 }
 
 /** Runs `gh` with a minimal environment: system folders only on PATH, its sign-in, never a prompt. */
-export const runGh: RunGh = (args) =>
+export const runGh: RunGh = (args, { input, maxBuffer = 4 * 1024 * 1024 } = {}) =>
   new Promise((resolve) => {
     const gh = resolveGh();
     if (!gh) {
@@ -74,10 +82,10 @@ export const runGh: RunGh = (args) =>
       path.dirname(gh),
       ...(process.platform === "win32" ? [] : ["/usr/bin", "/bin"]),
     ].join(path.delimiter);
-    execFile(
+    const child = execFile(
       gh,
       args,
-      { cwd: os.homedir(), timeout: GH_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, env },
+      { cwd: os.homedir(), timeout: GH_TIMEOUT_MS, maxBuffer, env },
       (error, stdout, stderr) => {
         const err = error as (NodeJS.ErrnoException & { code?: unknown }) | null;
         resolve({
@@ -88,17 +96,33 @@ export const runGh: RunGh = (args) =>
         });
       },
     );
+    if (input === undefined) return;
+    // `gh` may stop before it has read everything. Its exit, reported above, says why.
+    child.stdin?.on("error", () => undefined);
+    child.stdin?.end(input);
   });
 
-function failure(stderr: string): PullRequestStatusResult {
-  const text = stderr.toLowerCase();
+/** Why a `gh` command gave no answer. */
+export function ghProblem(
+  out: Pick<Awaited<ReturnType<RunGh>>, "stderr" | "missing">,
+): "gh_missing" | "gh_signed_out" | "not_found" | "rate_limited" | "failed" {
+  if (out.missing) return "gh_missing";
+  const text = out.stderr.toLowerCase();
   if (/gh auth login|not logged in|authentication required|bad credentials|http 401/.test(text))
+    return "gh_signed_out";
+  if (/could not resolve to|not found|http 404/.test(text)) return "not_found";
+  return /rate limit/.test(text) ? "rate_limited" : "failed";
+}
+
+function failure(stderr: string): PullRequestStatusResult {
+  const reason = ghProblem({ stderr });
+  if (reason === "gh_signed_out")
     return {
       ok: false,
       reason: "gh_signed_out",
       message: "Sign in to GitHub with `gh auth login` to see this pull request's status.",
     };
-  if (/could not resolve|not found|http 404/.test(text))
+  if (reason === "not_found")
     return {
       ok: false,
       reason: "not_found",
@@ -114,7 +138,7 @@ export class PullRequestStatusReader {
 
   constructor(
     private readonly run: RunGh = runGh,
-    private readonly now: () => number = Date.now,
+    private readonly now: () => number = () => Date.now(),
   ) {}
 
   async read(
@@ -130,6 +154,21 @@ export class PullRequestStatusReader {
     const request = this.fetch(ref).finally(() => this.inFlight.delete(key));
     this.inFlight.set(key, request);
     return request;
+  }
+
+  /** Whether a commit is part of a pull request. GitHub may have added others after it. */
+  async hasCommit(ref: PullRequestRef, commit: string): Promise<boolean> {
+    const out = await this.run(["pr", "view", ref.url, "--json", "commits"]);
+    if (out.code !== 0) return false;
+    try {
+      const { commits } = JSON.parse(out.stdout) as { commits?: unknown };
+      return (
+        Array.isArray(commits) &&
+        commits.some((item: { oid?: unknown } | null) => item?.oid === commit)
+      );
+    } catch {
+      return false;
+    }
   }
 
   private async fetch(ref: PullRequestRef): Promise<PullRequestStatusResult> {

@@ -32,6 +32,20 @@ See [execution and receipts](execution-runtime-model.md#tool-attempts-and-unknow
 [project revision review](project-delivery.md), [CLI results](cli.md), and
 [how to check run outcomes](verified-run-checks.md).
 
+## Device runs and team rooms
+
+The Devices panel uses the Control Plane to coordinate paired desktop and daemon workers.
+Each worker owns its tasks, approvals and workspace files. The desktop coordinator tracks
+assignments and delivery receipts, reserves a destination before migrating work and relays
+opted-in outbox revisions. For protected runs, a conditional write to the configured cloud
+bucket selects one coordinator. A replacement must verify worker identities and acquire the
+lease before dispatching work. See [device runs](remote-access.md#run-tasks-across-devices)
+and [coordinator recovery](remote-access.md#automatic-coordinator-failover).
+
+[Team rooms](remote-access.md#team-rooms) replicate signed events between members. Each host
+reconciles its own assignments through the task runtime. The desktop, CLI and agent tools
+share the room protocol and membership rules.
+
 ## Bounded phone voice
 
 The opt-in Control Plane `/ui` voice preview uses shared registration in desktop and Node hosts. The host owns the Realtime connection and existing provider credentials. A profile-local durable ledger reserves a full response bound before audio forwarding, and retains unknown usage across failures/restarts. Scoped open-task snapshots and inert drafts are the only model capabilities; review fills the existing task form and never dispatches work. Session identifiers isolate stale phone messages after reconnect. See [Live phone voice](live-phone-voice.md) for protocol, pricing assumptions, recovery and release limitations.
@@ -105,6 +119,7 @@ The opt-in Control Plane `/ui` voice preview uses shared registration in desktop
 - **Lifecycle reconciliation**: completion persists terminal task state before emitting terminal events, and resume paths re-derive canonical persisted status before writing `executing`, so late approval or follow-up resumes cannot reopen completed tasks
 - **Completion hardening**: verified-mode evidence bundles, a model review of whether plan steps serve the task, step decomposition heuristics, read-only entropy sweeps, and verifier verdict/report projection make completion checks more explicit without mutating the task's final result
 - **Outcome classification**: ACP (acpx) prompt results pass through one classifier (`src/electron/agent/runtime/acp-prompt-outcome.ts`) shared by initial prompts and follow-ups. A stop reason is not success: `end_turn` completes only with a final response or a reported file that exists in the workspace, limits become budget-exhausted partial success, refusals and missing/unknown reasons fail, and externally reported cancellation is persisted through the daemon's shared cancellation cleanup. A local cancellation always wins, and ACP completion never records learning success
+- **Agents the person added**. `src/electron/agent/connected-agents/` runs installed programs over the Agent Client Protocol, without acpx. The executable and fixed arguments come from `programs.ts`. Direct Codex sessions use the separate `codex-acp` adapter. `ConnectedAgentRunner` has the same shape as the Claude Code runner. Each turn passes `admitConnectedAgentTurn` and the Full access check. See [Running a session in another agent](connected-agents.md)
 - **Scheduled-run accounting**: each cron job keeps versioned per-category outcome counts (`src/shared/cron-outcomes.ts`, `src/electron/cron/outcome-counts.ts`) recorded together with each run's history entry. Run success is `ok / classified attempts`; partial, needs-attention, failed, cancelled, skipped, and unknown-outcome runs are reported separately, follow-ups are classified from the thread's durable result, and legacy aggregates keep their old semantics for existing callers
 - **Learning evidence**: Playbook promotion and success context read the `playbook_success_evidence` ledger (`src/electron/memory/PlaybookEvidenceStore.ts`) instead of searching memory text. Outcomes are `playbook_entries` rows, not archive memories, written only when memory settings allow (privacy redaction applied); only terminal-ok executions with a durably recorded entry create success evidence; one row per task; the ledger holds no text, so readable fields come from the source entry and private entries are never served; reinforcement is a durable link that requires a deterministic relevance gate plus a matching approach key; corrections and deleted/edited source entries invalidate dependent evidence. Playbook outcomes never reach generic prompt recall or archive synthesis, and skill proposals carry evidence provenance (legacy auto-proposals are `unverified` and cannot be approved until revalidated)
 
@@ -139,6 +154,14 @@ normal application entry point or opens the user's database.
 
 Desktop and browser production builds share feature loading boundaries. First-run
 setup, Library, Build, Git changes, web access and bot details load when needed.
+The screens in `IDLE_PREFETCHED_SCREENS` (`src/renderer/App.tsx`) also load one by
+one while the app is idle, and Settings loads its panels the same way once it is
+open. They use `preloadableLazy`, so a screen that has loaded shows at once: a plain
+`lazy` one keeps its placeholder for about 300 ms even when its code is in memory.
+A screen or pane that isn't ready shows the fading app mark. Words such as
+"Loading files…" take the `loading-note` class, which shows them only after 0.4
+seconds, so a short load doesn't flash them.
+
 Task conversation history loads separately from `MainContent`, so its composer
 and task-scoped unsent drafts keep their existing owner during history loading.
 React, React DOM and the scheduler share one cached runtime chunk.
@@ -438,6 +461,71 @@ provider remains separate for compatibility.
 - **Consent** (`consent.ts`): one answer per root task and machine, void when the machine's address or the task's rights change.
 - **State in the task**: `gpu_job_updated` events drive the GPU jobs section of the task panel. `gpu_preview` copies frames or a clip to `.cowork/tmp/gpu-previews/` and logs `gpu_preview_shown`, which draws them in the chat without counting them as files the task delivered; the model gets the frames as images with the tool result.
 
+## Project Studio
+
+The desktop [Studio](studio.md) uses `src/shared/studio.ts` for the request and event types.
+`src/electron/ipc/studio-handlers.ts` checks the caller and input before passing a request to
+`src/electron/studio/studio-service.ts`. The renderer in `src/renderer/components/film-studio/`
+refreshes the affected project when the service reports a change.
+
+`src/shared/studio-projects.ts` defines the common project identity, work items, submissions,
+review revisions and role suggestions. The shared lifecycle and workspace checks live in
+`src/electron/studio/projects/`. Work and file review depend on `ProjectPort`. Only a film
+has media settings, a media snapshot and access to frame, shot and cut operations. The
+provider, Claude Code, connected-agent and Linux command adapters use the project kind
+of the current agent. A profile changes defaults and tool availability without granting access.
+
+SQLite preserves the existing `studio_films` identities and foreign keys. A side table stores
+non-film kinds. Older rows continue to be films. The historical `filmId` wire field on crew,
+channel and job operations carries the project ID. The `projects.*`, `items.*` and `outputs.*`
+APIs expose the project model, while `films.list`, `films.get` and `films.save` serve films.
+Project edit forms carry the original `updatedAt`. SQLite checks that version and the open
+project limit inside the write transaction. Work items have stable codes and revisions.
+`studio_retired_item_codes` records the last revision of a deleted code until it is reused
+or the project is deleted. This prevents a delayed revision from matching a replacement item.
+A server submission carries the work ID, revision and file digest observed during the copy.
+Studio checks the local content before recording it. SQLite checks the current assignment,
+revision and reservations in the same transaction that saves the submission and moves the
+assignee’s work to review. Film submissions check the shot ID across the transfer.
+The store derives superseded versions from insertion order within each project path. Old
+review records stay intact and the active review count excludes them. An approval handover
+checks the file digest again before appending the message. File reads compare the open
+handle with the final directory entry to detect an editor saving by rename.
+
+A local crew member uses an existing CoWork session or starts one through the normal task
+entry point. Removing a member releases its assignments and reservations in one transaction.
+Message insertion checks the sender and every selected recipient again. Historical deliveries
+remain attached to the original agent ID. Messages stay queued during local admission.
+An in-memory reservation keeps a concurrent inbox read from claiming them. Inbox and wait
+calls prepare the response under the same per-seat lock before recording a receipt.
+The session’s acceptance and the persisted receipt are separate operations. A crash between
+them can leave work to reconcile. The executor checks the model and billing route again at
+the start of a queued turn and before model calls.
+
+Each server turn needs a fresh click and runs in the account already signed in on that Linux
+host. The seat creation transaction checks the chosen sign-in ID, machine, program and account
+folder. Studio can resume reading the same turn after a disconnect. For commands with lasting
+effects the mailbox stores the request ID before execution. The follower retries a failed
+answer write and confirms it only after retiring the outstanding request. Unconfirmed commands
+retain their records through the final turn write. Once the server turn ends, Studio settles
+the opening prompt and returns outstanding inbox deliveries to the queue. This also covers
+a crash between delivery and the receipt write. Confirmed reads stay final. If the outcome
+of a command is unknown, check project activity before submitting a fresh request.
+
+Linux jobs use the SSH machinery above. For film renders, Studio tracks the frame range, compares files by
+checksum and keeps track of files that changed on either side. Replacement confirmations bind
+the chosen paths to both sets of digests and their project and machine folders. Frame cache
+entries include device, inode, modification time and change time. After copying the auxiliary
+images, the tracker checks both sides of the sequence before marking the job verified.
+
+The rental service records an order before contacting the provider. It reconciles uncertain
+responses, retries outstanding end orders and tracks the last provider stop time separately
+from local requests. Account edits check outstanding rentals again after provider verification.
+Only the main window can authorize a purchase or choose an automatic end. Budget increases
+compare open commitments inside the database transaction. A manual end request carries a
+review identifier or the explicit choice to proceed without a review. Normal confirmation
+rechecks the losses before recording the end order.
+
 ## Application execution and background app control
 
 Application work runs locally; there is no SSH or remote worker route. (Compute work can run on a [GPU machine over SSH](#gpu-machines-over-ssh), which is separate.) Routes are an application's API (MCP or a connector, including [remote OAuth MCP servers](remote-mcp-oauth.md)), its own scripting through an application operation, and its window through `native_app`. A route is chosen by what it can actually do for the target (identity, authority, fidelity, readiness and a verification path), not by a fixed ranking of protocols, and a denial is never routed around. [Working with apps in the background](background-app-work.md) is the user-facing overview.
@@ -517,7 +605,7 @@ Chronicle is implemented as a dedicated desktop screen-context subsystem under `
 - `ChronicleMemoryService` can create linked `screen_context` memory rows through the normal memory pipeline
 - `screen_context_resolve` is registered from the agent tool registry, exposed through the dedicated built-in `chronicle` tool category, and hidden when Chronicle is disabled, paused, or unavailable
 - Mission Control and runtime visibility consume promoted observations as `screen_context`, not as a separate memory database
-- renderer surfaces for Chronicle live in **Settings > Tools > Chronicle** (the only place it is configured), the **Chronicle observations** list under **Settings > Memory > Sources**, task-creation toggles, and tray/menu-bar controls
+- renderer surfaces for Chronicle live in **Settings > Tools & Integrations > Built-in Tools > Chronicle** (the only place it is configured), the **Chronicle observations** list under **Settings > Memory > Sources**, task-creation toggles, and tray/menu-bar controls
 
 Chronicle shares the Screen Recording prerequisite with computer use, but it is a different lane: local screen understanding rather than direct GUI control. Product-level behavior, testing, and privacy boundaries are documented in [Chronicle](chronicle.md).
 
@@ -609,7 +697,7 @@ excludes the slept time from the queue timeout, and resumes interrupted tasks.
 
 ## Keep-awake, quit confirmation and completion alerts
 
-Three desktop behaviours follow the tray settings (Settings > System & Security > Menu Bar);
+Three desktop behaviours follow the tray settings (Settings > General);
 all are on by default and none runs in headless mode.
 
 - **Keep-awake**: `KeepAwakeController` (`src/electron/power/keep-awake.ts`) holds an Electron

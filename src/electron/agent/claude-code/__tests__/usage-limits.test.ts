@@ -75,7 +75,7 @@ describe("reading Claude Code's plan limits", () => {
     });
   });
 
-  it("leaves out rows it can't read instead of guessing", () => {
+  it("leaves out rows it can't read, and counts them", () => {
     const limits = [
       { kind: "session", percent: null },
       { kind: "session", percent: 140 },
@@ -86,6 +86,7 @@ describe("reading Claude Code's plan limits", () => {
     expect(parseUsageOutput(stream({ rate_limits: { limits } }))).toEqual({
       state: "available",
       windows: [{ kind: "weekly_all", percent: 7, severity: "normal" }],
+      unreadable: 4,
     });
   });
 
@@ -162,6 +163,22 @@ describe("how often plan limits are read", () => {
     expect(read).toHaveBeenCalledTimes(3);
   });
 
+  it("reads again at once, and once, after a limit has reset", async () => {
+    const resetsAt = now + 2 * 60 * 1000;
+    read.mockResolvedValue({ state: "available", windows: [{ ...good.windows[0], resetsAt }] });
+    await limits.refresh("automatic");
+    minutes(1);
+    await limits.refresh("automatic");
+    expect(read).toHaveBeenCalledTimes(1);
+    minutes(1);
+    await limits.refresh("automatic");
+    expect(read).toHaveBeenCalledTimes(2);
+    // The program may still report the old window for a moment. That is no reason to hurry.
+    minutes(1);
+    await limits.refresh("automatic");
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("joins a read already running", async () => {
     await Promise.all([limits.refresh("person"), limits.refresh("automatic")]);
     expect(read).toHaveBeenCalledTimes(1);
@@ -176,27 +193,38 @@ describe("how often plan limits are read", () => {
       state: "available",
       windows: good.windows,
       checkedAt,
-      refreshFailed: true,
+      failedAt: now,
       retryAt: now + 5 * 60 * 1000,
     });
     minutes(1);
-    await limits.refresh("person");
+    await limits.refresh("automatic");
     expect(read).toHaveBeenCalledTimes(2);
+    // A click is always tried, and doesn't push the automatic reads further away.
+    expect(await limits.refresh("person")).toMatchObject({
+      failedAt: now,
+      retryAt: now + 5 * 60 * 1000,
+    });
+    expect(read).toHaveBeenCalledTimes(3);
     minutes(5);
     expect((await limits.refresh("automatic")).retryAt).toBe(now + 10 * 60 * 1000);
     minutes(11);
     read.mockResolvedValue(good);
     const recovered = await limits.refresh("automatic");
-    expect(recovered.refreshFailed).toBeUndefined();
+    expect(recovered.failedAt).toBeUndefined();
     expect(recovered.retryAt).toBeUndefined();
   });
 
   it("stops for good once the command costs a model call", async () => {
+    await limits.refresh("person");
+    minutes(6);
     read.mockResolvedValue({ state: "model_call" });
-    expect(await limits.refresh("person")).toMatchObject({ state: "unavailable" });
+    const stopped = { state: "unavailable", windows: [], stopped: true };
+    expect(await limits.refresh("person")).toMatchObject(stopped);
     minutes(600);
     await limits.refresh("person");
-    expect(read).toHaveBeenCalledTimes(1);
+    limits.reset();
+    expect(await limits.refresh("automatic")).toEqual(stopped);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it("forgets everything on reset, also from a read still running", async () => {

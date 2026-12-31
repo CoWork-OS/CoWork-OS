@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createQuitConfirmation, quitConfirmationText } from "../quit-confirmation";
+import { createQuitConfirmation, quitConfirmationText, quitDialog } from "../quit-confirmation";
 
 function setup(overrides: Partial<Parameters<typeof createQuitConfirmation>[0]> = {}) {
   const ask = vi.fn(() => true);
@@ -45,6 +45,31 @@ describe("quit confirmation", () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it("asks about a rented machine even with nothing running and the setting off", () => {
+    const rented = { machines: 1, hourlyUsd: 4.36 };
+    const { confirmation, ask } = setup({ isEnabled: () => false, rentedMachines: () => rented });
+    expect(confirmation.confirmQuit()).toBe(true);
+    expect(ask).toHaveBeenCalledWith(0, rented);
+    const text = quitConfirmationText(0, rented);
+    expect(text.detail).toContain("$4.36 an hour after you quit");
+    expect(text.detail).not.toContain("task");
+    expect(quitConfirmationText(2, { machines: 3, hourlyUsd: 10 }).detail).toMatch(
+      /All 3 .*\$10\.00 an hour.* 2 tasks are still running/,
+    );
+  });
+
+  it("does not ask about rented machines when none is open", () => {
+    const { confirmation, ask } = setup({ workingTaskCount: () => 0, rentedMachines: () => null });
+    expect(confirmation.confirmQuit()).toBe(true);
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("warns about the cost of a recovered rental even before its rate is known", () => {
+    const text = quitConfirmationText(0, { machines: 1, hourlyUsd: 0, priceUnknown: true });
+    expect(text.detail).toContain("unknown amount");
+    expect(text.detail).not.toContain("$0.00");
+  });
+
   it("never blocks quitting when a check throws", () => {
     const { confirmation, ask } = setup({
       workingTaskCount: () => {
@@ -77,6 +102,27 @@ describe("quit confirmation", () => {
     expect(confirmation.confirmClose()).toBe(false);
     expect(confirmation.confirmClose()).toBe(false);
     expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets Return keep the app open while a rented machine costs money", () => {
+    const { buttons, defaultId, cancelId } = quitDialog(0, { machines: 1, hourlyUsd: 4.36 });
+    expect(buttons[defaultId]).toBe("Cancel");
+    expect(cancelId).toBe(1);
+    const tasks = quitDialog(2);
+    expect(tasks.buttons[tasks.defaultId]).toBe("Quit");
+  });
+
+  it("asks when nobody knows whether a machine is open", () => {
+    const { confirmation, ask } = setup({
+      workingTaskCount: () => 0,
+      rentedMachines: () => {
+        throw new Error("database is locked");
+      },
+    });
+    confirmation.confirmQuit();
+    expect(ask).toHaveBeenCalledWith(0, expect.objectContaining({ unknown: true }));
+    const text = quitConfirmationText(0, { machines: 0, hourlyUsd: 0, unknown: true });
+    expect(text.detail).toContain("can't read its list");
   });
 
   it("words the question for one task and for several", () => {

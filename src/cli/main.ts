@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 
+import { roomUsage, roomCommand } from "./room-command";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import { Methods } from "../electron/control-plane/protocol";
+import type { SessionHandoffExportResult, SessionHandoffImportResult } from "../shared/types";
 import {
   WEB_USAGE,
   formatBrowserAppStatus,
@@ -86,6 +88,13 @@ interface CommandContext {
 }
 
 const VALUE_FLAGS = new Set([
+  // cowork handoff
+  "--task",
+  "--out",
+  "--environment",
+  "--agent",
+  "--expect-review",
+  "--apply-checkout",
   // cowork pact
   "--domain",
   "--card-url",
@@ -232,6 +241,19 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         return configCommand(ctx);
       case "daemon":
         return await daemon(ctx);
+      case "room": {
+        if (!hasFlag(parsed, "--remote") || parsed.rest.length < 2) return usageError(roomUsage);
+        const client = await connectedClient(ctx);
+        try {
+          const payload = await roomCommand(parsed.rest, (method, params) =>
+            client.request(method, params, 15000),
+          );
+          printLinesOrJson(ctx, payload, [JSON.stringify(payload, null, 2)]);
+          return 0;
+        } finally {
+          client.close();
+        }
+      }
       case "workspace":
       case "workspaces":
         return await workspace(ctx);
@@ -1483,7 +1505,7 @@ async function handoffCommand(ctx: CommandContext): Promise<number> {
   const exportUsage =
     "Usage: cowork handoff export <managedSessionId> | --task <taskId> [--out <dir in workspace>]";
   const importUsage =
-    "Usage: cowork handoff import <package dir in .cowork/handoffs/> --environment <environmentId> [--agent <agentId>] [--title <title>] [--message <text>] [--dry-run]";
+    "Usage: cowork handoff import <package dir in .cowork/handoffs/> --environment <environmentId> [--agent <agentId>] [--title <title>] [--message <text>] [--dry-run | --expect-review <digest> [--apply-checkout <branch>]]";
   if (sub === "export") {
     const sessionId = ctx.parsed.rest[1];
     const taskId = getFlag(ctx.parsed, "--task");
@@ -1491,18 +1513,26 @@ async function handoffCommand(ctx: CommandContext): Promise<number> {
     const targetDir = getFlag(ctx.parsed, "--out");
     const client = await connectedClient(ctx);
     try {
-      const result = (await client.request(Methods.MANAGED_SESSION_EXPORT_HANDOFF, {
-        ...(sessionId ? { sessionId } : { taskId }),
-        ...(targetDir ? { targetDir: path.resolve(targetDir) } : {}),
-      })) as Payload;
+      const result = await client.request<SessionHandoffExportResult>(
+        Methods.MANAGED_SESSION_EXPORT_HANDOFF,
+        {
+          ...(sessionId ? { sessionId } : { taskId }),
+          ...(targetDir ? { targetDir: path.resolve(targetDir) } : {}),
+        },
+      );
       const warnings = Array.isArray(result.warnings) ? (result.warnings as string[]) : [];
       printLinesOrJson(ctx, result, [
         `Exported handoff package ${String(result.packageId)}`,
         `  manifest: ${String(result.manifestPath)}`,
         `  files copied: ${String(result.artifactsCopied)}`,
+        ...(result.files ?? []).map(
+          (file) => `    ${JSON.stringify(file.path)} · ${file.size} bytes · ${file.sha256}`,
+        ),
+        ...(result.manifestChecksum ? [`  manifest SHA-256: ${result.manifestChecksum}`] : []),
         ...warnings.map((warning) => `  note: ${warning}`),
+        "The original session stays here. Keep it until you check the destination receipt.",
         "Copy the package folder into the target workspace's .cowork/handoffs/ and run:",
-        `  cowork handoff import <path>/${String(result.packageId)} --environment <environmentId>`,
+        `  cowork handoff import <path>/${String(result.packageId)} --environment <environmentId> --dry-run`,
       ]);
       return 0;
     } finally {
@@ -1513,34 +1543,76 @@ async function handoffCommand(ctx: CommandContext): Promise<number> {
     const manifestPath = ctx.parsed.rest[1];
     const environmentId = getFlag(ctx.parsed, "--environment");
     if (!manifestPath || !environmentId) return usageError(importUsage);
+    const expectedReviewDigest = getFlag(ctx.parsed, "--expect-review");
+    const applyCheckout = getFlag(ctx.parsed, "--apply-checkout");
+    if (hasFlag(ctx.parsed, "--apply-checkout") && (!applyCheckout || !expectedReviewDigest))
+      return usageError(importUsage);
+    const dryRun = hasFlag(ctx.parsed, "--dry-run");
+    if (
+      hasFlag(ctx.parsed, "--expect-review") &&
+      (dryRun || !expectedReviewDigest || !/^[0-9a-f]{64}$/.test(expectedReviewDigest))
+    )
+      return usageError(importUsage);
     const agentId = getFlag(ctx.parsed, "--agent");
     const title = getFlag(ctx.parsed, "--title");
     const message = getFlag(ctx.parsed, "--message");
     const client = await connectedClient(ctx);
     try {
-      const dryRun = hasFlag(ctx.parsed, "--dry-run");
-      const result = (await client.request(Methods.MANAGED_SESSION_IMPORT_HANDOFF, {
-        manifestPath: path.resolve(manifestPath),
-        environmentId,
-        ...(agentId ? { agentId } : {}),
-        ...(title ? { title } : {}),
-        ...(message ? { message } : {}),
-        ...(dryRun ? { dryRun: true } : {}),
-      })) as Payload;
-      const session = (result.session || {}) as Payload;
-      const restored = Array.isArray(result.restoredPaths)
-        ? (result.restoredPaths as string[])
-        : [];
-      const skipped = Array.isArray(result.skipped) ? (result.skipped as string[]) : [];
+      const result = await client.request<SessionHandoffImportResult>(
+        Methods.MANAGED_SESSION_IMPORT_HANDOFF,
+        {
+          manifestPath: path.resolve(manifestPath),
+          environmentId,
+          ...(agentId ? { agentId } : {}),
+          ...(title ? { title } : {}),
+          ...(message ? { message } : {}),
+          ...(dryRun ? { dryRun: true } : {}),
+          ...(expectedReviewDigest ? { expectedReviewDigest } : {}),
+          ...(applyCheckout ? { applyCheckout } : {}),
+        },
+      );
+      const { review, receipt, skipped, restoredPaths: restored } = result;
       printLinesOrJson(ctx, result, [
         dryRun
           ? `Dry run of handoff ${String(result.packageId)}: nothing was written`
-          : `Continued handoff ${String(result.packageId)} as managed session ${String(session.id)}`,
+          : `Continued handoff ${String(result.packageId)} as managed session ${String(result.session?.id)}`,
+        ...(review
+          ? [
+              `  original: workspace ${JSON.stringify(review.sourceWorkspaceId)} · task ${JSON.stringify(review.sourceTaskId)}`,
+              `  destination: workspace ${review.destination.workspaceId} · environment ${review.destination.environmentId} v${review.destination.environmentRevision} · agent ${review.destination.agentId} v${review.destination.agentVersion}`,
+              `  manifest SHA-256: ${review.manifestChecksum}`,
+            ]
+          : []),
+        ...(review?.checkout
+          ? [
+              `  selected edits from ${review.checkout.branch} · base ${review.checkout.base} · source HEAD ${review.checkout.head}`,
+              `  ${dryRun ? "target" : "applied as local edits"} · ${review.checkout.targetBranch} ${result.checkoutRoot ? JSON.stringify(result.checkoutRoot) : ""}`,
+              ...review.checkout.files.map(
+                (file) => `    ${JSON.stringify(file.path)} · ${file.size} bytes · ${file.sha256}`,
+              ),
+              ...(result.checkoutDiff ? [result.checkoutDiff] : []),
+            ]
+          : []),
         `  files ${dryRun ? "to restore" : "restored"}: ${restored.length}`,
-        ...restored.map((entry) => `    ${entry}`),
-        ...skipped.map((entry) => `  not restored: ${entry}`),
-        "The checksum only detects damage; who exported the package is not verified.",
-        "Approvals the earlier session was waiting for are not granted; the new session asks again.",
+        ...(review
+          ? review.files.map(
+              (file) =>
+                `    ${file.alreadyPresent ? "unchanged" : dryRun ? "copy" : "copied"} · ${JSON.stringify(file.path)} · ${file.size} bytes · ${file.sha256}`,
+            )
+          : restored.map((entry) => `    ${JSON.stringify(entry)}`)),
+        ...skipped.map((entry) => `  skipped: ${JSON.stringify(entry)}`),
+        ...(dryRun && review
+          ? [
+              `To import exactly this plan, replace --dry-run with --expect-review ${review.reviewDigest}${review.checkout ? " --apply-checkout " + review.checkout.targetBranch : ""}`,
+            ]
+          : []),
+        ...(receipt
+          ? [
+              `Destination receipt ${receipt.status} · ${new Date(receipt.recordedAt).toISOString()} · task ${receipt.taskId} · review ${receipt.reviewDigest}`,
+            ]
+          : []),
+        "Keep the original until the destination receipt matches. The checksum cannot verify the sender.",
+        "Check the destination separately. Rerun tests there and review pending approvals again.",
       ]);
       return 0;
     } finally {
@@ -2560,6 +2632,7 @@ function usage(): void {
       "  cowork doctor",
       "  cowork login --token <token> [--url ws://127.0.0.1:18789]",
       "  cowork daemon start [--background]",
+      "  " + roomUsage,
       "  cowork workspace list",
       "  cowork workspace create [path]",
       '  cowork run "task prompt" [--cwd <path>] [--workspace-id <id>] [--access-profile <id>] [--permission-mode <mode>] [--provider <type>] [--model <id>] [--effort <level>] [--context-window <tokens>] [--max-output-tokens <tokens>] [--replay-reasoning] [--trajectory <file>] [--detach] [--force] [--exit-on-input] [--no-step-limit] [--keep-background] [--timeout-ms <ms>]',
@@ -2579,7 +2652,7 @@ function usage(): void {
       "  cowork providers fallback list|add|remove",
       "  cowork sessions list|show|export|rename|archive|delete|prune",
       "  cowork handoff export <managedSessionId> | --task <taskId> [--out <dir>]",
-      "  cowork handoff import <package> --environment <environmentId> [--agent <agentId>] [--dry-run]",
+      "  cowork handoff import <package> --environment <environmentId> [--agent <agentId>] [--dry-run | --expect-review <digest>]",
       "  cowork drill interrupt <fixture> [--live [--workspace <id>] [--check]] [--json]",
       "  cowork logs latest|tail|grep",
       "  cowork tools list|info|enable|disable",

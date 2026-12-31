@@ -1839,6 +1839,7 @@ export class ShellTools {
       env?: Record<string, string>;
       signal?: AbortSignal;
       authorizeDispatch?: () => Promise<void>;
+      verifyShellContext?: () => Promise<void>;
     },
   ): Promise<RunCommandResult> {
     const { cwd, policies, beforeEffect, networkApproved } = await this.authorizeCommand(
@@ -2273,9 +2274,14 @@ export class ShellTools {
       timeout?: number;
       env?: Record<string, string>;
       signal?: AbortSignal;
+      verifyShellContext?: () => Promise<void>;
     },
   ): Promise<RunCommandResult> {
-    const verificationCommandKey = this.getVerificationCommandKey(command, cwd);
+    // A check attesting to a specific checkout must execute itself. A concurrent build
+    // with an identical command and working directory may have read an older revision.
+    const verificationCommandKey = options?.verifyShellContext
+      ? null
+      : this.getVerificationCommandKey(command, cwd);
     let ownedVerification: { startedAt: number } | undefined;
     if (verificationCommandKey) {
       const reused = await this.waitForVerificationCommandResult(verificationCommandKey);
@@ -2286,6 +2292,7 @@ export class ShellTools {
     const validateEffect = beforeEffect;
     beforeEffect = async () => {
       try {
+        await options?.verifyShellContext?.();
         await validateEffect();
       } catch (error) {
         if (
@@ -2707,6 +2714,10 @@ export class ShellTools {
             LANG: process.env.LANG || "en_US.UTF-8",
             TERM: process.env.TERM || "xterm-256color",
             TMPDIR: process.env.TMPDIR || "/tmp",
+            // `bash -c` reads ~/.bashrc when its stdin is a socket, as Node's pipes are, and it
+            // is the outermost shell: it takes that for a remote login. Keys exported there
+            // would reach the command, and a tool only on that PATH would look installed.
+            SHLVL: "1",
             ...env,
           };
     // Nobody is at a terminal to answer prompts; explicit options.env values win.

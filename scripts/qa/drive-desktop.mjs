@@ -21,8 +21,13 @@
 //              is the newest. All are in the sidebar when the steps start
 //   profile    folder of the throwaway profile
 //   model      the local scripted model. `model.reply = ({ messages, tools }) => "text"` or a
-//              message with tool_calls; `model.requests` lists what the app sent
-//   relaunch() quits and starts the app again on the same profile; returns the new { page, app }
+//              message with tool_calls, or a promise of a message to hold the answer back;
+//              `model.requests` lists what the app sent. `model.plan` is the text of the plan's
+//              one step: name the files it writes, or the step gets no tools for writing. While
+//              `model.refuse = { status, headers, body }` is set, every request gets that error
+//   relaunch() quits and starts the app again on the same profile; returns the new { page, app }.
+//              relaunch({ crash: true }) kills it at once instead, as a crash of the computer does;
+//              `whileClosed` runs before it starts again. Pass standby: true for a separate disposable profile.
 //
 // Options: --sessions=1 (how many finished sessions to start with, 0 for an empty app),
 // --theme=warm|calm|terminal, --mode=light|dark, --size=1440x900, --app=<another built checkout>,
@@ -31,6 +36,7 @@
 // The window stays hidden, no account or real profile is used, and nothing leaves the machine
 // unless a step does it.
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import { createRequire } from "node:module";
@@ -85,14 +91,14 @@ export function readOptions(argv) {
 }
 
 /** The assistant message for one request: a one-step plan, or whatever the steps file scripts. */
-export function answer(body, reply) {
+export function answer(body, reply, plan = "Do the task.") {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const tools = (body.tools ?? []).map((tool) => tool?.function?.name).filter(Boolean);
   if (JSON.stringify(messages).toLowerCase().includes("create an execution plan")) {
-    const step = { id: "1", description: "Do the task.", kind: "primary", status: "pending" };
+    const step = { id: "1", description: plan, kind: "primary", status: "pending" };
     return {
       role: "assistant",
-      content: JSON.stringify({ description: "Do the task.", steps: [step] }),
+      content: JSON.stringify({ description: plan, steps: [step] }),
     };
   }
   const scripted = reply({ messages, tools });
@@ -101,7 +107,7 @@ export function answer(body, reply) {
 
 /** A local OpenAI-compatible model. */
 export async function startModel() {
-  const model = { requests: [], reply: () => "Done." };
+  const model = { requests: [], reply: () => "Done.", refuse: null, names: [MODEL] };
   const server = http.createServer(async (request, response) => {
     const json = (status, body) => {
       response.writeHead(status, { "Content-Type": "application/json" });
@@ -109,14 +115,19 @@ export async function startModel() {
     };
     try {
       if (request.url === "/v1/models")
-        return json(200, { data: [{ id: MODEL, object: "model" }] });
+        return json(200, { data: model.names.map((id) => ({ id, object: "model" })) });
       if (request.url !== "/v1/chat/completions")
         return json(404, { error: { message: "Not found" } });
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       model.requests.push(body);
-      const message = answer(body, model.reply);
+      if (model.refuse) {
+        for (const [name, value] of Object.entries(model.refuse.headers ?? {}))
+          response.setHeader(name, value);
+        return json(model.refuse.status, model.refuse.body);
+      }
+      const message = await answer(body, model.reply, model.plan);
       return json(200, {
         id: `chatcmpl-${model.requests.length}`,
         object: "chat.completion",
@@ -176,6 +187,7 @@ function seedProfile({ root, profile, theme, mode, sessions, baseUrl }) {
         prompt: title,
         status: "completed",
         source: "local",
+        promptProvenance: "user_typed",
       });
       const at = Date.now() - age * 60_000;
       const said = [
@@ -224,6 +236,9 @@ async function launch({ electron, root, home, profile, size, notifications, onPa
       PATH: process.env.PATH,
       TMPDIR: os.tmpdir(),
       SystemRoot: process.env.SystemRoot || "",
+      // Linux only: the screen to draw on.
+      ...(process.env.DISPLAY && { DISPLAY: process.env.DISPLAY }),
+      ...(process.env.XAUTHORITY && { XAUTHORITY: process.env.XAUTHORITY }),
       NODE_ENV: "production",
       COWORK_USER_DATA_DIR: profile,
       COWORK_DISABLE_OS_KEYCHAIN: "1",
@@ -253,7 +268,11 @@ async function launch({ electron, root, home, profile, size, notifications, onPa
       main.setContentSize(width, height);
     }, size);
     // The sidebar fills before the main area does, so wait for the message box too.
-    await page.locator(".main-body textarea, .main-body [contenteditable=true]").first().waitFor();
+    // After a restart the app opens the last session, whose box is outside the main body.
+    await page
+      .locator(".main-body textarea, .main-body [contenteditable=true], .input-textarea")
+      .first()
+      .waitFor();
     return { app, page };
   } catch (error) {
     // The caller never sees this app, so close it here.
@@ -293,13 +312,23 @@ async function main() {
   const model = await startModel();
   const errors = [];
   let current;
-  const open = async () => {
+  const open = async (standby = false) => {
+    const activeProfile = standby ? path.join(profile, "qa-standby") : profile;
+    if (standby && !fs.existsSync(activeProfile)) {
+      fs.mkdirSync(path.join(activeProfile, "home"), { recursive: true });
+      process.env.COWORK_USER_DATA_DIR = activeProfile;
+      try {
+        seedProfile({ root, profile: activeProfile, theme, mode, sessions: 0, baseUrl: model.baseUrl });
+      } finally {
+        process.env.COWORK_USER_DATA_DIR = profile;
+      }
+    }
     const onPageError = (error) => errors.push(String(error));
     current = await launch({
       electron,
       root,
-      home,
-      profile,
+      home: standby ? path.join(activeProfile, "home") : home,
+      profile: activeProfile,
       size,
       notifications,
       onPageError,
@@ -311,7 +340,31 @@ async function main() {
     const file = path.join(shots, `${name}.png`);
     await current.page.evaluate(() => document.fonts.ready.then(() => {}));
     // A hidden window does not advance CSS transitions, so finish them first.
-    await current.page.screenshot({ path: file, animations: "disabled" });
+    const zoomed = await current.app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().some((window) =>
+        window.webContents.getURL().includes("/renderer/index.html") &&
+        Math.abs(window.webContents.getZoomFactor() - 1) > 0.001,
+      ),
+    );
+    if (zoomed) {
+      // Playwright's CSS viewport clips the edges of a zoomed Electron window.
+      await current.page.evaluate(() => {
+        for (const animation of document.getAnimations()) {
+          if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
+        }
+      });
+      // Wait until Electron has painted a newly focused control or text edit.
+      await delay(80);
+      const bytes = await current.app.evaluate(async ({ BrowserWindow }) => {
+        const main = BrowserWindow.getAllWindows().find((window) =>
+          window.webContents.getURL().includes("/renderer/index.html"),
+        );
+        return (await main.webContents.capturePage()).toPNG();
+      });
+      fs.writeFileSync(file, bytes);
+    } else {
+      await current.page.screenshot({ path: file, animations: "disabled" });
+    }
     console.log(`Saved ${file}`);
   };
   try {
@@ -324,12 +377,23 @@ async function main() {
       baseUrl: model.baseUrl,
     });
     await open();
-    if (sessions) await current.page.locator("[data-task-id]").first().waitFor();
-    const relaunch = async () => {
-      // Quitting right after a session finishes can bring it back as one to resume.
-      await delay(1000);
-      await closeDisposableDesktop(current.app);
-      return open();
+    // Below 900px wide the sidebar is closed and its sessions are icons in the rail.
+    if (sessions) {
+      await current.page.locator("[data-task-id], [data-strip-item]").first().waitFor();
+    }
+    const relaunch = async ({ crash = false, whileClosed, standby = false } = {}) => {
+      if (crash) {
+        const child = current.app.process();
+        const exited = once(child, "exit");
+        child.kill("SIGKILL");
+        await exited;
+      } else {
+        // Quitting right after a session finishes can bring it back as one to resume.
+        await delay(1000);
+        await closeDisposableDesktop(current.app);
+      }
+      await whileClosed?.();
+      return open(standby);
     };
     try {
       await run({ ...current, model, profile, relaunch, seeded, shot });
@@ -338,12 +402,17 @@ async function main() {
       throw error;
     }
     assert.deepEqual(errors, [], "The page threw errors");
-    console.log("Steps passed");
   } finally {
-    await current?.app.close().catch(() => {});
-    await model.close();
-    fs.rmSync(profile, { recursive: true, force: true });
+    try {
+      if (current && current.app.process().exitCode === null && !current.app.process().signalCode) {
+        await closeDisposableDesktop(current.app);
+      }
+    } finally {
+      await model.close();
+      fs.rmSync(profile, { recursive: true, force: true });
+    }
   }
+  console.log("Steps passed");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

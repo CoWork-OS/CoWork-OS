@@ -419,6 +419,9 @@ export const STORAGE_UNITS = {
     "findLatestByPath",
     { readonly: true },
   ),
+  artifact_move: storeUnit((db: Database.Database) => new ArtifactStore(db), "move", {
+    readonly: false,
+  }),
   annotation_create: storeUnit((db: Database.Database) => new AnnotationStore(db), "create", {
     readonly: false,
   }),
@@ -815,6 +818,11 @@ export const STORAGE_UNITS = {
   worktreeInfo_update: storeUnit((db: Database.Database) => new WorktreeInfoStore(db), "update", {
     readonly: false,
   }),
+  worktreeInfo_updateRepository: storeUnit(
+    (db: Database.Database) => new WorktreeInfoStore(db),
+    "updateRepository",
+    { readonly: false },
+  ),
   worktreeInfo_delete: storeUnit((db: Database.Database) => new WorktreeInfoStore(db), "delete", {
     readonly: false,
   }),
@@ -1385,6 +1393,21 @@ export const STORAGE_UNITS = {
     "findStartedTaskIds",
     { readonly: true },
   ),
+  task_findSideSessions: storeUnit(
+    (db: Database.Database) => new TaskStore(db),
+    "findSideSessions",
+    { readonly: true },
+  ),
+  task_findHandoffs: storeUnit((db: Database.Database) => new TaskStore(db), "findHandoffs", {
+    readonly: true,
+  }),
+  task_findGitHubSessions: storeUnit(
+    (db: Database.Database) => new TaskStore(db),
+    "findGitHubSessions",
+    {
+      readonly: true,
+    },
+  ),
   task_delete: storeUnit((db: Database.Database) => new TaskStore(db), "delete", {
     readonly: false,
   }),
@@ -1477,6 +1500,11 @@ export const STORAGE_UNITS = {
   workspace_delete: storeUnit((db: Database.Database) => new WorkspaceStore(db), "delete", {
     readonly: false,
   }),
+  workspace_removalBlockers: storeUnit(
+    (db: Database.Database) => new WorkspaceStore(db),
+    "removalBlockers",
+    { readonly: true },
+  ),
   workspace_removeWithHistory: storeUnit(
     (db: Database.Database) => new WorkspaceStore(db),
     "removeWithHistory",

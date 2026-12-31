@@ -1,7 +1,13 @@
-import { useEffect, useState } from "react";
-import { File } from "lucide-react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
+import type { LibraryPosition } from "../hooks/usePaneNavigation";
+import { MessageSquarePlus, MoreHorizontal } from "lucide-react";
+import { isTempWorkspaceId } from "../../shared/types";
 import { ipcErrorMessage } from "../utils/ipc-error-message";
-import { formatSize, formatDate } from "./file-hub-format";
+import { formatSize } from "./file-hub-format";
+import { useFileActionMenu } from "./FileActionMenu";
+import { groupByPeriod, libraryFileTime } from "./library/library-dates";
+import { LibraryArtifactTile } from "./library/LibraryFileTile";
+import { TruncatedText } from "./TruncatedText";
 import type {
   LibraryArtifactCursor,
   LibraryArtifactFile,
@@ -15,10 +21,17 @@ export interface LibraryArtifactActions {
 }
 
 interface ArtifactListProps extends LibraryArtifactActions {
+  sourceLabels?: ReadonlyMap<string, string>;
+  returnTo?: LibraryPosition["output"];
   workspaceId?: string;
   query: string;
+  /** The project a new session starts in: empty without one, left out when the file decides. */
   destinationName?: string;
   onPreview: (file: LibraryArtifactFile) => void;
+  /** Shown instead of the list when there is nothing in it. */
+  empty: ReactNode;
+  /** Shown under a complete list. */
+  footer?: ReactNode;
 }
 
 /** Older Recent rows can predate the workspace and task labels in the output index. */
@@ -33,50 +46,133 @@ export function isLibraryArtifactFile(file: UnifiedFile): file is LibraryArtifac
   );
 }
 
+/** Attaches a saved file to the draft of a new session, and says so when that fails. */
+function useArtifactDraft(
+  file: LibraryArtifactFile,
+  onUseArtifact: LibraryArtifactActions["onUseArtifact"],
+) {
+  const [preparing, setPreparing] = useState(false);
+  const [error, setError] = useState("");
+  async function attach() {
+    if (!onUseArtifact || preparing) return;
+    setPreparing(true);
+    setError("");
+    try {
+      await onUseArtifact(file);
+    } catch (reason) {
+      setError(
+        ipcErrorMessage(reason) ||
+          "This file could not be attached. Open its session to review the output.",
+      );
+    } finally {
+      setPreparing(false);
+    }
+  }
+  return { preparing, error, setError, attach };
+}
+
 export function LibraryArtifactRow({
   file,
+  time = libraryFileTime(file.modifiedAt),
   destinationName,
   onPreview,
   onOpenSourceTask,
   onUseArtifact,
+  sourceLabels,
 }: Pick<
   ArtifactListProps,
-  "onPreview" | "onOpenSourceTask" | "onUseArtifact" | "destinationName"
+  "onPreview" | "onOpenSourceTask" | "onUseArtifact" | "destinationName" | "sourceLabels"
 > & {
   file: LibraryArtifactFile;
+  time?: string;
 }) {
-  const { taskId, taskTitle, workspaceId, workspaceName, workspacePath } = file.metadata;
+  const { taskId, taskTitle, workspaceId, workspaceName, workspacePath, artifactId } =
+    file.metadata;
+  const identity = sourceLabels?.get(taskId);
+  const session = taskTitle || "Untitled session";
+  // A session without a project works in a scratch folder. Its name says nothing.
+  const project = isTempWorkspaceId(workspaceId) ? "" : workspaceName || workspaceId;
+  const destination = destinationName ?? project;
+  const draft = useArtifactDraft(file, onUseArtifact);
+  const { openFileActionMenu, openFileActionMenuAt, menu } = useFileActionMenu({});
+  const extras = {
+    artifactId,
+    onError: (error: unknown) =>
+      draft.setError(ipcErrorMessage(error) || "This file could not be opened."),
+    items: [
+      {
+        label: "Use in a new session",
+        detail: destination ? `In ${destination}` : "Without a project",
+        icon: <MessageSquarePlus size={14} aria-hidden="true" />,
+        disabled: !onUseArtifact || draft.preparing,
+        onSelect: () => void draft.attach(),
+      },
+    ],
+  };
   return (
-    <div className="library-output-row">
+    <div
+      className="library-row library-output-row"
+      data-library-row={file.id}
+      onContextMenu={(event) => openFileActionMenu(event, file.path, extras)}
+    >
+      <LibraryArtifactTile file={file} />
+      <div className="library-row-text">
+        {/* Its hit area is the whole row (see the stylesheet). */}
+        <button
+          type="button"
+          data-library-control="preview"
+          className="library-row-open library-output-preview"
+          onClick={() => onPreview(file)}
+          aria-label={`Preview ${file.name} from ${session}${project ? ", " + project : ""}${identity ? ", " + identity : ""}`}
+          title={`${file.path}\n${formatSize(file.size)}`}
+        >
+          <TruncatedText text={file.name} mode="middle" title={null} />
+        </button>
+        <span className="library-row-detail">
+          <button
+            type="button"
+            data-library-control="source"
+            className="library-output-session"
+            disabled={!onOpenSourceTask}
+            aria-label={`Open session ${session}`}
+            title={onOpenSourceTask ? `Open session: ${session}` : session}
+            onClick={() => onOpenSourceTask?.(taskId)}
+          >
+            {session}
+          </button>
+          {project && (
+            <span className="library-output-project" title={workspacePath}>
+              {project}
+            </span>
+          )}
+          {identity && <span>{identity}</span>}
+        </span>
+      </div>
+      <time className="library-row-time" dateTime={new Date(file.modifiedAt).toISOString()}>
+        {draft.preparing ? "Attaching…" : time}
+      </time>
       <button
         type="button"
-        className="library-output-preview"
-        onClick={() => onPreview(file)}
-        aria-label={`Preview ${file.name} from ${taskTitle || taskId}, ${workspaceName || workspaceId}`}
-        title={file.path}
+        data-library-control="menu"
+        className="library-row-menu"
+        aria-haspopup="menu"
+        aria-label={`More actions for ${file.name}`}
+        title="More actions"
+        onClick={(event) => openFileActionMenuAt(event.currentTarget, file.path, extras)}
       >
-        <File size={16} aria-hidden="true" />
-        <span className="library-output-details">
-          <strong>{file.name}</strong>
-          <span>
-            <span title={workspacePath}>Workspace · {workspaceName || workspaceId}</span>
-            <span>Task · {taskTitle || taskId}</span>
-            <span>
-              {formatSize(file.size)} · {formatDate(file.modifiedAt)}
-            </span>
-          </span>
-        </span>
+        <MoreHorizontal size={16} aria-hidden="true" />
       </button>
-      <LibraryArtifactControls
-        file={file}
-        destinationName={destinationName}
-        onOpenSourceTask={onOpenSourceTask}
-        onUseArtifact={onUseArtifact}
-      />
+      {draft.error && (
+        <div className="library-output-error" role="alert">
+          {draft.error}
+        </div>
+      )}
+      {menu}
     </div>
   );
 }
 
+/** The same actions as buttons, above an opened file. */
 export function LibraryArtifactControls({
   file,
   destinationName,
@@ -89,48 +185,33 @@ export function LibraryArtifactControls({
   showReuse?: boolean;
 }) {
   const { taskId, workspaceId, workspaceName } = file.metadata;
-  const [preparing, setPreparing] = useState(false);
-  const [error, setError] = useState("");
-  const destination = destinationName || workspaceName || workspaceId;
-  async function prepareDraft() {
-    if (!onUseArtifact || preparing) return;
-    setPreparing(true);
-    setError("");
-    try {
-      await onUseArtifact(file);
-    } catch (reason) {
-      setError(
-        ipcErrorMessage(reason) ||
-          "This artifact could not be attached. Open the source task to review the output.",
-      );
-    } finally {
-      setPreparing(false);
-    }
-  }
+  const { preparing, error, attach } = useArtifactDraft(file, onUseArtifact);
+  const destination = destinationName ?? (workspaceName || workspaceId);
+  const where = destination ? ` in ${destination}` : "";
   return (
     <>
       <div className="library-output-actions" role="group" aria-label={`Actions for ${file.name}`}>
         <button
           type="button"
           disabled={!onOpenSourceTask}
-          title={!onOpenSourceTask ? "Opening source tasks is unavailable here" : undefined}
+          title={!onOpenSourceTask ? "Sessions can't be opened from here" : undefined}
           onClick={() => onOpenSourceTask?.(taskId)}
         >
-          Open source task
+          Open session
         </button>
         {showReuse && (
           <button
             type="button"
             disabled={!onUseArtifact || preparing}
-            aria-label={`Use ${file.name} in a new task in ${destination}`}
+            aria-label={`Use ${file.name} in a new session${where}`}
             title={
               onUseArtifact
-                ? `Prepare a new task in ${destination}`
-                : "Creating a task with this file is unavailable here"
+                ? `Attach it to a new session${where}`
+                : "New sessions can't be started from here"
             }
-            onClick={() => void prepareDraft()}
+            onClick={() => void attach()}
           >
-            {preparing ? "Preparing draft…" : "Use in new task"}
+            {preparing ? "Attaching…" : "Use in a new session"}
           </button>
         )}
       </div>
@@ -144,12 +225,22 @@ export function LibraryArtifactControls({
 }
 
 /** The owner keys this list by workspace and query so every new search starts on the first page. */
-export function LibraryArtifactList({ workspaceId, query, ...actions }: ArtifactListProps) {
+export function LibraryArtifactList({
+  workspaceId,
+  query,
+  returnTo,
+  empty,
+  footer,
+  ...actions
+}: ArtifactListProps) {
   const [files, setFiles] = useState<LibraryArtifactFile[]>([]);
   const [cursor, setCursor] = useState<LibraryArtifactCursor>();
   const [nextCursor, setNextCursor] = useState<LibraryArtifactCursor | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [attempt, setAttempt] = useState(0);
+  const [restore] = useState(returnTo);
+  const groups = useMemo(() => groupByPeriod(files), [files]);
+  const headingId = useId();
 
   useEffect(() => {
     let active = true;
@@ -170,21 +261,45 @@ export function LibraryArtifactList({ workspaceId, query, ...actions }: Artifact
     };
   }, [workspaceId, query, cursor, attempt]);
 
+  // Reload only as far as the user browsed, stopping as soon as the exact
+  // artifact reappears. Never select another result by title or old index.
+  useEffect(() => {
+    if (
+      !restore ||
+      status !== "ready" ||
+      !files.length ||
+      !nextCursor ||
+      files.length > restore.index ||
+      files.some((file) => file.id === restore.id)
+    )
+      return;
+    setStatus("loading");
+    setCursor(nextCursor);
+  }, [restore, status, files, nextCursor]);
+
   return (
     <>
-      {files.map((file) => (
-        <LibraryArtifactRow key={file.id} file={file} {...actions} />
+      {groups.map((group, index) => (
+        <section key={group.period} aria-labelledby={`${headingId}-${index}`}>
+          <h2 className="library-period" id={`${headingId}-${index}`}>
+            {group.period}
+          </h2>
+          {group.files.map((file) => (
+            <LibraryArtifactRow key={file.id} file={file} {...actions} />
+          ))}
+        </section>
       ))}
       {status === "loading" && (
-        <div className="library-output-status" role="status">
-          Loading artifacts…
+        <div className="library-status loading-note" role="status">
+          Loading files…
         </div>
       )}
       {status === "error" && (
-        <div className="library-output-status" role="alert">
-          Could not load {cursor ? "more artifacts" : "artifacts"}.
+        <div className="library-status" role="alert">
+          Could not load {cursor ? "more files" : "these files"}.
           <button
             type="button"
+            className="library-quiet-button"
             onClick={() => {
               setStatus("loading");
               setAttempt((value) => value + 1);
@@ -194,24 +309,22 @@ export function LibraryArtifactList({ workspaceId, query, ...actions }: Artifact
           </button>
         </div>
       )}
-      {status === "ready" && files.length === 0 && (
-        <div className="library-output-status" role="status">
-          {query ? "No artifacts match this filename." : "No task artifacts found."}
-        </div>
-      )}
+      {status === "ready" && files.length === 0 && empty}
       {status === "ready" && nextCursor && (
-        <div className="library-output-status">
+        <div className="library-status">
           <button
             type="button"
+            className="library-quiet-button"
             onClick={() => {
               setStatus("loading");
               setCursor(nextCursor);
             }}
           >
-            Load more artifacts
+            Show older files
           </button>
         </div>
       )}
+      {status === "ready" && files.length > 0 && !nextCursor && footer}
     </>
   );
 }

@@ -5,15 +5,23 @@ import type {
   TaskEvent,
   TaskFollowUpInput,
 } from "../../shared/types";
-import { isAutomatedTaskLike } from "../../shared/automated-task-detection";
+import { continuesAfterTurn } from "../../shared/automated-task-detection";
 import { formatAgentNoticeMessage } from "../../shared/runtime-notice-message";
 
 /**
  * Runtime notices (a finished background process or spawned child agent, a watchdog steering
- * note) continue the current conversation; they are not a handoff from another agent.
+ * note, a watched pull request that needs work, a usage limit that is over, messages from a film's
+ * crew) continue the current conversation; they are not a handoff from another agent.
  */
 export function isRuntimeNotice(kind: unknown): kind is RuntimeNotificationKind {
-  return kind === "background_process" || kind === "agent_output" || kind === "watchdog";
+  return (
+    kind === "background_process" ||
+    kind === "agent_output" ||
+    kind === "watchdog" ||
+    kind === "pull_request" ||
+    kind === "usage_limit" ||
+    kind === "studio"
+  );
 }
 
 export function isFreshAgentHandoff(
@@ -31,18 +39,7 @@ export function runningTurnUpdateText(
     : `USER UPDATE: ${input.message}`;
 }
 
-/**
- * A finished turn does not end a root conversation (Desktop, gateway, bot or a headless
- * client): a later message opens a new turn. A child agent, an automation run and a one-shot
- * CLI run end with their turn.
- */
-export function continuesAfterTurn(task: Task): boolean {
-  return (
-    !task.parentTaskId &&
-    !isAutomatedTaskLike(task) &&
-    task.agentConfig?.cli?.owner !== "cowork-run"
-  );
-}
+export { continuesAfterTurn };
 
 export type BackgroundCompletionDropReason =
   | "task_missing"

@@ -306,12 +306,7 @@ try {
       ["Library", ".calm-library"],
       ["Build", ".calm-build"],
     ]) {
-      const button = page.locator(`.sidebar-rail button[aria-label="${name}"]`);
-      if (await button.count()) await button.click();
-      else {
-        await page.locator('.sidebar-rail button[aria-label="More"]').click();
-        await page.getByRole("menuitem", { name, exact: true }).click();
-      }
+      await page.locator(`.sidebar-rail button[aria-label="${name}"]`).click();
       await page.locator(selector).waitFor();
       results.checks.push(`production lazy ${name} view loads through navigation`);
     }
@@ -345,8 +340,8 @@ try {
     await page.locator('.sidebar-rail button[aria-label="Home"]').click();
     await page.getByRole("button", { name: "Large diagram", exact: true }).click();
     await page.locator(".mermaid-diagram").waitFor();
-    // Home returns to the current conversation; New session actually deselects
-    // it and unmounts its history while retaining the workspace.
+    // New session deselects the conversation and unmounts its history while
+    // retaining the workspace.
     await page.getByRole("button", { name: "New session", exact: true }).click();
     await page.waitForFunction(() => document.querySelectorAll(".mermaid-diagram").length === 0);
     assert.equal(

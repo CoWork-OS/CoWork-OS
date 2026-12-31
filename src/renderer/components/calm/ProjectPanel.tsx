@@ -439,7 +439,7 @@ function WorkspaceProjectPanel({ workspace, onOpenTask, onPickFolder }: ProjectP
         </button>
       </p>
     ) : (
-      <p className="project-panel-empty">Loading…</p>
+      <p className="project-panel-empty loading-note">Loading…</p>
     );
   } else if (overview === null) {
     body = (
@@ -491,7 +491,7 @@ function WorkspaceProjectPanel({ workspace, onOpenTask, onPickFolder }: ProjectP
         onPreview={setRevision}
       />
     ) : (
-      <p className="project-panel-empty">Loading…</p>
+      <p className="project-panel-empty loading-note">Loading…</p>
     );
   }
 

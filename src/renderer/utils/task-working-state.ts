@@ -1,5 +1,6 @@
 import { getTaskEventStatus } from "../../shared/task-event-status-map";
 import { isIdleFork } from "../../shared/task-status";
+import { checkoutHold } from "../../shared/checkout-continuation";
 import type { EventType, Task, TaskEvent } from "../../shared/types";
 import {
   deriveApprovalEventState,
@@ -15,9 +16,20 @@ const ACTIVE_WORK_SIGNAL_WINDOW_MS = 30_000;
  * The host still checks the current run identity and revision at delivery time.
  */
 export function getFollowUpHold(
-  task: Pick<Task, "status" | "outcomeReason" | "terminalStatus"> | null | undefined,
+  task:
+    | Pick<Task, "status" | "outcomeReason" | "terminalStatus" | "worktreeStatus">
+    | null
+    | undefined,
 ): string | null {
   if (!task) return null;
+  const checkout = checkoutHold(task);
+  // The host serializes an explicit follow-up behind its live auto-commit.
+  // Checks and all other holds still require a new action by the user.
+  if (
+    checkout &&
+    (task.worktreeStatus !== "committing" || task.outcomeReason === "worktree_check_pending")
+  )
+    return checkout;
   if (task.outcomeReason === "cancelling") return "Wait for the task to stop before sending.";
   if (
     task.outcomeReason === "tool_outcome_unknown" ||

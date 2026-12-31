@@ -121,6 +121,7 @@
 .bot-work-dialog .bot-work-menu-list button {
   display: grid;
   gap: 2px;
+  justify-content: start;
   justify-items: start;
   text-align: left;
   border: 0;

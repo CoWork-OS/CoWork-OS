@@ -192,7 +192,7 @@ export function AgentImportPanel({ workspaceId, compact, onImported }: AgentImpo
 
       {detections !== null && listed.length === 0 && (
         <p className="settings-description">
-          No Hermes Agent, OpenClaw, Claude Code or Cursor setup was found on this Mac.
+          No Hermes Agent, OpenClaw, Claude Code or Cursor setup was found on this computer.
         </p>
       )}
 

@@ -319,6 +319,21 @@
   outline-offset: 4px;
 }
 
+/* Loading */
+.video-lightbox-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.video-lightbox-loading-text {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.6);
+}
+
 /* Playback error */
 .video-lightbox-error {
   display: flex;

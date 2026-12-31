@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink, FolderOpen, ZoomIn } from "lucide-react";
 import type { FileViewerResult } from "../../electron/preload";
+import { showInFileManagerLabel } from "../utils/file-manager-label";
 import "./artifact-viewers.css";
 import {
   describeSlideElement,
@@ -222,7 +223,7 @@ export function PresentationViewer({
                   type="button"
                   className="presentation-viewer-icon-btn"
                   onClick={onShowInFinder}
-                  title="Show in Finder"
+                  title={showInFileManagerLabel()}
                 >
                   <FolderOpen size={16} />
                 </button>

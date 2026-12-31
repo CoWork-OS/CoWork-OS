@@ -107,6 +107,8 @@ export function mergeSidebarTaskSummariesWithExisting(
       agentConfig: existing.agentConfig
         ? { ...existing.agentConfig, ...summary.agentConfig }
         : summary.agentConfig,
+      // The list carries a shortened error, and only for failed sessions.
+      error: newerRun ? summary.error : (existing.error ?? summary.error),
       resultSummary: newerRun
         ? summary.resultSummary
         : (existing.resultSummary ?? summary.resultSummary),

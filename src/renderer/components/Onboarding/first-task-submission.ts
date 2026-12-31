@@ -1,11 +1,32 @@
 import { LLM_PROVIDER_TYPES, type LLMProviderType, type Workspace } from "../../../shared/types";
 
-type FirstTaskRoute = { providerType: LLMProviderType; modelKey: string };
+/** What runs the first task: a model CoWork is connected to, or the person's own Claude Code. */
+export type FirstTaskRoute =
+  | { providerType: LLMProviderType; modelKey: string }
+  | { runtime: "claude-code" };
+
 export function firstTaskRoute(config: {
   currentProvider: LLMProviderType;
   currentModel: string;
 }): FirstTaskRoute {
   return { providerType: config.currentProvider, modelKey: config.currentModel };
+}
+
+export function sameFirstTaskRoute(a?: FirstTaskRoute, b?: FirstTaskRoute): boolean {
+  if (!a || !b) return a === b;
+  if ("runtime" in a || "runtime" in b) return "runtime" in a && "runtime" in b;
+  return a.providerType === b.providerType && a.modelKey === b.modelKey;
+}
+
+function restoreRoute(route: unknown): FirstTaskRoute | undefined {
+  if (!route || typeof route !== "object") return;
+  const { runtime, providerType, modelKey } = route as Record<string, unknown>;
+  if (runtime === "claude-code") return { runtime };
+  const provider = LLM_PROVIDER_TYPES.find((type) => type === providerType);
+  if (!provider || typeof modelKey !== "string" || !modelKey.trim() || modelKey.length > 200) {
+    return;
+  }
+  return { providerType: provider, modelKey };
 }
 
 export type OnboardingExit =
@@ -67,21 +88,14 @@ function restoreDraft(storage?: DraftStore): FirstTaskDraft | undefined {
         (typeof workspaceId !== "string" || !workspaceId.trim() || workspaceId.length > 256))
     )
       return;
-    if (
-      route !== undefined &&
-      (!route ||
-        !LLM_PROVIDER_TYPES.includes(route.providerType) ||
-        typeof route.modelKey !== "string" ||
-        !route.modelKey.trim() ||
-        route.modelKey.length > 200)
-    )
-      return;
+    const restoredRoute = restoreRoute(route);
+    if (route !== undefined && !restoredRoute) return;
     return {
       prompt,
       workspaceId,
       submissionId,
       message: FIRST_TASK_UNCONFIRMED,
-      ...(route ? { route: { providerType: route.providerType, modelKey: route.modelKey } } : {}),
+      ...(restoredRoute ? { route: restoredRoute } : {}),
     };
   } catch {
     return;
@@ -222,11 +236,7 @@ export class FirstTaskSubmission {
       if (!command.workspaceId) this.remember({ ...this.saved!, temporaryWorkspace: workspace });
       const route = host.route ? await host.route() : command.route;
       if (!valid()) return failed(FIRST_TASK_WORKSPACE_CHANGED);
-      if (
-        command.route &&
-        (command.route.modelKey !== route?.modelKey ||
-          command.route.providerType !== route?.providerType)
-      ) {
+      if (command.route && !sameFirstTaskRoute(command.route, route)) {
         return failed(FIRST_TASK_ROUTE_CHANGED);
       }
       if (route) this.remember({ ...this.saved!, route });

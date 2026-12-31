@@ -67,6 +67,6 @@ describe("using a Library output in a draft", () => {
 
   it("honors the originating task's current read permissions", () => {
     const denied = { ...source, permissions: { ...source.permissions, read: false } };
-    expect(() => readArtifactForDraft(artifact, denied)).toThrow("workspace access");
+    expect(() => readArtifactForDraft(artifact, denied)).toThrow("project access");
   });
 });

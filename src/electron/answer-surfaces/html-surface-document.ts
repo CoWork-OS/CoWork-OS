@@ -39,7 +39,7 @@ const RESOURCE_HINT_REL =
  * Tag work uses the linear scanner in html-tags.ts: regexes over a 1 MB document with
  * many unclosed `<head` or `<link` openings take quadratic time and stall main.
  */
-function stripResourceHints(html: string): string {
+export function stripResourceHints(html: string): string {
   const hints = findOpeningTags(html, "link").filter((tag) => RESOURCE_HINT_REL.test(tag.text));
   if (hints.length === 0) return html;
   let result = "";

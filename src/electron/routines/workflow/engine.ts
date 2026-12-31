@@ -1,5 +1,6 @@
 import { RoutineWorkflowRepository } from "../routine-repository-facades";
 import { createHash, randomUUID } from "node:crypto";
+import { WORKFLOW_REVIEW_LINK_TTL_MS } from "../../../shared/routine-workflow";
 import type {
   RoutineWorkflowDefinition,
   RoutineWorkflowNode,
@@ -280,9 +281,29 @@ export class RoutineWorkflowEngine {
     approved: boolean;
     reviewDigest?: string;
     approvalId?: string;
+    linkedReviewUpdatedAt?: number;
   }): Promise<RoutineWorkflowRunRecord> {
     const run = await this.requireRun(input.runId);
     const step = await this.repository.getStep(input.stepId);
+    if (input.linkedReviewUpdatedAt !== undefined) {
+      // A linked decision is single-use, even when a delivery retry has identical text.
+      // Check the persisted time rather than accepting an expiry chosen by the browser.
+      if (
+        run.status !== "waiting_for_approval" ||
+        step?.status !== "waiting_for_approval" ||
+        step.runId !== run.id ||
+        !step.approvalId ||
+        !step.reviewDigest ||
+        input.approvalId !== step.approvalId ||
+        input.reviewDigest !== step.reviewDigest ||
+        input.linkedReviewUpdatedAt !== step.updatedAt ||
+        this.now() >= step.updatedAt + WORKFLOW_REVIEW_LINK_TTL_MS
+      ) {
+        throw new Error(
+          "This review link expired or changed. Open Activity for the current review.",
+        );
+      }
+    }
     if (
       run.status !== "waiting_for_approval" ||
       !step ||
@@ -304,9 +325,10 @@ export class RoutineWorkflowEngine {
       throw new Error("Workflow approval is no longer pending.");
     }
     if (
-      input.approvalId !== step.approvalId &&
-      (input.approvalId !== undefined ||
-        (step.operation === "chat.notify" && step.attemptCount > 0))
+      (input.approvalId !== step.approvalId &&
+        (input.approvalId !== undefined ||
+          (step.operation === "chat.notify" && step.attemptCount > 0))) ||
+      (input.reviewDigest !== undefined && input.reviewDigest !== step.reviewDigest)
     ) {
       throw new Error("The action review changed. Reload the current details before responding.");
     }

@@ -607,13 +607,17 @@ const DD_READ_OPERAND =
 // `"$@"` and `"${list[@]}"` expand to several words even inside quotes.
 const MULTI_WORD_EXPANSION = /\$\{?@|\[@\]/;
 
+// The output of a whole group goes to a file: `(dd if=a) >b`, `{ dd if=a; } >b`, `done >b`.
+const GROUP_OUTPUT =
+  /(?:[)}]|\b(?:done|fi|esac))\s*(?:\d*<?>|&>)(?!&[12]|>?\s*\/dev\/null(?![\w./-]))/;
+
 /**
  * The `dd` word of each `dd` that writes no file: no `of=`, no output redirected to a file, and
  * nothing in its arguments that could turn into either. Such a `dd` only prints what it reads,
  * as `cat` does.
  */
 function readOnlyDdSpans(command: string): Array<[number, number]> {
-  if (!/\bdd\b/.test(command)) return [];
+  if (!/\bdd\b/.test(command) || GROUP_OUTPUT.test(command)) return [];
   // `skip=$((offset + 6))` is always one number. Same length, so offsets still fit.
   const text = command.replace(/\$\(\([\w\s+*/%$-]*\)\)/g, (match) => "0".repeat(match.length));
   const tokens = tokenizeShell(text);
@@ -888,9 +892,19 @@ function runsListedCommand(command: string, names: Set<string>, fallback: RegExp
   return false;
 }
 
+/**
+ * `dd` and `reboot` where they can be the program. In code `dd` is often a variable, as in
+ * `dd=sqrt(x)`, `2*dd*y` or `f(dd, 1)`, and what follows it there can't follow the program's name;
+ * `{dd,of=x}` is a list the shell expands to a command, and `(dd) >x` writes. `last reboot` prints when it started.
+ */
+export const DD_PROGRAM = String.raw`dd\b(?![=*:/\[\]-]|\s*[=+]|\s*\)(?!\s*\d*[<>])|\.(?!exe\b)|(?<!\{[^\s{}]*)\s*,)`;
+export const REBOOT_PROGRAM = String.raw`(?<!\blast[ \t])reboot\b`;
+
 /** Match sensitive command words in executable text, including shell command substitutions. */
-export const SENSITIVE_SHELL_COMMAND_WORD =
-  /(?:^|[\s;&|()`'"])(?:(?:\/usr)?\/s?bin\/)?(?:sudo|rm|dd|mkfs|diskutil|shutdown|reboot|killall)\b/i;
+export const SENSITIVE_SHELL_COMMAND_WORD = new RegExp(
+  String.raw`(?:^|[\s;&|()\x60'"])(?:(?:\/usr)?\/s?bin\/)?(?:(?:sudo|rm|mkfs|diskutil|shutdown|killall)\b|${DD_PROGRAM}|${REBOOT_PROGRAM})`,
+  "i",
+);
 
 /**
  * As {@link SENSITIVE_SHELL_COMMAND_WORD}, for the names no auto-approval setting may clear.
@@ -898,8 +912,10 @@ export const SENSITIVE_SHELL_COMMAND_WORD =
  * escalation they set up; this predicate is only ever consulted for text the walk above could
  * not read plainly, where naming one of these at all is reason enough to keep asking.
  */
-const AUTO_APPROVAL_BARRED_COMMAND_WORD =
-  /(?:^|[\s;&|()`'"=])(?:(?:\/usr)?\/s?bin\/)?(?:sudo|doas|dd|mkfs|diskutil|shutdown|reboot|killall)\b/i;
+const AUTO_APPROVAL_BARRED_COMMAND_WORD = new RegExp(
+  String.raw`(?:^|[\s;&|()\x60'"=])(?:(?:\/usr)?\/s?bin\/)?(?:(?:sudo|doas|mkfs|diskutil|shutdown|killall)\b|${DD_PROGRAM}|${REBOOT_PROGRAM})`,
+  "i",
+);
 
 /**
  * URLs count as network access unless their authority is a bare loopback host.

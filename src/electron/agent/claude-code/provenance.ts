@@ -110,6 +110,11 @@ export class ClaudeCodeTurnPermits {
       : this.take(startKey(task.id));
   }
 
+  /** Deleting a queued message must leave other permits for identical text intact. */
+  revokeMessage(taskId: string, messageId: string): void {
+    this.take(messageIdKey(taskId, messageId));
+  }
+
   takeMessage(taskId: string, message: string, messageId?: string): boolean {
     return this.take(
       messageKey(taskId, message),
@@ -119,3 +124,23 @@ export class ClaudeCodeTurnPermits {
 }
 
 export const claudeCodeTurnPermits = new ClaudeCodeTurnPermits();
+
+/** Only a message the person sent from the window may join a running turn. */
+export function canAddToClaudeCodeTurn(
+  taskId: string,
+  followUp: {
+    message: string;
+    messageId?: string;
+    messageSource?: string;
+    surfaceOrigin?: unknown;
+    agentConfigOverride?: unknown;
+  },
+  permits: Pick<ClaudeCodeTurnPermits, "hasMessage"> = claudeCodeTurnPermits,
+): boolean {
+  return (
+    followUp.messageSource !== "agent" &&
+    !followUp.surfaceOrigin &&
+    !followUp.agentConfigOverride &&
+    permits.hasMessage(taskId, followUp.message, followUp.messageId)
+  );
+}

@@ -1,8 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useSyncExternalStore, type ComponentType } from "react";
 import { Globe, MessageSquare, Plus, Settings, X } from "lucide-react";
+import { sessionTitle } from "../../../shared/session-title";
 import type { Task } from "../../../shared/types";
 import type { SessionTabsStore } from "../../hooks/useSessionTabs";
 import { withAttentionOverlay } from "../../utils/sidebar-session-state";
+import { sessionSourceLabels } from "../../utils/session-source-labels";
 import { getTabDestination } from "../../utils/session-tabs";
 import { getSidebarDestination, type SidebarDestinationId } from "../sidebar/sidebar-destinations";
 import "./session-tabs.css";
@@ -20,6 +22,7 @@ const VIEW_DESTINATIONS: Readonly<Record<string, SidebarDestinationId>> = {
   library: "library",
   git: "gitChanges",
   build: "build",
+  studio: "studio",
   project: "projectPlan",
   personalApps: "personalApps",
   missionControl: "missionControl",
@@ -103,6 +106,15 @@ function SessionTabStripImpl({
   };
 
   const canClose = state.tabs.length > 1;
+  const labels = sessionSourceLabels(
+    state.tabs.flatMap((tab) => {
+      const { taskId } = getTabDestination(tab);
+      if (!taskId) return [];
+      const task = tasksById.get(taskId);
+      return [{ id: taskId, title: (task && sessionTitle(task)) || tab.title || "Session", task }];
+    }),
+    true,
+  );
 
   return (
     <div className="session-tab-strip">
@@ -123,7 +135,11 @@ function SessionTabStripImpl({
           const task = taskId ? tasksById.get(taskId) : undefined;
           const activity = task ? activityOf(task) : null;
           const page = taskId ? null : describePage(view);
-          const title = taskId ? task?.title?.trim() || tab.title || "Session" : page!.label;
+          const name = taskId
+            ? (task && sessionTitle(task)) || tab.title || "Session"
+            : page!.label;
+          const source = taskId && labels.get(taskId);
+          const title = source ? `${source} · ${name}` : name;
           const PageIcon = page?.icon;
           const stateLabel = activity
             ? activity.category === "needs-you"

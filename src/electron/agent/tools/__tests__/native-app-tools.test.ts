@@ -114,6 +114,30 @@ describe("strict background native app control", () => {
     await expect(f.tools.run(action)).rejects.toThrow(/denied/);
     expect(f.runtime.background).not.toHaveBeenCalled();
   });
+  it("asks once for an app it launches and then controls, though its name is known only later", async () => {
+    const f = fixture();
+    f.runtime.listApps.mockResolvedValue([
+      { pid: 42, bundleId: "com.example.target", appName: "Target" },
+    ] as never);
+    f.daemon.getTaskConsentAuthority.mockImplementation((async (_task: string, details: unknown) =>
+      JSON.stringify(details)) as never);
+    await f.tools.run({
+      action: "launch",
+      bundleId: "com.example.target",
+      purpose: "Fill in the form.",
+    });
+    await f.tools.run({ action: "windows", pid: 42 });
+    expect(f.daemon.requestApproval).toHaveBeenCalledTimes(1);
+    expect((f.daemon.requestApproval.mock.calls as unknown[][])[0][4]).toEqual({
+      appAccess: expect.objectContaining({
+        bundleId: "com.example.target",
+        level: "background",
+        purpose: "Fill in the form.",
+      }),
+    });
+    // The reason is for the card; the helper never sees it.
+    expect(JSON.stringify(f.runtime.background.mock.calls)).not.toContain("Fill in the form.");
+  });
   it("reevaluates app consent when task authority changes", async () => {
     const f = fixture();
     await f.tools.run({ action: "windows", pid: 42 });

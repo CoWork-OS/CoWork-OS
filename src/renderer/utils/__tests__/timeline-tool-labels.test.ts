@@ -144,6 +144,18 @@ describe("timeline-tool-labels", () => {
     expect(friendlyToolResultTitle("skill", { skill_name: "Test" }, true)).toBe("Read Test skill");
   });
 
+  it("puts tools with internal names in plain words", () => {
+    expect(friendlyToolRunningLabel("context_recall")).toBe("Searching memory");
+    expect(friendlyToolLaneCompletedLabel("context_recall", false)).toBe("Searched memory");
+    expect(friendlyToolLaneCompletedLabel("list_directory", false)).toBe("Listed a folder");
+    expect(friendlyToolLaneCompletedLabel("task_list_update", false)).toBe("Updated the checklist");
+    expect(friendlyToolLaneCompletedLabel("acme-lookup_item", false)).toBe("Used acme lookup item");
+    expect(friendlyToolLaneCompletedLabel("acme-lookup_item", true)).toBe(
+      "Acme lookup item failed",
+    );
+    expect(friendlyToolRunningLabel("constructor")).toBe("Using constructor");
+  });
+
   it("uses short lane completion labels", () => {
     expect(friendlyToolLaneCompletedLabel("web_fetch", false)).toBe("Fetched page");
     expect(friendlyToolLaneCompletedLabel("web_search", true)).toBe("Search failed");

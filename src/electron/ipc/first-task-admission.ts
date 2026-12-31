@@ -1,3 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
+import {
+  CLAUDE_CODE_RUNTIME_CONFIG,
+  withClaudeCodeOptions,
+} from "../../shared/claude-code-runtime";
 import { ONBOARDING_FIRST_TASK_OPTIONS } from "../../shared/onboarding";
 import type { LLMProviderType, Task } from "../../shared/types";
 import type { TaskRepository } from "../database/repository-facades";
@@ -13,6 +18,7 @@ const firstTaskOptions = new Set([
   "multitaskMode",
   "multitaskLaneCount",
   "multitaskAssignmentMode",
+  "externalRuntime",
 ]);
 
 /**
@@ -41,7 +47,22 @@ export function admitFirstTask(
   ) {
     throw new Error("This submission ID requires the original onboarding access settings.");
   }
-  if (
+  const runtime = config.externalRuntime;
+  if (runtime) {
+    // Only the person's own Claude Code, with nothing but its model and effort chosen. Whether it
+    // may start is decided by admitClaudeCodeTurn, as for any other session.
+    if (
+      runtime.kind !== "acpx" ||
+      !isDeepStrictEqual(runtime, withClaudeCodeOptions(CLAUDE_CODE_RUNTIME_CONFIG, runtime)) ||
+      config.modelKey ||
+      config.providerType
+    ) {
+      throw new Error("This submission ID requires the original onboarding access settings.");
+    }
+    if (config.collaborativeMode) {
+      throw new Error("Claude Code can't run a team session. Change the request, then start it.");
+    }
+  } else if (
     !config.modelKey ||
     config.modelKey !== route.currentModel ||
     config.providerType !== route.currentProvider

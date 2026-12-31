@@ -129,4 +129,33 @@ describe("always-allowed apps in requestApproval", () => {
       .catch(() => false);
     expect(approved).toBe(false);
   });
+
+  it("takes what the card says about the app from the caller, never from tool details", async () => {
+    const ask = async (details: Record<string, unknown>, options: Record<string, unknown>) => {
+      const { daemon } = makeDaemon({
+        id: "task",
+        status: "executing",
+        source: "manual",
+        agentConfig: { accessProfileId: "ask_for_approval" },
+      });
+      daemon.approvalRepo = {
+        create: async (approval: object) => ({ ...approval, id: "approval" }),
+        resolvePending: async () => true,
+      };
+      const controller = new AbortController();
+      const pending = AgentDaemon.prototype.requestApproval
+        .call(daemon, "task", "computer_use", "Control it?", details, {
+          signal: controller.signal,
+          ...options,
+        })
+        .catch(() => false);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      controller.abort();
+      await pending;
+      return daemon.requestUserInput.mock.calls[0][1].questions[0].appCard;
+    };
+    const appAccess = { name: "Terminal", bundleId: "com.apple.Terminal", level: "background" };
+    expect(await ask({ appAccess }, {})).toBeUndefined();
+    expect(await ask({}, { appAccess })).toEqual({ ...appAccess, sensitive: "commands" });
+  });
 });

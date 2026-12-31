@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ListChecks,
   Maximize2,
   MessageSquarePlus,
   Minimize2,
@@ -68,6 +69,8 @@ import { useSurfaceOcclusion } from "./BrowserWorkbench/useSurfaceOcclusion";
 import { SavedLoginsMenu } from "./BrowserWorkbench/SavedLoginsMenu";
 import { ToolbarMenu } from "./BrowserWorkbench/ToolbarMenu";
 import { DownloadShelf } from "./BrowserWorkbench/DownloadShelf";
+import { VisualChecks } from "./BrowserWorkbench/VisualChecks";
+import type { VisualCheckRequest } from "./BrowserWorkbench/open-visual-check";
 import { AdjustPanel } from "./BrowserWorkbench/AdjustPanel";
 import {
   type AdjustChanges,
@@ -136,6 +139,7 @@ type BrowserWorkbenchViewProps = {
   initialUrl?: string;
   /** Changes with each open request (agent, link, title bar), so the same URL can reopen. */
   openRequestId?: string;
+  visualCheck?: VisualCheckRequest;
   workspaceId?: string;
   /** The bot doing this task, whose own browser profile it uses. */
   botId?: string;
@@ -264,6 +268,7 @@ export function BrowserWorkbenchView({
   sessionId,
   initialUrl,
   openRequestId,
+  visualCheck,
   workspaceId,
   botId,
   workspacePath,
@@ -416,6 +421,18 @@ export function BrowserWorkbenchView({
   const [browserAnnotations, setBrowserAnnotations] = useState<Annotation[]>([]);
   const [browserCursor, setBrowserCursor] = useState<BrowserCursorState>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [visualChecksOpen, setVisualChecksOpen] = useState(false);
+  const [requestedCheck, setRequestedCheck] = useState<VisualCheckRequest>();
+  useEffect(() => {
+    if (!visualCheck || visualCheck.taskId !== taskId) return;
+    setDiagnosticsOpen(false);
+    setRequestedCheck(visualCheck);
+    setVisualChecksOpen(true);
+  }, [taskId, visualCheck]);
+  const visualChecksAvailable =
+    hasHostMethod("listVisualChecks") &&
+    typeof window !== "undefined" &&
+    typeof window.electronAPI?.listVisualChecks === "function";
   const [snapshotOverlay, setSnapshotOverlay] = useState(false);
   const [youtubeAskOpen, setYoutubeAskOpen] = useState(false);
   const [youtubeQuestion, setYoutubeQuestion] = useState("");
@@ -2046,6 +2063,22 @@ export function BrowserWorkbenchView({
               <Search size={16} strokeWidth={2} aria-hidden="true" />
             </button>
           )}
+          {visualChecksAvailable && (
+            <button
+              type="button"
+              className={`browser-workbench-nav-btn ${visualChecksOpen ? "is-active" : ""}`}
+              onClick={() => {
+                setDiagnosticsOpen(false);
+                setRequestedCheck(undefined);
+                setVisualChecksOpen((current) => !current);
+              }}
+              title="Visual checks"
+              aria-label="Visual checks"
+              aria-expanded={visualChecksOpen}
+            >
+              <ListChecks size={17} aria-hidden="true" />
+            </button>
+          )}
           <button
             type="button"
             className={`browser-workbench-annotate-btn ${liveAnnotationMode ? "is-active" : ""}`}
@@ -2096,7 +2129,10 @@ export function BrowserWorkbenchView({
               if (preset) applyViewportPreset(preset);
             }}
             onToggleSnapshotOverlay={() => setSnapshotOverlay((current) => !current)}
-            onToggleDiagnostics={() => setDiagnosticsOpen((current) => !current)}
+            onToggleDiagnostics={() => {
+              setVisualChecksOpen(false);
+              setDiagnosticsOpen((current) => !current);
+            }}
           />
         </div>
       </div>
@@ -2577,6 +2613,21 @@ export function BrowserWorkbenchView({
         )}
       </div>
       <DownloadShelf taskId={taskId} sessionId={sessionId} />
+      {visualChecksAvailable && visualChecksOpen && (
+        <VisualChecks
+          key={`${taskId}:${sessionId}:${activeTabId}`}
+          taskId={taskId}
+          workspaceId={workspaceId}
+          requestedStep={requestedCheck?.taskId === taskId ? requestedCheck.step : undefined}
+          onStepHandled={() => setRequestedCheck(undefined)}
+          sessionId={sessionId}
+          tabId={activeTabId}
+          url={activeUrl}
+          loading={isLoading}
+          onClose={() => setVisualChecksOpen(false)}
+          onNavigate={navigate}
+        />
+      )}
       {diagnosticsOpen && (
         <DiagnosticsDrawer
           key={activeTabId}

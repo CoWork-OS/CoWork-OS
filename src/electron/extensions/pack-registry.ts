@@ -43,6 +43,8 @@ export interface PackSearchResult {
   page: number;
   pageSize: number;
   results: PackRegistryEntry[];
+  /** The catalog could not be reached, so an empty list doesn't mean that nothing matches. */
+  failed?: true;
 }
 
 export interface PackRegistryConfig {
@@ -100,6 +102,11 @@ export class PackRegistry {
    * Fetch the static catalog.json and cache it
    */
   private async fetchCatalog(): Promise<PackRegistryEntry[]> {
+    return this.loadCatalog().catch(() => []);
+  }
+
+  /** Rejects when the catalog can't be reached and no earlier copy is at hand. */
+  private async loadCatalog(): Promise<PackRegistryEntry[]> {
     if (this.catalogCache && Date.now() - this.catalogCache.fetchedAt < CATALOG_CACHE_TTL_MS) {
       return this.catalogCache.entries;
     }
@@ -125,7 +132,8 @@ export class PackRegistry {
       return entries;
     } catch (error) {
       console.error("[PackRegistry] Failed to fetch catalog:", error);
-      return this.catalogCache?.entries || [];
+      if (this.catalogCache) return this.catalogCache.entries;
+      throw error;
     }
   }
 
@@ -160,7 +168,7 @@ export class PackRegistry {
       return (await response.json()) as PackSearchResult;
     } catch (error) {
       console.error("[PackRegistry] Search failed:", error);
-      return { query, total: 0, page, pageSize, results: [] };
+      return { query, total: 0, page, pageSize, results: [], failed: true };
     }
   }
 
@@ -174,7 +182,7 @@ export class PackRegistry {
     category?: string,
   ): Promise<PackSearchResult> {
     try {
-      const entries = await this.fetchCatalog();
+      const entries = await this.loadCatalog();
       const q = (query || "").toLowerCase().trim();
 
       let filtered = entries;
@@ -205,7 +213,7 @@ export class PackRegistry {
       return { query, total: filtered.length, page, pageSize, results };
     } catch (error) {
       console.error("[PackRegistry] Catalog search failed:", error);
-      return { query, total: 0, page, pageSize, results: [] };
+      return { query, total: 0, page, pageSize, results: [], failed: true };
     }
   }
 

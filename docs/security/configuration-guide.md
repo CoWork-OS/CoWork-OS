@@ -99,7 +99,7 @@ For opt-in remote Linux execution with selected file transfer, see
 automatic selection and requires explicit administrator and workspace opt-in.
 
 [Access Profiles](../access-profiles.md) are the primary user-facing control for a task. Open
-**Settings > System & Security > Permissions** to choose the default profile or define a custom
+**Settings > Security > Permissions** to choose the default profile or define a custom
 profile, then use the **Permission access mode** selector in the main composer for a particular
 task. The built-in choices are **Ask for approval**, **Approve for me**, **Full access**, and
 **Custom**.
@@ -144,7 +144,7 @@ for external-file approvals, path canonicalization, and protected roots.
 
 For explicit tool, domain, path, command-prefix, and MCP-server rules:
 
-1. Open **Settings > System & Security**
+1. Open **Settings > Security**
 2. Set the default access profile. Set a legacy permission mode only when maintaining an older
    task or integration.
 3. Add profile rules for global policy
@@ -248,14 +248,14 @@ Built-in blocked patterns:
 
 Add custom blocked patterns:
 
-1. Go to **Settings > Guardrails**
+1. Go to **Settings > Security > Safety Limits**
 2. Add patterns to **Custom Blocked Patterns**
 
 ### Trusted Commands
 
 Trusted commands feed the permission engine as compatibility rules:
 
-1. Go to **Settings > Guardrails**
+1. Go to **Settings > Security > Safety Limits**
 2. Enable **Auto-approve Trusted Commands**
 3. Default includes: npm/yarn test, git status, ls, etc.
 

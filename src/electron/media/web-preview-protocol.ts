@@ -12,11 +12,13 @@ import { createHash, randomUUID } from "crypto";
  * `sandbox="allow-scripts …"` (no `allow-same-origin`), so they run in an
  * opaque origin with no access to the app, its storage or the preload API.
  *
- * Three kinds of page are registered, each behind an unguessable one-hour token:
+ * Four kinds of page are registered, each behind an unguessable one-hour token:
  * HTML artifacts the viewer handler resolved inside the workspace, model-written
- * inline answer surfaces (answer-surfaces/html-surface-document.ts), and the static
- * runner page that executes surface logic in workers (shared/answer-surfaces/logic.ts).
- * All are untrusted content as far as this origin is concerned.
+ * inline answer surfaces (answer-surfaces/html-surface-document.ts), the static
+ * runner page that executes surface logic in workers (shared/answer-surfaces/logic.ts),
+ * and connector screens, which bring a content policy of their own
+ * (connector-screens/screen-csp.ts). All are untrusted content as far as this origin is
+ * concerned.
  */
 const WEB_PREVIEW_SCHEME = "cowork-preview";
 const TOKEN_TTL_MS = 60 * 60 * 1000;
@@ -58,7 +60,7 @@ export const WEB_PREVIEW_PERMISSIONS_POLICY = [
   "publickey-credentials-get=()",
 ].join(", ");
 
-type PreviewRecord = { html: string; expiresAt: number };
+type PreviewRecord = { html: string; expiresAt: number; csp: string };
 
 const previewStore = new Map<string, PreviewRecord>();
 /** Content hash → live token, so reopening the same page reuses its URL. */
@@ -95,14 +97,23 @@ export function registerWebPreviewScheme(): void {
   ]);
 }
 
-/**
- * Registers preview HTML and returns the URL the viewer frames. The same
- * content keeps one live token (its expiry is extended) rather than minting a
- * new one on every viewer reload.
- */
+/** Registers preview HTML and returns the URL the viewer frames. */
 export function createWebPreviewUrl(html: string): string {
+  return registerPage(html, WEB_PREVIEW_CSP);
+}
+
+/** Registers a connector screen, served with the content policy worked out for it. */
+export function createConnectorScreenUrl(html: string, csp: string): string {
+  return registerPage(html, csp);
+}
+
+/**
+ * The same content under the same policy keeps one live token (its expiry is extended) rather
+ * than minting a new one on every viewer reload.
+ */
+function registerPage(html: string, csp: string): string {
   purgeExpired();
-  const hash = createHash("sha256").update(html).digest("hex");
+  const hash = createHash("sha256").update(csp).update("\0").update(html).digest("hex");
   const existing = tokenByContent.get(hash);
   const existingRecord = existing ? previewStore.get(existing) : undefined;
   if (existing && existingRecord) {
@@ -119,7 +130,7 @@ export function createWebPreviewUrl(html: string): string {
     dropToken(oldest);
   }
   const token = randomUUID();
-  previewStore.set(token, { html, expiresAt: Date.now() + TOKEN_TTL_MS });
+  previewStore.set(token, { html, expiresAt: Date.now() + TOKEN_TTL_MS, csp });
   tokenByContent.set(hash, token);
   return `${WEB_PREVIEW_SCHEME}://local/${token}`;
 }
@@ -138,7 +149,7 @@ export function resolveWebPreviewRequest(rawUrl: string): Response {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": WEB_PREVIEW_CSP,
+      "Content-Security-Policy": record.csp,
       "Permissions-Policy": WEB_PREVIEW_PERMISSIONS_POLICY,
       "Referrer-Policy": "no-referrer",
       // Resource hints are outside the CSP; this keeps the page from resolving hostnames.

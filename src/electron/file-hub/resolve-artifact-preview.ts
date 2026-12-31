@@ -12,7 +12,7 @@ export async function resolveArtifactPreviewRead(workspace: Workspace, filePath:
 
 /** Resolve the registered location, with no basename search or related-version substitution. */
 export async function resolveArtifactPreview(
-  artifact: Artifact,
+  artifact: Pick<Artifact, "path">,
   workspace: Workspace,
   requestedPath: string,
 ) {
@@ -28,9 +28,7 @@ export async function resolveArtifactPreview(
     if (!(await fs.stat(realPath)).isFile()) throw new Error("The artifact is no longer a file.");
   } catch (error) {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException)?.code ?? "")) {
-      throw new Error(
-        "The artifact has moved or been deleted. You can still open its source task.",
-      );
+      throw new Error("The file has moved or been deleted. You can still open its session.");
     }
     throw error;
   }

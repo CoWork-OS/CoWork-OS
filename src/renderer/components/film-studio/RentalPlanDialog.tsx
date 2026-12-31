@@ -1,0 +1,190 @@
+/** Changes until when a rented machine is planned, what it may cost, and whether it ends itself. */
+import { useState } from "react";
+import { rentalCapMissing, rentalPriceUnknown, type StudioRental } from "../../../shared/studio";
+import { useStudioNow, type StudioActions } from "../../state/film-studio-store";
+import { formatDuration, formatUsd } from "./format";
+import {
+  describePlannedEnd,
+  endsItself,
+  formatPlain,
+  formatPrice,
+  MAX_RENT_HOURS,
+  rentPlan,
+} from "./machine-model";
+import { Button, Checkbox, Dialog, Field, InlineError } from "./primitives";
+import { useFocusProblem, useFreshStart } from "./use-answer";
+
+const HOUR_MS = 3_600_000;
+
+/** No form: it can allow more money, and that needs a click on the amount, not an Enter. */
+export function RentalPlanDialog({
+  rental,
+  actions,
+  onClose,
+}: {
+  rental: StudioRental;
+  actions: StudioActions;
+  onClose: () => void;
+}) {
+  const now = useStudioNow();
+  const unknown = rentalPriceUnknown(rental);
+  const [before] = useState(() => ({
+    hours: formatPlain((rental.endsAt - rental.requestedAt) / HOUR_MS),
+    cap: rentalCapMissing(rental) ? "" : formatPlain(rental.capUsd),
+    endWhenDone: rental.endWhenDone,
+  }));
+  const [hoursText, setHoursText] = useState(before.hours);
+  const [capText, setCapText] = useState(before.cap);
+  const [endWhenDone, setEndWhenDone] = useState(before.endWhenDone);
+  const [checked, setChecked] = useState(false);
+  const key = `rental-plan:${rental.id}`;
+  const focusProblem = useFocusProblem();
+  useFreshStart(actions, key);
+
+  const {
+    hours,
+    capUsd: cap,
+    hoursUsd: total,
+    usedUpAfterHours,
+  } = rentPlan(rental.hourlyUsd, hoursText, capText);
+  const left = hours === null ? null : rental.requestedAt + hours * HOUR_MS - now;
+  const byItself = endsItself(rental.cloud);
+  /** Until the money is used up, when that comes before the hours are over. */
+  const paidLeft =
+    !unknown && byItself && usedUpAfterHours !== null
+      ? rental.requestedAt + usedUpAfterHours * HOUR_MS - now
+      : null;
+  const changing = hoursText !== before.hours || capText !== before.cap;
+  const stopTooSoon =
+    changing && rental.cloud === "runpod" && paidLeft !== null && Math.round(paidLeft) <= 60_000;
+  const keepUnknownCap = unknown && before.cap === "" && capText === before.cap;
+  const errors = {
+    hours:
+      hours === null
+        ? `Use a number of hours up to ${MAX_RENT_HOURS}.`
+        : hoursText !== before.hours && left !== null && left <= 60_000
+          ? "Leave more than one minute to change the end, or end the machine now."
+          : null,
+    cap:
+      changing && rental.cloud === "shadeform" && unknown && (cap === null || cap <= 0.01)
+        ? "Wait for the hourly price or choose a spending limit above $0.01."
+        : keepUnknownCap
+          ? null
+          : cap === null
+            ? "Use an amount in US dollars, such as 40."
+            : capText !== before.cap && cap <= rental.costUsd
+              ? `It has already cost ${formatUsd(rental.costUsd)}.`
+              : stopTooSoon
+                ? "Leave more than one minute for Runpod to change the stop, or end the machine now."
+                : null,
+  };
+
+  const save = async () => {
+    setChecked(true);
+    if (errors.hours || errors.cap || hours === null || (cap === null && !keepUnknownCap)) {
+      focusProblem();
+      return;
+    }
+    const answer = await actions.request(key, "rentals.update", {
+      rentalId: rental.id,
+      ...(hoursText === before.hours ? {} : { hours }),
+      ...(capText === before.cap || cap === null ? {} : { capUsd: cap }),
+      ...(endWhenDone === before.endWhenDone ? {} : { endWhenDone }),
+    });
+    if (answer.ok) onClose();
+  };
+  const problem = actions.errorOf(key);
+  const pending = actions.isPending(key);
+
+  return (
+    <Dialog
+      title={`Planned end of ${rental.name}`}
+      description={
+        unknown
+          ? "The hourly price is unknown. Charges may already apply."
+          : `It costs ${formatPrice(rental.hourlyUsd)} an hour and has cost ${formatUsd(rental.costUsd)} so far.`
+      }
+      onClose={onClose}
+      notice={problem ? <InlineError>Nothing was changed. {problem}</InlineError> : undefined}
+      footer={
+        <>
+          <Button onClick={onClose}>{pending ? "Close" : "Cancel"}</Button>
+          <Button variant="primary" pending={pending} onClick={() => void save()}>
+            {byItself && cap !== null && cap > rental.capUsd
+              ? `Allow up to ${formatUsd(cap)}`
+              : "Save"}
+          </Button>
+        </>
+      }
+    >
+      <div className="fs-form-columns">
+        <Field
+          label="Hours in all"
+          error={checked ? errors.hours : null}
+          hint={
+            left === null
+              ? "Counted from when it was rented"
+              : left > 0
+                ? `${byItself ? "Ends" : "Planned end"} in ${formatDuration(left / 1_000)}`
+                : `Over for ${formatDuration(-left / 1_000)}`
+          }
+        >
+          {(control) => (
+            <input
+              {...control}
+              className="fs-input fs-num"
+              inputMode="decimal"
+              value={hoursText}
+              onChange={(event) => setHoursText(event.target.value)}
+            />
+          )}
+        </Field>
+        <Field
+          label={byItself ? "Cost at most, in dollars" : "Spending alert, in dollars"}
+          error={checked || stopTooSoon ? errors.cap : null}
+          hint={unknown || total === null ? undefined : `${formatUsd(total)} for all the hours`}
+        >
+          {(control) => (
+            <input
+              {...control}
+              className="fs-input fs-num"
+              inputMode="decimal"
+              value={capText}
+              onChange={(event) => setCapText(event.target.value)}
+            />
+          )}
+        </Field>
+      </div>
+      {paidLeft !== null && total !== null && (
+        <div className="fs-price-changed" role="status">
+          <span>
+            {stopTooSoon
+              ? "This amount leaves too little time to schedule a stop."
+              : paidLeft > 0
+                ? `It ends in ${formatDuration(paidLeft / 1_000)} all the same, when ${formatUsd(cap)} is used up.`
+                : `${formatUsd(cap)} is used up already, so it ends all the same.`}
+          </span>
+          <Button size="sm" onClick={() => setCapText(formatPlain(total))}>
+            Raise the limit to {formatUsd(total)}
+          </Button>
+        </div>
+      )}
+      {rental.canEndWhenDone !== false || endWhenDone ? (
+        <Checkbox checked={endWhenDone} onChange={setEndWhenDone}>
+          End it by itself when all renders are over and every frame is here
+        </Checkbox>
+      ) : (
+        <p className="fs-quiet">
+          {byItself
+            ? "Retrieve project files before the time or cost limit is reached."
+            : "Retrieve project files before ending this machine."}
+        </p>
+      )}
+      <p className="fs-quiet">
+        {unknown
+          ? "Check the provider for current charges and the scheduled stop."
+          : describePlannedEnd(rental.cloud, rental.hourlyUsd)}
+      </p>
+    </Dialog>
+  );
+}

@@ -1,3 +1,4 @@
+import { roomTools, callRoomTool } from "./room-tools";
 import { TaskRepository, WorkspaceRepository } from "../../database/repository-facades";
 import { ArtifactRepository } from "../../database/repository-facades";
 import * as fs from "fs/promises";
@@ -45,10 +46,14 @@ export class CoWorkHostProvider {
   ) {}
 
   getTools(): MCPTool[] {
-    return this.deps.toolDelegate.getTools();
+    return [
+      ...this.deps.toolDelegate.getTools().filter((t) => !roomTools.some((r) => r.name === t.name)),
+      ...roomTools,
+    ];
   }
 
   async executeTool(name: string, args: Record<string, Any>): Promise<Any> {
+    if (roomTools.some((t) => t.name === name)) return callRoomTool(name, args);
     return this.deps.toolDelegate.executeTool(name, args);
   }
 

@@ -1,5 +1,6 @@
 import { Notification } from "electron";
 import { toPlainAnswerText } from "../../shared/answer-surfaces/blocks";
+import { markdownToPlainText } from "../../shared/markdown-plain-text";
 import type { NotificationSound } from "../../shared/types";
 import { getDesktopIconImage } from "../branding";
 import { createLogger } from "../utils/logger";
@@ -68,8 +69,9 @@ export class NativeNotificationCenter {
       const nativeNotification = new Notification({
         // macOS keeps the id, so a notification can be withdrawn without its object.
         ...(process.platform === "darwin" ? { id: notification.id } : {}),
-        title: notification.title,
-        body: toPlainAnswerText(notification.message),
+        // The system draws this text as it is, so markdown would show its markers.
+        title: markdownToPlainText(notification.title) || notification.title,
+        body: markdownToPlainText(toPlainAnswerText(notification.message)),
         ...(icon ? { icon } : {}),
         ...nativeSoundOptions(notification.sound),
         timeoutType: "default",

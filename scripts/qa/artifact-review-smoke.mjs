@@ -554,6 +554,9 @@ async function showCheck(run, label, detail, scene) {
     .filter({ has: page.locator(".turn-outputs-file", { hasText: run.file }) })
     .last();
   const button = row.getByRole("button", { name: label, exact: true });
+  // A clean check waits behind "…"; every other label is in view.
+  if (label === "File checks")
+    await row.getByRole("button", { name: "More file actions", exact: true }).click();
   await button.waitFor({ state: "visible" });
   const details = row.getByRole("region", { name: "File checks at delivery" });
   await button.focus();

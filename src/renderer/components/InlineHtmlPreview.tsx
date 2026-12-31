@@ -15,6 +15,8 @@ import {
 } from "../../shared/rich-frame-design-language";
 import { loadSurfaceState, saveSurfaceState } from "../hooks/useAnswerSurfaceState";
 import { useLiveFrameSlot } from "../hooks/useLiveFrameSlot";
+import { userJustClickedInside } from "../utils/frame-activation";
+import { usePreviewFileReader } from "../utils/preview-files";
 import { toSurfaceActionRequest } from "../../shared/answer-surfaces/actions";
 import { useSurfaceActions } from "./AnswerSurface/SurfaceActions";
 import { HtmlSurfaceBridgeHost, createSurfaceNonce } from "../utils/html-surface-bridge";
@@ -51,18 +53,6 @@ const MAX_PAGE_ACTIONS = 5;
 const MAX_DECLINED_ACTIONS = 3;
 /** Quiet time after a page's request is settled, so it cannot chain dialogs under a click. */
 const PAGE_ACTION_COOLDOWN_MS = 1500;
-
-/**
- * Whether the user is interacting with the page right now. A click inside a child frame
- * gives the app window transient activation (a few seconds), which page code cannot fake;
- * focus alone is not enough, because the frame keeps it long after the click.
- */
-function userJustClickedInside(frame: HTMLIFrameElement | null): boolean {
-  if (typeof document === "undefined" || !frame || document.activeElement !== frame) return false;
-  const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } })
-    .userActivation;
-  return activation ? activation.isActive : false;
-}
 
 const formatFileSize = (bytes: number): string => {
   if (!Number.isFinite(bytes) || bytes <= 0) return "";
@@ -530,6 +520,7 @@ export function InlineHtmlPreview({
   showChrome = false,
   onOpenViewer,
 }: InlineHtmlPreviewProps) {
+  const readFile = usePreviewFileReader();
   const [loading, setLoading] = useState(true);
   const [result, setResult] = useState<FileViewerResult["data"] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -559,7 +550,7 @@ export function InlineHtmlPreview({
       setResult(null);
 
       try {
-        const response = await window.electronAPI.readFileForViewer(filePath, workspacePath);
+        const response = await readFile(filePath, workspacePath);
         if (cancelled) return;
         if (!response.success || !response.data) {
           setError(response.error || "Failed to load HTML preview");
@@ -587,7 +578,7 @@ export function InlineHtmlPreview({
     return () => {
       cancelled = true;
     };
-  }, [filePath, workspacePath]);
+  }, [filePath, workspacePath, readFile]);
 
   const handleOpen = async () => {
     if (onOpenViewer) {

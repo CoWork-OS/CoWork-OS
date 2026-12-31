@@ -1,4 +1,4 @@
-/** Narrower than the automatic 240px, but the Home / Build / Bots tabs still fit. */
+/** Narrower than the automatic 240px, but short session titles still fit. */
 export const LEFT_SIDEBAR_MIN_WIDTH = 200;
 export const LEFT_SIDEBAR_MAX_WIDTH = 520;
 /** The sidebar never takes more of the window than this, so the main view stays usable. */

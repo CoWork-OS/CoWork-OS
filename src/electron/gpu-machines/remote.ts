@@ -280,12 +280,15 @@ alive() {
   boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
   [ "$boot" = "$(read_file boot)" ] && kill -0 "$(read_file pid)" 2>/dev/null
 }
-if [ ! -f "$job/exit" ] && ! alive; then sleep 1; fi
+# Check the process before reading its result. A job may finish while we read its PID.
+state=lost
+if alive; then state=running
+elif [ ! -f "$job/exit" ]; then sleep 1; fi
 now=$(date +%s)
 if [ -f "$job/exit" ]; then
-  echo "state=ended"; echo "exit=$(read_file exit)"; now=$(read_file ended)
-elif alive; then echo "state=running"
-else echo "state=lost"; fi
+  state=ended; echo "exit=$(read_file exit)"; now=$(read_file ended)
+fi
+echo "state=$state"
 if [ -f "$job/stopped" ]; then echo "stopped=1"; fi
 echo "elapsed=$((now - $(read_file started)))"
 echo "limit=$(read_file limit)"

@@ -22,6 +22,20 @@
   text-decoration: underline;
 }
 
+/* In the reply's action row: the count sits after the icons and its list below the row. */
+.message-actions .memory-used {
+  display: contents;
+}
+
+.message-actions .memory-used-toggle {
+  margin-left: 6px;
+}
+
+.message-actions .memory-used-panel {
+  order: 2;
+  flex: 1 0 100%;
+}
+
 .memory-used-panel {
   margin-top: 4px;
   padding: 8px 10px;

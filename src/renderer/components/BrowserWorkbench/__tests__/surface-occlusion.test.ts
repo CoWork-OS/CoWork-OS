@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { OCCLUDING_OVERLAY_SELECTOR, rectsOverlap } from "../useSurfaceOcclusion";
+import {
+  LAYOUT_DRAG_SELECTOR,
+  OCCLUDING_OVERLAY_SELECTOR,
+  rectsOverlap,
+} from "../useSurfaceOcclusion";
 
 describe("native tab occlusion", () => {
   it("treats touching edges as clear and any shared area as covered", () => {
@@ -13,5 +17,11 @@ describe("native tab occlusion", () => {
     for (const selector of ['[role="menu"]', '[role="listbox"]', '[aria-modal="true"]', ".toast"]) {
       expect(OCCLUDING_OVERLAY_SELECTOR).toContain(selector);
     }
+  });
+
+  it("steps aside for a floating task panel, and for the whole of a panel drag", () => {
+    // The class names are the ones RightPanelFrame draws.
+    expect(OCCLUDING_OVERLAY_SELECTOR).toContain(".right-panel-frame.is-floating");
+    expect(LAYOUT_DRAG_SELECTOR).toBe(".right-panel-frame.is-dragging");
   });
 });

@@ -1151,7 +1151,7 @@ export function createBrowserIntegrationDefinitions(
             ) {
               return invalidRequest();
             }
-          } else if (!/^(?:clawhub:)?[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/i.test(value)) {
+          } else if (!/^(?:clawhub:)?@?[A-Za-z0-9][A-Za-z0-9._/-]{0,255}$/i.test(value)) {
             return invalidRequest();
           }
           return [value];

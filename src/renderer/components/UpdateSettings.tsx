@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Download, CheckCircle, XCircle } from "lucide-react";
+import { MarkdownTable } from "./MarkdownTable";
 import { transformReleaseNotesUrl } from "../utils/release-notes-markdown";
 import type { UpdateInfo, UpdatePreferences, UpdateProgress } from "../../shared/types";
 
@@ -283,7 +284,7 @@ export function UpdateSettings() {
                       <ReactMarkdown
                         remarkPlugins={[remarkGfm]}
                         urlTransform={(url) => transformReleaseNotesUrl(url, updateInfo.releaseUrl)}
-                        components={{ a: ReleaseNotesLink }}
+                        components={{ a: ReleaseNotesLink, table: MarkdownTable }}
                       >
                         {updateInfo.releaseNotes}
                       </ReactMarkdown>

@@ -1,19 +1,25 @@
 import type Database from "better-sqlite3";
+import { studioRentalUsesWorkspace } from "../studio/store/studio-schema";
 
 /**
  * Removing a workspace from CoWork (WORKSPACE_REMOVE). Its sessions and memory are
- * deleted first by their own paths; this removes what is left in one transaction.
+ * deleted first by their own paths, once nothing here speaks against the removal; this
+ * removes what is left in one transaction.
  *
  * Many tables reference `workspaces(id)` without ON DELETE, so a bare delete fails with
  * a foreign key error. History rows are deleted here. Configuration bound to the folder
  * (inboxes, teams, channel or managed sessions, planner, Box Brain sources, eval cases,
  * threads) is not: the removal is refused and names it, so nothing that depends on it
- * breaks silently. Files in the folder are never touched.
+ * breaks silently. Films of the Studio are deleted with the workspace by their foreign key,
+ * but not while a rented machine still works for one. Files in the folder are never touched.
  */
+
+/** The blocker that goes away by itself: the removal deletes the sessions first. */
+export const SESSIONS_BLOCKER = "sessions";
 
 /** Configuration bound to a workspace; any row here blocks its removal. */
 const REMOVAL_BLOCKERS: ReadonlyArray<{ table: string; column: string; label: string }> = [
-  { table: "tasks", column: "workspace_id", label: "sessions" },
+  { table: "tasks", column: "workspace_id", label: SESSIONS_BLOCKER },
   { table: "agentmail_workspace_pods", column: "workspace_id", label: "AgentMail" },
   { table: "agentmail_inboxes", column: "workspace_id", label: "AgentMail inboxes" },
   { table: "agentmail_domains", column: "workspace_id", label: "AgentMail domains" },
@@ -63,6 +69,7 @@ export function workspaceRemovalBlockers(db: Database.Database, workspaceId: str
     const row = db.prepare(`SELECT 1 FROM ${table} WHERE ${column} = ? LIMIT 1`).get(workspaceId);
     if (row) blockers.push(label);
   }
+  if (studioRentalUsesWorkspace(db, workspaceId)) blockers.push("rented Studio machines");
   return blockers;
 }
 

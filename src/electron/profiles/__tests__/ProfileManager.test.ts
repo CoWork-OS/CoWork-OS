@@ -71,11 +71,13 @@ describe("ProfileManager", () => {
     const { ProfileManager } = await import("../ProfileManager");
     const created = await ProfileManager.ensureProfile("Research");
     fs.writeFileSync(path.join(created.userDataDir, "notes.txt"), "hello profile");
+    fs.mkdirSync(path.join(created.userDataDir, "cowork-os-temp", "ui-a"), { recursive: true });
 
     const exportRoot = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-profile-export-"));
     const exported = await ProfileManager.exportProfile(created.id, exportRoot);
     expect(fs.existsSync(path.join(exported.bundlePath, "notes.txt"))).toBe(true);
     expect(fs.existsSync(path.join(exported.bundlePath, "cowork-profile-export.json"))).toBe(true);
+    expect(fs.existsSync(path.join(exported.bundlePath, "cowork-os-temp"))).toBe(false);
 
     const imported = await ProfileManager.importProfile(exported.bundlePath, "Imported Research");
     expect(imported.id).toBe("imported-research");

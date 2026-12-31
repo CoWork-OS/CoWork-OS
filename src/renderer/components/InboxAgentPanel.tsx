@@ -1117,9 +1117,9 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
   const gmailModifyScopeGranted =
     !gmailScopesKnown || hasScope(googleWorkspaceScopes ?? undefined, GOOGLE_SCOPE_GMAIL_MODIFY);
   const gmailCleanupDisabledReason = !googleWorkspaceEnabled
-    ? "Enable Google Workspace in Settings > Integrations > Google Workspace to use Gmail cleanup actions."
+    ? "Enable Google Workspace in Settings > Tools & Integrations > Connectors > Google Workspace to use Gmail cleanup actions."
     : !googleWorkspaceConfigured
-      ? "Reconnect Google Workspace in Settings > Integrations > Google Workspace to use Gmail cleanup actions."
+      ? "Reconnect Google Workspace in Settings > Tools & Integrations > Connectors > Google Workspace to use Gmail cleanup actions."
       : gmailScopesKnown && !gmailModifyScopeGranted
         ? "Reconnect Google Workspace with the Gmail modify scope to archive, trash, or mark Gmail threads."
         : null;
@@ -3197,7 +3197,7 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   </div>
                   <div className="ibx-empty-text">
                     {status && status.accounts.length === 0
-                      ? "Connect AgentMail, Gmail, or the Email channel in Settings → Integrations, then sync."
+                      ? "Connect AgentMail, Gmail, or the Email channel in Settings → Tools & Integrations → Connectors, then sync."
                       : listIsNarrowed
                         ? "Try a different filter or search."
                         : listTriageTab && listTriageTab !== "primary"
@@ -3835,9 +3835,9 @@ export function InboxAgentPanel(props: InboxAgentPanelProps = {}) {
                   {selectedThread.provider === "agentmail" && (
                     <span
                       className="ibx-tag"
-                      title="Manage AgentMail pods, domains, lists, and inbox keys in Settings > Integrations > AgentMail."
+                      title="Manage AgentMail pods, domains, lists, and inbox keys in Settings > Tools & Integrations > Connectors > AgentMail."
                     >
-                      Settings → Integrations → AgentMail
+                      Settings → Tools & Integrations → Connectors → AgentMail
                     </span>
                   )}
                 </div>

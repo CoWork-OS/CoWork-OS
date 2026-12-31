@@ -17,6 +17,7 @@ import {
   isReadableAssistantMessage,
   type GeneratedImageCard,
 } from "./artifact-logic";
+import type { ShownConnectorScreen } from "./connector-screens";
 import type { StepRun } from "./step-run-fold";
 import type { TurnOutputFile } from "./turn-outputs";
 import type { BaseTimelineItem, CommandOutputSession } from "../../utils/task-event-derived";
@@ -77,6 +78,15 @@ export type TaskFeedRow =
       images: GeneratedImageCard[];
       /** Only the newest show, with a tile that opens the rest: the work of a finished turn. */
       folded?: boolean;
+      revision: string;
+      visiblePerfEventId: null;
+    }
+  | {
+      /** An interactive screen a connector showed for a tool call. */
+      kind: "connector-screen";
+      key: string;
+      estimatedHeight: number;
+      screen: ShownConnectorScreen;
       revision: string;
       visiblePerfEventId: null;
     }
@@ -360,14 +370,16 @@ export function isUserFacingProgressMessage(message: string): boolean {
 }
 
 /**
- * The model's reasoning while it streams. Progress lines, step names and replies are
- * not repeated here: the status strip, the live plan and the transcript show them.
+ * The model's reasoning or answer while it streams. Progress lines, step names and finished
+ * replies are not repeated here: the status strip, the live plan and the transcript show them.
  */
 export interface AgentReasoningPanelState {
   activeStreamText: string;
   isStreaming: boolean;
   /** The text only says what is going on ("Thinking for 20 s"); it is not the model's own. */
   isActivity?: boolean;
+  /** The text is the model's reasoning. Otherwise it is the answer it is writing. */
+  isReasoning?: boolean;
 }
 
 export function cleanAgentReasoningText(text: string): string {
@@ -398,6 +410,7 @@ export function deriveAgentReasoningPanelState(args: {
   let activeStreamText = "";
   let isStreaming = false;
   let isActivity = false;
+  let isReasoning = false;
   for (let index = args.events.length - 1; index >= 0; index -= 1) {
     const event = args.events[index];
     if (event.taskId !== args.taskId) continue;
@@ -430,12 +443,18 @@ export function deriveAgentReasoningPanelState(args: {
         activeStreamText = cleaned;
         isStreaming = event.payload?.streaming === true;
         isActivity = event.payload?.activity === true;
+        isReasoning = event.payload?.reasoning === true;
       }
     }
     break;
   }
 
-  return { activeStreamText, isStreaming, ...(isActivity ? { isActivity } : {}) };
+  return {
+    activeStreamText,
+    isStreaming,
+    ...(isActivity ? { isActivity } : {}),
+    ...(isReasoning ? { isReasoning } : {}),
+  };
 }
 
 export function hasAgentReasoningPanelContent(state: AgentReasoningPanelState): boolean {
@@ -596,6 +615,8 @@ export function findLastAssistantResponse(events: readonly TaskEvent[]): TaskEve
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i];
     const type = getEffectiveTaskEventType(event);
+    // The app's own message with a new video carries no reply, so it has no buttons to show.
+    if (event.payload?.generatedBy === "media_preview") continue;
     if (type === "assistant_message") return event;
     if (type !== "task_completed" || !getCompletionSummaryText(event)) continue;
     const prior = findLastPublicAssistantMessage(events, i);
@@ -664,6 +685,7 @@ export function selectVisibleTaskFeedRows(
       if (row.kind === "history-control" || row.kind === "turn-header") continue;
       if (
         row.kind === "image-stack" ||
+        (row.kind === "connector-screen" && !row.screen.superseded) ||
         row.kind === "turn-outputs" ||
         row.kind === "suggested-tasks"
       ) {
@@ -922,6 +944,76 @@ export function mergeAdjacentActivityBlockRows(feedRows: TaskFeedRow[]): TaskFee
   return merged;
 }
 
+/** A row about a file the agent wrote. It sits between two blocks of the same work. */
+function isWrittenFileRow(row: TaskFeedRow): boolean {
+  if (row.kind !== "timeline" || row.item.kind !== "event") return false;
+  const type = getEffectiveTaskEventType(row.item.event as TaskEvent);
+  return type === "file_created" || type === "file_modified" || type === "artifact_created";
+}
+
+/**
+ * A block's line sums up all the work between two messages. A file row between two blocks made
+ * the transcript say "Created 1 file, Explored 3 files" twice, so finished work joins into the
+ * first block and the file rows follow it. The turn still running keeps its order.
+ */
+export function joinActivityAroundFileRows(
+  feedRows: TaskFeedRow[],
+  options: { isTaskWorking: boolean },
+): TaskFeedRow[] {
+  const liveFrom = options.isTaskWorking
+    ? feedRows.map(getTaskFeedRowEventType).lastIndexOf("user_message")
+    : feedRows.length;
+  const joined: TaskFeedRow[] = [];
+  let blockAt = -1;
+  let filesSinceBlock = 0;
+  feedRows.forEach((row, index) => {
+    if (row.kind === "timeline" && row.item.kind === "action_block") {
+      const block = joined[blockAt];
+      if (
+        index < liveFrom &&
+        filesSinceBlock > 0 &&
+        block?.kind === "timeline" &&
+        block.item.kind === "action_block"
+      ) {
+        joined[blockAt] = {
+          ...block,
+          item: {
+            ...block.item,
+            events: [...block.item.events, ...row.item.events],
+            eventIndices: [...block.item.eventIndices, ...row.item.eventIndices],
+          },
+          estimatedHeight: Math.max(block.estimatedHeight, row.estimatedHeight),
+          revision: `${block.revision}+${row.revision}`,
+          visiblePerfEventId: row.visiblePerfEventId ?? block.visiblePerfEventId,
+        };
+        return;
+      }
+      blockAt = joined.length;
+      filesSinceBlock = 0;
+    } else if (blockAt >= 0 && isWrittenFileRow(row)) {
+      filesSinceBlock += 1;
+    } else {
+      blockAt = -1;
+    }
+    joined.push(row);
+  });
+  return joined;
+}
+
+/** Every reply's event id, with the ids of all replies in the same turn. */
+export function collectTurnReplyIds(events: readonly TaskEvent[]): Map<string, readonly string[]> {
+  const turns = new Map<string, readonly string[]>();
+  let turn: string[] = [];
+  for (const event of events) {
+    const type = getEffectiveTaskEventType(event);
+    if (type === "user_message") turn = [];
+    if ((type !== "assistant_message" && type !== "task_completed") || !event.id) continue;
+    turn.push(event.id);
+    turns.set(event.id, turn);
+  }
+  return turns;
+}
+
 /**
  * Plan-step start/finish markers ("Step complete: …"). Compact activity rows leave them out
  * when the block has real actions to show; the plan's progress lives in the Progress panel.
@@ -1028,6 +1120,23 @@ function isTurnAnswerRow(row: TaskFeedRow): boolean {
   return event.payload?.internal !== true;
 }
 
+/** What stays in view of a folded row: failures and requests for action. */
+function criticalRowsOf(row: TaskFeedRow): TaskFeedRow[] {
+  const isActivityBlock = row.kind === "timeline" && row.item.kind === "action_block";
+  return getTaskFeedRowEvents(row)
+    .filter(({ event }) => isDeliveryCriticalEvent(event))
+    .map(({ event, eventIndex, eventOrder }) =>
+      isActivityBlock ? createDeliveryEventRow(row, event, eventIndex, eventOrder) : row,
+    );
+}
+
+/** Work a finished turn did after its answer, such as the check command that runs last. */
+function isActivityRow(row: TaskFeedRow): boolean {
+  return (
+    row.kind === "command-outputs" || (row.kind === "timeline" && row.item.kind === "action_block")
+  );
+}
+
 /** The names of the videos a row plays, when it is the message the app adds for a new video. */
 function getNewVideoNames(row: TaskFeedRow): string[] {
   const event = getTaskFeedRowEvent(row);
@@ -1038,8 +1147,9 @@ function getNewVideoNames(row: TaskFeedRow): string[] {
 /**
  * Splits the feed into conversation turns — each user message opens one, and the task prompt
  * opens the first — and gives every turn a "Working for / Worked for" header. A finished turn
- * folds its work (commentary and activity rows) behind that header unless the user expanded
- * it, leaving the user message, any critical events, the final answer and what follows it.
+ * folds its work (commentary and activity rows, also those after the answer) behind that
+ * header unless the user expanded it, leaving the user message, any critical events, the final
+ * answer and what it delivered.
  */
 export function applyTurnDisclosures(
   feedRows: TaskFeedRow[],
@@ -1104,7 +1214,19 @@ export function applyTurnDisclosures(
       }
       if (answerIndex < 0) answerIndex = commentaryIndex;
     }
-    const work = answerIndex >= 0 ? segment.body.slice(0, answerIndex) : segment.body;
+    const answerEvent = answerIndex >= 0 ? getTaskFeedRowEvent(segment.body[answerIndex]) : null;
+    const inAnswer = collectMarkdownEmbeddedImageNames(answerEvent ? [answerEvent] : []);
+    // The answer is about the turn's latest video, so its player comes right below, not first.
+    const videoRow =
+      answerIndex >= 0
+        ? segment.body
+            .slice(0, answerIndex)
+            .reverse()
+            .find((row) => getNewVideoNames(row).some((name) => !inAnswer.has(name)))
+        : undefined;
+    const work = (answerIndex >= 0 ? segment.body.slice(0, answerIndex) : segment.body).filter(
+      (row) => row !== videoRow,
+    );
     const delivered = answerIndex >= 0 ? segment.body.slice(answerIndex) : [];
     const userTimestamp = segment.userRow ? getTaskFeedRowTimestamp(segment.userRow) : null;
     const bodyTimestamps = segment.body
@@ -1138,7 +1260,10 @@ export function applyTurnDisclosures(
       expanded:
         !collapsible ||
         options.isTurnExpanded(segment.id) ||
-        (Boolean(options.revealRowKey) && work.some((row) => row.key === options.revealRowKey)),
+        (Boolean(options.revealRowKey) &&
+          [...work, ...delivered.filter(isActivityRow)].some(
+            (row) => row.key === options.revealRowKey,
+          )),
       collapsible,
     };
     const stats = options.statsByTurnId?.get(segment.id);
@@ -1165,14 +1290,9 @@ export function applyTurnDisclosures(
     } else {
       // Folded work still surfaces what needs attention: failures and requests for action.
       // The turn's live canvas is what it made, so its latest card stays in view too, and so do
-      // its latest video and all its pictures, in one row, unless the answer shows them itself.
+      // all its pictures, in one row, unless the answer shows them itself.
       const latest = (made: (row: TaskFeedRow) => boolean) => [...work].reverse().find(made);
       const lastCanvasRow = latest((row) => row.kind === "timeline" && row.item.kind === "canvas");
-      const answerEvent = answerIndex >= 0 ? getTaskFeedRowEvent(segment.body[answerIndex]) : null;
-      const inAnswer = collectMarkdownEmbeddedImageNames(answerEvent ? [answerEvent] : []);
-      const lastVideoRow = latest((row) =>
-        getNewVideoNames(row).some((name) => !inAnswer.has(name)),
-      );
       const picturesOf = (part: TaskFeedRow[]) =>
         part.flatMap((row) => (row.kind === "image-stack" ? row.images : []));
       const pictures = collectFoldedTurnPictures(picturesOf(work), {
@@ -1197,25 +1317,26 @@ export function applyTurnDisclosures(
           });
           continue;
         }
+        if (row.kind === "connector-screen") {
+          // Something to use, not a step: it stays, but only the newest of each page.
+          if (!row.screen.superseded) rows.push(row);
+          continue;
+        }
         const keptEventId = getTaskFeedRowEvent(row)?.id;
-        if (
-          row === lastCanvasRow ||
-          row === lastVideoRow ||
-          (keptEventId && options.keptEventIds?.has(keptEventId))
-        ) {
+        if (row === lastCanvasRow || (keptEventId && options.keptEventIds?.has(keptEventId))) {
           rows.push(row);
           continue;
         }
-        const isActivityBlock = row.kind === "timeline" && row.item.kind === "action_block";
-        for (const { event, eventIndex, eventOrder } of getTaskFeedRowEvents(row)) {
-          if (!isDeliveryCriticalEvent(event)) continue;
-          rows.push(
-            isActivityBlock ? createDeliveryEventRow(row, event, eventIndex, eventOrder) : row,
-          );
-        }
+        rows.push(...criticalRowsOf(row));
       }
     }
-    rows.push(...delivered);
+    rows.push(
+      ...delivered.slice(0, 1),
+      ...(videoRow ? [videoRow] : []),
+      ...delivered
+        .slice(1)
+        .flatMap((row) => (turn.expanded || !isActivityRow(row) ? [row] : criticalRowsOf(row))),
+    );
   });
   return { rows, turns };
 }
@@ -1301,46 +1422,6 @@ export function shouldScheduleAutoScrollWrite(args: {
   );
 }
 
-export interface TaskFeedReadingAnchor {
-  taskId: string | undefined;
-  key: string;
-  /** Row top relative to the scroll container's top edge, in px. */
-  top: number;
-}
-
-/**
- * The first feed row visible at the top of the scroll container, or null when the reader follows
- * or sits on the latest message (the bottom pin follows new content there instead).
- */
-export function captureTaskFeedReadingAnchor(
-  container: HTMLElement | null,
-  taskId: string | undefined,
-): TaskFeedReadingAnchor | null {
-  if (!container || container.dataset.followingLatest === "true") return null;
-  if (container.scrollHeight - container.scrollTop - container.clientHeight < 4) return null;
-  const containerTop = container.getBoundingClientRect().top;
-  for (const row of container.querySelectorAll<HTMLElement>("[data-task-feed-row]")) {
-    const rect = row.getBoundingClientRect();
-    const key = row.dataset.taskFeedRow;
-    if (key && rect.height > 0 && rect.bottom > containerTop + 1) {
-      return { taskId, key, top: rect.top - containerTop };
-    }
-  }
-  return null;
-}
-
-/** How far the anchored row moved since it was captured; null when it is no longer rendered. */
-export function getTaskFeedReadingAnchorDrift(
-  container: HTMLElement,
-  anchor: TaskFeedReadingAnchor,
-): number | null {
-  const row = container.querySelector<HTMLElement>(
-    `[data-task-feed-row="${CSS.escape(anchor.key)}"]`,
-  );
-  if (!row) return null;
-  return row.getBoundingClientRect().top - container.getBoundingClientRect().top - anchor.top;
-}
-
 /** Timeline items that mean the agent kept working after a message. */
 const AGENT_ACTIVITY_ITEM_KINDS = new Set([
   "action_block",
@@ -1381,32 +1462,76 @@ export function getStepMessageEventIds(
 }
 
 /**
- * Replies that another reply follows before the user speaks again. Their buttons float over the
- * space below, because a row kept for hidden buttons read as an empty gap between the two.
+ * Replies that another reply, more agent work or a stop follows before the user speaks again. Their
+ * buttons float over the space below, because a row kept for hidden buttons read as an empty gap.
  */
 export function getMidTurnReplyEventIds(
   timelineItems: ReadonlyArray<{ kind: string; event?: TaskEvent }>,
 ): Set<string> {
   const ids = new Set<string>();
-  let replyFollows = false;
+  let turnGoesOn = false;
   for (let index = timelineItems.length - 1; index >= 0; index -= 1) {
-    const event = timelineItems[index].event;
+    const { kind, event } = timelineItems[index];
+    if (kind === "action_block") turnGoesOn = true;
     if (!event) continue;
     const type = getEffectiveTaskEventType(event);
-    if (type === "user_message") replyFollows = false;
+    if (type === "user_message") turnGoesOn = false;
+    // A resume needs no check of its own: the stop it ends comes before it.
+    if (type === "task_interrupted") turnGoesOn = true;
     if (type !== "assistant_message" || !isReadableAssistantMessage(event)) continue;
-    if (replyFollows && event.id) ids.add(event.id);
-    replyFollows = true;
+    if (turnGoesOn && event.id) ids.add(event.id);
+    turnGoesOn = true;
   }
+  return ids;
+}
+
+/**
+ * The reply that carries each finished turn's "Memory used" line: its last one, whatever follows it.
+ * An added picture or video message carries it only when the turn has no other reply.
+ */
+export function getMemoryReplyEventIds(
+  timelineItems: ReadonlyArray<{ kind: string; event?: TaskEvent }>,
+  isTaskWorking: boolean,
+): Set<string> {
+  const ids = new Set<string>();
+  let reply: TaskEvent | null = null;
+  for (const { event } of timelineItems) {
+    if (!event) continue;
+    const type = getEffectiveTaskEventType(event);
+    if (type === "user_message") {
+      if (reply) ids.add(reply.id);
+      reply = null;
+      continue;
+    }
+    const isReply =
+      type === "assistant_message"
+        ? isReadableAssistantMessage(event) &&
+          event.payload?.source !== "structured_input_selection"
+        : getCompletionSummaryText(event).length > 0;
+    if (!isReply || !event.id) continue;
+    if (reply && event.payload?.generatedBy === "media_preview") continue;
+    reply = event;
+  }
+  if (reply && !isTaskWorking) ids.add(reply.id);
   return ids;
 }
 
 /** Space below a user message, around cards and between two replies. */
 const FEED_SECTION_SPACING = 16;
-/** Space between a reply or a strip of images and the steps next to it. Step rows add 8px of their own padding. */
-const FEED_REPLY_STEP_SPACING = 8;
+/** Space between a strip of images and the steps next to it. Step rows add 8px of their own padding. */
+const FEED_IMAGES_STEP_SPACING = 8;
+/** Steps sit close under the reply they follow, so the two read as one part of the work. */
+const FEED_STEP_BELOW_REPLY_SPACING = 2;
 
-type FeedRowRole = "step" | "reply" | "user" | "turn-header" | "card" | "images" | "hidden";
+type FeedRowRole =
+  | "step"
+  | "reply"
+  | "user"
+  | "turn-header"
+  | "card"
+  | "images"
+  | "video"
+  | "hidden";
 
 function getFeedRowRole(
   row: TaskFeedRow,
@@ -1423,6 +1548,7 @@ function getFeedRowRole(
   if (receiptEventIds.has(event.id)) return "step";
   const type = getEffectiveTaskEventType(event);
   if (type === "user_message") return "user";
+  if (getNewVideoNames(row).length > 0) return "video";
   // A turn that only called tools has nothing to read and draws no row.
   if (type === "assistant_message") return isReadableAssistantMessage(event) ? "reply" : "hidden";
   return getCompletionSummaryText(event) ? "card" : "step";
@@ -1433,11 +1559,49 @@ function getFeedRowGap(above: FeedRowRole | null, row: FeedRowRole): number {
   if (above === null || above === "turn-header") return 0;
   // Steps bring their own padding, so a run of steps reads as one list.
   if (above === "step" && row === "step") return 0;
+  // The answer above a video already ends in the space of its buttons.
+  if (row === "video" && (above === "reply" || above === "card")) return FEED_IMAGES_STEP_SPACING;
+  if (above === "reply" && row === "step") return FEED_STEP_BELOW_REPLY_SPACING;
   const pair = [above, row];
-  if (pair.includes("step") && (pair.includes("reply") || pair.includes("images"))) {
-    return FEED_REPLY_STEP_SPACING;
-  }
+  if (pair.includes("step") && pair.includes("images")) return FEED_IMAGES_STEP_SPACING;
   return FEED_SECTION_SPACING;
+}
+
+/**
+ * Whether the last row already says what happens now: a run of steps or a command that still
+ * goes on, or the current group of steps. A command left in the background goes on as well, but
+ * the agent has moved on from it.
+ */
+export function endsWithLiveRow(
+  rows: readonly TaskFeedRow[],
+  isLiveBlock: (row: Extract<TaskFeedRow, { kind: "timeline" }>) => boolean,
+  waitsForCommand: boolean,
+): boolean {
+  const last = rows.at(-1);
+  if (last?.kind === "step-run") {
+    return last.run.isRunning && (last.run.icon !== "command" || waitsForCommand);
+  }
+  if (last?.kind === "command-outputs") {
+    return waitsForCommand && last.sessions.some((session) => session.isRunning);
+  }
+  return last?.kind === "timeline" && isLiveBlock(last);
+}
+
+/** The space above what is drawn after the last row, as if it were a row of that kind itself. */
+export function getFeedTailSpacing(
+  rows: readonly TaskFeedRow[],
+  receiptEventIds: ReadonlyMap<string, unknown>,
+  tail: "reply" | "step" | "line",
+): number {
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const role = getFeedRowRole(rows[index], receiptEventIds);
+    if (role === "hidden") continue;
+    if (tail !== "line") return getFeedRowGap(role, tail);
+    // The line has only the space under the feed, where a full section gap would push it into
+    // the fade above the message box.
+    return Math.min(getFeedRowGap(role, "step"), FEED_IMAGES_STEP_SPACING);
+  }
+  return 0;
 }
 
 /** The space above each feed row, by row key. */

@@ -11,6 +11,9 @@ export interface SessionCommand {
   run: () => void;
 }
 
+/** Also run by its keyboard shortcut. */
+export const OPEN_IN_EDITOR_COMMAND = "session-open-in-editor";
+
 let current: readonly SessionCommand[] = [];
 const listeners = new Set<() => void>();
 

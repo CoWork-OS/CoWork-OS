@@ -1,0 +1,163 @@
+.br-dual {
+  container-type: inline-size;
+}
+.br-dual .br-title h2:focus-visible {
+  outline: 2px solid var(--br-accent);
+  outline-offset: 3px;
+}
+.br-dual .br-title select {
+  max-width: 48%;
+}
+.br-dual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-radius: 11px;
+  border: 1px solid var(--br-border);
+  margin: 12px 0;
+  overflow: hidden;
+}
+.br-dual-grid > section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.br-dual-grid > section + section {
+  border-left: 1px solid var(--br-border);
+}
+.br-approach {
+  padding: 10px 13px;
+}
+.br-approach > div:not(.br-block) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--br-dim);
+}
+.br-approach > div:first-child > b {
+  margin-right: auto;
+  color: var(--br-text);
+  font-size: 14px;
+  white-space: nowrap;
+}
+.br-approach button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.br-approach b {
+  font-weight: 600;
+}
+.br-approach > .br-pair-count {
+  flex-wrap: wrap;
+  margin-top: 5px;
+  font-size: 12px;
+  gap: 4px 12px;
+}
+.br-approach .br-pair-count b {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.br-approach p {
+  margin: 5px 0 0;
+  font-size: 12px;
+}
+.br-dual .br-tools {
+  gap: 7px;
+}
+.br-dual .br-choice {
+  max-width: 340px;
+  flex: 0 1 auto;
+  margin-right: 0;
+}
+.br-dual .br-tools > span {
+  font-size: 12px;
+  color: var(--br-dim);
+  font-variant-numeric: tabular-nums;
+}
+.br-tools .br-only-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.br-tools .br-differences {
+  margin-left: auto;
+}
+/* Holds the place of the two columns, so the page does not grow in steps. */
+.br-dual .br-dual-wait {
+  min-height: 320px;
+}
+/* Both columns share the rows of one grid. */
+.br-aligned > .br-code {
+  display: grid;
+  grid-row: 1 / span var(--br-rows);
+  grid-template-rows: subgrid;
+  overflow: visible;
+}
+.br-aligned .br-line code {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* What both approaches agree on steps back. */
+.br-aligned .br-line:is([data-tone="add"], [data-tone="delete"]):not([data-differs]) code {
+  color: var(--br-dim);
+}
+.br-aligned .br-line[data-tone="add"] {
+  background: color-mix(in srgb, var(--br-good) 5%, transparent);
+}
+.br-aligned .br-line[data-tone="delete"] {
+  background: color-mix(in srgb, var(--color-error) 5%, transparent);
+}
+.br-aligned .br-line[data-differs] {
+  box-shadow: inset 3px 0 0 var(--br-accent);
+}
+.br-aligned .br-line[data-differs][data-tone="add"] {
+  background: color-mix(in srgb, var(--br-good) 17%, transparent);
+}
+.br-aligned .br-line[data-differs][data-tone="delete"] {
+  background: color-mix(in srgb, var(--color-error) 16%, transparent);
+}
+.br-aligned .br-line:is([data-tone="hunk"], [data-tone="info"], [data-gap]) {
+  background: var(--br-soft);
+  color: var(--br-dim);
+}
+.br-pair-files .br-code {
+  padding-bottom: 10px;
+}
+.br-pair-files .br-code > b {
+  display: block;
+  padding: 9px 13px;
+  font-weight: 550;
+  border-bottom: 1px solid var(--br-border);
+}
+.br-pair-files .br-code > p {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  padding: 20px 14px;
+}
+.br-pair-files .br-line i {
+  flex-basis: 34px;
+  padding-right: 6px;
+}
+.br-pair-files .br-code:focus-visible {
+  outline: 2px solid var(--br-accent);
+  outline-offset: -2px;
+}
+@container (max-width:510px) {
+  .br-dual-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .br-dual-grid > section + section {
+    border-left: none;
+    border-top: 1px solid var(--br-border);
+  }
+  /* Stacked columns have no rows to share, so the gaps that kept them level are gone too. */
+  .br-aligned > .br-code {
+    grid-row: auto;
+    grid-template-rows: none;
+  }
+  .br-aligned .br-line[data-gap] {
+    display: none;
+  }
+}

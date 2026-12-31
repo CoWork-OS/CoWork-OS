@@ -307,10 +307,19 @@ describe("capitalizeSidebarSessionTitle", () => {
 
   it("keeps already-capitalized and acronym-leading titles unchanged", () => {
     expect(capitalizeSidebarSessionTitle("VPN setup")).toBe("VPN setup");
+    expect(capitalizeSidebarSessionTitle("@light · First light")).toBe("@light · First light");
   });
 });
 
 describe("getSidebarSessionTitle", () => {
+  it.each([
+    ["Review [the report](https://example.org/report) today", "Review the report today"],
+    ["[X.com/author/status](https://x.com/author/status/123…", "X.com/author/status"],
+    ["Check [draft] (internal)", "Check [draft] (internal)"],
+  ])("presents the readable session label for %s", (title, expected) => {
+    expect(getSidebarSessionTitle({ task: createTask({ title }) })).toBe(expected);
+  });
+
   it("uses a meaningful task title when present", () => {
     const title = getSidebarSessionTitle({
       task: createTask({ title: "Draft launch plan", prompt: "Fallback prompt" }),
@@ -356,6 +365,23 @@ describe("getSidebarSessionTitle", () => {
     });
 
     expect(title).toBe("Check coworkosapp.com and summary");
+  });
+
+  it("ends a title that was cut inside a word on a whole word, and says it goes on", () => {
+    const prompt =
+      "compare the three venues on price, capacity and travel time and recommend one for the workshop";
+    const title = `${prompt.slice(0, 50)}...`;
+    const expected = "Compare the three venues on price, capacity and travel time and…";
+
+    expect(getSidebarSessionTitle({ task: createTask({ title, prompt }) })).toBe(expected);
+    expect(
+      getSidebarSessionTitle({
+        task: createTask({ title, prompt: "", sidebarPromptPreview: prompt }),
+      }),
+    ).toBe(expected);
+    expect(getSidebarSessionTitle({ task: createTask({ title: expected, prompt }) })).toBe(
+      expected,
+    );
   });
 
   it("leaves the attachment block out of the title, also when the title was cut inside it", () => {

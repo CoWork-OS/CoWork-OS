@@ -9,6 +9,7 @@ import {
   CLAUDE_CODE_TOOLS,
   decidePermission,
   neutralizeMentions,
+  NobodyAnswered,
   type PermissionDeps,
   type PermissionQuestion,
 } from "../permission";
@@ -111,6 +112,20 @@ describe("Claude Code permission requests", () => {
   it("asks before a background command and says where it runs", async () => {
     await decidePermission("Bash", { command: "npm start", run_in_background: true }, deps());
     expect(asked()[0].description).toContain("in the background");
+  });
+
+  it("tells it to go on when nobody answered, and when a decision failed", async () => {
+    const run = () => decidePermission("Bash", { command: "rm -rf film" }, deps());
+    ask.mockRejectedValue(new NobodyAnswered());
+    expect(await run()).toMatchObject({
+      behavior: "deny",
+      message: expect.stringContaining("Go on with everything that doesn't need it"),
+    });
+    ask.mockRejectedValue(new Error("no database"));
+    expect(await run()).toMatchObject({
+      behavior: "deny",
+      message: expect.stringContaining("could not get a decision"),
+    });
   });
 
   it("asks when a link inside the workspace points outside", async () => {
@@ -278,6 +293,15 @@ describe("Claude Code permission requests", () => {
     expect(clean("@/etc/hosts")).toBe("@ /etc/hosts");
     expect(clean("@../outside.txt")).toBe("@ ../outside.txt");
     expect(clean('@"link.txt"')).toBe('@ "link.txt"');
+  });
+
+  it("loads no file that a second opinion's quoted text mentions", () => {
+    fs.writeFileSync(path.join(root, ".env"), "x");
+    const clean = (prompt: string) => neutralizeMentions(prompt, workspace, true);
+    expect(clean("the key is in @.env, see @notes.txt#L1")).toBe(
+      "the key is in @ .env, see @ notes.txt#L1",
+    );
+    expect(clean("@Component stays")).toBe("@Component stays");
   });
 
   it("asks for a home path or an outer space, and answers with the path it judged", async () => {

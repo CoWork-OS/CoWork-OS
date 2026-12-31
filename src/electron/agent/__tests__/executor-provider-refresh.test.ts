@@ -590,6 +590,21 @@ describe("TaskExecutor provider refresh", () => {
     );
   });
 
+  it("does not start a report generator that could add a file to a task checkout", async () => {
+    const request = vi.fn();
+    const executor = Object.assign(Object.create(TaskExecutor.prototype), {
+      task: {
+        id: "branch",
+        worktreePath: "/sample/branch",
+        agentConfig: { autoReportEnabled: true },
+      },
+      getContractPrompt: request,
+      createMessageWithTimeout: request,
+    });
+    await executor.autoGenerateReport();
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("includes final result facts and labels recovered steps in the auto-report prompt", async () => {
     const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-auto-report-"));
     const finalAnswer =

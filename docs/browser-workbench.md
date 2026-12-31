@@ -110,6 +110,28 @@ When the tool runs against the visible workbench, CoWork applies Chrome DevTools
 
 The toolbar's More menu also has manual desktop/tablet/mobile page sizes. These are user controls for the same visual surface; agent-driven testing should still use `browser_emulate` so the task timeline and tool output record the tested dimensions.
 
+## Saving a visual check
+
+In the desktop app, open **More → Files → Local preview** in a task. The selected
+folder needs its own regular `package.json` with a `dev` script. Choose the package
+manager, then **Start → Open**. CoWork verifies the checkout when the server starts
+and again before recording a check.
+
+1. Select **Visual checks** in the browser toolbar. Confirm the branch, short commit
+   and starting page. Hide private content.
+2. Enter a gesture and an expected result, then select **Save starting screen**.
+3. Perform the gesture in that tab. Choose **Mark passed** or **Mark failed** to
+   save the result screen and your verdict. Select either image to enlarge it.
+4. To try it again, open the saved check. **Open start** opens its path on the
+   current verified local server. **Repeat check** copies both instructions into a
+   new attempt. You perform the interaction and judge the outcome each time.
+
+A preview running from another checkout cannot supply evidence. Restart Local
+preview after a checkout change. An unverified page can be saved as a reference
+only. URL parameters and fragments are omitted. Each task can keep up to eight
+checks in encrypted local settings. Remove a check to delete its saved screens.
+The desktop fixture `scripts/qa/visual-checks.mjs` covers the complete interaction.
+
 ## Browser V2 Snapshots
 
 `browser_snapshot` returns a compact accessibility snapshot:

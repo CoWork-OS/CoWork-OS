@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { hasRepliedSince } from "../../hooks/useSessionCatchUp";
 import { markSessionSeen, readSessionLastSeen, repliesWhileAway } from "../session-catch-up";
 
 function memoryStorage() {
@@ -19,6 +20,18 @@ describe("while you were away", () => {
     ];
     expect(repliesWhileAway(replies, 150, 500)).toEqual({ count: 2, firstKey: "b" });
     expect(repliesWhileAway(replies, 400, 500)).toEqual({ count: 0, firstKey: null });
+  });
+
+  it("is over once you write in the session yourself", () => {
+    const row = (type: string, timestamp: number) =>
+      ({
+        kind: "timeline",
+        item: { kind: "event", event: { type, timestamp, payload: {} } },
+      }) as Any;
+    expect(hasRepliedSince([row("user_message", 400), row("assistant_message", 600)], 500)).toBe(
+      false,
+    );
+    expect(hasRepliedSince([row("user_message", 600)], 500)).toBe(true);
   });
 
   it("shows nothing for a session never opened here before", () => {

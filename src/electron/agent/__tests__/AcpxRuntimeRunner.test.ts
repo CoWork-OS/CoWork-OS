@@ -417,8 +417,13 @@ describe("AcpxRuntimeRunner", () => {
       "tool_call",
       "command_output",
       "tool_result",
+      "log",
       "assistant_message",
     ]);
+    // Its id tells this session apart from the ones the person runs elsewhere.
+    expect(events.find((event) => event.type === "log")?.payload).toMatchObject({
+      acpxAgentSession: { id: "session-1", agent: "codex" },
+    });
   });
 
   it("logs malformed JSON lines and continues", async () => {

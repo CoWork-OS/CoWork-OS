@@ -170,7 +170,7 @@ You can also provide your own `clientToken` and `callerToken` in the create requ
 ## Configure The Local CoWork App
 
 1. Start CoWork with `COWORK_SECURE_MCP_TUNNELS=1`.
-2. Open **Settings > MCP > Secure Tunnels**.
+2. Open **Settings > Tools & Integrations > MCP Servers > Secure Tunnels**.
 3. Click **Add Tunnel**.
 4. Enter the relay URL, for example `http://127.0.0.1:8787` for local development or `https://relay.example.com` for production.
 5. Choose a target:
@@ -253,7 +253,7 @@ Read-only mode allows protocol discovery and resource reads, and blocks every `t
 
 ## Audit Logs
 
-Runtime audit events are visible in **Settings > MCP > Secure Tunnels** and persisted locally as JSONL under the app user-data security directory.
+Runtime audit events are visible in **Settings > Tools & Integrations > MCP Servers > Secure Tunnels** and persisted locally as JSONL under the app user-data security directory.
 
 Events include:
 
@@ -289,7 +289,7 @@ For single-host self-hosting, keep the relay behind a private network, reverse p
 
 ### Start Button Is Disabled
 
-The local tunnel requires a client token. Provision a relay tunnel first, then paste the returned `clientToken` into **Settings > MCP > Secure Tunnels**.
+The local tunnel requires a client token. Provision a relay tunnel first, then paste the returned `clientToken` into **Settings > Tools & Integrations > MCP Servers > Secure Tunnels**.
 
 ### "Secure MCP Tunnels Are Disabled"
 

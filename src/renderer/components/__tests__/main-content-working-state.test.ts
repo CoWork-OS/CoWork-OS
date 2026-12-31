@@ -31,8 +31,13 @@ import {
   TaskAutomationModal,
   TaskSessionLineageFooter,
 } from "../MainContent";
+import { titleFromRequest } from "../../../shared/session-title";
 import { AgentReasoningPanel } from "../MainContent/MainContent";
-import { hasAgentReasoningPanelContent } from "../MainContent/task-feed-logic";
+import {
+  hasAgentReasoningPanelContent,
+  type AgentReasoningPanelState,
+} from "../MainContent/task-feed-logic";
+import { findInitialPromptEventId } from "../MainContent/task-event-presentation";
 import { shouldShowCancelledTaskBanner } from "../../utils/bot-conversations";
 import { isTaskActivelyWorking } from "../../utils/task-working-state";
 import {
@@ -336,6 +341,39 @@ describe("shouldSuppressInitialPromptUserEvent", () => {
         taskCreatedAt: 10_000,
       }),
     ).toBe(false);
+  });
+
+  it.each([
+    ["starts with the opening prompt", `${initialPrompt} Then repeat it.`],
+    ["repeats the opening prompt", initialPrompt],
+  ])("keeps a follow-up sent within the first minute that %s", (_case, message) => {
+    const opening = makeEvent("opening", 10_100, "user_message", { message: initialPrompt });
+    const followUp = makeEvent("follow-up", 13_000, "user_message", {
+      message,
+      deliveryMode: "follow_up",
+      messageId: "message-1",
+    });
+    const initialPromptEventId = findInitialPromptEventId([opening, followUp], initialPrompt);
+    const isHidden = (event: TaskEvent) =>
+      shouldSuppressInitialPromptUserEvent({
+        event,
+        initialPromptEventId,
+        trimmedPrompt: initialPrompt,
+        taskCreatedAt: 10_000,
+      });
+
+    expect(initialPromptEventId).toBe("opening");
+    expect([opening, followUp].map(isHidden)).toEqual([true, false]);
+    // Only the latest part of a long session is loaded, without its opening message.
+    expect(findInitialPromptEventId([followUp], initialPrompt)).toBeNull();
+  });
+
+  it("finds an opening message that goes on after the prompt shown for it", () => {
+    const opening = makeEvent("opening", 10_100, "user_message", {
+      message: `${initialPrompt}\n\nAdded context`,
+    });
+    expect(findInitialPromptEventId([opening], initialPrompt)).toBe("opening");
+    expect(findInitialPromptEventId([opening], "")).toBeNull();
   });
 });
 
@@ -782,7 +820,7 @@ describe("artifact sidebar open behavior", () => {
 
     expect(appSource).toContain("function ArtifactSidebarFallback()");
     expect(appSource).toContain("<Suspense fallback={<ArtifactSidebarFallback />}>");
-    expect(appSource).toContain("onRevealRightSidebar?.();");
+    expect(appSource).toContain("onOpen: onRevealRightSidebar,");
   });
 });
 
@@ -832,7 +870,7 @@ describe("isTaskActivelyWorking", () => {
     expect(readFileForViewer).toHaveBeenCalledWith(
       ".cowork/uploads/123/report.pdf",
       "/workspace",
-      expect.objectContaining({ imageOcrMaxChars: 6000 }),
+      expect.objectContaining({ imageOcrMaxChars: 6000, textOnly: true }),
     );
     expect(result.extractionWarnings).toEqual([]);
     expect(result.message).toContain("- report.pdf (.cowork/uploads/123/report.pdf)");
@@ -893,6 +931,18 @@ describe("isTaskActivelyWorking", () => {
 
     expect(presentation.showHeaderTitle).toBe(false);
     expect(presentation.trimmedPrompt).toBe("run command 'echo hello world'");
+  });
+
+  it("hides the header title when it is the opening of a request with line breaks or a link", () => {
+    const prompt =
+      "Clean up the shared folder:\n- read [the rules](https://example.org/rules/2026)\n- remove duplicates and old scans";
+    for (const title of [titleFromRequest(prompt), `${prompt.slice(0, 50)}...`]) {
+      const presentation = deriveTaskHeaderPresentation({ title, prompt });
+      expect(presentation.showHeaderTitle).toBe(false);
+      expect(presentation.headerTitle).toBe(
+        "Clean up the shared folder: - read the rules - remove duplicates and…",
+      );
+    }
   });
 
   it("keeps the header title when it adds distinct context beyond the prompt", () => {
@@ -1160,22 +1210,46 @@ describe("isTaskActivelyWorking", () => {
     expect(hasAgentReasoningPanelContent(state)).toBe(true);
   });
 
-  it("renders Markdown in the active reasoning stream", () => {
-    const markup = renderToStaticMarkup(
+  const drawLive = (state: AgentReasoningPanelState, open = false) =>
+    renderToStaticMarkup(
       React.createElement(AgentReasoningPanel, {
-        currentStep: null,
-        state: {
-          activeStreamText: "Use `rg` to inspect the source.",
-          isStreaming: true,
-        },
+        state,
+        open,
+        onToggle: () => {},
+        renderAnswer: (text: string) => React.createElement("article", null, text),
       }),
     );
 
-    expect(markup).toContain("<code>rg</code>");
-    expect(markup).not.toContain("`rg`");
+  it("keeps reasoning behind a Thinking line until it is opened", () => {
+    const state = deriveAgentReasoningPanelState({
+      events: [
+        makeEvent("stream-1", 100, "timeline_step_updated", {
+          legacyType: "llm_streaming",
+          text: "Use `rg` to inspect the source.",
+          streaming: true,
+          reasoning: true,
+        }),
+      ],
+      taskId: "task-1",
+      isTaskWorking: true,
+    });
+
+    const folded = drawLive(state);
+    expect(folded).toContain("Thinking");
+    expect(folded).toContain('aria-expanded="false"');
+    expect(folded).not.toContain("inspect the source");
+    expect(drawLive(state, true)).toContain("<code>rg</code>");
   });
 
-  it("shows a line about what is going on without the reasoning card", () => {
+  it("draws an answer being written as an answer, not as reasoning", () => {
+    const markup = drawLive({
+      activeStreamText: "Do you want me to fix these?",
+      isStreaming: true,
+    });
+    expect(markup).toBe("<article>Do you want me to fix these?</article>");
+  });
+
+  it("shows a line about what is going on with nothing to open", () => {
     const state = deriveAgentReasoningPanelState({
       events: [
         makeEvent("stream-1", 100, "timeline_step_updated", {
@@ -1189,15 +1263,10 @@ describe("isTaskActivelyWorking", () => {
       taskId: "task-1",
       isTaskWorking: true,
     });
-    const markup = renderToStaticMarkup(
-      React.createElement(AgentReasoningPanel, {
-        currentStep: { description: "Thinking..." },
-        state,
-      }),
-    );
+    const markup = drawLive(state);
 
     expect(markup).toContain("Thinking for 20 s");
-    expect(markup).not.toContain("Reasoning");
+    expect(markup).not.toContain("<button");
   });
 
   // Progress lines, step names and replies already show in the status strip, the live

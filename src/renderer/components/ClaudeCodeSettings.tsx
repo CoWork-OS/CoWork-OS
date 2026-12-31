@@ -10,7 +10,7 @@ import {
   type ClaudeCodeStatus,
 } from "../../shared/claude-code-runtime";
 import { announceClaudeCodeState, claudeCodeAvailable } from "../claude-code/use-claude-code";
-import { ClaudeCodeLimitsView } from "./ClaudeCodeLimits";
+import { ClaudeCodeLimitsView, useCurrentLimits } from "./ClaudeCodeLimits";
 import "./claude-code.css";
 
 const DOCS_URL = "https://github.com/CoWork-OS/CoWork-OS/blob/main/docs/claude-code-runtime.md";
@@ -51,7 +51,7 @@ export function describeClaudeCodeStatus(status: ClaudeCodeStatus): {
 }
 
 /** A command for the person's own terminal, with a button that copies it. */
-function TerminalCommand({ command }: { command: string }) {
+export function TerminalCommand({ command }: { command: string }) {
   const [result, setResult] = useState<"" | "copied" | "failed">("");
   return (
     <div className="claude-code-command">
@@ -160,10 +160,8 @@ export function ClaudeCodeSettings() {
   }, [available, check]);
 
   const ready = Boolean(state?.enabled && state.status?.supported && state.status.signedIn);
-  useEffect(() => {
-    // The main process leaves at least five minutes between automatic reads.
-    if (ready) void loadLimits(false);
-  }, [ready, loadLimits]);
+  const readLimits = useCallback(() => void loadLimits(false), [loadLimits]);
+  const now = useCurrentLimits(state?.limits, ready, readLimits);
 
   if (!available) {
     return (
@@ -282,6 +280,7 @@ export function ClaudeCodeSettings() {
         <ClaudeCodeLimitsView
           limits={state.limits}
           busy={loadingLimits}
+          now={now}
           onRefresh={() => void loadLimits(true)}
         />
       )}

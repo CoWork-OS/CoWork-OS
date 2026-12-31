@@ -126,6 +126,15 @@ const sha = async (text) =>
   ).join("");
 const history = [];
 const runId = "7d5059ff-d72a-4362-b58f-02f6493b98b7";
+window.projectCalls = [];
+const installedClaude = route === "/installed" ? {
+  enabled: true, newSession: { chosen: true },
+  status: { installed: true, supported: true, signedIn: true, method: "claude_account", checkedAt: Date.now() },
+  limits: {
+    state: "available", checkedAt: Date.now() - 120000,
+    windows: [{ kind: "session", percent: 86, severity: "warning", resetsAt: Date.now() + 3600000 }],
+  },
+} : null;
 window.electronAPI = {
   getLLMConfigStatus: async () => {
     if (route === "/slow") await access.promise;
@@ -134,6 +143,40 @@ window.electronAPI = {
       currentProvider: "openai",
       currentModel: "fixture-model",
     };
+  },
+  getClaudeCodeState: async () => installedClaude,
+  checkClaudeCode: async () => installedClaude,
+  setClaudeCodeEnabled: async () => { throw new Error("Unexpected agent change"); },
+  checkCodexSignIn: async () => (route === "/projects" || installedClaude ? "chatgpt" : "none"),
+  listInstalledAgents: async () => (route === "/projects" || installedClaude ? ["claude", "codex"] : []),
+  findProjects: async (request) => {
+    window.projectCalls.push(request);
+    return {
+      projects: [
+        {
+          path: "/work/app",
+          name: "app",
+          remote: "example.invalid/acme/app",
+          lastUsedAt: Date.now(),
+          agents: ["claude"],
+        },
+        { path: "/work/old", name: "old", lastUsedAt: 1, agents: ["codex"] },
+      ],
+      alreadyAdded: 0,
+      incomplete: false,
+      usage: [
+        {
+          agent: "codex",
+          sessionsLastWeek: 3,
+          limits: [{ windowMinutes: 10080, percent: 40, recordedAt: Date.now() }],
+        },
+      ],
+    };
+  },
+  addFoundProjects: async (request) => {
+    window.projectCalls.push(request);
+    if (window.projectCalls.length === 2) throw new Error("That folder is gone.");
+    return ["app"];
   },
   getOllamaModels: async () => [],
   getOpenAICompatibleModels: async () => [],

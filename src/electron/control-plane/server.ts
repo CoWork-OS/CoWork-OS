@@ -161,6 +161,19 @@ export class ControlPlaneServer {
     return this.httpServer !== null && this.wss !== null;
   }
 
+  /** Checkout acceptance belongs to the local CLI, never to a web or proxy session. */
+  isLocalCheckoutClient(client: ControlPlaneClient): boolean {
+    const host = this.getAddress()?.host;
+    return (
+      !!host &&
+      isLoopbackBindHost(host) &&
+      !this.config.trustProxy &&
+      !getExposureStatus().active &&
+      !client.info.origin &&
+      ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(client.info.remoteAddress)
+    );
+  }
+
   /**
    * Get server address
    */

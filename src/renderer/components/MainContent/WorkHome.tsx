@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   ArrowUpLeftIcon,
   ArrowUpRightIcon,
+  CaretRightIcon,
   ChartBarIcon,
   ChatCircleTextIcon,
   ClockCounterClockwiseIcon,
@@ -110,6 +111,16 @@ function WorkRow({
   );
 }
 
+const RECENT_OPEN_KEY = "cowork.home.recentWorkOpen";
+
+function readRecentOpen(): boolean {
+  try {
+    return window.localStorage.getItem(RECENT_OPEN_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
 export function HomeWork({
   sessions,
   onOpen,
@@ -128,6 +139,16 @@ export function HomeWork({
 }) {
   const [now, setNow] = useState(Date.now);
   const [expanded, setExpanded] = useState(false);
+  // The sidebar lists the same sessions, so Home keeps them folded until asked for once.
+  const [recentOpen, setRecentOpen] = useState(readRecentOpen);
+  const toggleRecent = () => {
+    setRecentOpen(!recentOpen);
+    try {
+      window.localStorage.setItem(RECENT_OPEN_KEY, String(!recentOpen));
+    } catch {
+      // Without storage the choice lasts until Home closes.
+    }
+  };
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
@@ -166,12 +187,21 @@ export function HomeWork({
       {recent.length > 0 && (
         <section aria-label="Recent work">
           <div className="work-home-section">
-            <h2>Recent work</h2>
+            <h2>
+              <button
+                type="button"
+                className="work-home-toggle"
+                aria-expanded={recentOpen}
+                onClick={toggleRecent}
+              >
+                Recent work
+                <CaretRightIcon aria-hidden="true" size={12} weight="bold" />
+              </button>
+            </h2>
             {examples}
           </div>
-          {recent.map((row) => (
-            <WorkRow key={row.id} row={row} onOpen={onOpen} now={now} />
-          ))}
+          {recentOpen &&
+            recent.map((row) => <WorkRow key={row.id} row={row} onOpen={onOpen} now={now} />)}
         </section>
       )}
       {!recent.length && (hasToday || waiting.length > 2 || (empty && hasDraft)) && examples}

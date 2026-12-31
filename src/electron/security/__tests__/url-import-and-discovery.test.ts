@@ -147,7 +147,7 @@ describe("URL import connection boundary", () => {
   it("also enforces the transport for the ClawHub download branch", async () => {
     const skill = new SkillRegistry({ managedSkillsDir: path.join(transport.root, "skills") });
     transport.fetch.mockResolvedValue(response(302, "", { location: "http://169.254.169.254/" }));
-    await expect((skill as Any).downloadClawHubFiles("fixture", "1")).rejects.toThrow();
+    await expect((skill as Any).downloadClawHubFiles({ slug: "fixture" }, "1")).rejects.toThrow();
     expect(transport.fetch).toHaveBeenCalledOnce();
   });
 });

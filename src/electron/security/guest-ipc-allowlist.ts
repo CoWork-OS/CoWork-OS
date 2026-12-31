@@ -66,6 +66,7 @@ export const GUEST_IPC_ALLOWLIST: ReadonlyMap<string, GuestIpcRule> = new Map<st
     [IPC_CHANNELS.TASK_EVENTS, member("Needs view access; child tasks are filtered.")],
     [IPC_CHANNELS.TASK_TIMELINE_PAGE, member("Needs view access; child tasks are filtered.")],
     [IPC_CHANNELS.TASK_EVENT_DETAIL, member("Needs view access; child tasks are filtered.")],
+    [IPC_CHANNELS.TASK_EARLIER_TOOL_USAGE, member("Needs view access to the task.")],
     [IPC_CHANNELS.TASK_LEARNING_PROGRESS, member("Needs view access to the task.")],
     [IPC_CHANNELS.SESSION_PROGRESS_GET, member("Needs view access to the task.")],
     [IPC_CHANNELS.TASK_PROPOSAL_LIST, member("Needs view access to the task.")],
@@ -145,6 +146,10 @@ export const GUEST_IPC_ALLOWLIST: ReadonlyMap<string, GuestIpcRule> = new Map<st
       member("Needs contribute access; a correction can check for a file but not run a command."),
     ],
     [IPC_CHANNELS.TASK_EDIT_QUEUED_INPUT, member("Needs contribute access to the task.")],
+    [
+      IPC_CHANNELS.TASK_DELETE_QUEUED_INPUT,
+      member("Needs contribute access and checks Claude Code ownership."),
+    ],
     [IPC_CHANNELS.TASK_PROPOSAL_DO_HERE, member("Needs contribute access to the task.")],
     [IPC_CHANNELS.LOCAL_PREVIEW_START, member("Needs contribute access; fixed templates only.")],
     [IPC_CHANNELS.LOCAL_PREVIEW_STOP, member("Needs contribute access to the preview's task.")],

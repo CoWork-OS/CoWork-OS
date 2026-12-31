@@ -25,7 +25,7 @@ CoWork OS is a **free, open-source, security-first, GUI-first, CLI-capable AI su
 
 - [x] One-line installs: `curl -fsSL https://coworkosapp.com/install.sh | bash` (macOS) and `irm https://coworkosapp.com/install.ps1 | iex` (Windows, checksum-verified silent per-user install)
 - [x] **Continue with OpenRouter** onboarding: a first task with free models and no API key to copy
-- [x] Import from Hermes Agent and OpenClaw (`cowork import --from hermes|openclaw`, Settings > Import), and a local Hermes as an ACP agent
+- [x] Import from Hermes Agent and OpenClaw (`cowork import --from hermes|openclaw`, Settings > Storage & Data > Import), and a local Hermes as an ACP agent
 - [x] Today, Work and Team in the Calm theme, with one needs-you queue
 - [x] Bots with their own computer, memory and model
 - [x] In-app browser with native tabs, downloads, history, site permissions and private login autofill
@@ -58,7 +58,7 @@ See [Release Notes 0.5.61](release-notes-0.5.61.md).
 - [x] Connect card for built-in integrations: Google Workspace, Notion, Box, OneDrive, Dropbox and SharePoint, from a sign-in failure or a signed-out integration, reconnected from its Settings page
 - [x] Microphone picker: Settings > Voice > Microphone (also under the dictation and voice task checklists and in the meeting recorder), saved by name and used by every recording
 - [x] @-mention past sessions: Sessions in the @ menu, session chip and link, session_read limited to sessions the user mentioned in their own words
-- [x] Secrets: Settings > Secrets (add, change sites, delete), in-session "add a secret" card for the agent's request_protected_credential, saved secrets reused by site, values never reach the model
+- [x] Secrets: Settings > Security > Secrets (add, change sites, delete), in-session "add a secret" card for the agent's request_protected_credential, saved secrets reused by site, values never reach the model
 - [x] Meeting recorder: microphone plus the computer's sound, written down in 5-minute parts while recording, saved as a local meeting transcript, Write notes session, recovery after a quit or crash
 - [x] Voice tasks (macOS): Control+Shift+Return from any app starts a background session from what you say, or steers a session of yours that is working; the words are shown for 3 seconds first, and spoken prompts never count as typed
 - [x] Searchable keyboard shortcut list (Cmd/Ctrl+/), session 1–9 and next-session-that-needs-you shortcuts, mark all sessions as read
@@ -76,7 +76,7 @@ See [Release Notes 0.5.61](release-notes-0.5.61.md).
 - [x] Run a message in a new background session while the agent works (Cmd/Ctrl+Shift+Enter)
 - [x] Opt-in Calm visual style with Library and Build views
 - [x] Sandboxed `cowork-preview://` web previews and the `preview_web_page` tool
-- [x] Interactive answer components, a per-task Cost panel with a $10 default cap, an Automation Library, and **Settings > Add tools**
+- [x] Interactive answer components, a per-task Cost panel with a $10 default cap, an Automation Library, and **Settings > Tools & Integrations > Add tools**
 - [x] SQLite in worker threads (on by default; `COWORK_DB_WORKER=0` returns to the previous path)
 - [x] WhatsApp Business (Cloud API) and Twilio SMS channels, GPT-6 models, OpenAI's official Sign in with ChatGPT, and the oMLX local provider
 
@@ -704,7 +704,6 @@ Expected behavior:
 - Agent Integrity and Trap Defense runtime across ingestion, memory, approvals, and delegation
 - VM sandbox using macOS Virtualization.framework
 - Network egress controls with proxy
-- Linux desktop support
 - Web Browser Mode (`--serve`) — full app accessible from any browser via HTTP/WebSocket
 
 The architecture is extensible. All future features can be added without refactoring core systems.

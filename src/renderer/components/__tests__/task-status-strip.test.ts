@@ -31,6 +31,54 @@ function model(overrides: Partial<TaskStatusStripViewModel> = {}): TaskStatusStr
 }
 
 describe("TaskStatusStrip", () => {
+  it("keeps room for what goes on now beside the counts, and only then", () => {
+    const slot = (id: string, label: string) => ({
+      ...model().compactMetricSlots[0],
+      id,
+      label,
+    });
+    const compactMetricSlots = [slot("a", "2 artifacts"), slot("b", "2 files")];
+    const strip = (overrides: Partial<TaskStatusStripViewModel>) =>
+      renderToStaticMarkup(
+        createElement(TaskStatusStrip, {
+          model: model({ compactMetricSlots, ...overrides }),
+          activityGroups: [],
+          outcomeMetrics: [],
+        }),
+      );
+    const working = strip({ phaseLabel: "Running a command" });
+    expect(working).toContain("Running a command");
+    expect(working).toContain("2 artifacts");
+    expect(working).not.toContain("2 files");
+    expect(strip({ phaseLabel: undefined })).toContain("2 files");
+    expect(strip({ state: "completed" })).toContain("2 files");
+  });
+
+  it("leaves what happens now to the conversation while the reader is at its end", () => {
+    const strip = (liveLineInView: boolean, overrides: Partial<TaskStatusStripViewModel> = {}) =>
+      renderToStaticMarkup(
+        createElement(TaskStatusStrip, {
+          model: model({
+            phaseLabel: "Running a command",
+            nowLabel: "Running a command",
+            ...overrides,
+          }),
+          activityGroups: [],
+          outcomeMetrics: [],
+          liveLineInView,
+        }),
+      );
+    expect(strip(true)).toContain("Step 2 / 5");
+    expect(strip(true)).not.toContain("Running a command");
+    // Scrolled up, the activity comes first, so that a narrow window drops the count.
+    const away = strip(false);
+    expect(away).toContain("Running a command");
+    expect(away.indexOf("Running a command")).toBeLessThan(away.indexOf("18 sources"));
+    // Why a run stopped is not in the conversation's last line.
+    const paused = { state: "paused", phaseLabel: "Budget reached", nowLabel: undefined } as const;
+    expect(strip(true, paused)).toContain("Budget reached");
+  });
+
   it("shows the failure reason without opening the activity drawer", () => {
     const markup = renderToStaticMarkup(
       createElement(TaskStatusStrip, {

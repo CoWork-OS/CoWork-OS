@@ -1,6 +1,13 @@
+import { normalizeDraftCheckout, type DraftCheckout } from "./draft-checkout";
 import type { IntegrationMentionSelection, QuotedAssistantMessage } from "./types";
 import type { InteractionModeSelection } from "./interaction-mode";
 import { MAX_CONNECTOR_ID_LENGTH, MAX_CONNECTORS_OFF } from "./connectors-off";
+import {
+  normalizeDraftModel,
+  normalizeDraftProgram,
+  type DraftModel,
+  type DraftProgram,
+} from "./draft-model";
 
 export const COMPOSER_DRAFT_SCHEMA_VERSION = 1 as const;
 export const COMPOSER_DRAFT_DEFAULT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -15,7 +22,7 @@ export const COMPOSER_DRAFT_MAX_ATTACHMENT_TOTAL_BYTES = 100 * 1024 * 1024;
 export const COMPOSER_DRAFT_MAX_PAYLOAD_BYTES = 512 * 1024;
 export const COMPOSER_DRAFT_MAX_KEY_PART_LENGTH = 256;
 
-export type ComposerDraftSurface = "main" | "side-chat";
+export type ComposerDraftSurface = "main" | "side-chat" | "build";
 export type ComposerDraftScope = "local" | "remote";
 
 /** An explicit selection in the new-task picker. Plain text never grants this authority. */
@@ -110,6 +117,10 @@ export interface ComposerDraft {
   remoteDeviceId?: string;
   text: string;
   interactionMode?: InteractionModeSelection;
+  /** Local new sessions only. A program supersedes the remembered provider until deselected. */
+  model?: DraftModel;
+  program?: DraftProgram;
+  checkout?: DraftCheckout;
   /** MCP servers excluded from the task this local main draft will create. */
   connectorsOff?: string[];
   mentions: ComposerDraftMentionSpan[];
@@ -125,6 +136,9 @@ export type ComposerDraftPatch = Partial<
     ComposerDraft,
     | "text"
     | "interactionMode"
+    | "model"
+    | "program"
+    | "checkout"
     | "mentions"
     | "quotedAssistantMessage"
     | "attachments"
@@ -299,7 +313,13 @@ export function normalizeComposerDraft(value: unknown): ComposerDraft | null {
   ) {
     return null;
   }
-  if (input.surface !== "main" && input.surface !== "side-chat") return null;
+  if (input.surface !== "main" && input.surface !== "side-chat" && input.surface !== "build")
+    return null;
+  if (
+    input.surface === "build" &&
+    (input.taskId || input.remoteDeviceId || !input.draftKey?.startsWith("local:"))
+  )
+    return null;
 
   if (typeof input.text === "string" && input.text.length > COMPOSER_DRAFT_MAX_TEXT_LENGTH) {
     return null;
@@ -415,15 +435,28 @@ export function normalizeComposerDraft(value: unknown): ComposerDraft | null {
   };
 
   if (
-    input.connectorsOff !== undefined &&
     !draft.taskId &&
-    draft.surface === "main" &&
+    (draft.surface === "main" || draft.surface === "build") &&
     !draft.remoteDeviceId &&
     draft.draftKey.startsWith("local:")
   ) {
-    const ids = normalizeDraftConnectorsOff(input.connectorsOff);
-    if (!ids) return null;
-    if (ids.length) draft.connectorsOff = ids;
+    if (draft.surface === "main" && input.connectorsOff !== undefined) {
+      const ids = normalizeDraftConnectorsOff(input.connectorsOff);
+      if (!ids) return null;
+      if (ids.length) draft.connectorsOff = ids;
+    }
+    if (input.model !== undefined) {
+      draft.model = normalizeDraftModel(input.model);
+      if (!draft.model) return null;
+    }
+    if (input.checkout !== undefined) {
+      draft.checkout = normalizeDraftCheckout(input.checkout, draft.surface === "build");
+      if (!draft.checkout) return null;
+    }
+    if (input.program !== undefined) {
+      draft.program = normalizeDraftProgram(input.program);
+      if (!draft.program) return null;
+    }
   }
   if (utf8ByteLength(JSON.stringify(draft)) > COMPOSER_DRAFT_MAX_PAYLOAD_BYTES) return null;
   return draft;

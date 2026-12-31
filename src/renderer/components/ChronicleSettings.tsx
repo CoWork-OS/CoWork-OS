@@ -294,7 +294,7 @@ function ChronicleSettingsPanel() {
           </div>
         </div>
 
-        <div className="settings-grid">
+        <div className="settings-form-grid two-columns">
           <label className="settings-field">
             <span>Capture interval</span>
             <select
@@ -357,7 +357,7 @@ function ChronicleSettingsPanel() {
           </label>
         </div>
 
-        <div className="settings-grid" style={{ marginTop: "12px" }}>
+        <div className="settings-form-grid" style={{ marginTop: "12px" }}>
           <label className="settings-checkbox">
             <input
               type="checkbox"

@@ -13,6 +13,13 @@ pkill -f '/Applications/CoWork OS.app' || true
 rm -rf "/Applications/CoWork OS.app"
 ```
 
+### Linux desktop package
+
+```bash
+sudo apt remove cowork-os    # Ubuntu and Debian
+sudo dnf remove cowork-os    # Fedora
+```
+
 ### npm global package install
 
 ```bash

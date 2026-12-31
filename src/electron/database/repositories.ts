@@ -1,11 +1,19 @@
 import type { AttemptResolution } from "../../shared/run-recovery";
+import {
+  collectReadFiles,
+  countToolUsage,
+  TOOL_USAGE_EVENT_TYPES,
+  type EarlierToolUsage,
+} from "../../shared/task-tool-usage";
 import { TimelineProjectionOutboxRepository } from "./TimelineProjectionOutboxRepository";
 import { sameRunState, type RunFence } from "./run-state-sql";
 import { ToolAttemptStore, UnresolvedEffectsError } from "./tool-attempt-sql";
 import { isAssistantApprovalInputRequest } from "../agent/assistant-approval";
 import { deleteAnswerSurfaceStateForTask } from "../answer-surfaces/answer-surface-state-sql";
 import { deleteAnswerToolDataForTask } from "../answer-surfaces/tool-data-sql";
+import { deleteConnectorScreensForTask } from "../connector-screens/screen-sql";
 import { deleteTaskProposalsForTask } from "../task-proposals/task-proposal-sql";
+import { detachStudioSeatsFromTask } from "../studio/store/studio-schema";
 import {
   assertApprovalDraftsCurrent,
   captureApprovalDrafts,
@@ -48,8 +56,10 @@ import {
   setAnnotationBaseRevision,
 } from "./annotation-results-sql";
 import { SecureSettingsRepository } from "./SecureSettingsRepository";
-import { listRecentArtifacts } from "./artifact-library-sql";
+import { deleteTaskReviewSettings } from "./secure-settings-sql";
+import { listRecentArtifacts, moveArtifacts } from "./artifact-library-sql";
 import type { LibraryArtifact, LibraryArtifactFilter } from "../file-hub/types";
+import { listGitHubSessions, type GitHubSessionRow } from "./github-sessions-sql";
 import { findTaskTitlesByIds, findTimelineCursorAfter } from "./message-search-sql";
 import { v4 as uuidv4 } from "uuid";
 import { buildImportedMemoryFilterSql } from "./fts-utils";
@@ -73,6 +83,7 @@ import {
 } from "./transactional-review-sql";
 import { updateTaskTitleIfUnchanged } from "./task-title-sql";
 import { BUILD_PROMPT_MARKER } from "../../shared/build-task";
+import { taskAgentLabelFromFields } from "../../shared/task-agent-label";
 import { isTerminalTaskStatus } from "../../shared/task-status";
 import { purgeTaskDerivedRows } from "../memory/memory-purge-sql";
 import {
@@ -80,7 +91,7 @@ import {
   hasRunningOrchestrationRunRootedAt,
 } from "./orchestration-records-sql";
 import { findTaskIdsStartedBy, isTaskInTemporarySession } from "./temporary-session-sql";
-import { removeWorkspaceWithHistory } from "./workspace-removal-sql";
+import { removeWorkspaceWithHistory, workspaceRemovalBlockers } from "./workspace-removal-sql";
 import { deleteWorkspaceMemoriesOlderThan } from "../memory/memory-retention-sql";
 import {
   flushPendingTimelineEvent,
@@ -131,6 +142,7 @@ import {
   WorkspacePermissions,
   isTempWorkspaceId,
   WorktreeInfo,
+  WorktreeRepository,
   WorktreeStatus,
   MergeResult,
   ChannelSpecialization,
@@ -418,6 +430,11 @@ export class WorkspaceStore {
   delete(id: string): void {
     const stmt = this.db.prepare("DELETE FROM workspaces WHERE id = ?");
     stmt.run(id);
+  }
+
+  /** What `removeWithHistory` would refuse for, asked before anything of the workspace goes. */
+  removalBlockers(id: string): string[] {
+    return workspaceRemovalBlockers(this.db, id);
   }
 
   /** The workspace and its history rows, unless configuration still binds it (WORKSPACE_REMOVE). */
@@ -1865,6 +1882,8 @@ export class TaskStore {
         continuation_count,
         awaiting_user_input_reason_code,
         worktree_path,
+        worktree_branch,
+        worktree_status,
         target_node_id,
         company_id,
         goal_id,
@@ -1880,6 +1899,29 @@ export class TaskStore {
         ) AS sidebar_prompt_preview,
         SUBSTR(COALESCE(result_summary, ''), 1, 512) AS result_summary,
         SUBSTR(COALESCE(semantic_summary, ''), 1, 512) AS semantic_summary,
+        CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.compareGroupId') = 'text'
+          AND length(json_extract(agent_config, '$.compareGroupId')) BETWEEN 1 AND 128
+          THEN json_extract(agent_config, '$.compareGroupId')
+        END AS compare_group_id,
+        CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.scheduledJobId') = 'text'
+          THEN SUBSTR(json_extract(agent_config, '$.scheduledJobId'), 1, 128)
+        END AS scheduled_job_id,
+        CASE WHEN status = 'failed' THEN SUBSTR(error, 1, 512) END AS failure_error,
+        CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.compareVariant') = 'integer'
+          THEN json_extract(agent_config, '$.compareVariant')
+        END AS compare_variant,
+        CASE WHEN json_valid(agent_config)
+          THEN SUBSTR(json_extract(agent_config, '$.externalRuntime.kind'), 1, 16)
+        END AS runtime_kind,
+        CASE WHEN json_valid(agent_config) THEN
+          CASE json_extract(agent_config, '$.externalRuntime.kind')
+            WHEN 'agent' THEN SUBSTR(json_extract(agent_config, '$.externalRuntime.name'), 1, 80)
+            WHEN 'acpx' THEN SUBSTR(json_extract(agent_config, '$.externalRuntime.agent'), 1, 80)
+          END
+        END AS runtime_name,
+        CASE WHEN json_valid(agent_config) AND json_extract(agent_config, '$.modelPinned') = 1
+          THEN SUBSTR(json_extract(agent_config, '$.modelKey'), 1, 80)
+        END AS pinned_model,
         CASE
           WHEN agent_config IS NOT NULL AND json_valid(agent_config)
           THEN json_extract(agent_config, '$.videoGenerationMode')
@@ -2308,12 +2350,18 @@ export class TaskStore {
       const deleteWorktreeInfo = this.db.prepare("DELETE FROM worktree_info WHERE task_id = ?");
       deleteWorktreeInfo.run(taskId);
 
+      deleteTaskReviewSettings(this.db, taskId);
+
       // Control values the user set in this task's interactive answers.
       deleteAnswerSurfaceStateForTask(this.db, taskId);
       // Tool results kept as data for this task's answers.
       deleteAnswerToolDataForTask(this.db, taskId);
       // Tasks this task's agent proposed (suggested tasks).
       deleteTaskProposalsForTask(this.db, taskId);
+      // Interactive screens its connectors showed.
+      deleteConnectorScreensForTask(this.db, taskId);
+      // Its place in a film's crew stays and can be started again.
+      detachStudioSeatsFromTask(this.db, taskId);
 
       // Delete hook_sessions (task_id NOT NULL)
       const deleteHookSessions = this.db.prepare("DELETE FROM hook_sessions WHERE task_id = ?");
@@ -2617,6 +2665,15 @@ export class TaskStore {
   private mapRowToSidebarTask(row: Any): Task {
     type SidebarAgentConfig = NonNullable<Task["agentConfig"]>;
     const agentConfig: SidebarAgentConfig = {};
+    if (typeof row.compare_group_id === "string" && row.compare_group_id.trim()) {
+      agentConfig.compareGroupId = row.compare_group_id;
+      if (Number.isSafeInteger(row.compare_variant) && row.compare_variant > 0) {
+        agentConfig.compareVariant = row.compare_variant;
+      }
+    }
+    if (typeof row.scheduled_job_id === "string" && row.scheduled_job_id.trim()) {
+      agentConfig.scheduledJobId = row.scheduled_job_id;
+    }
     if (row.agent_config_task_origin === "build") {
       agentConfig.taskOrigin = "build";
     }
@@ -2669,6 +2726,11 @@ export class TaskStore {
       title: row.title,
       prompt: "",
       sidebarPromptPreview: row.sidebar_prompt_preview || undefined,
+      sidebarAgentLabel: taskAgentLabelFromFields(
+        row.runtime_kind,
+        row.runtime_name,
+        row.pinned_model,
+      ),
       status: row.status,
       workspaceId: row.workspace_id,
       createdAt: row.created_at,
@@ -2682,12 +2744,16 @@ export class TaskStore {
       parentTaskId: row.parent_task_id || undefined,
       agentType: row.agent_type || undefined,
       agentConfig: hasAgentConfig ? agentConfig : undefined,
+      // Left out unless it failed: an undefined key would erase the error of a loaded task.
+      ...(row.failure_error ? { error: row.failure_error } : {}),
       resultSummary: row.result_summary || undefined,
       assignedAgentRoleId: row.assigned_agent_role_id || undefined,
       workerRole: row.worker_role || undefined,
       boardColumn: row.board_column || undefined,
       priority: row.priority ?? undefined,
       worktreePath: row.worktree_path || undefined,
+      worktreeBranch: row.worktree_branch || undefined,
+      worktreeStatus: row.worktree_status || undefined,
       sessionId: row.session_id || undefined,
       sessionArchived: Number(row.session_archived) === 1 ? true : undefined,
       sessionArchivedAt:
@@ -2811,13 +2877,44 @@ export class TaskStore {
     ).map((row) => row.id);
   }
 
+  /** Side chats and second opinions of a session, oldest first. */
+  findSideSessions(taskId: string): Task[] {
+    return this.findLinked("branch_from_task_id = ? AND source = 'side_chat'", taskId);
+  }
+
   findByParent(parentTaskId: string): Task[] {
+    return this.findLinked("parent_task_id = ?", parentTaskId);
+  }
+
+  /** Handoffs can be resumed by their exact receipt, even after a restart. */
+  findHandoffs(taskId: string): Task[] {
+    return this.findLinked("branch_from_task_id = ? AND branch_label = 'handoff'", taskId);
+  }
+
+  /** Sessions that ran an edited message of this one (rerunLabel in message-rerun.ts). */
+  findMessageReruns(taskId: string): Task[] {
+    return this.findLinked("branch_from_task_id = ? AND branch_label LIKE 'edit %'", taskId);
+  }
+
+  /** See github-sessions-sql.ts. */
+  findGitHubSessions(limit = 1000): GitHubSessionRow[] {
+    return listGitHubSessions(this.db, limit);
+  }
+
+  private findLinked(
+    condition:
+      | "parent_task_id = ?"
+      | "branch_from_task_id = ? AND source = 'side_chat'"
+      | "branch_from_task_id = ? AND branch_label = 'handoff'"
+      | "branch_from_task_id = ? AND branch_label LIKE 'edit %'",
+    taskId: string,
+  ): Task[] {
     const stmt = this.db.prepare(`
       SELECT * FROM tasks
-      WHERE parent_task_id = ?
+      WHERE ${condition}
       ORDER BY created_at ASC
     `);
-    const rows = stmt.all(parentTaskId) as Any[];
+    const rows = stmt.all(taskId) as Any[];
     return rows.map((row) => this.mapRowToTask(row));
   }
 
@@ -3799,6 +3896,75 @@ export class TaskEventRepository {
         } as const;
       })
       .deferred();
+  }
+
+  /** The tool calls before a point in a session. Only the fields that the counts need are read. */
+  findToolUsageBefore(taskId: string, before: TaskTimelinePageCursor): EarlierToolUsage {
+    flushPendingTimelineTask(this.db, taskId);
+    // As in the pages: the row itself knows its place, also after a legacy task was renumbered.
+    const anchor = before.id
+      ? (this.prepareTimelineRead(`
+          SELECT COALESCE(seq, timestamp) AS position, timestamp, id
+          FROM task_events WHERE id = ? AND task_id = ?
+        `).get(before.id, taskId) as
+          | { position: number; timestamp: number; id: string }
+          | undefined)
+      : undefined;
+    const position = anchor?.position ?? before.order;
+    const timestamp = anchor?.timestamp ?? before.timestamp;
+    const rows = this.prepareTimelineRead(`
+      SELECT
+        COALESCE(legacy_type, type) AS type,
+        timestamp,
+        json_extract(payload, '$.tool') AS tool,
+        json_extract(payload, '$.toolUseId') AS toolUseId,
+        json_extract(payload, '$.callId') AS callId,
+        json_extract(payload, '$.id') AS id,
+        json_extract(payload, '$.command') AS command,
+        json_extract(payload, '$.cwd') AS cwd,
+        json_extract(payload, '$.input.path') AS inputPath,
+        json_extract(payload, '$.input.command') AS inputCommand,
+        json_extract(payload, '$.input.cwd') AS inputCwd
+      FROM task_events
+      WHERE task_id = ?
+        AND COALESCE(legacy_type, type) IN (${TOOL_USAGE_EVENT_TYPES.map(() => "?").join(", ")})
+        AND COALESCE(seq, timestamp) <= ?
+        AND (COALESCE(seq, timestamp) < ? OR timestamp < ? OR (timestamp = ? AND id < ?))
+        AND json_valid(payload)
+      ORDER BY COALESCE(seq, timestamp), timestamp, task_events.id
+    `).all(
+      taskId,
+      ...TOOL_USAGE_EVENT_TYPES,
+      position,
+      position,
+      timestamp,
+      timestamp,
+      anchor?.id ?? before.id ?? "",
+    ) as Any[];
+    const events = rows.map((row) => ({
+      taskId,
+      type: String(row.type),
+      timestamp: Number(row.timestamp) || 0,
+      payload: {
+        tool: row.tool,
+        toolUseId: row.toolUseId,
+        callId: row.callId,
+        id: row.id,
+        command: row.command,
+        cwd: row.cwd,
+        input: {
+          path: row.inputPath,
+          command: row.inputCommand,
+          // Absent and null differ when a command is paired with its copy.
+          ...(row.inputCwd === null ? {} : { cwd: row.inputCwd }),
+        },
+      },
+    }));
+    const typeOf = (event: { type: string }) => event.type;
+    return {
+      tools: countToolUsage(events, typeOf),
+      readFiles: collectReadFiles(events, typeOf),
+    };
   }
 
   findTimelinePage(request: TaskTimelinePageRequest): TaskTimelinePageResult {
@@ -4885,6 +5051,11 @@ export class ArtifactStore {
   /** See artifact-library-sql.ts. */
   findRecent(limit: number, filter: LibraryArtifactFilter = {}): LibraryArtifact[] {
     return listRecentArtifacts(this.db, limit, filter);
+  }
+
+  /** See artifact-library-sql.ts. */
+  move(change: { taskId: string; from: string; to: string }): void {
+    moveArtifacts(this.db, change);
   }
 
   findById(id: string): Artifact | undefined {
@@ -9483,8 +9654,8 @@ export class WorktreeInfoStore {
 
   create(info: WorktreeInfo): WorktreeInfo {
     const stmt = this.db.prepare(`
-      INSERT INTO worktree_info (task_id, workspace_id, repo_path, worktree_path, branch_name, base_branch, base_commit, status, created_at, last_commit_sha, last_commit_message, merge_result)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO worktree_info (task_id, workspace_id, repo_path, worktree_path, branch_name, base_branch, base_commit, status, created_at, last_commit_sha, last_commit_message, merge_result, repositories)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     stmt.run(
       info.taskId,
@@ -9499,6 +9670,7 @@ export class WorktreeInfoStore {
       info.lastCommitSha ?? null,
       info.lastCommitMessage ?? null,
       info.mergeResult ? JSON.stringify(info.mergeResult) : null,
+      info.repositories ? JSON.stringify(info.repositories) : null,
     );
     return info;
   }
@@ -9541,12 +9713,34 @@ export class WorktreeInfoStore {
       fields.push("merge_result = ?");
       values.push(JSON.stringify(updates.mergeResult));
     }
+    if (updates.repositories !== undefined) {
+      fields.push("repositories = ?");
+      values.push(JSON.stringify(updates.repositories));
+    }
 
     if (fields.length === 0) return;
 
     values.push(taskId);
     const stmt = this.db.prepare(`UPDATE worktree_info SET ${fields.join(", ")} WHERE task_id = ?`);
     stmt.run(...values);
+  }
+
+  /** One repository of a session that works in several. Read and written in one step, so an
+   * automatic commit and a merge in two repositories never undo each other's record. */
+  updateRepository(
+    taskId: string,
+    repository: string,
+    updates: Partial<Omit<WorktreeRepository, "path">>,
+  ): void {
+    this.db.transaction(() => {
+      const repositories = this.findByTaskId(taskId)?.repositories;
+      if (!repositories?.some((item) => item.path === repository)) return;
+      this.update(taskId, {
+        repositories: repositories.map((item) =>
+          item.path === repository ? { ...item, ...updates, path: item.path } : item,
+        ),
+      });
+    })();
   }
 
   delete(taskId: string): void {
@@ -9574,6 +9768,16 @@ export class WorktreeInfoStore {
             "worktreeInfo.mergeResult",
           )
         : undefined,
+      ...(row.repositories
+        ? {
+            // Unreadable means no usable checkout, never an ordinary one in the project folder.
+            repositories: safeJsonParse<WorktreeRepository[]>(
+              row.repositories as string,
+              [],
+              "worktreeInfo.repositories",
+            ),
+          }
+        : {}),
     };
   }
 }

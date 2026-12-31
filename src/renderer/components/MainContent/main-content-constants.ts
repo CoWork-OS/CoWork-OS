@@ -1,5 +1,4 @@
 export const CODE_PREVIEWS_EXPANDED_KEY = "cowork:codePreviewsExpanded";
-export const TASK_TITLE_MAX_LENGTH = 50;
 export const TITLE_ELLIPSIS_REGEX = /(\.\.\.|…)$/u;
 export const MAX_ATTACHMENTS = 10;
 export const MAX_QUOTED_ASSISTANT_MESSAGE_CHARS = 4000;

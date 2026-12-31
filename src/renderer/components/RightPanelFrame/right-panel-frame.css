@@ -146,9 +146,17 @@ html.platform-native-frame .right-panel-dock-ghost::before {
   opacity: 1;
 }
 
+/* The open file or browser gives up part of the room for that column, in step with it. */
+.selected-workspace-view:has(.right-panel-frame.is-dragging) .spreadsheet-resizable-sidebar {
+  transition-property: width, min-width, max-width;
+  transition-duration: 180ms;
+  transition-timing-function: var(--ease-out);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .right-panel-dock-ghost,
-  .right-panel-dock-ghost::before {
+  .right-panel-dock-ghost::before,
+  .selected-workspace-view:has(.right-panel-frame.is-dragging) .spreadsheet-resizable-sidebar {
     transition: none;
   }
 }

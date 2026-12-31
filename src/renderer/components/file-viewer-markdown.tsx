@@ -1,4 +1,5 @@
 import type { Components, ExtraProps } from "react-markdown";
+import { MarkdownTable } from "./MarkdownTable";
 
 type MarkdownElement = NonNullable<ExtraProps["node"]>;
 type MarkdownChild = MarkdownElement["children"][number];
@@ -21,6 +22,7 @@ export function buildFileViewerMarkdownComponents({
   onError,
 }: FileViewerMarkdownOptions): Components {
   return {
+    table: MarkdownTable,
     a: ({ href, children, node: _node, ...props }) => (
       <a
         {...props}

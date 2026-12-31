@@ -13,7 +13,6 @@ import {
   type LiHTMLAttributes,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
-  type TableHTMLAttributes,
 } from "react";
 import {
   File as FileIcon,
@@ -31,7 +30,9 @@ import { getEmojiIcon } from "../utils/emoji-icon-map";
 import { replaceEmojisInChildren } from "../utils/emoji-replacer";
 import { CitationBadge } from "./CitationPanel";
 import { ClaimSources, type ClaimSource } from "./ClaimSources/ClaimSources";
+import { MarkdownTable } from "./MarkdownTable";
 import { MarkdownImagePreview } from "./MarkdownImagePreview";
+import { splitFilePosition } from "../../shared/code-editors";
 import { useFileActionMenu } from "./FileActionMenu";
 import { LazyHighlightedCodeBlock } from "./lazy-renderers";
 import { RunnableCodeBlock } from "./RunnableCodeBlock";
@@ -612,12 +613,19 @@ const FILE_EXTENSIONS = new Set([
   "webp",
   "svg",
   "bmp",
+  "tif",
   "tiff",
+  "heic",
+  "heif",
+  "avif",
   "mp3",
   "wav",
   "m4a",
   "mp4",
   "mov",
+  "m4v",
+  "mpg",
+  "mpeg",
   "avi",
   "mkv",
   "zip",
@@ -735,7 +743,7 @@ function normalizeFileHref(href: string): string {
 
 const INLINE_IMAGE_LINK_EXT_RE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 
-const FILE_CHIP_IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|heic)$/i;
+const FILE_CHIP_IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|bmp|svg|ico|hei[cf]|avif|tiff?)$/i;
 const FILE_CHIP_DATA_EXT_RE = /\.(csv|tsv|xlsx?|numbers|parquet|sqlite|db)$/i;
 const FILE_CHIP_DOC_EXT_RE = /\.(md|mdx|txt|rtf|pdf|docx?|pages|pptx?|key)$/i;
 const FILE_CHIP_CODE_EXT_RE =
@@ -895,15 +903,17 @@ function MarkdownFileLink({
     event.preventDefault();
     event.stopPropagation();
 
+    // "src/app.ts:42" names a line, which isn't part of the file's name.
+    const { path } = splitFilePosition(filePath);
     if (onOpenViewer && workspacePath) {
-      onOpenViewer(filePath);
+      onOpenViewer(path);
       return;
     }
 
     if (!workspacePath) return;
 
     try {
-      const error = await window.electronAPI.openFile(filePath, workspacePath);
+      const error = await window.electronAPI.openFile(path, workspacePath);
       if (error) {
         console.error("Failed to open file:", error);
       }
@@ -1253,11 +1263,7 @@ export function buildMarkdownComponents(options: MarkdownComponentsOptions) {
     h1: renderHeading("h1"),
     h2: renderHeading("h2"),
     h3: renderHeading("h3"),
-    table: ({ children, ...props }: TableHTMLAttributes<HTMLTableElement>) => (
-      <div className="markdown-table-wrapper">
-        <table {...props}>{children}</table>
-      </div>
-    ),
+    table: MarkdownTable,
     a: MarkdownLink,
     img: ({ src, alt, title }: MarkdownImageProps) => (
       <MarkdownImagePreview

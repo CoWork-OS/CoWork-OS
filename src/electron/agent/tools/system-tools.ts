@@ -1538,6 +1538,11 @@ export class SystemTools {
               type: "string",
               description: "Name of the application to open",
             },
+            purpose: {
+              type: "string",
+              description:
+                "One short sentence on what you need the app for, shown to the user when they are asked to allow it",
+            },
           },
           required: ["appName"],
         },

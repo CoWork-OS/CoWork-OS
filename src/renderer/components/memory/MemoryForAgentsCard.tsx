@@ -295,7 +295,7 @@ export function MemoryForAgentsCard(props: MemoryForAgentsCardProps) {
         <input
           className="settings-input"
           aria-label="Token name"
-          placeholder="Client name, such as Editor on this Mac"
+          placeholder="Client name, such as Editor on this computer"
           value={name}
           maxLength={MEMORY_HOST_TOKEN_NAME_MAX}
           autoComplete="off"

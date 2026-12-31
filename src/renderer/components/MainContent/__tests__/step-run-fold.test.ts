@@ -23,6 +23,7 @@ const fold = (
     parts?: Record<string, StepRunPart>;
     open?: string[];
     revealRowKey?: string;
+    isWorking?: boolean;
   } = {},
 ) =>
   foldStepRuns(keys.map(row), {
@@ -32,6 +33,7 @@ const fold = (
     },
     isExpanded: (id, opensByDefault) => options.open?.includes(id) ?? opensByDefault,
     revealRowKey: options.revealRowKey,
+    isWorking: options.isWorking,
   });
 const keys = (rows: TaskFeedRow[]) => rows.map(({ key }) => key);
 
@@ -43,6 +45,21 @@ describe("foldStepRuns", () => {
     expect(keys(rows)).toEqual(["text1", "step-run:a", "text2", "step-run:d"]);
     expect(rows[1]).toMatchObject({ run: { label: "c", steps: 3, isRunning: false } });
     expect(rows[3]).toMatchObject({ run: { label: "Running e", steps: 2, isRunning: true } });
+  });
+
+  it("sums a run up once a message follows it, and names the newest step until then", () => {
+    const command = (label: string) => step(label, { actions: [{ kind: "command" }] });
+    const parts = {
+      a: command("Ran ls"),
+      b: command("Ran make"),
+      c: command("c"),
+      d: command("d"),
+    };
+    const rows = fold(["a", "b", "text", "c", "d"], { parts, isWorking: true });
+    expect(rows[0]).toMatchObject({ run: { label: "Ran 2 commands", namesNewest: false } });
+    expect(rows[2]).toMatchObject({ run: { label: "d", steps: 2, namesNewest: true } });
+    const [over] = fold(["c", "d"], { parts });
+    expect(over).toMatchObject({ run: { label: "Ran 2 commands", icon: "command" } });
   });
 
   it("lists every step below the line once it is open, and keeps its name as it grows", () => {
@@ -87,6 +104,12 @@ it("names a command by its first line", () => {
     "Running cat > a <<EOF",
   );
   expect(commandStepLabel({ command: " git status ", isRunning: false })).toBe("Ran git status");
+});
+
+it("names a command by what the agent said it is for", () => {
+  const command = { command: "ls", description: "List the files", isRunning: false };
+  expect(commandStepLabel(command)).toBe("List the files");
+  expect(commandStepLabel({ ...command, stopped: true })).toBe("Stopped: List the files");
 });
 
 it("puts a command whose event draws no row above the row that follows it", () => {

@@ -11,7 +11,9 @@ import { SCHEDULER_LEASE_SCHEMA } from "../automation/scheduler-lease-store";
 import { PERSONAL_APP_SCHEMA } from "../personal-apps/personal-app-schema";
 import { ANSWER_SURFACE_STATE_SCHEMA } from "../answer-surfaces/answer-surface-state-sql";
 import { ANSWER_TOOL_DATA_SCHEMA } from "../answer-surfaces/tool-data-sql";
+import { CONNECTOR_SCREEN_SCHEMA } from "../connector-screens/screen-sql";
 import { TASK_PROPOSAL_SCHEMA } from "../task-proposals/task-proposal-sql";
+import { STUDIO_SCHEMA } from "../studio/store/studio-schema";
 import { DISPATCH_BUDGET_SCHEMA } from "../automation/dispatch-budget-store";
 import Database from "better-sqlite3";
 import path from "path";
@@ -979,6 +981,8 @@ export class DatabaseManager {
       ${ANSWER_SURFACE_STATE_SCHEMA}
       ${ANSWER_TOOL_DATA_SCHEMA}
       ${TASK_PROPOSAL_SCHEMA}
+      ${CONNECTOR_SCREEN_SCHEMA}
+      ${STUDIO_SCHEMA}
       ${BOT_RESPONSIBILITY_SCHEMA}
       ${BOT_NOTIFICATION_SCHEMA}
       ${NOTIFICATION_INBOX_SCHEMA}
@@ -5327,7 +5331,8 @@ export class DatabaseManager {
           created_at INTEGER NOT NULL,
           last_commit_sha TEXT,
           last_commit_message TEXT,
-          merge_result TEXT
+          merge_result TEXT,
+          repositories TEXT
         );
 
         CREATE INDEX IF NOT EXISTS idx_worktree_info_workspace ON worktree_info(workspace_id);
@@ -5338,6 +5343,12 @@ export class DatabaseManager {
 
     try {
       this.db.exec("ALTER TABLE worktree_info ADD COLUMN repo_path TEXT");
+    } catch {
+      // Column already exists
+    }
+
+    try {
+      this.db.exec("ALTER TABLE worktree_info ADD COLUMN repositories TEXT");
     } catch {
       // Column already exists
     }

@@ -62,6 +62,10 @@ vi.mock("../client/MCPServerConnection", () => ({
       return this.tls;
     }
 
+    getScreenOnlyTools() {
+      return [];
+    }
+
     async syncResourceSubscriptions(uris: Iterable<string>) {
       policyState.subscriptions.set(this.cfg.id, [...uris]);
     }

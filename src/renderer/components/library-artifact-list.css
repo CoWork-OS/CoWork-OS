@@ -1,67 +1,332 @@
-.library-output-scope,
-.library-output-row,
-.library-output-actions,
-.library-output-status {
+/* The Library's lists (FileHub.tsx, LibraryArtifactList.tsx): saved outputs, project files and
+   connected sources share one row. Colours are the view tokens every appearance defines. */
+
+.library-period {
+  margin: 0;
+  padding: 18px 12px 6px;
+  color: var(--calm-text-secondary);
+  font: 500 13px/18px var(--font-ui);
+  letter-spacing: 0;
+}
+
+section:first-child > .library-period {
+  padding-top: 4px;
+}
+
+.library-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 14px;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--calm-text);
+  font: 400 13px/18px var(--font-ui);
+  text-align: left;
+}
+
+.library-output-row {
+  grid-template-columns: 56px minmax(0, 1fr) auto 28px;
+}
+
+.library-row:hover,
+.library-row:has([aria-haspopup="menu"][aria-expanded="true"]) {
+  background: var(--calm-surface-hover);
+}
+
+button.library-row {
+  justify-content: stretch;
+  cursor: pointer;
+}
+
+/* ---------- Tile ---------- */
+
+.library-tile {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 42px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--calm-surface-muted);
+  box-shadow: inset 0 0 0 1px var(--calm-border);
+  color: var(--calm-text-muted);
+}
+
+.library-tile img {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The edge of a pale picture, drawn over it. */
+.library-tile:has(img)::after {
+  grid-area: 1 / 1;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--calm-text) 12%, transparent);
+  content: "";
+}
+
+.library-tile[data-tone="picture"] {
+  color: color-mix(in srgb, var(--color-purple) 72%, var(--calm-text));
+}
+
+.library-tile[data-tone="sheet"] {
+  color: color-mix(in srgb, var(--color-success) 66%, var(--calm-text));
+}
+
+.library-tile[data-tone="deck"],
+.library-tile[data-tone="folder"] {
+  color: color-mix(in srgb, var(--color-attention) 72%, var(--calm-text));
+}
+
+.library-tile[data-tone="document"] {
+  color: color-mix(in srgb, var(--color-info) 72%, var(--calm-text));
+}
+
+.library-tile[data-tone="pdf"] {
+  color: color-mix(in srgb, var(--color-error) 70%, var(--calm-text));
+}
+
+/* ---------- Text ---------- */
+
+.library-row-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.library-row-open {
   display: flex;
+  justify-content: flex-start;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: 500 14px/20px var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* The name opens the file from anywhere on its row; the other controls sit above it. */
+.library-row-open::after {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  content: "";
+}
+
+.library-row-name {
+  min-width: 0;
+  overflow: hidden;
+  font: 500 14px/20px var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-row-detail {
+  display: flex;
+  min-width: 0;
+  color: var(--calm-text-muted);
+  white-space: nowrap;
+}
+
+.library-row-detail > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.library-row-detail > * + *::before {
+  margin: 0 6px;
+  content: "·";
+}
+
+.library-output-session {
+  position: relative;
+  z-index: 1;
+  display: block;
+  flex: 0 1 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--calm-text-secondary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.library-output-session:enabled:hover {
+  color: var(--calm-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.library-output-session:disabled {
+  cursor: default;
+}
+
+.library-output-project {
+  flex: 0 1 auto;
+  max-width: 45%;
+}
+
+.library-row-time {
+  color: var(--calm-text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.library-row-menu {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--calm-text-muted);
+  cursor: pointer;
+}
+
+.library-row-menu:hover {
+  background: color-mix(in srgb, var(--calm-text) 9%, transparent);
+  color: var(--calm-text);
+}
+
+/* ---------- Focus ---------- */
+
+/* Rows keep clear of the toolbar, which stays at the top while the page scrolls. */
+.library-row,
+.library-row button {
+  scroll-margin-block: 128px 24px;
+}
+
+.file-hub .library-row-open:focus-visible {
+  outline: none;
+}
+
+.file-hub button.library-row:focus-visible,
+.file-hub .library-row-open:focus-visible::after,
+.file-hub .library-output-session:focus-visible,
+.file-hub .library-row-menu:focus-visible {
+  outline: 2px solid var(--calm-accent);
+  outline-offset: -2px;
+}
+
+.file-hub .library-output-session:focus-visible {
+  outline-offset: 1px;
+  border-radius: 3px;
+  overflow: visible;
+}
+
+/* ---------- States ---------- */
+
+.library-output-error {
+  grid-column: 2 / -1;
+  padding-top: 4px;
+  color: var(--color-error, var(--calm-text));
+  font-size: 13px;
+}
+
+.library-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px 12px;
+  color: var(--calm-text-secondary);
+  font: 400 13px/18px var(--font-ui);
+}
+
+.library-empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 64px 16px;
+  color: var(--calm-text-secondary);
+  font: 400 14px/20px var(--font-ui);
+  text-align: center;
+  text-wrap: pretty;
+}
+
+.library-empty strong {
+  color: var(--calm-text);
+  font-size: 15px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.library-empty p {
+  margin: 0;
+}
+
+.library-quiet-button {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--calm-border-strong);
+  border-radius: var(--calm-radius-pill);
+  background: transparent;
+  color: var(--calm-text);
+  font: 500 13px/1 var(--font-ui);
+  cursor: pointer;
+}
+
+.library-quiet-button:hover {
+  background: var(--calm-surface-hover);
+}
+
+.library-empty .library-quiet-button {
+  margin-top: 10px;
+}
+
+/* ---------- Above an opened file ---------- */
+
+.library-output-actions {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
 
-.library-output-scope {
-  flex-wrap: wrap;
-  padding: 8px 16px;
-  font-size: 12px;
-  color: var(--text-secondary);
-}
-
-.library-output-row {
-  flex-wrap: wrap;
-  justify-content: space-between;
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--border-color);
-}
-
-.library-output-preview {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 10px;
-  flex: 1 1 200px;
-  min-width: 0;
+.library-output-actions button {
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
   background: transparent;
-  color: var(--text-primary);
-  text-align: left;
-  border: 0;
-  padding: 4px 0;
+  color: var(--color-text-secondary);
   font: inherit;
+  font-size: 12px;
   cursor: pointer;
 }
 
-.library-output-preview > svg {
-  flex: none;
+.library-output-actions button:enabled:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text);
 }
-.library-output-details {
-  min-width: 0;
+
+.library-output-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
-.library-output-details strong {
-  display: block;
-  font-size: 13px;
-  font-weight: 500;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.library-output-details > span {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 10px;
-  color: var(--text-tertiary);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.library-output-actions {
-  flex-wrap: wrap;
-}
+
 .library-output-preview-tools {
   display: flex;
   flex-wrap: wrap;
@@ -69,64 +334,51 @@
   justify-content: space-between;
   gap: 6px 12px;
   padding: 8px 16px;
-  border-bottom: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
   font-size: 13px;
-  color: var(--text-secondary);
 }
+
 .library-output-preview-tools > span {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.image-lightbox-topbar:has(.library-output-preview-tools) {
-  flex-wrap: wrap;
-}
-.image-lightbox-topbar .library-output-preview-tools {
-  order: 1;
+
+.library-output-preview-tools .library-output-error {
   flex-basis: 100%;
-  justify-content: flex-start;
+}
+
+/* On a full-screen picture the actions share the line with its name, clear of the picture. */
+.image-lightbox-topbar .library-output-preview-tools {
+  flex: 0 0 auto;
+  margin-left: auto;
   padding: 0;
   border: 0;
   color: #fff;
 }
+
+.image-lightbox-topbar .library-output-preview-tools > span {
+  display: none;
+}
+
 .image-lightbox-topbar .library-output-actions button {
+  height: 32px;
+  padding: 0 12px;
+  border-color: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
   background: #282828;
   color: #fff;
-  border-color: #777;
 }
+
+.image-lightbox-topbar .library-output-actions button:enabled:hover {
+  background: #3a3a3a;
+  color: #fff;
+}
+
 .image-lightbox-topbar .library-output-error {
-  color: #fff;
+  max-width: 320px;
+  padding: 6px 10px;
+  border-radius: 8px;
   background: #282828;
-}
-.library-output-error {
-  flex-basis: 100%;
-  font-size: 13px;
-  color: var(--color-error, var(--text-primary));
-}
-.library-output-scope select,
-.library-output-actions button,
-.library-output-status button {
-  border: 1px solid var(--border-color);
-  background: var(--surface-secondary);
-  color: var(--text-secondary);
-  border-radius: 5px;
-  padding: 4px 8px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
-.library-output-actions button:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-.library-output-preview:hover strong,
-.library-output-actions button:enabled:hover,
-.library-output-status button:hover {
-  text-decoration: underline;
-}
-.library-output-status {
-  justify-content: center;
-  flex-wrap: wrap;
-  padding: 16px;
-  color: var(--text-secondary);
-  font-size: 13px;
+  color: #fff;
 }

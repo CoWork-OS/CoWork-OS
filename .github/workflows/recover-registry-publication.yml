@@ -16,7 +16,7 @@ permissions:
   contents: write
   packages: write
   actions: read
-  # npm trusted publishing (OIDC); the token secret stays as a fallback.
+  # npm trusted publishing (OIDC).
   id-token: write
 
 concurrency:
@@ -29,7 +29,7 @@ jobs:
     # Use maintained recovery code; never execute code from the supplied tag.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 55
     env:
       RELEASE_TAG: ${{ inputs.tag }}
       RELEASE_SHA: ${{ inputs.source_sha }}
@@ -61,7 +61,6 @@ jobs:
         run: node scripts/release/registry-publication.mjs publish
         env:
           RELEASE_TARGET: npm
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: Publish or verify GitHub package
         run: node scripts/release/registry-publication.mjs publish
         env:
@@ -71,7 +70,6 @@ jobs:
         run: node scripts/release/registry-publication.mjs verify
         env:
           RELEASE_TARGET: npm
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: Verify GitHub Packages publication
         run: node scripts/release/registry-publication.mjs verify
         env:

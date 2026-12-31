@@ -13,10 +13,31 @@ import { globToRegExp } from "./check-agent-rules.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const scripts = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")).scripts;
-/** The workflows that test every change; macos-tests.yml is the macOS half of CI. */
+/** Both the PR checks and the platform jobs on main are covered locally. */
 const workflows = ["ci.yml", "macos-tests.yml"].map((name) =>
   load(readFileSync(path.join(repoRoot, ".github/workflows", name), "utf8")),
 );
+
+test("pull requests keep Linux checks and reserve desktop builds for main or manual runs", () => {
+  const [ci, mac] = workflows;
+  assert.ok(ci.on.pull_request);
+  assert.equal(ci.jobs.build.if, "github.event_name != 'pull_request'");
+  assert.match(ci.jobs.test["runs-on"], /^ubuntu-/);
+  assert.equal(mac.on.pull_request, undefined);
+  for (const workflow of workflows) {
+    assert.deepEqual(workflow.on.push.branches, ["main"]);
+    assert.ok(Object.hasOwn(workflow.on, "workflow_dispatch"));
+  }
+  const smoke = load(
+    readFileSync(path.join(repoRoot, ".github/workflows/secrets-upgrade-smoke.yml"), "utf8"),
+  );
+  const targets = smoke.jobs.upgrade.strategy.matrix.id;
+  const lists = targets.match(/github\.event_name == 'pull_request'\s+&& '([^']+)'\s+\|\| '([^']+)'/);
+  assert.ok(lists, "upgrade matrix should distinguish pull requests from manual runs");
+  const linux = ["linux-secret-service", "linux-no-keyring"];
+  assert.deepEqual(JSON.parse(lists[1]).sort(), linux.toSorted());
+  assert.deepEqual(JSON.parse(lists[2]).sort(), [...linux, "macos-app", "windows-installer"].sort());
+});
 
 /** CI steps that prepare the runner rather than check the code. */
 const SETUP_PATTERNS = [

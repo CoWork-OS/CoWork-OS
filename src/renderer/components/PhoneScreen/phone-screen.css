@@ -1,0 +1,372 @@
+/* A phone's live screen beside the session, in the conversation's own type scale. */
+.phone-screen-panel {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-primary);
+  color: var(--color-text-primary);
+  font-family: var(--cw-transcript-font);
+  font-size: var(--cw-transcript-activity-size);
+  font-variation-settings: normal;
+  letter-spacing: -0.003em;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* It only holds the focus until there is something to use. */
+.phone-screen-panel:focus {
+  outline: none;
+}
+
+.phone-screen-panel button {
+  font: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+
+.phone-screen-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px 10px 14px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.phone-screen-header h2,
+.phone-screen-panel .phone-screen-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: var(--cw-transcript-activity-size);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.phone-screen-panel .phone-screen-name:hover,
+.phone-screen-panel .phone-screen-name[aria-expanded="true"] {
+  background: var(--color-bg-hover);
+}
+
+.phone-screen-header h2 span,
+.phone-screen-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phone-screen-header h2 svg,
+.phone-screen-name svg {
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
+}
+
+.phone-screen-tools {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+}
+
+.phone-screen-panel .phone-screen-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+
+.phone-screen-panel .phone-screen-icon:hover:not(:disabled),
+.phone-screen-panel .phone-screen-icon[aria-expanded="true"] {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+
+.phone-screen-panel .phone-screen-icon:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.phone-screen-menu-place {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+
+.phone-screen-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: var(--layer-popover);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 170px;
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  /* The raised color is see-through in the warm and terminal themes when dark. */
+  background: linear-gradient(var(--color-bg-elevated), var(--color-bg-elevated))
+    var(--color-bg-primary);
+  box-shadow: var(--shadow-lg);
+}
+
+.phone-screen-menu[data-align="start"] {
+  left: 0;
+  width: 300px;
+}
+
+.phone-screen-menu[data-align="end"] {
+  right: 0;
+}
+
+.phone-screen-menu button,
+.phone-screen-chooser button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  flex: 0 0 auto;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-primary);
+  text-align: left;
+}
+
+.phone-screen-menu button:hover,
+.phone-screen-menu button:focus-visible,
+.phone-screen-chooser button:hover {
+  background: var(--color-bg-hover);
+}
+
+.phone-screen-menu button:focus-visible {
+  outline: none;
+}
+
+.phone-screen-menu svg {
+  flex: 0 0 auto;
+}
+
+.phone-screen-menu-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.phone-screen-menu-text > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phone-screen-panel small,
+.phone-screen-menu-hint {
+  color: var(--color-text-muted);
+  font-size: var(--cw-transcript-meta-size);
+}
+
+.phone-screen-menu-hint {
+  flex: 0 0 auto;
+}
+
+.phone-screen-body {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.phone-screen-chooser {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 14px;
+}
+
+.phone-screen-chooser h3,
+.phone-screen-message h3 {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--cw-transcript-body-size);
+  font-weight: 600;
+  letter-spacing: inherit;
+}
+
+.phone-screen-chooser h3,
+.phone-screen-chooser > small {
+  padding: 0 10px;
+}
+
+.phone-screen-chooser ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The screen fills the room that is left and keeps its shape. */
+.phone-screen-stage {
+  container-type: size;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  margin: 20px;
+}
+
+.phone-screen-stage[hidden] {
+  display: none;
+}
+
+.phone-screen-glass {
+  position: relative;
+  display: none;
+  box-sizing: border-box;
+  width: min(100cqw, 100cqh * var(--phone-ratio));
+  aspect-ratio: var(--phone-ratio);
+  background: #000;
+  box-shadow:
+    0 0 0 5px #17181c,
+    0 0 0 6px color-mix(in srgb, var(--color-text-primary) 24%, transparent);
+  transition: opacity 0.15s ease;
+}
+
+.phone-screen-glass[data-ready] {
+  display: block;
+}
+
+.phone-screen-glass canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.phone-screen-glass textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  opacity: 0;
+  resize: none;
+  cursor: default;
+  touch-action: none;
+}
+
+/* Typing goes to the phone, so this shows also after a click. */
+.phone-screen-glass:focus-within {
+  box-shadow:
+    0 0 0 5px #17181c,
+    0 0 0 7px var(--color-accent);
+}
+
+.phone-screen-stage:not([data-state="live"]) .phone-screen-glass {
+  opacity: 0;
+}
+
+.phone-screen-stage[data-state="connecting"] .phone-screen-glass {
+  opacity: 0.2;
+}
+
+.phone-screen-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px 32px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.phone-screen-message > * {
+  max-width: 340px;
+}
+
+.phone-screen-message p {
+  margin: 6px 0 0;
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+}
+
+.phone-screen-message small {
+  display: block;
+  margin-top: 8px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.phone-screen-panel .phone-screen-action {
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--color-text-primary);
+  color: var(--color-bg-primary);
+  font-weight: 500;
+  pointer-events: auto;
+}
+
+.phone-screen-panel .phone-screen-action:hover {
+  opacity: 0.88;
+}
+
+.phone-screen-notice {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  left: 16px;
+  width: fit-content;
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 8px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: linear-gradient(var(--color-bg-elevated), var(--color-bg-elevated))
+    var(--color-bg-primary);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--cw-transcript-meta-size);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.phone-screen-notice:empty {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-screen-glass {
+    transition: none;
+  }
+}

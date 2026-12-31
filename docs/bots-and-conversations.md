@@ -898,7 +898,7 @@ alone.
 
 ### Approval decision cards
 
-In **Settings → Slack** or **Settings → Teams**, save your own channel account ID
+In **Settings → Channels → Slack** or **Settings → Channels → Teams**, save your own channel account ID
 under **Your Account on This Channel**, then enable **Send approval decision cards**.
 The switch is off by default. Enabling it changes only card delivery configuration;
 CoWork still checks the channel, requester, task, current permissions, request revision

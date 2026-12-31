@@ -1,6 +1,7 @@
 import { useRef, useEffect, useState, useCallback, useMemo } from "react";
 import { Check, ChevronDown, ChevronRight, Copy, SquareTerminal, X } from "lucide-react";
 import type { CommandOutputStyle } from "../../shared/types";
+import { commandStepLabel } from "./MainContent/step-run-fold";
 
 const DIR_NAME_MAX_LEN = 12;
 const DEFAULT_VISIBLE_OUTPUT_LINES = 300;
@@ -77,6 +78,8 @@ export function CopyTextButton({ text, label }: { text: string; label: string })
 
 interface CommandOutputProps {
   command: string;
+  /** What the agent said the command is for; it names the line in place of the command. */
+  description?: string;
   output: string;
   isRunning: boolean;
   exitCode?: number | null;
@@ -103,6 +106,7 @@ interface CommandOutputProps {
 
 export function CommandOutput({
   command,
+  description,
   output,
   isRunning,
   exitCode,
@@ -271,9 +275,13 @@ export function CommandOutput({
     >
       <SquareTerminal size={15} strokeWidth={1.8} aria-hidden="true" />
       <span className={`command-shell-summary-text${isRunning ? " work-sweep" : ""}`}>
-        {isRunning ? "Running" : stopped ? "Stopped" : "Ran"}{" "}
         {/* The open command is shown whole below, so the line doesn't repeat it. */}
-        {collapsed ? (command.trim().split("\n")[0] ?? "") : "a command"}
+        {commandStepLabel({
+          command: collapsed ? command : "a command",
+          description,
+          isRunning,
+          stopped,
+        })}
       </span>
       {collapsed ? (
         <ChevronRight size={14} strokeWidth={2} aria-hidden="true" />

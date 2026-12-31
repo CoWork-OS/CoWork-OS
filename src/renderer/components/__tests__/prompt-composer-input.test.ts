@@ -5,6 +5,8 @@ import { selectedAgentMentions } from "../../../shared/composer-drafts";
 import {
   PromptComposerInput,
   applyComposerTextReplacement,
+  composerTextForPaste,
+  composerTextToInsert,
   formatPastedWebLinkAsMarkdown,
   getComposerDeletionRange,
   getPastedText,
@@ -113,6 +115,30 @@ describe("PromptComposerInput", () => {
       );
     },
   );
+
+  const link = "[x.com/satyanadella/status](https://x.com/satyanadella/status/1)";
+
+  it.each([
+    { where: "in an empty message", before: "", after: "", result: link },
+    { where: "after a word", before: "compare", after: "", result: ` ${link}` },
+    { where: "after a word ending in a vowel sign", before: "देखो", after: "", result: ` ${link}` },
+    { where: "after another link", before: link, after: "", result: ` ${link}` },
+    { where: "before a word", before: "", after: "write", result: `${link} ` },
+    { where: "between spaces", before: "see ", after: " now", result: link },
+    { where: "between brackets", before: "(", after: ")", result: link },
+    { where: "between bold marks", before: "**", after: "**", result: link },
+  ])("sets a pasted link apart from the words it touches: $where", ({ before, after, result }) => {
+    expect(composerTextForPaste("https://x.com/satyanadella/status/1", before, after)).toBe(result);
+  });
+
+  it("puts a space between a link and the word that follows it, and nowhere else", () => {
+    expect(composerTextToInsert("w", link)).toBe(" w");
+    expect(composerTextForPaste("write a post", link, "")).toBe(" write a post");
+    expect(composerTextToInsert(".", link)).toBe(".");
+    expect(composerTextToInsert(" ", link)).toBe(" ");
+    expect(composerTextToInsert("r", `${link} w`)).toBe("r");
+    expect(composerTextToInsert("s", "(two word)")).toBe("s");
+  });
 
   it("reads plain text from native paste data", () => {
     const clipboardData = {

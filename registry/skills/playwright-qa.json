@@ -4,7 +4,7 @@
   "description": "Automated visual QA testing using Playwright — navigate web apps like a real user, capture screenshots, find bugs, and fix them.",
   "icon": "🎭",
   "category": "Development",
-  "prompt": "Run automated visual QA on the web application at {{url}}.\n\nIf `server_command` is provided, start the dev server with `{{server_command}}` before QA begins.\n\nChecks to run: {{checks}}\n\nWorkflow:\n1. Use qa_run to start the full QA pipeline\n2. Review the report for issues\n3. Fix any critical or major issues found\n4. Re-run qa_run to verify fixes\n5. Call qa_cleanup when done\n\nProvide a summary of all findings and fixes.",
+  "prompt": "Run automated visual QA on the web application at {{url}}.\n\nIf `server_command` is provided, start the dev server with `{{server_command}}` before QA begins.\n\nChecks to run: {{checks}}\n\nWorkflow:\n1. Use qa_run to start the full QA pipeline\n2. Review the report for issues\n3. If the request covers code changes (build, fix or ship), fix critical and major issues; if it only asks to test or check, report findings with proposed fixes and edit files only after the user agrees\n4. Re-run qa_run to verify any fixes\n5. Call qa_cleanup when done\n\nProvide a summary of all findings, and of any fixes with the files they changed.",
   "parameters": [
     {
       "name": "url",

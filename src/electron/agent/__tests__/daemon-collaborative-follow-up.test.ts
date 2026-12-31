@@ -147,7 +147,7 @@ describe("collaborative root follow-ups", () => {
   it("keeps the root executing instead of completing it while the team works", () => {
     const executor = Object.create(TaskExecutor.prototype) as Any;
     executor.task = { id: ROOT_ID, status: "executing" };
-    executor.lastAssistantText = "Updated draft for 20 people and €150.";
+    executor.turnReplies = ["Updated draft for 20 people and €150."];
     executor.getContentFallback = vi.fn(() => "");
     executor.emitEvent = vi.fn();
     executor.daemon = {

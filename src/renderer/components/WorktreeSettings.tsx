@@ -110,7 +110,8 @@ export function WorktreeSettings() {
           <div className="settings-field-header">
             <label>Auto-Cleanup After Merge</label>
             <p className="settings-field-description">
-              Remove the worktree directory and branch after a successful merge.
+              Remove a session's worktree and local branch once its branch is merged here or its
+              pull request is merged on GitHub. Anything that exists only there is kept.
             </p>
           </div>
           <label className="toggle-switch">

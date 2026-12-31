@@ -71,7 +71,7 @@ export interface SpeculativeWorktreeOps {
   branchName(taskId: string): Promise<string | undefined>;
   openPullRequest(
     taskId: string,
-    params: { title: string; body: string },
+    params: { title: string; body: string; revision?: string },
   ): Promise<{ success: boolean; url?: string; error?: string }>;
   /** Remove the worktree and its local branch. */
   discard(taskId: string): Promise<void>;
@@ -418,6 +418,7 @@ export class SpeculativeFixService {
       return;
     }
     run.filesChanged = diff!.filesChanged;
+    run.reviewedRevision = diff!.revision;
     run.linesAdded = diff!.linesAdded;
     run.linesRemoved = diff!.linesRemoved;
     run.branchName = await this.deps.worktree.branchName(taskId).catch(() => undefined);
@@ -512,6 +513,7 @@ export class SpeculativeFixService {
       const result = await this.deps.worktree.openPullRequest(run.taskId!, {
         title: buildPullRequestTitle(run),
         body: buildPullRequestBody(run),
+        ...(run.reviewedRevision && { revision: run.reviewedRevision }),
       });
       if (result.success && result.url) {
         run.prUrl = result.url;

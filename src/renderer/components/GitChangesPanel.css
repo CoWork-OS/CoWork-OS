@@ -251,9 +251,9 @@
   padding: 14px 0 0;
   color: var(--color-text-primary);
   font-family: var(--font-mono, monospace);
-  font-size: 11px;
+  font-size: var(--cw-mono-size, 13px);
   line-height: 1.55;
-  white-space: pre-wrap;
+  white-space: var(--cw-code-white-space, pre-wrap);
   overflow-wrap: anywhere;
 }
 

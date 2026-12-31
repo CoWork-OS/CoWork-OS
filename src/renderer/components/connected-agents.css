@@ -1,0 +1,131 @@
+.connected-agent {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.connected-agent-title,
+.connected-agent-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.connected-agent-title {
+  flex: 1;
+  min-width: 160px;
+}
+
+.connected-agent-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+
+.connected-agent-programs .settings-description {
+  margin: 0;
+}
+
+.connected-agent-sign-in,
+.connected-agent-programs,
+.connected-agent-variables ul {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.connected-agent-sign-in li,
+.connected-agent-programs li,
+.connected-agent-variables li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.connected-agent-sign-in li > div,
+.connected-agent-programs li > span:not(.llm-provider-icon) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.connected-agent-registry {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.connected-agent-missing .connected-agent-programs {
+  margin-top: 10px;
+}
+
+.connected-agent-by {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.connected-agent-programs code {
+  overflow-wrap: anywhere;
+}
+
+.connected-agent-programs a {
+  flex-shrink: 0;
+}
+
+.connected-agent-missing summary,
+.connected-agent-variables summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.connected-agent-variables p {
+  margin: 8px 0;
+}
+
+.connected-agent-variables li code {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.connected-agent-variables form {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.connected-agent-variables form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.msp-footer.agent-options {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.agent-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-options select {
+  max-width: 180px;
+  padding: 4px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-elevated);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: 12px;
+}

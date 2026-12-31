@@ -16,6 +16,12 @@ describe("modifiedSince", () => {
     expect(modifiedSince(since - FILE_MTIME_SKEW_MS, since)).toBe(true);
   });
 
+  it("reads a stamp on a whole second as any moment in that second", () => {
+    expect(modifiedSince(since, since + 900)).toBe(true);
+    expect(modifiedSince(since + 1, since + 900)).toBe(false);
+    expect(modifiedSince(since, since + 1_100)).toBe(false);
+  });
+
   it("rejects a file older than the allowance and a missing mtime", () => {
     expect(modifiedSince(since - FILE_MTIME_SKEW_MS - 1, since)).toBe(false);
     expect(modifiedSince(since - 150, since)).toBe(false);

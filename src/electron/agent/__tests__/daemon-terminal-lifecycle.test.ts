@@ -96,6 +96,29 @@ describe("AgentDaemon terminal lifecycle helpers", () => {
     },
   );
 
+  it("times a follow-up run from its own start", () => {
+    const duration = (end: number, events: unknown[]) =>
+      (AgentDaemon.prototype as Any).calculateLatestRunDurationMs.call(
+        Object.create(AgentDaemon.prototype),
+        "task",
+        end,
+        1_000,
+        events,
+      );
+    const event = (timestamp: number, type: string, payload = {}) => ({ timestamp, type, payload });
+    const opened = event(500_000, "task_resumed", { newRunStarted: true });
+    // The message that asked for the run is stored under the previous one, so it is not here.
+    expect(duration(530_000, [opened])).toBe(30_000);
+    // A message sent meanwhile does not start the run again.
+    expect(duration(560_000, [opened, event(550_000, "user_message")])).toBe(60_000);
+    // The first run has no such event.
+    expect(duration(9_000, [event(2_000, "user_message")])).toBe(7_000);
+    // Neither does an earlier run's start count for a later one.
+    expect(
+      duration(900_000, [opened, event(600_000, "task_completed"), event(880_000, "user_message")]),
+    ).toBe(20_000);
+  });
+
   it("reopens a terminal task when a follow-up starts a new run", () => {
     const reopenedTask = {
       id: "task-follow-up",

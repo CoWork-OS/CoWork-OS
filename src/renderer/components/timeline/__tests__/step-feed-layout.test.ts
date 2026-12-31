@@ -29,6 +29,12 @@ describe("StepFeed layout styles", () => {
     expect(timelineCss).toMatch(/\.step-feed-card \.event-details\s*\{[\s\S]*max-width:\s*100%;/);
   });
 
+  it("gives a link in a step title the theme's color, not the browser's blue", () => {
+    expect(timelineCss).toMatch(
+      /\.step-feed-card \.event-title a\s*\{[^}]*color:\s*var\(--color-accent\);/,
+    );
+  });
+
   it("leaves the look of a failure in the timeline to its notice card", () => {
     // No second box or fade around the card.
     expect(timelineCss).toMatch(

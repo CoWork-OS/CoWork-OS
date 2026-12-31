@@ -14,6 +14,9 @@ export interface ParsedDocxBlock {
   xml: string;
 }
 
+/** A text node: its attributes and its text. An empty `<w:t/>` is not one. */
+export const DOCX_TEXT_NODE = /<w:t((?:\s[^>]*)?)(?<!\/)>([\s\S]*?)<\/w:t>/g;
+
 function decodeXmlText(text: string): string {
   return text
     .replace(/&lt;/g, "<")
@@ -25,10 +28,8 @@ function decodeXmlText(text: string): string {
 
 function extractTextRuns(xml: string): string {
   const parts: string[] = [];
-  const textRegex = /<w:t\b[^>]*>([\s\S]*?)<\/w:t>/g;
-  let match: RegExpExecArray | null;
-  while ((match = textRegex.exec(xml)) !== null) {
-    parts.push(decodeXmlText(match[1]));
+  for (const match of xml.matchAll(DOCX_TEXT_NODE)) {
+    parts.push(decodeXmlText(match[2]));
   }
   return parts.join("").replace(/\s+/g, " ").trim();
 }
@@ -55,15 +56,28 @@ function parseTopLevelElements(
 ): Array<{ kind: "paragraph" | "table"; xml: string; start: number; end: number }> {
   const elements: Array<{ kind: "paragraph" | "table"; xml: string; start: number; end: number }> =
     [];
-  const elementRegex = /<w:(p|tbl)\b[^>]*>[\s\S]*?<\/w:\1>/g;
+  // Depth is tracked so that a table keeps the paragraphs and tables inside it, and an empty
+  // `<w:p/>` (which Word writes for blank lines) does not run on into the element after it.
+  const tagRegex = /<(\/?)w:(p|tbl)(?=[\s/>])[^>]*>/g;
+  let depth = 0;
+  let start = 0;
   let match: RegExpExecArray | null;
-  while ((match = elementRegex.exec(bodyXml)) !== null) {
-    const kind = match[1] === "tbl" ? "table" : "paragraph";
+  while ((match = tagRegex.exec(bodyXml)) !== null) {
+    if (match[0].endsWith("/>")) continue;
+    if (!match[1]) {
+      if (depth === 0) start = match.index;
+      depth += 1;
+      continue;
+    }
+    depth -= 1;
+    if (depth > 0) continue;
+    depth = 0;
+    const end = match.index + match[0].length;
     elements.push({
-      kind,
-      xml: match[0],
-      start: match.index,
-      end: match.index + match[0].length,
+      kind: match[2] === "tbl" ? "table" : "paragraph",
+      xml: bodyXml.slice(start, end),
+      start,
+      end,
     });
   }
   return elements;

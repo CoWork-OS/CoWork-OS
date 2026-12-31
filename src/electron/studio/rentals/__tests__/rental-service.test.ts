@@ -1643,6 +1643,99 @@ describe("the list and the keys", () => {
   });
 });
 
+describe("a machine the person added", () => {
+  const OLD = "192.0.2.10";
+  const added = () =>
+    world.settings.save({
+      name: "trainer",
+      host: OLD,
+      user: "ubuntu",
+      identityFile: "~/.ssh/own.pem",
+      baseFolder: "~/projects",
+      hourlyUsd: 36,
+    });
+  const lambdaMachine = (name: string, host?: string) => {
+    world.lambda.start({ name, tags: [] });
+    if (host) world.lambda.boot(world.lambda.instances.length - 1, host);
+  };
+
+  it("is found again under its new address and keeps everything but the trusted key", async () => {
+    const machine = added();
+    world.settings.trustHostKey(machine.id, "ssh-ed25519 old");
+    lambdaMachine("trainer-2", "198.51.100.7");
+    lambdaMachine("next");
+    const service = world.window();
+    expect(await service.inClouds(machine.id)).toMatchObject({
+      present: { state: "gone" },
+      searched: ["lambda"],
+      problems: [],
+      machines: [
+        { instanceId: "i-1", name: "trainer-2", address: "ubuntu@198.51.100.7", hourlyUsd: 4.36 },
+        { instanceId: "i-2", name: "next" },
+      ],
+    });
+    await expect(service.follow(machine.id, "lambda", "i-2")).rejects.toThrow("not running");
+    await expect(service.follow(machine.id, "lambda", "i-9")).rejects.toThrow("not running");
+    expect(world.settings.get(machine.id)?.host).toBe(OLD);
+    await service.follow(machine.id, "lambda", "i-1");
+    const moved = world.settings.get(machine.id);
+    expect(moved).toMatchObject({
+      name: "trainer",
+      host: "198.51.100.7",
+      user: "ubuntu",
+      identityFile: "~/.ssh/own.pem",
+      baseFolder: "~/projects",
+      hourlyUsd: 4.36,
+    });
+    expect(moved?.hostKey).toBeUndefined();
+  });
+
+  it("is called gone only when every account answered and its address can be compared", async () => {
+    const machine = added();
+    const service = world.window();
+    lambdaMachine("trainer", OLD);
+    expect((await service.inClouds(machine.id)).present).toEqual({
+      state: "running",
+      cloud: "lambda",
+    });
+    world.lambda.instances = [];
+    expect((await service.inClouds(machine.id)).present.state).toBe("gone");
+    // Up, but without an address: it could be this one.
+    lambdaMachine("trainer", OLD);
+    world.lambda.instances[0].ip = null;
+    expect((await service.inClouds(machine.id)).present.state).toBe("unknown");
+    world.lambda.instances = [];
+    const alias = world.settings.save({ name: "alias", host: "my-gpu" });
+    expect((await service.inClouds(alias.id)).present.state).toBe("unknown");
+    world.lambda.down = true;
+    const failed = await service.inClouds(machine.id);
+    expect(failed.present.state).toBe("unknown");
+    expect(failed.problems).toHaveLength(1);
+    await service.removeKey("lambda");
+    expect(await service.inClouds(machine.id)).toEqual({
+      machines: [],
+      present: { state: "unknown" },
+      searched: [],
+      problems: [],
+    });
+  });
+
+  it("is never given a machine that is in the list already or that CoWork rented", async () => {
+    const { service } = await readyMachine();
+    const rented = world.settings.list()[0];
+    const machine = added();
+    lambdaMachine("other", "198.51.100.8");
+    const other = world.settings.save({ name: "other", host: "198.51.100.8" });
+    expect((await service.inClouds(machine.id)).machines).toEqual([]);
+    await expect(service.follow(machine.id, "lambda", "i-1")).rejects.toThrow("rented");
+    await expect(service.follow(machine.id, "lambda", "i-2")).rejects.toThrow("already has");
+    await expect(service.follow(rented.id, "lambda", "i-2")).rejects.toThrow("by itself");
+    await expect(service.inClouds(rented.id)).rejects.toThrow("by itself");
+    expect(world.settings.get(machine.id)?.host).toBe(OLD);
+    expect(world.settings.get(other.id)?.host).toBe("198.51.100.8");
+  });
+});
+
 describe("Shadeform", () => {
   it("sets the cost limit again when the first try did not get through", async () => {
     const endsAt = T0 + 10 * HOUR;

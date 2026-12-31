@@ -84,7 +84,13 @@ export function buildAlerts(
         level: "warning",
         kind: "machine_unreachable",
         title: `${name} does not answer`,
-        detail: `${price(hourlyUsd)}Jobs may still run there. ${machine.error ?? ""}`.trim(),
+        detail: [
+          hourlyUsd ? `It may still cost $${hourlyUsd.toFixed(2)} an hour.` : "",
+          running > 0 ? "Jobs may still run there." : "",
+          machine.error ?? "",
+        ]
+          .filter(Boolean)
+          .join(" "),
         at: failingSince,
         ...about,
       });

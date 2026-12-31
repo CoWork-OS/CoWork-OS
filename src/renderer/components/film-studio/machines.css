@@ -553,6 +553,12 @@ html:root .film-studio .fs-key-form {
   padding: var(--fs-1) 0 var(--fs-4);
 }
 
+html:root .film-studio .fs-address-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--fs-3);
+}
+
 html:root .film-studio .fs-offers header {
   display: flex;
   flex-wrap: wrap;

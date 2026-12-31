@@ -190,6 +190,21 @@ that writes to the folder can still replace a file. Use separate filenames for p
 readings for load, memory, temperature, free disk, running jobs and cost. A
 reading the machine does not give is shown as "–".
 
+### When a server you added is replaced
+
+Rented servers often come back with another address. When a machine you added by hand does not
+answer, choose **New address…** on its card or alert:
+
+- With a cloud key saved, CoWork lists the machines running in your Lambda, Shadeform and Runpod
+  accounts, and says when none of them has the old address any more. Choose the new one to take over
+  its address and price.
+- Or paste the new address, or the whole `ssh` command from your provider's page.
+
+The machine keeps its name, key file, folder and project access. CoWork shows the fingerprint of the
+new server before it sends anything there. Jobs of the old server do not continue on the new one.
+**Remove…** takes the machine off the list and ends nothing at the provider. Machines that you
+rented in CoWork follow their provider's address by themselves.
+
 ### Rent a machine
 
 Studio can rent from Lambda, Runpod and Shadeform with your own account there. Add the

@@ -774,7 +774,9 @@ describe("following", () => {
     for (let i = 0; i < 4; i++) await later(2 * MINUTE);
     expect(await job()).toMatchObject({ state: "unreachable", error: "Could not reach Box." });
     expect((await service.unfinishedOn("m1")).running).toHaveLength(1);
-    expect(service.alerts().map((alert) => alert.kind)).toContain("machine_unreachable");
+    expect(service.alerts().find(({ kind }) => kind === "machine_unreachable")?.detail).toContain(
+      "Jobs may still run there. Could not reach Box.",
+    );
     expect(ended).not.toHaveBeenCalled();
     box.offline = false;
     runningRemote();

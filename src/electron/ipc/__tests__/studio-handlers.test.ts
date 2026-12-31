@@ -109,6 +109,8 @@ const VALID: Record<StudioMethodName, Record<string, unknown>> = {
   "machines.check": { machineId: "m-1" },
   "machines.trust": { machineId: "m-1", fingerprint: "SHA256:abc" },
   "machines.dismissAlert": { alertId: "idle:m-1" },
+  "machines.inClouds": { machineId: "m-1" },
+  "machines.follow": { machineId: "m-1", cloud: "lambda", instanceId: "i-1" },
   "machines.monthLimit": { usd: null },
   "jobs.start": {
     ...film,

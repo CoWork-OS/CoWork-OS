@@ -143,7 +143,7 @@ export function RentDialog({
   );
 }
 
-function ConnectCloud({
+export function ConnectCloud({
   clouds,
   actions,
   onSaved,

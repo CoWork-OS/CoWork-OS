@@ -21,6 +21,7 @@ import type {
   StudioMachinesSnapshot,
 } from "../../../shared/studio";
 import { useStudioProjects, type StudioActions } from "../../state/film-studio-store";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { AlertsList } from "./AlertsList";
 import { ChangeQueue } from "./change-queue";
 import { CloudKeys } from "./CloudKeys";
@@ -39,6 +40,7 @@ import {
   positiveNumber,
   runsAgain,
 } from "./machine-model";
+import { NewAddressDialog } from "./NewAddressDialog";
 import { NewRenderDialog } from "./NewRenderDialog";
 import {
   Button,
@@ -74,6 +76,8 @@ type DialogKind =
   | { kind: "end"; rentalId: string }
   | { kind: "plan"; rentalId: string }
   | { kind: "limit" }
+  | { kind: "address"; machineId: string }
+  | { kind: "remove"; machineId: string }
   | { kind: "signin"; accountId?: string; machineId?: string };
 
 /**
@@ -118,6 +122,15 @@ export function MachinesView({
   const endMachine = useCallback((rentalId: string) => open({ kind: "end", rentalId }), [open]);
   const planMachine = useCallback((rentalId: string) => open({ kind: "plan", rentalId }), [open]);
   const signInOn = useCallback((machineId: string) => open({ kind: "signin", machineId }), [open]);
+  const moveMachine = useCallback(
+    (machineId: string) => open({ kind: "address", machineId }),
+    [open],
+  );
+  const removeMachine = useCallback(
+    (machineId: string) => open({ kind: "remove", machineId }),
+    [open],
+  );
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const prepareAgain = useCallback(
     (job: StudioJob) => open({ kind: "render", shotId: job.shotId, repeatId: job.id }),
     [open],
@@ -162,6 +175,19 @@ export function MachinesView({
   const selected = rentals.find((rental) => rental.id === rentalId);
   // A shared or recovered machine need not have an originating project. Apply
   // the current project's rules to its dialogs, as for a new rental.
+  const machineId =
+    dialog?.kind === "address" || dialog?.kind === "remove" ? dialog.machineId : null;
+  const added = data?.machines.find((machine) => machine.id === machineId && !machine.rentalId);
+  const remove = async (id: string) => {
+    close();
+    setRemoveError(null);
+    try {
+      await window.electronAPI.removeGpuMachine(id);
+      await refresh();
+    } catch (reason) {
+      setRemoveError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
   const allowFrameCompletion = !snapshot || isFilmProject(snapshot.film);
   const chosen =
     selected && !allowFrameCompletion ? { ...selected, canEndWhenDone: false } : selected;
@@ -174,6 +200,11 @@ export function MachinesView({
           {error}
         </InlineError>
       )}
+      {removeError && (
+        <InlineError onDismiss={() => setRemoveError(null)}>
+          The machine was not removed. {removeError}
+        </InlineError>
+      )}
       {loading && <LoadingNote>Loading machines…</LoadingNote>}
       {data && (
         <AlertsList
@@ -184,6 +215,7 @@ export function MachinesView({
           onEnd={endMachine}
           onPlan={planMachine}
           onShowRender={showJob}
+          onAddress={moveMachine}
         />
       )}
       {allJobs && (
@@ -212,6 +244,8 @@ export function MachinesView({
             onPlan={planMachine}
             onSignIn={signInOn}
             onEdit={editMachines}
+            onAddress={moveMachine}
+            onRemove={removeMachine}
           />
           <ServerAccounts
             accounts={data.accounts}
@@ -261,6 +295,38 @@ export function MachinesView({
       )}
       {dialog?.kind === "plan" && chosen && !isRentalClosed(chosen) && (
         <RentalPlanDialog key={dialog.id} rental={chosen} actions={actions} onClose={close} />
+      )}
+      {dialog?.kind === "address" && data && added && (
+        <NewAddressDialog
+          key={dialog.id}
+          machine={added}
+          clouds={data.clouds}
+          actions={actions}
+          onClose={close}
+          onMoved={() => {
+            close();
+            void refresh();
+            // The name of the request on its card, which then says that it connects.
+            void actions.request(`machine-check:${added.id}`, "machines.check", {
+              machineId: added.id,
+            });
+          }}
+        />
+      )}
+      {dialog?.kind === "remove" && added && (
+        <ConfirmDialog
+          title={`Remove ${added.name} from the list?`}
+          message={
+            (added.runningJobs > 0
+              ? "CoWork can no longer follow its jobs or bring their files back. "
+              : "") +
+            "CoWork forgets its address and settings. If the machine still runs at its provider, it goes on costing money until you end it there."
+          }
+          confirmLabel="Remove"
+          danger
+          onConfirm={() => void remove(added.id)}
+          onCancel={close}
+        />
       )}
       {dialog?.kind === "limit" && data && (
         <MonthLimitDialog
@@ -427,6 +493,8 @@ function MachineList({
   onPlan,
   onSignIn,
   onEdit,
+  onAddress,
+  onRemove,
 }: {
   data: StudioMachinesSnapshot;
   snapshot: StudioPageData | null;
@@ -437,6 +505,8 @@ function MachineList({
   onPlan: (rentalId: string) => void;
   onSignIn: (machineId: string) => void;
   onEdit: () => void;
+  onAddress: (machineId: string) => void;
+  onRemove: (machineId: string) => void;
 }) {
   const open = data.rentals.filter((rental) => !isRentalClosed(rental));
   // Keep the provider's end status and price visible without suggesting a failed SSH retry.
@@ -522,6 +592,8 @@ function MachineList({
                 onCrew={allowCrew}
                 onSignIn={onSignIn}
                 onEdit={onEdit}
+                onAddress={onAddress}
+                onRemove={onRemove}
               />
             </li>
           ))}

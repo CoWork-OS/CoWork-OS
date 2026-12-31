@@ -17,6 +17,7 @@ const ACTION_LABELS: Record<Exclude<AlertAction["kind"], "keep">, string> = {
   plan: "Change planned end…",
   render: "Show render",
   check: "Try again",
+  address: "New address…",
 };
 
 export interface AlertsListProps {
@@ -28,6 +29,7 @@ export interface AlertsListProps {
   onEnd: (rentalId: string) => void;
   onPlan: (rentalId: string) => void;
   onShowRender: (jobId: string) => void;
+  onAddress: (machineId: string) => void;
 }
 
 export function AlertsList({
@@ -38,6 +40,7 @@ export function AlertsList({
   onEnd,
   onPlan,
   onShowRender,
+  onAddress,
 }: AlertsListProps) {
   if (alerts.length === 0) return null;
   return (
@@ -58,6 +61,8 @@ export function AlertsList({
               return onPlan(action.rentalId);
             case "render":
               return onShowRender(action.jobId);
+            case "address":
+              return onAddress(action.machineId);
             case "check":
               return void actions.request(actionKey, "machines.check", {
                 machineId: action.machineId,

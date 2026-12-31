@@ -549,6 +549,33 @@ export interface StudioOffer {
   soldBy?: string;
 }
 
+/** A machine in one of the person's cloud accounts that CoWork did not rent. */
+export interface StudioCloudMachine {
+  cloud: StudioCloudId;
+  /** Names it to the main process, which asks the provider for its address again. */
+  instanceId: string;
+  name: string;
+  title?: string;
+  region?: string;
+  /** Such as `ubuntu@203.0.113.5`; absent while it starts. */
+  address?: string;
+  hourlyUsd?: number;
+}
+
+/** Where a machine the person added could be now, as their cloud accounts have it. */
+export interface StudioCloudMachines {
+  /** Those that are not in CoWork's list yet. */
+  machines: StudioCloudMachine[];
+  /**
+   * What the accounts say about its present address. `gone`: every connected account answered and
+   * none has a machine there. `unknown`: that can't be told, as with a name instead of a number.
+   */
+  present: { state: "running" | "stopped"; cloud: StudioCloudId } | { state: "gone" | "unknown" };
+  /** The accounts that answered. */
+  searched: StudioCloudId[];
+  problems: Array<{ cloud: StudioCloudId; message: string }>;
+}
+
 export type StudioRentalState =
   /** Written down before the provider was asked, so a crash cannot hide a paid machine. */
   | "requested"
@@ -854,6 +881,10 @@ export interface StudioMethods {
   /** Trusts the key the last check read, named by its fingerprint. */
   "machines.trust": Method<{ machineId: string; fingerprint: string }, void>;
   "machines.dismissAlert": Method<{ alertId: string }, void>;
+  /** Looks in the person's cloud accounts for machines this one could have been replaced by. */
+  "machines.inClouds": Method<{ machineId: string }, StudioCloudMachines>;
+  /** Keeps a machine the person added, and reaches it at the address of that cloud machine. */
+  "machines.follow": Method<{ machineId: string; cloud: StudioCloudId; instanceId: string }, void>;
   "machines.monthLimit": Method<{ usd: number | null }, void>;
 
   "jobs.start": Method<StudioJobInput, StudioJob>;

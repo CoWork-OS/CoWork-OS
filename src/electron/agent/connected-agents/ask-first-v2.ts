@@ -48,15 +48,25 @@ const rule = (action: string, effect: string, resource = "*"): Rule => ({
 /** OpenCode's own way to name the tools of a server. */
 const toolsOf = (server: string): string => `${server.replace(/[^a-zA-Z0-9_-]/g, "_")}_*`;
 
-/** `*` and `?` as OpenCode reads them. */
-const covers = (pattern: string, action: string): boolean =>
-  new RegExp(
-    `^${pattern
-      .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-      .replace(/\*/g, ".*")
-      .replace(/\?/g, ".")}$`,
-    "s",
-  ).test(action);
+/** `*` and `?` as OpenCode reads them. Without a regular expression, as the person writes these. */
+export function covers(pattern: string, action: string): boolean {
+  // Where the action may stand after each part of the pattern.
+  let ends = new Set([0]);
+  for (const sign of pattern) {
+    if (sign === "*") {
+      const first = Math.min(...ends);
+      ends = new Set(Array.from({ length: action.length - first + 1 }, (_, i) => first + i));
+    } else {
+      ends = new Set(
+        [...ends]
+          .filter((at) => at < action.length && (sign === "?" || action[at] === sign))
+          .map((at) => at + 1),
+      );
+    }
+    if (ends.size === 0) return false;
+  }
+  return ends.has(action.length);
+}
 
 /**
  * The person's own rules in their order. What they forbid stays forbidden. What they allow asks,

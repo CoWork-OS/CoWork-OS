@@ -13,6 +13,7 @@ import {
   olderTerminalCommand,
 } from "../connection";
 import { rulesThatAsk } from "../ask-first";
+import { covers } from "../ask-first-v2";
 import { ConnectedAgentRunner, type ConnectedAgentRunnerInput } from "../runner";
 import type { SavedAgent } from "../settings";
 
@@ -1132,6 +1133,34 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
         plan({ ...second, ...more });
         await expect(run("Go")).rejects.toThrow(problem);
         expect(fs.existsSync(env.FAKE_LOG!)).toBe(false);
+      });
+
+      it.each([
+        ["*", "shell", true],
+        ["", "shell", false],
+        ["shell", "shell", true],
+        ["shell", "shells", false],
+        ["mine_*", "mine_*", true],
+        ["*e?l", "shell", true],
+        ["s*l*x", "shell", false],
+        ["e.it", "edit", false],
+        [`${"*e".repeat(5_000)}*`, "external_directory", false],
+      ])("reads the pattern %.20s against %s", (pattern, action, fits) => {
+        expect(covers(pattern, action)).toBe(fits);
+      });
+
+      it("refuses a worktree in a protected place without a question", async () => {
+        const place = path.join(root, ".git", "hooks");
+        const remove = {
+          kind: "other",
+          title: "opencode_worktree_remove",
+          locations: [{ path: place }],
+          rawInput: { directory: place },
+        };
+        plan({ ...second, turns: [[permission(remove)]] });
+        await run("Go");
+        expect(ask).not.toHaveBeenCalled();
+        expect(answers()).toEqual([{ outcome: "selected", optionId: "no" }]);
       });
 
       it("doesn't take a no for a stopped task", async () => {

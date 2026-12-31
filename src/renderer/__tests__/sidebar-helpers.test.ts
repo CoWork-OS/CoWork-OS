@@ -216,12 +216,12 @@ describe("flattenVisibleTaskRows", () => {
 
     const rows = flattenVisibleTaskRows(tree, new Set());
 
-    expect(rows.map((row) => [row.node.task.id, row.depth, row.rootIndex, row.isLast])).toEqual([
-      ["root-1", 0, 0, false],
-      ["child-1", 1, 0, false],
-      ["child-2", 1, 0, true],
-      ["root-2", 0, 1, true],
-      ["child-3", 1, 1, true],
+    expect(rows.map((row) => [row.node.task.id, row.depth, row.isLast])).toEqual([
+      ["root-1", 0, false],
+      ["child-1", 1, false],
+      ["child-2", 1, true],
+      ["root-2", 0, true],
+      ["child-3", 1, true],
     ]);
   });
 

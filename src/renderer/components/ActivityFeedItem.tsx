@@ -1,5 +1,5 @@
 import { ActivityData, ActivityType, ActivityActorType } from "../../electron/preload";
-import { ThemeIcon } from "./ThemeIcon";
+import { InlineIcon } from "./InlineIcon";
 import {
   AlertTriangleIcon,
   AtIcon,
@@ -26,22 +26,86 @@ interface ActivityFeedItemProps {
 }
 
 const ACTIVITY_ICONS: Record<ActivityType, React.ReactNode> = {
-  task_created: <ThemeIcon emoji="📋" icon={<ClipboardIcon size={16} />} />,
-  task_started: <ThemeIcon emoji="▶️" icon={<PlayIcon size={16} />} />,
-  task_completed: <ThemeIcon emoji="✅" icon={<CheckIcon size={16} />} />,
-  task_failed: <ThemeIcon emoji="❌" icon={<XIcon size={16} />} />,
-  task_paused: <ThemeIcon emoji="⏸️" icon={<PauseIcon size={16} />} />,
-  task_resumed: <ThemeIcon emoji="▶️" icon={<PlayIcon size={16} />} />,
-  comment: <ThemeIcon emoji="💬" icon={<MessageIcon size={16} />} />,
-  file_created: <ThemeIcon emoji="📄" icon={<FileIcon size={16} />} />,
-  file_modified: <ThemeIcon emoji="✏️" icon={<FileIcon size={16} />} />,
-  file_deleted: <ThemeIcon emoji="🗑️" icon={<TrashIcon size={16} />} />,
-  command_executed: <ThemeIcon emoji="💻" icon={<CodeIcon size={16} />} />,
-  tool_used: <ThemeIcon emoji="🔧" icon={<SlidersIcon size={16} />} />,
-  mention: <ThemeIcon emoji="@" icon={<AtIcon size={16} />} />,
-  agent_assigned: <ThemeIcon emoji="🤖" icon={<BotIcon size={16} />} />,
-  error: <ThemeIcon emoji="⚠️" icon={<AlertTriangleIcon size={16} />} />,
-  info: <ThemeIcon emoji="ℹ️" icon={<InfoIcon size={16} />} />,
+  task_created: (
+    <InlineIcon>
+      <ClipboardIcon size={16} />
+    </InlineIcon>
+  ),
+  task_started: (
+    <InlineIcon>
+      <PlayIcon size={16} />
+    </InlineIcon>
+  ),
+  task_completed: (
+    <InlineIcon>
+      <CheckIcon size={16} />
+    </InlineIcon>
+  ),
+  task_failed: (
+    <InlineIcon>
+      <XIcon size={16} />
+    </InlineIcon>
+  ),
+  task_paused: (
+    <InlineIcon>
+      <PauseIcon size={16} />
+    </InlineIcon>
+  ),
+  task_resumed: (
+    <InlineIcon>
+      <PlayIcon size={16} />
+    </InlineIcon>
+  ),
+  comment: (
+    <InlineIcon>
+      <MessageIcon size={16} />
+    </InlineIcon>
+  ),
+  file_created: (
+    <InlineIcon>
+      <FileIcon size={16} />
+    </InlineIcon>
+  ),
+  file_modified: (
+    <InlineIcon>
+      <FileIcon size={16} />
+    </InlineIcon>
+  ),
+  file_deleted: (
+    <InlineIcon>
+      <TrashIcon size={16} />
+    </InlineIcon>
+  ),
+  command_executed: (
+    <InlineIcon>
+      <CodeIcon size={16} />
+    </InlineIcon>
+  ),
+  tool_used: (
+    <InlineIcon>
+      <SlidersIcon size={16} />
+    </InlineIcon>
+  ),
+  mention: (
+    <InlineIcon>
+      <AtIcon size={16} />
+    </InlineIcon>
+  ),
+  agent_assigned: (
+    <InlineIcon>
+      <BotIcon size={16} />
+    </InlineIcon>
+  ),
+  error: (
+    <InlineIcon>
+      <AlertTriangleIcon size={16} />
+    </InlineIcon>
+  ),
+  info: (
+    <InlineIcon>
+      <InfoIcon size={16} />
+    </InlineIcon>
+  ),
 };
 
 const ACTIVITY_COLORS: Record<ActivityType, string> = {

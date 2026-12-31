@@ -1,3 +1,4 @@
+import { useId, type ReactNode } from "react";
 import type { AccentColor, ThemeMode, UiDensity, VisualTheme } from "../../shared/types";
 import { ACCENT_COLORS } from "../../shared/types";
 import { useText } from "../i18n";
@@ -5,6 +6,7 @@ import { appearance } from "../i18n/en/appearance";
 import { SettingsRow, SettingsSwitch } from "./memory/SettingsRow";
 import { TypographySettings, type TypographyProps } from "./TypographySettings";
 import "./memory-hub-settings.css";
+import "./appearance-settings.css";
 
 interface AppearanceSettingsProps extends TypographyProps {
   themeMode: ThemeMode;
@@ -17,6 +19,62 @@ interface AppearanceSettingsProps extends TypographyProps {
   onTransparencyEffectsEnabledChange: (enabled: boolean) => void;
   uiDensity: UiDensity;
   onUiDensityChange: (density: UiDensity) => void;
+}
+
+function LookGroup({ title, children }: { title: string; children: ReactNode }) {
+  const titleId = useId();
+  return (
+    <section className="settings-group" role="group" aria-labelledby={titleId}>
+      <h3 id={titleId}>{title}</h3>
+      <div className="look-options">{children}</div>
+    </section>
+  );
+}
+
+/** A small drawing of the app window: rail, sidebar, and a conversation with its message box. */
+function LookWindow({ look }: { look: string }) {
+  return (
+    <span className={`look-window ${look}`}>
+      <span className="look-sidebar">
+        <i />
+        <i />
+        <i />
+      </span>
+      <span className="look-main">
+        <i />
+        <i />
+        <span className="look-composer" />
+      </span>
+    </span>
+  );
+}
+
+function LookOption(props: {
+  label: string;
+  look: "light" | "dark" | "system" | "calm" | "modern";
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="look-option"
+      aria-pressed={props.selected}
+      onClick={props.onSelect}
+    >
+      <span className="look-preview" aria-hidden="true">
+        {props.look === "system" ? (
+          <>
+            <LookWindow look="light" />
+            <LookWindow look="dark" />
+          </>
+        ) : (
+          <LookWindow look={props.look} />
+        )}
+      </span>
+      <span>{props.label}</span>
+    </button>
+  );
 }
 
 export function AppearanceSettings({
@@ -34,187 +92,65 @@ export function AppearanceSettings({
   onTypographyChange,
 }: AppearanceSettingsProps) {
   const t = useText(appearance);
-  const isModernVisualTheme = visualTheme === "warm" || visualTheme === "oblivion";
   const isMac = window.electronAPI?.getPlatform?.() === "darwin";
 
   return (
-    <div className="appearance-settings">
-      <div className="appearance-section">
-        <h4>{t("colorMode")}</h4>
-        <div className="theme-switcher">
-          <button
-            type="button"
-            className={`theme-option ${themeMode === "light" ? "selected" : ""}`}
-            aria-pressed={themeMode === "light"}
-            onClick={() => onThemeChange("light")}
-          >
-            <svg
-              className="theme-option-icon"
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <circle cx="12" cy="12" r="5" />
-              <line x1="12" y1="1" x2="12" y2="3" />
-              <line x1="12" y1="21" x2="12" y2="23" />
-              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-              <line x1="1" y1="12" x2="3" y2="12" />
-              <line x1="21" y1="12" x2="23" y2="12" />
-              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-            </svg>
-            <div className="theme-option-preview light">
-              <div className="theme-option-preview-line" />
-              <div className="theme-option-preview-line" />
-              <div className="theme-option-preview-line" />
-            </div>
-            <span className="theme-option-label">{t("colorModeLight")}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`theme-option ${themeMode === "dark" ? "selected" : ""}`}
-            aria-pressed={themeMode === "dark"}
-            onClick={() => onThemeChange("dark")}
-          >
-            <svg
-              className="theme-option-icon"
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-            </svg>
-            <div className="theme-option-preview dark">
-              <div className="theme-option-preview-line" />
-              <div className="theme-option-preview-line" />
-              <div className="theme-option-preview-line" />
-            </div>
-            <span className="theme-option-label">{t("colorModeDark")}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`theme-option ${themeMode === "system" ? "selected" : ""}`}
-            aria-pressed={themeMode === "system"}
-            onClick={() => onThemeChange("system")}
-          >
-            <svg
-              className="theme-option-icon"
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-              <line x1="8" y1="21" x2="16" y2="21" />
-              <line x1="12" y1="17" x2="12" y2="21" />
-            </svg>
-            <div className="theme-option-preview system" />
-            <span className="theme-option-label">
-              {t("colorModeSystem", {
-                auto: <span className="theme-option-sublabel">{t("colorModeSystemAuto")}</span>,
-              })}
-            </span>
-          </button>
-        </div>
+    <div className="appearance-settings" data-accent={accentColor}>
+      <div className="appearance-looks">
+        <LookGroup title={t("colorMode")}>
+          <LookOption
+            label={t("colorModeLight")}
+            look="light"
+            selected={themeMode === "light"}
+            onSelect={() => onThemeChange("light")}
+          />
+          <LookOption
+            label={t("colorModeDark")}
+            look="dark"
+            selected={themeMode === "dark"}
+            onSelect={() => onThemeChange("dark")}
+          />
+          <LookOption
+            label={t("colorModeSystem")}
+            look="system"
+            selected={themeMode === "system"}
+            onSelect={() => onThemeChange("system")}
+          />
+        </LookGroup>
+        <LookGroup title={t("visualStyle")}>
+          <LookOption
+            label={t("visualStyleCalm")}
+            look="calm"
+            selected={visualTheme === "calm"}
+            onSelect={() => onVisualThemeChange("calm")}
+          />
+          <LookOption
+            label={t("visualStyleModern")}
+            look="modern"
+            selected={visualTheme !== "calm"}
+            onSelect={() => onVisualThemeChange("warm")}
+          />
+        </LookGroup>
       </div>
 
-      <div className="appearance-section">
-        <h4>{t("visualStyle")}</h4>
-        <div className="theme-switcher">
-          <button
-            type="button"
-            className={`theme-option ${visualTheme === "terminal" ? "selected" : ""}`}
-            aria-pressed={visualTheme === "terminal"}
-            onClick={() => onVisualThemeChange("terminal")}
-          >
-            <div className="theme-option-preview terminal">
-              <div className="theme-option-preview-line code-line" />
-              <div className="theme-option-preview-line code-line" />
-              <div className="theme-option-preview-line code-line" />
-            </div>
-            <span className="theme-option-label">{t("visualStyleTerminal")}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`theme-option ${isModernVisualTheme ? "selected" : ""}`}
-            aria-pressed={isModernVisualTheme}
-            onClick={() => onVisualThemeChange("warm")}
-          >
-            <div className="theme-option-preview warm">
-              <div className="theme-option-preview-line ui-line" />
-              <div className="theme-option-preview-line ui-line" />
-              <div className="theme-option-preview-line ui-line" />
-            </div>
-            <span className="theme-option-label">{t("visualStyleModern")}</span>
-          </button>
-
-          <button
-            type="button"
-            className={`theme-option ${visualTheme === "calm" ? "selected" : ""}`}
-            aria-pressed={visualTheme === "calm"}
-            onClick={() => onVisualThemeChange("calm")}
-          >
-            <div className="theme-option-preview calm">
-              <div className="theme-option-preview-line ui-line" />
-              <div className="theme-option-preview-line ui-line" />
-              <div className="theme-option-preview-line ui-line" />
-            </div>
-            <span className="theme-option-label">{t("visualStyleCalm")}</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="appearance-section">
-        <h4>{t("accentColor")}</h4>
-        <div className="color-swatch-strip">
-          {ACCENT_COLORS.map((color) => (
-            <button
-              key={color}
-              className={`color-swatch-btn ${accentColor === color ? "selected" : ""}`}
-              onClick={() => onAccentChange(color)}
-              aria-label={t(`accent.${color}`)}
-              aria-pressed={accentColor === color}
-            >
-              <div className={`color-swatch ${color}`}>
-                {accentColor === color && (
-                  <svg
-                    className="color-check"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="#fff"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
-                )}
-              </div>
-            </button>
-          ))}
-        </div>
-        <span className="color-swatch-selected-label">{t(`accent.${accentColor}`)}</span>
-      </div>
+      <section className="settings-group">
+        <SettingsRow label={t("accentColor")} hint={t(`accent.${accentColor}`)}>
+          <div className="accent-swatches" role="group" aria-label={t("accentColor")}>
+            {ACCENT_COLORS.map((color) => (
+              <button
+                key={color}
+                type="button"
+                className="accent-swatch"
+                data-accent={color}
+                onClick={() => onAccentChange(color)}
+                title={t(`accent.${color}`)}
+                aria-label={t(`accent.${color}`)}
+                aria-pressed={accentColor === color}
+              />
+            ))}
+          </div>
+        </SettingsRow>
+      </section>
 
       <TypographySettings typography={typography} onTypographyChange={onTypographyChange} />
 

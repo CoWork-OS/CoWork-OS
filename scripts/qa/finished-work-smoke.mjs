@@ -21,10 +21,10 @@ async function verifyDownload(app, page, base, file, text) {
   assert.fail("Saved copy did not match " + file);
 }
 
-export async function verifyFinishedWork({ app, page, base, capture, resize, press, revisedHome }) {
+export async function verifyFinishedWork({ app, page, base, capture, resize, press }) {
   await resize(1200, 800);
   const open = page.getByRole("button", {
-    name: revisedHome ? "Browse examples" : "See how people use CoWork OS",
+    name: "Browse examples",
     exact: true,
   });
   const gallery = page.getByRole("dialog", { name: "Examples" });
@@ -229,16 +229,14 @@ export async function verifyFinishedWork({ app, page, base, capture, resize, pre
   });
   // Home hides its ideas while there is a draft; the message box's menu still has the examples.
   const more = page.locator(".welcome-view").getByRole("button", { name: "More options" });
-  if (revisedHome) {
-    await press(more);
-    await press(page.getByRole("menuitem", { name: "Browse examples" }));
-    await gallery.waitFor();
-    await page.keyboard.press("Escape");
-    await gallery.waitFor({ state: "hidden" });
-    assert(await focused(more), "Escape did not return to the menu button");
-    await press(more);
-    await press(page.getByRole("menuitem", { name: "Browse examples" }));
-  } else await press(open);
+  await press(more);
+  await press(page.getByRole("menuitem", { name: "Browse examples" }));
+  await gallery.waitFor();
+  await page.keyboard.press("Escape");
+  await gallery.waitFor({ state: "hidden" });
+  assert(await focused(more), "Escape did not return to the menu button");
+  await press(more);
+  await press(page.getByRole("menuitem", { name: "Browse examples" }));
   await press(format("Email"), "Space");
   await press(button("Start a draft"));
   await page.waitForFunction(() => window.__replaceDraft.length === 1);

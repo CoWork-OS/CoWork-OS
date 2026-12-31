@@ -135,12 +135,7 @@ export function GpuJobsSection({
 
   return (
     <div className="right-panel-section cli-section gpu-jobs-section">
-      <RightPanelSectionHeader
-        title="GPU jobs"
-        terminalTitle="GPU JOBS"
-        expanded={expanded}
-        onToggle={toggleSection}
-      >
+      <RightPanelSectionHeader title="GPU jobs" expanded={expanded} onToggle={toggleSection}>
         <span className="cli-section-meta">{running > 0 ? `${running} running` : jobs.length}</span>
       </RightPanelSectionHeader>
       {expanded && (

@@ -574,7 +574,6 @@ async function looks({ shot }, { app, page }) {
     ["warm", "dark", 1440, 900],
     ["calm", "light", 1200, 820],
     ["calm", "dark", 1440, 900],
-    ["terminal", "dark", 1200, 820],
     ["warm", "light", 680, 560],
   ];
   for (const [visualTheme, themeMode, width, height] of wanted) {

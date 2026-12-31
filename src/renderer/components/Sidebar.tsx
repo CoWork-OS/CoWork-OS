@@ -666,7 +666,6 @@ export interface SidebarVisibleRow {
   node: TaskTreeNode;
   depth: number;
   isLast: boolean;
-  rootIndex: number;
 }
 
 export type SidebarVirtualRow =
@@ -776,23 +775,21 @@ export function flattenVisibleTaskRows(
 ): SidebarVisibleRow[] {
   const rows: SidebarVisibleRow[] = [];
 
-  const visit = (siblings: TaskTreeNode[], depth: number, rootIndex: number) => {
+  const visit = (siblings: TaskTreeNode[], depth: number) => {
     siblings.forEach((node, siblingIndex) => {
-      const resolvedRootIndex = depth === 0 ? siblingIndex : rootIndex;
       rows.push({
         node,
         depth,
         isLast: siblingIndex === siblings.length - 1,
-        rootIndex: resolvedRootIndex,
       });
 
       if (node.children.length > 0 && !collapsedTaskIds.has(node.task.id)) {
-        visit(node.children, depth + 1, resolvedRootIndex);
+        visit(node.children, depth + 1);
       }
     });
   };
 
-  visit(nodes, 0, 0);
+  visit(nodes, 0);
   return rows;
 }
 
@@ -2643,20 +2640,12 @@ function SidebarComponent({
   const getStatusIndicator = (status: Task["status"], showCompletionAttention = false) => {
     if (isActiveSessionStatus(status)) {
       // A running session reads through its title's shimmer (task-item-running), not a spinner.
-      return <span className="terminal-only">[~]</span>;
+      return null;
     }
 
     if (isAwaitingSessionStatus(status)) {
       return (
-        <>
-          <span className="terminal-only">[?]</span>
-          <span className="modern-only">
-            <span
-              className="cli-session-indicator cli-session-indicator-awaiting"
-              aria-hidden="true"
-            />
-          </span>
-        </>
+        <span className="cli-session-indicator cli-session-indicator-awaiting" aria-hidden="true" />
       );
     }
 
@@ -2674,50 +2663,35 @@ function SidebarComponent({
         }
         if (!showCompletionAttention) {
           return (
-            <>
-              <span className="terminal-only">[ ]</span>
-              <span className="modern-only">
-                <span
-                  className="cli-session-indicator cli-session-indicator-invisible"
-                  aria-hidden="true"
-                />
-              </span>
-            </>
+            <span
+              className="cli-session-indicator cli-session-indicator-invisible"
+              aria-hidden="true"
+            />
           );
         }
         return (
-          <>
-            <span className="terminal-only">[•]</span>
-            <span className="modern-only">
-              <span
-                className="cli-session-indicator cli-session-indicator-completed"
-                aria-hidden="true"
-              />
-            </span>
-          </>
+          <span
+            className="cli-session-indicator cli-session-indicator-completed"
+            aria-hidden="true"
+          />
         );
       case "failed":
       case "cancelled":
         return null;
       default:
         return (
-          <>
-            <span className="terminal-only">[ ]</span>
-            <span className="modern-only">
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <circle cx="12" cy="12" r="10" opacity="0.3"></circle>
-              </svg>
-            </span>
-          </>
+          <svg
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <circle cx="12" cy="12" r="10" opacity="0.3"></circle>
+          </svg>
         );
     }
   };
@@ -2826,7 +2800,6 @@ function SidebarComponent({
   // Render a task node and its children recursively
   const renderTaskRow = (
     node: TaskTreeNode,
-    rootIndex: number,
     depth: number = 0,
     isLast: boolean = true,
   ): React.ReactNode => {
@@ -3032,10 +3005,6 @@ function SidebarComponent({
       >
         {/* Tree connector for sub-agents */}
         {depth > 0 && <span className="cli-tree-prefix">{treePrefix}</span>}
-
-        <span className="cli-task-num">
-          {depth === 0 ? String(rootIndex + 1).padStart(2, "0") : "··"}
-        </span>
 
         <span
           className={`cli-task-status ${limitWait ? "" : getStatusClass(rowStatus, showCompletionAttention)}`}
@@ -3737,12 +3706,7 @@ function SidebarComponent({
           disabled={row.loading || !onLoadMoreTasks}
           aria-busy={row.loading}
         >
-          <span className="terminal-only">
-            {row.loading ? "loading more..." : "load more sessions"}
-          </span>
-          <span className="modern-only">
-            {row.loading ? "Loading more sessions..." : "Load more sessions"}
-          </span>
+          {row.loading ? "Loading more sessions..." : "Load more sessions"}
         </button>
       );
     }
@@ -3751,7 +3715,7 @@ function SidebarComponent({
       <div
         className={`task-tree-node ${row.row.depth > 0 ? "task-tree-node-child" : ""} ${row.section === "automated" ? "task-tree-node-automated" : ""} ${menuOpenTaskId === row.row.node.task.id ? "task-item-menu-open" : ""}`}
       >
-        {renderTaskRow(row.row.node, row.row.rootIndex, row.row.depth, row.row.isLast)}
+        {renderTaskRow(row.row.node, row.row.depth, row.row.isLast)}
       </div>
     );
   };
@@ -4337,8 +4301,6 @@ function SidebarComponent({
                       <div
                         className={`sidebar-empty cli-empty ${uiDensity === "focused" ? "sidebar-empty-focused" : ""}`}
                       >
-                        <pre className="cli-tree terminal-only">{`├── (no sessions yet)
-└── ...`}</pre>
                         {uiDensity === "focused" ? (
                           <div className="sidebar-empty-message">
                             <EyeOff size={32} style={{ opacity: 0.3 }} />
@@ -4346,10 +4308,7 @@ function SidebarComponent({
                             <span>Start a new session to get going</span>
                           </div>
                         ) : (
-                          <p className="cli-hint">
-                            <span className="terminal-only"># start a new session above</span>
-                            <span className="modern-only">Start a new session to begin</span>
-                          </p>
+                          <p className="cli-hint">Start a new session to begin</p>
                         )}
                       </div>
                     )
@@ -4470,9 +4429,7 @@ function SidebarComponent({
                               groupByActivity,
                             )
                           }
-                          renderItem={(row) =>
-                            renderTaskRow(row.node, row.rootIndex, row.depth, row.isLast)
-                          }
+                          renderItem={(row) => renderTaskRow(row.node, row.depth, row.isLast)}
                           estimatedItemHeight={SIDEBAR_FOCUSED_ITEM_HEIGHT}
                           overscan={5}
                           enabled
@@ -4487,7 +4444,7 @@ function SidebarComponent({
                             key={row.node.task.id}
                             className={`task-tree-node ${menuOpenTaskId === row.node.task.id ? "task-item-menu-open" : ""}`}
                           >
-                            {renderTaskRow(row.node, row.rootIndex, row.depth, row.isLast)}
+                            {renderTaskRow(row.node, row.depth, row.isLast)}
                           </div>
                         ))
                       )}

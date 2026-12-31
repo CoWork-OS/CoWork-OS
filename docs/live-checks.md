@@ -27,7 +27,7 @@ Pick the rows that match your change, not the whole table. Most take under a min
 
 | You changed | Run | It proves |
 | --- | --- | --- |
-| Home, sidebar, session view, themes | `node scripts/qa/desktop-journey-smoke.mjs warm light returning` | The main screens open and work with existing data. The arguments are theme (`warm`, `calm`, `terminal`), mode (`light`, `dark`) and data (`returning`, `empty`, `edges` for long names); add `full` for the dense layout. Calm has its own sidebar, so use the theme you changed |
+| Home, sidebar, session view, themes | `node scripts/qa/desktop-journey-smoke.mjs warm light returning` | The main screens open and work with existing data. The arguments are theme (`warm`, `calm`), mode (`light`, `dark`) and data (`returning`, `empty`, `edges` for long names); add `full` for the dense layout. Calm has its own sidebar, so use the theme you changed |
 | Startup, `src/electron/main.ts`, `src/electron/preload.ts` | `npm run dev`, and the check above | The development app and the built app both start. `npm run dev` opens your own profile and a visible window |
 | Files, documents or previews in a session | `node scripts/qa/artifact-review-smoke.mjs` | Documents, sheets, decks and pages open, can be reviewed and survive a restart |
 | Session and diff | `QA_DOCK=1 QA_OWNER_EDIT=1 QA_UNIGNORED=1 node scripts/qa/drive-desktop.mjs scripts/qa/release-journey.mjs --sessions=1 --theme=calm --shots=/tmp/cowork-diff-session` | Select lines, preserve a draft and detect a new CSV error alongside the session. Keep the owner’s earlier edit on main |

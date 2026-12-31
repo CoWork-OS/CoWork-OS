@@ -1,75 +1,74 @@
-.typography-heading,
-.typography-controls {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
 .typography-heading {
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.typography-heading h4,
-.typography-controls .settings-description {
-  margin: 0;
-}
-.typography-row {
-  border: 1px solid var(--color-border-subtle);
-  padding: 16px;
-  border-radius: 12px 12px 0 0;
-}
-.typography-row + .typography-row {
-  border-top: 0;
-  border-radius: 0;
-}
-.typography-row.typography-wrap {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  border-radius: 0 0 12px 12px;
 }
-.typography-wrap .settings-description {
-  margin: 0;
+
+.typography-heading h3 {
+  margin: 0 0 4px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+  font-weight: 500;
 }
-.typography-settings {
-  container-type: inline-size;
+
+.typography-reset {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text-muted);
+  font: 400 12px/1.4 var(--font-ui);
+  cursor: pointer;
 }
-.typography-controls {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 14em) minmax(0, 9em);
-}
-@container (max-width: 640px) {
-  .typography-controls {
-    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  }
-  .typography-controls > div {
-    grid-column: 1 / -1;
-  }
-}
-.typography-settings .typography-controls select {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-}
-.typography-preview {
-  margin: 12px 0 0;
-  padding: 10px 12px;
-  border: 1px solid var(--color-border-subtle);
-  border-radius: 9px;
+
+.typography-reset:hover {
   color: var(--color-text-primary);
-  background: var(--color-bg-primary);
+}
+
+.typography-settings .memory-settings-row-control .settings-select {
+  width: 170px;
+}
+
+.typography-settings .memory-settings-row-control .settings-select.typography-size {
+  width: 88px;
+  min-width: 0;
+}
+
+.typography-settings .memory-settings-row:has(+ .typography-preview) {
+  border-bottom: 0;
+}
+
+/* Both fonts at their chosen sizes, once, under the rows that set them. */
+.typography-preview {
+  margin-top: 6px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-text-primary) 4%, transparent);
+  color: var(--color-text-primary);
+}
+
+/* The page styles its own text by element, so these name the section to come after that. */
+.settings-content .typography-settings .typography-preview p {
+  margin: 0 0 8px;
   font-family: var(--cw-transcript-font);
   font-size: var(--cw-transcript-body-size, calc(14px * var(--cw-ui-scale, 1)));
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
-pre.typography-preview {
+
+.settings-content .typography-settings .typography-preview :is(pre, pre span) {
   font-family: var(--font-mono);
+}
+
+.typography-settings .typography-preview pre {
+  margin: 0;
+  background: none;
   font-size: var(--cw-mono-size);
+  line-height: 1.65;
   white-space: var(--cw-code-white-space, pre-wrap);
   overflow-x: auto;
 }
-.typography-preview span {
+
+.typography-preview pre span {
   color: color-mix(in srgb, var(--color-accent) 55%, var(--color-text-primary));
 }

@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DATABASE_COMMANDS } from "../async/commands";
 import { keepTemporaryDataInMemory, WAL_CHECKPOINT_PAGES } from "../connection";
+import { TaskEventRepository } from "../repositories";
 import { DatabaseManager } from "../schema";
 
 const TEMP_FILE = 1;
@@ -44,6 +45,21 @@ describe("connection settings", () => {
     keepTemporaryDataInMemory(db);
     DATABASE_COMMANDS["maintenance.vacuum"].run(db);
     expect(db.pragma("temp_store", { simple: true })).toBe(TEMP_FILE);
+    db.close();
+  });
+
+  it("does the same for the VACUUM on the host, then goes back to memory", () => {
+    const db = new Database(path.join(dir, "host-vacuum.db"));
+    keepTemporaryDataInMemory(db);
+    const during: unknown[] = [];
+    const exec = db.exec.bind(db);
+    db.exec = (sql: string) => {
+      during.push(sql, db.pragma("temp_store", { simple: true }));
+      return exec(sql);
+    };
+    expect(new TaskEventRepository(db).vacuumIfNeeded(0)).toBe(true);
+    expect(during).toEqual(["VACUUM", TEMP_FILE]);
+    expect(db.pragma("temp_store", { simple: true })).toBe(TEMP_MEMORY);
     db.close();
   });
 });

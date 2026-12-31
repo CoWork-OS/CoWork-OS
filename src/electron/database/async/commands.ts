@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { keepTemporaryDataInFiles } from "../connection";
 import { MAX_PRUNE_BATCH_SIZE, PRUNE_TASK_EVENTS_BATCH_SQL } from "../maintenance-sql";
 import { InvalidCommandArgumentsError } from "./command-errors";
 import type { DatabaseCommandKind } from "./protocol";
@@ -237,6 +238,8 @@ export const DATABASE_COMMANDS = {
     kind: "exclusive",
     tables: [],
     run(db: Database.Database): { ok: true } {
+      // VACUUM builds a copy of the whole database in temporary storage.
+      keepTemporaryDataInFiles(db);
       db.exec("VACUUM");
       // The rewritten file went through the WAL; without this the WAL keeps that size.
       db.pragma("wal_checkpoint(TRUNCATE)");

@@ -99,6 +99,7 @@ import {
   flushPendingTimelineTask,
   pendingTimelineTaskRows,
 } from "./timeline-write-registry";
+import { keepTemporaryDataInFiles, keepTemporaryDataInMemory } from "./connection";
 import { DeferredEventMigrations } from "./deferred-event-migrations";
 import { applyMigratedEventParams, migratedEventParams } from "./migrated-event-sql";
 import { type MemoryEmbeddingRow, upsertMemoryEmbeddingRows } from "./memory-embedding-sql";
@@ -4947,7 +4948,13 @@ export class TaskEventRepository {
     const pageSize = (this.db.pragma("page_size") as { page_size: number }[])[0]?.page_size ?? 4096;
     const freelistMB = (freelistCount * pageSize) / (1024 * 1024);
     if (freelistMB < thresholdMB) return false;
-    this.db.exec("VACUUM");
+    // VACUUM builds a copy of the whole database in temporary storage.
+    keepTemporaryDataInFiles(this.db);
+    try {
+      this.db.exec("VACUUM");
+    } finally {
+      keepTemporaryDataInMemory(this.db);
+    }
     return true;
   }
 }

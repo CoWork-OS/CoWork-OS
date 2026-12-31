@@ -119,32 +119,30 @@ export function canonicalizeRecurringApprovalOperation(
 export function fingerprintRecurringApprovalOperation(
   input: RecurringApprovalFingerprintInput,
 ): string {
-  return (
-    createHash("sha256")
-      // Domain separation invalidates old lossy hashes even when a caller supplies
-      // its own policyVersion. Existing standing grants require a new decision.
-      .update(`${RECURRING_APPROVAL_POLICY_VERSION}\0`)
-      .update(
-        JSON.stringify(
-          safeCanonicalize(
-            {
-              approvalType: input.approvalType || null,
-              command: input.command || null,
-              path: input.path || null,
-              scope: input.scope,
-              serverName: input.serverName || null,
-              toolInput: input.toolInput ?? null,
-              toolName: input.toolName.trim(),
-              workspaceId: input.workspaceId.trim(),
-              policyVersion: input.policyVersion || RECURRING_APPROVAL_POLICY_VERSION,
-            },
-            undefined,
-            true,
-          ),
+  return createHash("sha256")
+    // Domain separation invalidates old lossy hashes even when a caller supplies
+    // its own policyVersion. Existing standing grants require a new decision.
+    .update(`${RECURRING_APPROVAL_POLICY_VERSION}\0`)
+    .update(
+      JSON.stringify(
+        safeCanonicalize(
+          {
+            approvalType: input.approvalType || null,
+            command: input.command || null,
+            path: input.path || null,
+            scope: input.scope,
+            serverName: input.serverName || null,
+            toolInput: input.toolInput ?? null,
+            toolName: input.toolName.trim(),
+            workspaceId: input.workspaceId.trim(),
+            policyVersion: input.policyVersion || RECURRING_APPROVAL_POLICY_VERSION,
+          },
+          undefined,
+          true,
         ),
-      )
-      .digest("hex")
-  );
+      ),
+    )
+    .digest("hex");
 }
 
 /**

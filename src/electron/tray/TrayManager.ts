@@ -510,21 +510,19 @@ export class TrayManager {
    */
   private formatResponseForDisplay(text: string): string {
     // Basic markdown-like formatting
-    return (
-      toPlainAnswerText(text)
-        // Escape HTML
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        // Bold
-        .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-        // Code blocks
-        .replace(/```(\w*)\n?([\s\S]*?)```/g, "<pre><code>$2</code></pre>")
-        // Inline code
-        .replace(/`([^`]+)`/g, "<code>$1</code>")
-        // Line breaks
-        .replace(/\n/g, "<br>")
-    );
+    return toPlainAnswerText(text)
+      // Escape HTML
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      // Bold
+      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+      // Code blocks
+      .replace(/```(\w*)\n?([\s\S]*?)```/g, "<pre><code>$2</code></pre>")
+      // Inline code
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      // Line breaks
+      .replace(/\n/g, "<br>");
   }
 
   /**

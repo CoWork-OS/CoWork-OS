@@ -602,6 +602,8 @@ export function originFactLabel(origin: AttentionOrigin): string {
   switch (origin.kind) {
     case "you":
       return "You";
+    case "person":
+      return origin.label.replace(/^Asked by /, "");
     case "schedule":
       return "A schedule";
     case "event":

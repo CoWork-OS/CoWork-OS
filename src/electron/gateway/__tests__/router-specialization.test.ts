@@ -415,6 +415,10 @@ describe("MessageRouter follow-up provenance", () => {
     expect(contact.prompt).toBe(RULE_REQUEST);
     expect(contact.promptProvenance).toBeUndefined();
     expect(contact.agentConfig.gatewaySenderIsOwner).toBe(false);
+
+    // The queue names the contact as waiting, never the owner.
+    expect(contact.agentConfig.gatewayRequester?.name).toBeTruthy();
+    expect(owner.agentConfig.gatewayRequester).toBeUndefined();
   });
 
   it("lets only the verified owner's /fork keep the task's prompt provenance", async () => {

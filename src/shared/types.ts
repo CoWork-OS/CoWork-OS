@@ -2808,6 +2808,11 @@ export interface AgentConfig {
   gatewaySenderIsOwner?: boolean;
   /** Contact reference of the channel sender (`gateway:<channel>:<user id>`), set with it. */
   gatewaySenderRef?: string;
+  /**
+   * Set by the gateway router (never accepted from the renderer): who asked for this session
+   * in a chat, unless that is known to be the owner. For display and queue order only.
+   */
+  gatewayRequester?: import("./gateway-requester").GatewayRequester;
   /** Trigger, gateway chat and thread identifiers of the task's origin (see TaskOriginRefs). */
   originRefs?: TaskOriginRefs;
   /** Resolved gateway specialization record that shaped the task. */

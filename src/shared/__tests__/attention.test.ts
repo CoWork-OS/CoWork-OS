@@ -206,6 +206,54 @@ describe("task context", () => {
   });
 });
 
+describe("work someone else asked for", () => {
+  const dana = { gatewayRequester: { name: "Dana", channel: "slack" as const } };
+
+  it("names the person, also for a helper of their session", () => {
+    const origin = { kind: "person", label: "Asked by Dana on Slack" };
+    expect(attentionOriginForTask(task("s", { agentConfig: dana }))).toEqual(origin);
+    expect(attentionOriginForTask(task("h", { agentConfig: dana, parentTaskId: "s" }))).toEqual(
+      origin,
+    );
+    expect(
+      attentionFromApproval(approval("a"), task("s", { agentConfig: dana }), context).origin,
+    ).toEqual(origin);
+  });
+
+  it("does not name them on a branch the user made, or from a record it can't read", () => {
+    expect(
+      attentionOriginForTask(task("b", { agentConfig: dana, branchFromTaskId: "s" })).kind,
+    ).toBe("you");
+    for (const gatewayRequester of [
+      "Dana",
+      { name: " ", channel: "slack" },
+      { name: "Dana", channel: "pigeon" },
+    ]) {
+      expect(
+        attentionOriginForTask(task("x", { agentConfig: { gatewayRequester } as never })),
+      ).toEqual({
+        kind: "you",
+        label: "You started it",
+      });
+    }
+  });
+
+  it("comes before other work of its kind, not before a more urgent kind", () => {
+    const own = attentionFromApproval(approval("own"), task("t1"), context);
+    const theirs = attentionFromApproval(
+      approval("theirs", { requestedAt: NOW - 600_000 }),
+      task("t2", { agentConfig: dana }),
+      context,
+    );
+    const paused = attentionFromTask(task("t3", { status: "paused", agentConfig: dana }), context)!;
+    expect(rankAttention([own, paused, theirs]).map((entry) => entry.id)).toEqual([
+      "approval:theirs",
+      "approval:own",
+      paused.id,
+    ]);
+  });
+});
+
 describe("attention mappers", () => {
   it("turns an approval into a blocking item and flags destructive kinds", () => {
     const item = attentionFromApproval(approval("a1"), task("t1"), context);

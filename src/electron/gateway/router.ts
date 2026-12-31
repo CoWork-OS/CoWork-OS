@@ -156,7 +156,7 @@ import {
   normalizeRemoteCommandName,
 } from "./remote-command-registry";
 import { normalizeRemoteIncomingCommand } from "./remote-command-normalizer";
-import { gatewaySenderAgentConfig } from "./gateway-sender-identity";
+import { gatewayRequesterConfig, gatewaySenderAgentConfig } from "./gateway-sender-identity";
 import { USER_TYPED_FOLLOW_UP } from "../agent/follow-up-provenance";
 import { USER_TYPED_TASK_PROMPT } from "../agent/task-prompt-provenance";
 import {
@@ -1368,6 +1368,22 @@ export class MessageRouter {
     return gatewaySenderAgentConfig(
       adapter.type,
       { userId: message.userId, chatId: message.chatId, isGroup, ingestOnly: message.ingestOnly },
+      {
+        selfChatMode: (adapter as unknown as { isSelfChatMode?: boolean }).isSelfChatMode === true,
+        ownerUserIds: (channel?.config as Record<string, unknown> | undefined)?.ownerUserIds,
+      },
+    );
+  }
+
+  /** Who the "needs you" queue names as waiting for a task this message starts. */
+  private gatewayRequesterFor(
+    adapter: ChannelAdapter,
+    message: IncomingMessage,
+    channel: Channel | undefined,
+  ) {
+    return gatewayRequesterConfig(
+      adapter.type,
+      { userId: message.userId, userName: message.userName },
       {
         selfChatMode: (adapter as unknown as { isSelfChatMode?: boolean }).isSelfChatMode === true,
         ownerUserIds: (channel?.config as Record<string, unknown> | undefined)?.ownerUserIds,
@@ -4904,6 +4920,7 @@ export class MessageRouter {
             chatId: message.chatId,
             threadId: message.threadId,
           }),
+          ...this.gatewayRequesterFor(adapter, message, await this.getChannelForAdapter(adapter)),
         },
         PermissionSettingsManager.loadSettings(),
       ),
@@ -7089,6 +7106,7 @@ export class MessageRouter {
             threadId: message.threadId,
           }),
           ...senderConfig,
+          ...this.gatewayRequesterFor(adapter, message, routedChannel),
           ...(securityContext?.researchWorkflowPreset
             ? {
                 researchWorkflow: {

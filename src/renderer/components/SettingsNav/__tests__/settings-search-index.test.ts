@@ -85,7 +85,7 @@ const SOURCES: Record<string, readonly string[]> = {
   policies: ["AdminPoliciesPanel.tsx", "AgentSecurityPanel.tsx"],
   "access:controlplane": ["ControlPlaneSettings.tsx"],
   "access:webaccess": ["WebAccessSettingsPanel.tsx"],
-  "integrations:git": ["WorktreeSettings.tsx"],
+  "integrations:git": ["../i18n/en/worktree.ts"],
   "integrations:gpu": ["GpuMachineSettings.tsx"],
   storage: [
     "StorageSettings/StorageSettingsPanel.tsx",

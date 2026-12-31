@@ -229,6 +229,7 @@ Uses native `sandbox-exec` with generated profiles:
 
 - Deny-by-default policy
 - Explicit allows for workspace, approved roots, and required system paths
+- The folders above an allowed path can be looked up, because Node does that before it runs a script; they can't be listed and their other files can't be read
 - Network isolation unless the active profile explicitly enables it
 - Mach service restrictions
 - Domain-scoped arbitrary-process egress is denied because `sandbox-exec` has no domain-aware proxy

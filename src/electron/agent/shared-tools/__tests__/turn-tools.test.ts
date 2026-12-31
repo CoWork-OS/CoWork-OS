@@ -275,6 +275,41 @@ describe("connectors and skills for an agent that is a program of its own", () =
     expect(description.length).toBeLessThan(2_500);
   });
 
+  it("keeps a long list short: best matches in full, others by name with their rules", async () => {
+    const rules = { tickets: "Never delete tickets", wiki: "Only the team page" };
+    vi.mocked(MCPSettingsManager.loadSettings).mockReturnValue({
+      toolNamePrefix: "mcp_",
+      servers: [
+        { id: "tickets", name: "Tickets", rules: rules.tickets },
+        { id: "wiki", name: "Wiki", rules: rules.wiki },
+      ],
+    } as Any);
+    const long = (name: string, server: string, rule: string) => ({
+      ...mcpTool(name, server),
+      description: "Closes a ticket. ".repeat(60) + connectorRulesForModel(server, rule),
+      input_schema: {
+        type: "object",
+        properties: { id: { type: "string", description: "x".repeat(9_000) } },
+      },
+    });
+    const catalog = [
+      ...[1, 2, 3, 4].map((index) => long(`close_ticket_${index}`, "Tickets", rules.tickets)),
+      long("close_page", "Wiki", rules.wiki),
+    ];
+    const tools = await start({ createRegistry: async () => ({ getTools: () => catalog }) as Any });
+    const { text } = await tools.call("connector_tools", { query: "closes a ticket" }, signal);
+    const { tools: full, others } = JSON.parse(text);
+    expect(text.length).toBeLessThan(30_000);
+    expect(full).toHaveLength(2);
+    expect(others).toHaveLength(3);
+    expect(others[0]).not.toHaveProperty("inputSchema");
+    // Every connector's rules are in the answer, whichever part its tools are in.
+    expect(text).toContain(rules.tickets);
+    expect(text).toContain(rules.wiki);
+    const one = await tools.call("connector_tools", { query: others[2].tool }, signal);
+    expect(JSON.parse(one.text).tools[0].inputSchema.properties.id.type).toBe("string");
+  });
+
   it("ends a call when the program that waits for it leaves", async () => {
     let given: AbortSignal | undefined;
     work = async (_host, _name, _args, runtime) => {

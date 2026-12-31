@@ -306,6 +306,28 @@ async function validateNumbatRuntime(resourcesRoot, targetKey) {
   );
 }
 
+/** The desktop driver is the pinned build, starts here and brings its licences. */
+async function validateLinuxDesktopDriver(resourcesRoot, targetKey) {
+  const driverRoot = path.join(resourcesRoot, "linux-desktop-driver");
+  const release = JSON.parse(
+    await fs.readFile(path.join(ROOT, "src", "shared", "linux-desktop-driver.json"), "utf8"),
+  );
+  const driver = path.join(driverRoot, "cua-driver");
+  await fs.access(driver, fsConstants.X_OK);
+  const expected = release.targets[targetKey]?.binarySha256;
+  const actual = await sha256File(driver);
+  if (!expected || actual.toLowerCase() !== expected) {
+    throw new Error(`Packaged desktop driver checksum mismatch: expected ${expected}, got ${actual}`);
+  }
+  for (const name of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) {
+    await fs.access(path.join(driverRoot, name));
+  }
+  const version = run(driver, ["--version"], { shell: false, quiet: true });
+  if (!String(version.stdout || "").includes(release.version)) {
+    throw new Error(`Unexpected packaged desktop driver version: ${version.stdout || ""}`);
+  }
+}
+
 /**
  * The database workers (async SQLite plan, DB7: on by default) load from the app archive,
  * and better-sqlite3's native binary must be unpacked beside it for a worker to open.
@@ -974,6 +996,7 @@ async function smokeLinux({ releaseDir, expectedVersion, skipLaunch }) {
       throw new Error(`Updates would install a ${packageType} package over a ${extension} one.`);
     }
     await validateNumbatRuntime(resources, `linux-${process.arch}`);
+    await validateLinuxDesktopDriver(resources, `linux-${process.arch}`);
     await validateDatabaseWorkerAssets(resources, `linux-${process.arch}`);
     await assertNoRetiredHealthBridge(resources);
     await assertLinuxLibraries(LINUX_INSTALL_DIR);

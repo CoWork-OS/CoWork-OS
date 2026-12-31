@@ -35,10 +35,23 @@ const INTERCEPTABLE_SHORTCUTS = [
   "CommandOrControl+Option+Escape", // Force Quit dialog
 ];
 
+/**
+ * On Linux a registered key is taken from every app, and from the agent's own key presses too,
+ * so only Escape is registered there. The key rules (linux/key-combos.ts) refuse the rest.
+ */
+function interceptableShortcuts(): string[] {
+  return process.platform === "linux" ? [] : INTERCEPTABLE_SHORTCUTS;
+}
+
+/** Time for the desktop to take note that Escape is no longer, or again, reserved. */
+const ESCAPE_SETTLE_MS = 60;
+
 export class ShortcutGuard {
   private registeredAccelerators: string[] = [];
   private _active = false;
   private onEscapePress: (() => void) | null = null;
+
+  constructor(private readonly shortcuts: () => GlobalShortcut | null = getGlobalShortcut) {}
 
   get isActive(): boolean {
     return this._active;
@@ -53,10 +66,10 @@ export class ShortcutGuard {
     if (this._active) return;
     this._active = true;
     this.onEscapePress = onEscape ?? null;
-    const globalShortcut = getGlobalShortcut();
+    const globalShortcut = this.shortcuts();
     if (!globalShortcut) return;
 
-    for (const accelerator of INTERCEPTABLE_SHORTCUTS) {
+    for (const accelerator of interceptableShortcuts()) {
       try {
         const registered = globalShortcut.register(accelerator, () => {
           // Intentionally swallowed — prevents accidental app actions during CUA
@@ -83,6 +96,26 @@ export class ShortcutGuard {
     }
   }
 
+  /** Runs `run` with Escape released, so a key press sent by the agent doesn't end its session. */
+  async withoutEscape<T>(run: () => Promise<T>): Promise<T> {
+    const globalShortcut = this.shortcuts();
+    const at = this.registeredAccelerators.indexOf("Escape");
+    if (!globalShortcut || at < 0) return await run();
+    this.registeredAccelerators.splice(at, 1);
+    globalShortcut.unregister("Escape");
+    const settle = () => new Promise((resolve) => setTimeout(resolve, ESCAPE_SETTLE_MS));
+    await settle();
+    try {
+      return await run();
+    } finally {
+      await settle();
+      const onEscape = this.onEscapePress;
+      if (this._active && onEscape && globalShortcut.register("Escape", () => onEscape())) {
+        this.registeredAccelerators.push("Escape");
+      }
+    }
+  }
+
   /**
    * Stop intercepting shortcuts and restore normal behavior.
    */
@@ -90,7 +123,7 @@ export class ShortcutGuard {
     if (!this._active) return;
     this._active = false;
     this.onEscapePress = null;
-    const globalShortcut = getGlobalShortcut();
+    const globalShortcut = this.shortcuts();
     if (!globalShortcut) {
       this.registeredAccelerators = [];
       return;

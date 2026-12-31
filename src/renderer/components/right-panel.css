@@ -1467,6 +1467,19 @@ button {
   gap: 8px;
 }
 
+@media (min-width: 900px) {
+  .computer-use-status-card-wide {
+    grid-column: span 2;
+  }
+}
+
+.computer-use-status-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+
 .computer-use-status-title {
   font-size: 11px;
   font-weight: 600;

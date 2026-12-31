@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **GitLab merge requests** work like GitHub pull requests, for projects on gitlab.com. **Work** lists the open ones, a session shows the status of those it opened, and you can watch, read, review and merge them in CoWork. It uses your own `glab` sign-in: install the GitLab CLI and run `glab auth login --hostname gitlab.com`. GitLab issues and self-managed servers are not covered yet. See [GitLab merge requests](pull-request-review.md#gitlab-merge-requests).
 - **OpenCode works with Ask for approval.** CoWork starts it so that it asks you before every command, change, web page and tool of its servers, whatever its own settings allow. Before, it needed Full access. The other agents still do, because they can't be made to ask reliably. OpenCode runs outside CoWork's sandbox either way. See [Ask for approval with OpenCode](connected-agents.md#ask-for-approval-with-opencode).
+- **Computer use on Linux.** The agent can work in your own desktop apps in the `.deb` and `.rpm` version, with the same approval card as on macOS and Windows. On Linux it asks once per app and task, before the first look at the app. In an X11 session it can click, type, press keys, scroll and drag. A Wayland session allows only buttons, menus and text fields, and CoWork OS says so instead of reporting an action the desktop dropped. **Settings > Tools & Integrations > Built-in Tools > Computer use** shows what works on your desktop and what is missing. See [Linux behavior](computer-use.md#linux-behavior).
 
 ### Changed
 
@@ -37,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Giving freed database space back to the disk no longer freezes the window.
 - A connector over Streamable HTTP reconnects by itself when its server ends the session, for example after a server restart. Before, its tool calls could keep failing while it still showed as connected. The call that found the session ended is not sent again.
 - A hosted MCP server that you sign in to, such as Notion or Sentry, is turned on when you install it, so **Sign in** works at once. Before, it was off and **Sign in** was grayed out without a reason. CoWork doesn't contact it at startup until you have signed in.
+- Computer use in a [Cua Space](computer-use.md#run-computer-use-in-a-cua-space) follows the current Cua Driver: key combinations, moving the pointer, scrolling, typing into fields and finding the window in front of a Linux Space. A drag follows its whole path, and the Linux app can use a Space too.
 
 ## [0.5.70]
 

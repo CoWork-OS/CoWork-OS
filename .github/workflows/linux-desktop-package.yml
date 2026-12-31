@@ -12,6 +12,8 @@ on:
       - "scripts/smoke-desktop-artifacts.mjs"
       - "scripts/release-artifact-names.mjs"
       - "scripts/run_electron_builder.mjs"
+      - "scripts/fetch_linux_desktop_driver.mjs"
+      - "src/shared/linux-desktop-driver.json"
       - "scripts/ci/smoke-linux-containers.sh"
       - ".github/workflows/linux-desktop-package.yml"
   workflow_dispatch:

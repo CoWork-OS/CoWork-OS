@@ -1,0 +1,17 @@
+{
+  "version": "0.91.0",
+  "source": "https://github.com/trycua/cua",
+  "tag": "cua-driver-rs-v0.91.0",
+  "targets": {
+    "linux-x64": {
+      "asset": "cua-driver-rs-0.91.0-linux-x86_64-cli.tar.gz",
+      "archiveSha256": "d8f641a64a6dd994ff082c91c992f7a00a8517d1ef0d34e5d2ffe0378c71c81e",
+      "binarySha256": "f2c1ce5142e3e00803adfd1ec784165898d08dc90c08f8373c6cd6fcb4ffb64a"
+    },
+    "linux-arm64": {
+      "asset": "cua-driver-rs-0.91.0-linux-arm64-cli.tar.gz",
+      "archiveSha256": "ce1697df122337e3e30a037f575ba750907378b02d1b75e1f0a0cb8c0e8d9452",
+      "binarySha256": "ca38e922c987ef61f34c7fa9d38df2cefaa75d959b9823315d2eb41b48d54208"
+    }
+  }
+}

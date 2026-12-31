@@ -626,6 +626,38 @@ describe("Messages app intent", () => {
   });
 });
 
+describe("Linux app intent", () => {
+  const on = (platform: string, text: string) => {
+    const original = process.platform;
+    Object.defineProperty(process, "platform", { configurable: true, value: platform });
+    try {
+      return hasNativeDesktopGuiIntent(text.toLowerCase());
+    } finally {
+      Object.defineProperty(process, "platform", { configurable: true, value: original });
+    }
+  };
+
+  it.each([
+    "Open Mousepad and write a short note",
+    "Type the address into GNOME Text Editor",
+    "Open logo.png in GIMP",
+    "In LibreOffice Writer, press Ctrl+S",
+  ])("reads %s as a desktop request on Linux only", (text) => {
+    expect(on("linux", text)).toBe(true);
+    expect(on("darwin", text)).toBe(false);
+    expect(on("win32", text)).toBe(false);
+  });
+
+  it.each([
+    "Convert report.docx to PDF with LibreOffice",
+    "Open LibreOffice documents with a Python script",
+    "Write a GIMP plug-in that adds a drop shadow",
+    "Package the Linux app as a .deb",
+  ])("reads %s as ordinary work", (text) => {
+    expect(on("linux", text)).toBe(false);
+  });
+});
+
 describe("tool-policy-engine memory recall lane", () => {
   it.each(["memory_recall", "context_recall"])(
     "exposes %s in the memory lane without system wording",

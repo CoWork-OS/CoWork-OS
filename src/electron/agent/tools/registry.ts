@@ -6394,7 +6394,11 @@ ${
 Chronicle Screen Context:
 - screen_context_resolve: Resolve vague references like "this", "that", "same doc", or "why is this failing?" from the local recent-screen buffer without sending screenshots to external providers
 
-Computer Use Tools (macOS native GUI, preferred over run_applescript for normal app interaction):
+Computer Use Tools (${
+        process.platform === "linux"
+          ? "apps on the person's Linux desktop"
+          : "macOS native GUI, preferred over run_applescript for normal app interaction"
+      }):
 - screenshot: Capture the current controlled native app window first; retarget with app/windowTitle when switching windows
 - click: Click inside the latest controlled-window screenshot using window-relative coordinates
 - double_click: Double-click inside the latest controlled-window screenshot
@@ -6402,7 +6406,7 @@ Computer Use Tools (macOS native GUI, preferred over run_applescript for normal 
 - drag: Drag through a screenshot-relative path inside the current controlled window
 - scroll: Scroll inside the current controlled window using screenshot-relative coordinates
 - type_text: Type into the currently focused native app control
-- keypress: Press key chords like Return, Escape, or Cmd shortcuts in the current controlled window
+- keypress: Press key chords like Return, Escape, or ${process.platform === "linux" ? "Ctrl" : "Cmd"} shortcuts in the current controlled window
 - wait: Pause briefly, then refresh the controlled-window screenshot`
     : ""
 }

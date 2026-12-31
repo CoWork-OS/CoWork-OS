@@ -273,6 +273,11 @@ import {
 import { ToolBatchExecutor } from "./runtime/tool-batch-executor";
 import { ToolScheduler, type ToolScheduleCallReport } from "./runtime/ToolScheduler";
 import {
+  WebToolLimits,
+  type WebFetchPolicyCheck,
+  type WebSearchBudgetCheck,
+} from "./executor-web-tool-limits";
+import {
   ToolExecutionCoordinator,
   type CoordinatedToolExecutionResult,
 } from "./runtime/ToolExecutionCoordinator";
@@ -11227,19 +11232,11 @@ ${transcript}
 
   private evaluateWebSearchPolicyAndBudget(
     input: Any,
-    stepWebSearchCallCount: number,
-  ): {
-    blocked: boolean;
-    reason?: string;
-    failureClass?: NonNullable<Task["failureClass"]>;
-    scope?: "mode" | "task" | "step";
-    used: number;
-    limit: number;
-    remaining: number;
-    stepUsed: number;
-    stepLimit: number;
-    stepRemaining: number;
-  } {
+    stepUsed: number,
+    reserved = 0,
+  ): WebSearchBudgetCheck {
+    const taskWebSearchCallCount = this.webSearchToolCallCount + reserved;
+    const stepWebSearchCallCount = stepUsed + reserved;
     if (this.webSearchMode === "disabled") {
       return {
         blocked: true,
@@ -11247,7 +11244,7 @@ ${transcript}
           "web_search is disabled by policy mode. Set Guardrails > Web Search Policy > Mode to cached or live to enable it.",
         failureClass: "contract_error",
         scope: "mode",
-        used: this.webSearchToolCallCount,
+        used: taskWebSearchCallCount,
         limit: 0,
         remaining: 0,
         stepUsed: stepWebSearchCallCount,
@@ -11258,16 +11255,16 @@ ${transcript}
 
     const taskLimit = this.getEffectiveWebSearchTaskLimit(input);
     const stepLimit = this.getEffectiveWebSearchStepLimit(input);
-    const taskRemaining = Math.max(0, taskLimit - this.webSearchToolCallCount);
+    const taskRemaining = Math.max(0, taskLimit - taskWebSearchCallCount);
     const stepRemaining = Math.max(0, stepLimit - stepWebSearchCallCount);
 
-    if (this.webSearchToolCallCount >= taskLimit) {
+    if (taskWebSearchCallCount >= taskLimit) {
       return {
         blocked: true,
-        reason: `web_search budget exhausted: ${this.webSearchToolCallCount}/${taskLimit}.`,
+        reason: `web_search budget exhausted: ${taskWebSearchCallCount}/${taskLimit}.`,
         failureClass: "budget_exhausted",
         scope: "task",
-        used: this.webSearchToolCallCount,
+        used: taskWebSearchCallCount,
         limit: taskLimit,
         remaining: taskRemaining,
         stepUsed: stepWebSearchCallCount,
@@ -11282,7 +11279,7 @@ ${transcript}
         reason: `web_search step budget exhausted: ${stepWebSearchCallCount}/${stepLimit}.`,
         failureClass: "budget_exhausted",
         scope: "step",
-        used: this.webSearchToolCallCount,
+        used: taskWebSearchCallCount,
         limit: taskLimit,
         remaining: taskRemaining,
         stepUsed: stepWebSearchCallCount,
@@ -11293,13 +11290,29 @@ ${transcript}
 
     return {
       blocked: false,
-      used: this.webSearchToolCallCount,
+      used: taskWebSearchCallCount,
       limit: taskLimit,
       remaining: taskRemaining,
       stepUsed: stepWebSearchCallCount,
       stepLimit,
       stepRemaining,
     };
+  }
+
+  /** The web tool limits for one plan step, or for one follow-up turn. */
+  private createWebToolLimits(stepId: string): WebToolLimits {
+    return new WebToolLimits({
+      stepId,
+      checkFetch: (input) => this.evaluateWebFetchPolicy(input),
+      checkSearch: (input, stepUsed, reserved) =>
+        this.evaluateWebSearchPolicyAndBudget(input, stepUsed, reserved),
+      countSearch: () => {
+        this.webSearchToolCallCount += 1;
+      },
+      recordBlockedSearch: (input, reason) =>
+        this.notCheckedLedger.recordBlocked("web_search", input, reason),
+      emitEvent: (type, payload) => this.emitEvent(type, payload),
+    });
   }
 
   private getWebFetchRequestCorpus(): string {
@@ -11325,12 +11338,7 @@ ${transcript}
     return Array.from(variants.values()).filter(Boolean);
   }
 
-  private evaluateWebFetchPolicy(input: Any): {
-    blocked: boolean;
-    reason?: string;
-    failureClass?: NonNullable<Task["failureClass"]>;
-    scope?: "mode";
-  } {
+  private evaluateWebFetchPolicy(input: Any): WebFetchPolicyCheck {
     if (this.webSearchMode !== "cached") {
       return { blocked: false };
     }
@@ -38066,9 +38074,7 @@ Return ONLY a JSON object:
 
       const stepStartTime = Date.now();
       let stepToolCallCount = 0;
-      let stepHadWebSearchCall = false;
-      let stepWebSearchCallCount = 0;
-      let stepBudgetConstrainedByWebSearch = false;
+      const webToolLimits = this.createWebToolLimits(step.id);
       let iterStartTime = stepStartTime;
       let stepKernelSkipped = false;
       let stepKernelRetried = false;
@@ -39169,6 +39175,7 @@ Return ONLY a JSON object:
             }
 
             if (limitedToolBatch.executableCalls.length > 0) {
+              webToolLimits.startBatch();
               const scheduledOutcome = await this.getToolScheduler().executeBatch({
                 calls: limitedToolBatch.executableCalls,
                 maxParallel:
@@ -39939,123 +39946,23 @@ Return ONLY a JSON object:
                     };
                   }
 
-                  if (content.name === "web_fetch") {
-                    const webFetchPolicyCheck = this.evaluateWebFetchPolicy(content.input);
-                    if (webFetchPolicyCheck.blocked) {
-                      const reason =
-                        webFetchPolicyCheck.reason ||
-                        "web_fetch blocked by current web search policy mode.";
-                      hadToolError = true;
-                      allToolErrorsInputDependent = false;
-                      toolErrors.add(content.name);
-                      recordToolFailureReason(`Tool ${content.name} failed: ${reason}`);
-                      this.emitEvent("tool_error", {
-                        tool: content.name,
-                        error: reason,
-                        blocked: true,
-                        failureClass: webFetchPolicyCheck.failureClass,
-                        scope: webFetchPolicyCheck.scope,
-                      });
-                      if (isExecutionToolCall) {
-                        this.executionToolLastError = reason;
-                      }
-                      return {
-                        status: "immediate" as const,
-                        call: scheduledCall,
-                        effectiveToolName: content.name,
-                        outcome: {
-                          toolResult: {
-                            type: "tool_result",
-                            tool_use_id: content.id,
-                            content: JSON.stringify({
-                              error: reason,
-                              blocked: true,
-                              reason: "web_fetch_policy_mode",
-                              failureClass: webFetchPolicyCheck.failureClass,
-                            }),
-                            is_error: true,
-                          },
-                        },
-                      };
-                    }
-                  }
-
-                  if (content.name === "web_search") {
-                    const webSearchBudgetCheck = this.evaluateWebSearchPolicyAndBudget(
-                      content.input,
-                      stepWebSearchCallCount,
+                  const blockedWebTool = webToolLimits.check(content);
+                  if (blockedWebTool) {
+                    hadToolError = true;
+                    allToolErrorsInputDependent = false;
+                    toolErrors.add(content.name);
+                    recordToolFailureReason(
+                      `Tool ${content.name} failed: ${blockedWebTool.reason}`,
                     );
-                    if (webSearchBudgetCheck.blocked) {
-                      const reason =
-                        webSearchBudgetCheck.reason || "web_search blocked by web search policy.";
-                      this.notCheckedLedger.recordBlocked("web_search", content.input, reason);
-                      hadToolError = true;
-                      allToolErrorsInputDependent = false;
-                      toolErrors.add(content.name);
-                      recordToolFailureReason(`Tool ${content.name} failed: ${reason}`);
-                      if (webSearchBudgetCheck.failureClass === "budget_exhausted") {
-                        stepBudgetConstrainedByWebSearch = true;
-                        this.emitEvent("log", {
-                          metric: "web_search_budget_hit",
-                          stepId: step.id,
-                          scope: webSearchBudgetCheck.scope,
-                          used: webSearchBudgetCheck.used,
-                          limit: webSearchBudgetCheck.limit,
-                          stepUsed: webSearchBudgetCheck.stepUsed,
-                          stepLimit: webSearchBudgetCheck.stepLimit,
-                        });
-                      }
-                      this.emitEvent("log", {
-                        metric: "web_search_budget_remaining",
-                        stepId: step.id,
-                        scope: webSearchBudgetCheck.scope || "task",
-                        remaining: webSearchBudgetCheck.remaining,
-                        limit: webSearchBudgetCheck.limit,
-                        used: webSearchBudgetCheck.used,
-                        stepRemaining: webSearchBudgetCheck.stepRemaining,
-                        stepLimit: webSearchBudgetCheck.stepLimit,
-                        stepUsed: webSearchBudgetCheck.stepUsed,
-                      });
-                      this.emitEvent("tool_error", {
-                        tool: content.name,
-                        error: reason,
-                        blocked: true,
-                        failureClass: webSearchBudgetCheck.failureClass,
-                        scope: webSearchBudgetCheck.scope,
-                      });
-                      if (isExecutionToolCall) {
-                        this.executionToolLastError = reason;
-                      }
-                      return {
-                        status: "immediate" as const,
-                        call: scheduledCall,
-                        effectiveToolName: content.name,
-                        outcome: {
-                          toolResult: {
-                            type: "tool_result",
-                            tool_use_id: content.id,
-                            content: JSON.stringify({
-                              error: reason,
-                              blocked: true,
-                              reason:
-                                webSearchBudgetCheck.failureClass === "budget_exhausted"
-                                  ? "web_search_budget_exhausted"
-                                  : "web_search_policy_mode",
-                              failureClass: webSearchBudgetCheck.failureClass,
-                              budget: {
-                                used: webSearchBudgetCheck.used,
-                                limit: webSearchBudgetCheck.limit,
-                                remaining: webSearchBudgetCheck.remaining,
-                                stepUsed: webSearchBudgetCheck.stepUsed,
-                                stepLimit: webSearchBudgetCheck.stepLimit,
-                                stepRemaining: webSearchBudgetCheck.stepRemaining,
-                              },
-                            }),
-                            is_error: true,
-                          },
-                        },
-                      };
+                    if (isExecutionToolCall) {
+                      this.executionToolLastError = blockedWebTool.reason;
                     }
+                    return {
+                      status: "immediate" as const,
+                      call: scheduledCall,
+                      effectiveToolName: content.name,
+                      outcome: { toolResult: blockedWebTool.toolResult },
+                    };
                   }
 
                   const schedulerSpec = this.getSchedulerSpecForTool(content.name, content.input);
@@ -40101,24 +40008,7 @@ Return ONLY a JSON object:
                           mutationAttempted = true;
                         }
                         this.totalToolCallCount++;
-                        if (content.name === "web_search") {
-                          this.webSearchToolCallCount++;
-                          stepHadWebSearchCall = true;
-                          stepWebSearchCallCount++;
-                          const taskLimit = this.getEffectiveWebSearchTaskLimit(content.input);
-                          const stepLimit = this.getEffectiveWebSearchStepLimit(content.input);
-                          this.emitEvent("log", {
-                            metric: "web_search_budget_remaining",
-                            stepId: step.id,
-                            scope: "task",
-                            remaining: Math.max(0, taskLimit - this.webSearchToolCallCount),
-                            used: this.webSearchToolCallCount,
-                            limit: taskLimit,
-                            stepRemaining: Math.max(0, stepLimit - stepWebSearchCallCount),
-                            stepUsed: stepWebSearchCallCount,
-                            stepLimit,
-                          });
-                        }
+                        webToolLimits.onDispatched(content);
                       },
                       run: async () => {
                         const toolExecStart = Date.now();
@@ -42784,7 +42674,7 @@ Return ONLY a JSON object:
         });
       }
 
-      if (stepHadWebSearchCall) {
+      if (webToolLimits.searchCount > 0) {
         this.consecutiveSearchStepCount += 1;
       } else {
         this.consecutiveSearchStepCount = 0;
@@ -42811,7 +42701,7 @@ Return ONLY a JSON object:
         step.error = lastFailureReason;
         step.completedAt = Date.now();
         const budgetConstrainedStepFailure =
-          stepBudgetConstrainedByWebSearch ||
+          webToolLimits.hitSearchBudget ||
           /web_search (?:step )?budget exhausted/i.test(String(lastFailureReason || ""));
         if (budgetConstrainedStepFailure) {
           this.getBudgetConstrainedFailureStepIdSet().add(step.id);
@@ -46175,6 +46065,8 @@ Return ONLY a JSON object:
 
       const followUpStartTime = Date.now();
       let followUpToolCallCount = 0;
+      // One follow-up turn is one step for the per-step search limit.
+      const webToolLimits = this.createWebToolLimits(this.currentStepId || "follow_up");
       let iterStartTime = followUpStartTime;
 
       logger.info(
@@ -46711,6 +46603,7 @@ Return ONLY a JSON object:
             }
 
             if (limitedToolBatch.executableCalls.length > 0) {
+              webToolLimits.startBatch();
               const scheduledOutcome = await this.getToolScheduler().executeBatch({
                 calls: limitedToolBatch.executableCalls,
                 maxParallel:
@@ -47255,6 +47148,16 @@ Return ONLY a JSON object:
                     };
                   }
 
+                  const blockedWebTool = webToolLimits.check(content);
+                  if (blockedWebTool) {
+                    return {
+                      status: "immediate" as const,
+                      call: scheduledCall,
+                      effectiveToolName: content.name,
+                      outcome: { toolResult: blockedWebTool.toolResult },
+                    };
+                  }
+
                   const schedulerSpec = this.getSchedulerSpecForTool(content.name, content.input);
                   let toolCorrelation: ToolBatchCorrelationMeta | null = null;
                   let dispatchedToolCallIndex = 0;
@@ -47287,6 +47190,7 @@ Return ONLY a JSON object:
                         );
                         this.emitToolLaneStarted(content.name, toolCorrelation);
                         followUpToolCallCount = followUpToolCallIndex;
+                        webToolLimits.onDispatched(content);
                       },
                       run: async () => {
                         const toolExecStart = Date.now();

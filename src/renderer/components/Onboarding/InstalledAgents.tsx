@@ -9,7 +9,10 @@ import {
   type ConnectedAgentsState,
   type ConnectedAgentView,
 } from "../../../shared/connected-agents";
-import { announceConnectedAgents } from "../../connected-agents/use-connected-agents";
+import {
+  announceConnectedAgents,
+  describeAgentProblem,
+} from "../../connected-agents/use-connected-agents";
 import { ipcErrorMessage } from "../../utils/ipc-error-message";
 import { AgentIcon } from "../AgentIcon";
 import { AgentNotice } from "./AgentNotice";
@@ -85,6 +88,11 @@ export function describeAgentRow({ program, agent }: AgentRow): {
   };
 }
 
+/** A chosen agent that can't start now keeps its button, which says what to do. */
+export function isAgentInUse({ agent }: AgentRow, chosen: string | null): boolean {
+  return agent !== undefined && agent.id === chosen && describeAgentProblem(agent) === null;
+}
+
 /** Adds, turns on, checks or signs in as far as needed. True once the agent can be used. */
 async function prepareAgent(state: ConnectedAgentsState, row: AgentRow): Promise<string | null> {
   const api = window.electronAPI;
@@ -117,12 +125,15 @@ async function prepareAgent(state: ConnectedAgentsState, row: AgentRow): Promise
 export function InstalledAgents({
   state,
   inUse,
+  choice,
   disabled,
   onChosen,
 }: {
   state: ConnectedAgentsState;
   /** The agent new sessions start in. */
   inUse: string | null;
+  /** Changes whenever something else is chosen on the page. */
+  choice: string;
   disabled: boolean;
   onChosen: (name: string) => void;
 }) {
@@ -130,22 +141,24 @@ export function InstalledAgents({
   const [busy, setBusy] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ key: string; message: string } | null>(null);
 
-  // A check can take half a minute. By then the page may be starting the task, or be gone.
-  const tooLate = useRef(disabled);
-  useEffect(() => {
-    tooLate.current = disabled;
-    return () => {
-      tooLate.current = true;
-    };
-  }, [disabled]);
+  // A check can take half a minute. By then something else may have been chosen, a task may be
+  // starting, or the page may be gone. Its result then no longer changes the choice.
+  const page = useRef(0);
+  useEffect(
+    () => () => {
+      page.current += 1;
+    },
+    [disabled, choice],
+  );
 
   const use = async (row: AgentRow) => {
+    const started = page.current;
     setAsking(null);
     setFailed(null);
     setBusy(row.key);
     try {
       const id = await prepareAgent(state, row);
-      if (!id || tooLate.current) return;
+      if (!id || page.current !== started) return;
       await leaveClaudeCode();
       await chooseAgent(id);
       onChosen(row.name);
@@ -161,7 +174,7 @@ export function InstalledAgents({
       {listAgentRows(state).map((row) => {
         const { detail, button } = describeAgentRow(row);
         const needs = INSTALLED_AGENT_SETUP[row.program]?.description;
-        const used = row.agent !== undefined && row.agent.id === inUse;
+        const used = isAgentInUse(row, inUse);
         return (
           <li key={row.key}>
             <div className="welcome-row">

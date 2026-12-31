@@ -32,7 +32,13 @@ const state = (more: Partial<ConnectedAgentsState> = {}): ConnectedAgentsState =
 });
 const view = (shown: ConnectedAgentsState, inUse: string | null = null) =>
   renderToStaticMarkup(
-    createElement(InstalledAgents, { state: shown, inUse, disabled: false, onChosen: vi.fn() }),
+    createElement(InstalledAgents, {
+      state: shown,
+      inUse,
+      choice: "",
+      disabled: false,
+      onChosen: vi.fn(),
+    }),
   );
 
 describe("the agents on the first screen", () => {
@@ -68,6 +74,13 @@ describe("the agents on the first screen", () => {
     expect(markup.match(/Ready/g)).toHaveLength(1);
     expect(markup).not.toContain('aria-label="Use OpenCode"');
     expect(markup).toContain('aria-label="Use Codex ACP"');
+  });
+
+  it("keeps the button of a chosen agent that can't start now", () => {
+    const signedOut = agent({ status: { state: "sign_in", signIn: [] } });
+    const markup = view(state({ agents: [signedOut] }), "one");
+    expect(markup).not.toContain("Ready");
+    expect(markup).toContain('aria-label="Check again: OpenCode"');
   });
 
   it("says the one thing to do next", () => {

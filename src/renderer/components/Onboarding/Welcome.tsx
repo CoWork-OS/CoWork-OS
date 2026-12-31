@@ -145,8 +145,9 @@ export function Welcome({
   );
   const found = accounts.found && { ...accounts.found, agentChosen: access?.agent !== undefined };
   const listed = listFoundAccounts(found);
-  // Claude Code goes first when both were chosen, as in a new session.
-  const agentInUse = listed.claudeInUse ? undefined : chosenAgent;
+  // Claude Code goes first when both were chosen, also while it is signed out: tasks go to it.
+  const claudeChosen = found?.claude?.enabled && found.claude.newSession.chosen;
+  const agentInUse = claudeChosen ? undefined : chosenAgent;
   const installed = useInstalledAgents();
   const search = useFindProjects();
   const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
@@ -264,6 +265,7 @@ export function Welcome({
           <InstalledAgents
             state={connected}
             inUse={agentInUse?.id ?? null}
+            choice={claudeChosen ? "claude-code" : (chosenAgent?.id ?? "")}
             disabled={busy}
             onChosen={onboarding.confirmOwnAgent}
           />

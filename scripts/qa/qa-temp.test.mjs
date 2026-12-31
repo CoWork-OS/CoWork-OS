@@ -66,6 +66,21 @@ test("a git hook's GIT_DIR doesn't choose the folder", (t) => {
   assert.equal(onMac(checkout), path.join(base, "projects", QA_TEMP_NAME));
 });
 
+test("a folder that can't be used is left for the system's, with the reason", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
+  const folder = onMac(checkout);
+  // Root, as in some containers, may write anywhere.
+  if (process.platform !== "win32" && process.getuid() !== 0) {
+    fs.chmodSync(folder, 0o500);
+    assert.equal(onMac(checkout), os.tmpdir());
+    assert.match(warn.mock.calls.at(-1).arguments[0], /EACCES/);
+    fs.chmodSync(folder, 0o700);
+  }
+  execFileSync("git", ["init", "-q", base]);
+  assert.equal(onMac(checkout), os.tmpdir());
+  assert.match(warn.mock.calls.at(-1).arguments[0], /inside another repository/);
+});
+
 test("every test and script with throwaway files uses the folder", () => {
   // These prepare and publish a release, which only CI does.
   const ciOnly = [
@@ -94,4 +109,20 @@ test("every test and script with throwaway files uses the folder", () => {
 test("Vitest uses the folder, also on CI's Macs", () => {
   const config = fs.readFileSync(path.join(root, "vitest.config.mts"), "utf8");
   assert.match(config, /^useQaTemp\(\{ ci: false \}\);$/m);
+});
+
+test("no test names /tmp for its folder, which TMPDIR doesn't change", () => {
+  const named = ["scripts", "src", "tests"]
+    .flatMap((folder) =>
+      fs
+        .readdirSync(path.join(root, folder), { recursive: true })
+        .map((name) => `${folder}/${name.replaceAll(path.sep, "/")}`),
+    )
+    .filter((name) => /\.test\.(ts|tsx|mjs|cjs)$/.test(name))
+    .filter((name) =>
+      /mkdtemp\w*\([^;]*?["'`]\/(?:private\/)?tmp\b/.test(
+        fs.readFileSync(path.join(root, name), "utf8"),
+      ),
+    );
+  assert.deepEqual(named, [], "Use os.tmpdir() in place of /tmp");
 });

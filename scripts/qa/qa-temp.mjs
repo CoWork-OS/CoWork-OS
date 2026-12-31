@@ -1,9 +1,10 @@
 // The temporary folder of tests, QA runs and builds on a Mac.
 //
-// Many of them start real programs on a throwaway home folder. Such a run writes small scripts and starts them seconds later. In the system's temporary folder
-// that looks like malware to antivirus software: Microsoft Defender interrupted a Mac's owner to
-// ask for one of these files. So on a Mac they go in a folder beside the main checkout, which an
-// exclusion for the projects folder already covers. Nothing here changes the antivirus software.
+// Many of them start real programs on a throwaway home folder. Such a run writes small scripts
+// and starts them seconds later. In the system's temporary folder that looks like malware to
+// antivirus software: Microsoft Defender interrupted a Mac's owner to ask for one of these files.
+// So on a Mac they go in a folder beside the main checkout, which an exclusion for the projects
+// folder already covers. Nothing here changes the antivirus software.
 //
 // The folder is never inside a checkout: git and agents look for a repository in the folders
 // above, so they would take a test's folder for part of this one.
@@ -35,8 +36,12 @@ export function qaTempFolder({
         stdio: ["ignore", "pipe", "ignore"],
       },
     ).trim();
-    const folder = path.join(path.dirname(path.dirname(gitFolder)), QA_TEMP_NAME);
+    const parent = path.dirname(path.dirname(gitFolder));
+    if (isInRepository(parent)) throw new Error(`${parent} is inside another repository`);
+    const folder = path.join(parent, QA_TEMP_NAME);
     fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    // An agent's sandbox may let it read the folder but not write in it.
+    fs.rmdirSync(fs.mkdtempSync(path.join(folder, "probe-")));
     removeOldRuns(folder);
     return folder;
   } catch (error) {
@@ -51,6 +56,13 @@ export function qaTempFolder({
 /** Makes this process, and every program it starts with its TMPDIR, use that folder. */
 export function useQaTemp(options) {
   process.env.TMPDIR = qaTempFolder(options);
+}
+
+function isInRepository(folder) {
+  for (let at = folder; ; at = path.dirname(at)) {
+    if (fs.existsSync(path.join(at, ".git"))) return true;
+    if (at === path.dirname(at)) return false;
+  }
 }
 
 /** A killed run can't clean up after itself, and macOS only clears its own temporary folder. */

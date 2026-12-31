@@ -73,7 +73,7 @@ export function MicrophonePicker({ compact = false }: { compact?: boolean }) {
       for (const track of stream.getTracks()) track.stop();
       await refreshDevices();
     } catch {
-      setError("CoWork can't use the microphone. Allow it in System Settings, then try again.");
+      setError("CoWork OS can't use the microphone. Allow it in System Settings, then try again.");
     }
   };
 

@@ -145,7 +145,7 @@ describe("game brief prompt section", () => {
   const gameBriefContext = [
     "### Game brief (.cowork/GAME.md)",
     "Facts the owner keeps about this game.",
-    "Paid generation: CoWork checks every paid call.",
+    "Paid generation: CoWork OS checks every paid call.",
     "Full brief: read_file .cowork/GAME.md.",
     "",
     "The game: Engine: Godot",
@@ -222,7 +222,7 @@ describe("game brief prompt section", () => {
     expect(result.droppedSections).not.toContain("game_brief");
     expect(result.truncatedSections).toContain("game_brief");
     expect(result.prompt).toContain("### Game brief (.cowork/GAME.md)");
-    expect(result.prompt).toContain("Paid generation: CoWork checks every paid call.");
+    expect(result.prompt).toContain("Paid generation: CoWork OS checks every paid call.");
     expect(result.prompt).toContain("Prompt section 'game_brief' truncated for total budget.");
     const briefLines = new Set(gameBriefContext.split("\n"));
     const kept = result.prompt.split("\n").filter((line) => line.startsWith("- method line"));

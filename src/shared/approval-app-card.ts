@@ -41,31 +41,31 @@ const LEVELS: Record<AppAccessLevel, { badge: string; explain: (name: string) =>
   open: {
     badge: "Open only",
     explain: () =>
-      "CoWork opens the app, which may come to the front. This doesn't let CoWork click or type in it.",
+      "CoWork OS opens the app, which may come to the front. This doesn't let CoWork OS click or type in it.",
   },
   background: {
     badge: "Background control",
     explain: (name) =>
-      `CoWork can see, click and type in ${name} until this task ends. It works in the background and can't use your clipboard.`,
+      `CoWork OS can see, click and type in ${name} until this task ends. It works in the background and can't use your clipboard.`,
   },
   live: {
     badge: "Live control",
     explain: (name) =>
-      `CoWork can see, click and type in ${name} during this live session, also while it is in front. It waits until your mouse and keyboard are still, and pauses when you use the app.`,
+      `CoWork OS can see, click and type in ${name} during this live session, also while it is in front. It waits until your mouse and keyboard are still, and pauses when you use the app.`,
   },
   visible: {
     badge: "Mouse and keyboard",
     explain: (name) =>
-      `CoWork brings this ${name} window to the front and uses your mouse and keyboard in it until this task ends. Press Esc to stop it.`,
+      `CoWork OS brings this ${name} window to the front and uses your mouse and keyboard in it until this task ends. Press Esc to stop it.`,
   },
   connected: {
     badge: "App control",
-    explain: (name) => `CoWork can see, click, type and drag in ${name} until this task ends.`,
+    explain: (name) => `CoWork OS can see, click, type and drag in ${name} until this task ends.`,
   },
 };
 
 const SENSITIVE_WARNINGS: Record<SensitiveAppCategory, string> = {
-  cowork: "This is CoWork itself, so it could change its own settings.",
+  cowork: "This is CoWork OS itself, so it could change its own settings.",
   passwords: "This app holds passwords and keys.",
   commands: "This app can run commands, which can change or delete your files.",
   files: "This app gives access to your files or to other computers.",
@@ -113,7 +113,7 @@ export function normalizeApprovalAppCard(value: unknown): ApprovalAppCard | unde
 }
 
 export function appCardTitle(card: ApprovalAppCard): string {
-  return `CoWork wants to ${card.level === "open" ? "open" : "use"} ${card.name}`;
+  return `CoWork OS wants to ${card.level === "open" ? "open" : "use"} ${card.name}`;
 }
 
 export function appCardBadge(card: ApprovalAppCard): string {

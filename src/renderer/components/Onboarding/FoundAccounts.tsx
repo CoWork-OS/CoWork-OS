@@ -263,7 +263,7 @@ export function FoundAccountsView({
                     checked={accepted}
                     onChange={(event) => setAccepted(event.target.checked)}
                   />
-                  <span>I have read this and want to use my own Claude Code in CoWork.</span>
+                  <span>I have read this and want to use my own Claude Code in CoWork OS.</span>
                 </label>
                 <div className="found-accounts-actions">
                   <button
@@ -300,7 +300,7 @@ export function FoundAccountsView({
                     ? "Connected account · Uses your ChatGPT plan"
                     : signingIn
                       ? "Finish signing in in your browser"
-                      : "Codex is signed in here. Connect your ChatGPT account to CoWork in your browser."}
+                      : "Codex is signed in here. Connect your ChatGPT account to CoWork OS in your browser."}
                 </span>
                 {usage?.codex && <span>{usage.codex}</span>}
               </div>

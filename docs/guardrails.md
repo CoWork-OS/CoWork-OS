@@ -21,8 +21,8 @@ message says why the rule exists and what to write instead.
   `preload-unsubscribe`
 - **Text and patterns:** `double-escaped`, `dynamic-regex`
 - **Types:** `untyped-require`
-- **What people see:** `native-dialog`, `raw-ipc-error`, `css-undefined-variable`,
-  `css-undefined-animation`, `css-unstyled-element`
+- **What people see:** `product-name`, `native-dialog`, `raw-ipc-error`,
+  `css-undefined-variable`, `css-undefined-animation`, `css-unstyled-element`
 - **Builds and workflows:** `headless-electron-import`, `worker-not-built`, `workflow-context`
 
 ## Older findings

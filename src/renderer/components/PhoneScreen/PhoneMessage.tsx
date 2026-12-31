@@ -55,7 +55,7 @@ function failure(
     case "unsupported_xcode":
       return {
         title: "This Xcode version is not supported",
-        text: "CoWork can't show simulators with it. They still work in Apple's Simulator app.",
+        text: "CoWork OS can't show simulators with it. They still work in Apple's Simulator app.",
         detail,
         action: "Try again",
       };

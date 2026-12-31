@@ -309,7 +309,7 @@ export class OnboardingProfileService {
       ONBOARDING_IDENTITY_MARKER,
       "Onboarding Identity",
       [
-        `- Name: ${data.assistantName.trim() || "CoWork"}`,
+        `- Name: ${data.assistantName.trim() || "CoWork OS"}`,
         `- Role: CoWork OS operator for this workspace`,
         `- Style anchors: ${summary.assistantStyle}`,
         data.workStyle === "planner"

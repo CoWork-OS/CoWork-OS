@@ -51,7 +51,7 @@ export function ComputerUseSettings() {
       <DesktopOnlyCard
         icon={<MousePointer2 size={18} strokeWidth={1.5} />}
         title="Computer use"
-        description="Computer use controls the desktop running CoWork. Grant its permissions and manage sessions in the desktop app."
+        description="Computer use controls the desktop running CoWork OS. Grant its permissions and manage sessions in the desktop app."
       />
     );
   }
@@ -161,7 +161,7 @@ function ComputerUseSettingsPanel() {
 
       {!hasLocalControl ? (
         <div className="computer-use-platform-note">
-          CoWork can control apps on this computer only on macOS and Windows. Browser tasks work
+          CoWork OS can control apps on this computer only on macOS and Windows. Browser tasks work
           here, and a Cua Space gives the agent a separate desktop to control.
         </div>
       ) : null}
@@ -228,7 +228,7 @@ function ComputerUseSettingsPanel() {
       {isMac ? (
         <p className="computer-use-restart-hint">
           Inline bootstrap will prompt for missing helper permissions at first use. After changing
-          Screen Recording, macOS may still require <strong>restarting CoWork</strong> before
+          Screen Recording, macOS may still require <strong>restarting CoWork OS</strong> before
           capture works reliably.
         </p>
       ) : null}

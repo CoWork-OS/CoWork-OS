@@ -207,7 +207,7 @@ async function main() {
     const code = requestPairingCode(descriptor);
     await runBrowser(base, code);
     console.log(
-      "Packaged macOS Electron browser smoke passed: app assets, authenticated pairing, shared CoWork UI.",
+      "Packaged macOS Electron browser smoke passed: app assets, authenticated pairing, shared CoWork OS UI.",
     );
   } finally {
     await stopHost(child);

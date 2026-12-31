@@ -53,7 +53,7 @@ async function readCut(path: string, workspacePath: string): Promise<CutMedia> {
     if (url) return { kind: "video", url, readAt };
   }
   if (fileType === "image" && content) return { kind: "image", url: content, readAt };
-  throw new Error("CoWork can't show this kind of file.");
+  throw new Error("CoWork OS can't show this kind of file.");
 }
 
 /**

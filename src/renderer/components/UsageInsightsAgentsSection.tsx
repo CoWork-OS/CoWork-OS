@@ -99,10 +99,10 @@ function Models({ report }: { report: AgentUsageReport }) {
   if (models.length === 0) return null;
   const more = models.length - MAX_MODELS;
   return (
-    <div className="insights-card" aria-label="Models used outside CoWork">
+    <div className="insights-card" aria-label="Models used outside CoWork OS">
       <div className="insights-card-header">
         Models
-        <span className="insights-card-header-sub">outside CoWork</span>
+        <span className="insights-card-header-sub">outside CoWork OS</span>
       </div>
       <ul className="insights-top-sessions">
         {models.slice(0, MAX_MODELS).map(({ model, tokens, cost }, index) => (
@@ -147,19 +147,19 @@ export function AgentUsageView({
 
   return (
     <div className={`insights-two-col${showModels ? "" : " single"}`}>
-      <div className="insights-card" aria-label={`${names} outside CoWork`}>
+      <div className="insights-card" aria-label={`${names} outside CoWork OS`}>
         <div className="insights-card-header">
           {names}
           <span className="insights-card-header-sub">
-            outside CoWork{allWorkspaces ? "" : ", in this project's folder"}
+            outside CoWork OS{allWorkspaces ? "" : ", in this project's folder"}
           </span>
         </div>
         {!state.enabled ? (
           <>
             <p className="insights-agents-note">
-              See how much you use {names} outside CoWork. CoWork takes the token counts, models and
-              dates from the session records on this computer, and nothing you wrote. The numbers
-              stay here.
+              See how much you use {names} outside CoWork OS. CoWork OS takes the token counts,
+              models and dates from the session records on this computer, and nothing you wrote. The
+              numbers stay here.
             </p>
             {error && (
               <p className="insights-agents-note" role="alert">
@@ -195,11 +195,11 @@ export function AgentUsageView({
                     ))}
                   </ul>
                 ) : (
-                  <p className="insights-agents-note">No use outside CoWork in this period.</p>
+                  <p className="insights-agents-note">No use outside CoWork OS in this period.</p>
                 )}
                 {ownSessions > 0 && (
                   <p className="insights-agents-note">
-                    Not included: {formatCount(ownSessions, "session")} that CoWork started, with{" "}
+                    Not included: {formatCount(ownSessions, "session")} that CoWork OS started, with{" "}
                     {tokensText(ownTokens)}.
                   </p>
                 )}

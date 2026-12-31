@@ -56,7 +56,7 @@ describe("router typed decisions", () => {
     f.inner.decisionService.publish = vi.fn().mockRejectedValue(new Error("not authorized"));
     await f.router.sendApprovalRequest("child", { id: "approval" });
     expect(f.adapter.sendMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ parseMode: "text", text: expect.stringContaining("CoWork") }),
+      expect.objectContaining({ parseMode: "text", text: expect.stringContaining("CoWork OS") }),
     );
     expect(f.inner.pendingApprovals.size).toBe(0);
   });

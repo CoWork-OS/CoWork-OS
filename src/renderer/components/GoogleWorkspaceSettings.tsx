@@ -237,7 +237,7 @@ export function GoogleWorkspaceSettings() {
   const ensureOAuthClient = (action: string) => {
     if (hasOAuthClient()) return true;
     setOauthError(
-      `${action} needs the official CoWork Google OAuth client or a custom Google OAuth client ID in Advanced setup.`,
+      `${action} needs the official CoWork OS Google OAuth client or a custom Google OAuth client ID in Advanced setup.`,
     );
     return false;
   };
@@ -522,8 +522,8 @@ export function GoogleWorkspaceSettings() {
 
         <p className="settings-description">
           {hasOfficialOAuthClient
-            ? "This build uses CoWork's official Google OAuth client automatically. Use this section only for self-hosted builds or a custom Google Cloud project."
-            : "This build does not include CoWork's official Google OAuth client. Add a custom Google OAuth client ID for development or self-hosted use."}
+            ? "This build uses CoWork OS's official Google OAuth client automatically. Use this section only for self-hosted builds or a custom Google Cloud project."
+            : "This build does not include CoWork OS's official Google OAuth client. Add a custom Google OAuth client ID for development or self-hosted use."}
         </p>
 
         <div className="settings-actions">

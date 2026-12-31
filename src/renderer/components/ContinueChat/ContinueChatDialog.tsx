@@ -21,7 +21,7 @@ import "./continue-chat.css";
 function whatItNeeds({ name, needs }: OutsideChatSource): string | null {
   if (needs === "turning_on") return `Turn on ${name} in Settings to continue its chats here.`;
   if (needs === "adding") {
-    return `${name} works in CoWork through the separate Codex ACP adapter. Install it and add it in Settings to continue your ${name} chats here.`;
+    return `${name} works in CoWork OS through the separate Codex ACP adapter. Install it and add it in Settings to continue your ${name} chats here.`;
   }
   return null;
 }
@@ -299,7 +299,7 @@ export default function ContinueChatDialog({
                 </span>
                 {(chat.taskId || chat.open) && (
                   <span className="continue-chat-state">
-                    {chat.taskId ? "In CoWork" : "Open in another window"}
+                    {chat.taskId ? "In CoWork OS" : "Open in another window"}
                   </span>
                 )}
               </button>
@@ -320,8 +320,8 @@ export default function ContinueChatDialog({
               </p>
             ) : (
               <p>
-                CoWork goes on with the same chat, so {name} has it too. Nothing is sent until you
-                write.
+                CoWork OS goes on with the same chat, so {name} has it too. Nothing is sent until
+                you write.
               </p>
             )}
           </footer>

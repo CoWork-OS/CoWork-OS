@@ -4034,7 +4034,7 @@ export class TaskExecutor {
       if (!(error instanceof AcpxRuntimeUnavailableError)) throw error;
       const suffix = turn === "follow_up" ? " for follow-up" : "";
       throw new Error(
-        `${this.getAcpxRuntimeAgentDisplayName()} acpx runtime unavailable${suffix}. This task explicitly requires ACP, so CoWork did not fall back. Ensure \`acpx\` is installed or that \`npx acpx@${ACPX_PINNED_VERSION}\` can run in this environment.`,
+        `${this.getAcpxRuntimeAgentDisplayName()} acpx runtime unavailable${suffix}. This task explicitly requires ACP, so CoWork OS did not fall back. Ensure \`acpx\` is installed or that \`npx acpx@${ACPX_PINNED_VERSION}\` can run in this environment.`,
       );
     }
   }

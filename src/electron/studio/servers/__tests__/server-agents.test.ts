@@ -823,7 +823,7 @@ describe("the studio command", () => {
     const restarted = app.restart(() => {
       app.tool = async () => ({ ok: true, text: "From @opus: the light is fine." });
     });
-    answer({ ok: false, text: "CoWork is closing." });
+    answer({ ok: false, text: "CoWork OS is closing." });
     await restarted;
     const turn = await app.ended(light.id);
     expect(turn.events.at(-1)).toMatchObject({

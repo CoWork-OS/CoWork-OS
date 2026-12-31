@@ -295,7 +295,7 @@ export class CuratedMemoryService {
         return {
           success: false,
           error:
-            "That memory was stated by the user; it can only be changed in the Memory Hub (What CoWork knows).",
+            "That memory was stated by the user; it can only be changed in the Memory Hub (What CoWork OS knows).",
         };
       }
     }

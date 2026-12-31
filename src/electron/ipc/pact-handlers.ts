@@ -184,7 +184,7 @@ export function createPactIpcHandlers(deps: PactIpcDeps): Record<string, Handler
           url.protocol === "http:" &&
           (url.hostname === "127.0.0.1" || url.hostname === "localhost");
         if (url.protocol !== "https:" && !localDevelopment) {
-          throw new Error("CoWork only opens HTTPS sign-in pages.");
+          throw new Error("CoWork OS only opens HTTPS sign-in pages.");
         }
         // The user's own browser: CoWork never frames, proxies or observes the login.
         await deps.openExternal(url.toString());

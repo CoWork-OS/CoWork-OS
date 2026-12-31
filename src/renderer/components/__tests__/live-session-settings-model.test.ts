@@ -45,7 +45,7 @@ describe("buildLiveReadinessRows", () => {
       {
         ...READY,
         microphone: { ok: false },
-        screenRecording: { ok: false, hint: "Allow Screen Recording, then reopen CoWork." },
+        screenRecording: { ok: false, hint: "Allow Screen Recording, then reopen CoWork OS." },
         realtimeKey: { ok: false, hint: "Add an OpenAI key in Settings > AI Models." },
         budget: { lifetimeSpentUsd: 20, lifetimeCapUsd: 20, blocked: true },
       },
@@ -57,7 +57,7 @@ describe("buildLiveReadinessRows", () => {
       label: "Open System Settings",
       target: "microphone",
     });
-    expect(byId.screenRecording.detail).toBe("Allow Screen Recording, then reopen CoWork.");
+    expect(byId.screenRecording.detail).toBe("Allow Screen Recording, then reopen CoWork OS.");
     expect(byId.screenRecording.action?.target).toBe("screenRecording");
     expect(byId.realtimeKey.detail).toBe("Add an OpenAI key in Settings > AI Models.");
     expect(byId.realtimeKey.action).toBeUndefined();

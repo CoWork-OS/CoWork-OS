@@ -179,7 +179,7 @@ export function KeepFileCurrentDialog({
             ? kept.enabled
               ? `${describeKeepCurrentEvery(kept.settings)}, the agent updates this file. ${describeLastRun(lastRun)}`
               : `Updating this file is paused in Routines. ${describeLastRun(lastRun)}`
-            : "The agent updates this file on a schedule, the same way it made it. Updates run while CoWork is open."}
+            : "The agent updates this file on a schedule, the same way it made it. Updates run while CoWork OS is open."}
         </p>
 
         <div className="keep-current-fields">

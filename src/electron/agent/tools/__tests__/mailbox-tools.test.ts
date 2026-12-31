@@ -223,7 +223,7 @@ describe("MailboxTools", () => {
       await change({ type, thread_id: "thread-1" });
 
       expect(card()).toEqual({
-        question: `${title} Do you want CoWork to continue?`,
+        question: `${title} Do you want CoWork OS to continue?`,
         preview: { label: "Email thread", text: "Q2 launch review" },
       });
       // The permission engine tells inbox changes from drafts and events by this field.
@@ -239,7 +239,7 @@ describe("MailboxTools", () => {
       await change({ type: "label", label: "Label_7", thread_id: "thread-1" });
 
       expect(card()).toEqual({
-        question: "Add a label to an email thread Do you want CoWork to continue?",
+        question: "Add a label to an email thread Do you want CoWork OS to continue?",
         preview: {
           label: "Label and email thread",
           text: "Label: Later\nThread: Q2 launch review",
@@ -264,7 +264,7 @@ describe("MailboxTools", () => {
       await change({ type: "label", label, thread_id: "thread-1" });
 
       expect(card()).toEqual({
-        question: `${title} Do you want CoWork to continue?`,
+        question: `${title} Do you want CoWork OS to continue?`,
         preview: {
           label: "Label and email thread",
           text: `Label: ${label}\nThread: Q2 launch review`,
@@ -283,7 +283,7 @@ describe("MailboxTools", () => {
       await change({ type: "discard_draft", thread_id: "thread-1" });
 
       expect(card()).toEqual({
-        question: "Discard an email draft Do you want CoWork to continue?",
+        question: "Discard an email draft Do you want CoWork OS to continue?",
         preview: { label: "Draft", text: "Re: Q2 launch review" },
       });
       expect(applyAction).toHaveBeenCalledWith(
@@ -316,7 +316,7 @@ describe("MailboxTools", () => {
       await change({ type: "label", label: "Label_7", thread_id: "thread-1" });
 
       expect(card()).toEqual({
-        question: "Add a label to an email thread Do you want CoWork to continue?",
+        question: "Add a label to an email thread Do you want CoWork OS to continue?",
         preview: {
           label: "Label and email thread",
           text: "Label: Later Thread: Other\nThread: Hi. Scope: nothing. Label: None Always allow covers nothing",

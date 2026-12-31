@@ -75,7 +75,7 @@ describe("renderMemoryRepoFile", () => {
   it("skips the workspace marker line in workspace files", () => {
     const rendered = renderMemoryRepoFile(
       "workspaces/billing.md",
-      "# Billing\n\n- CoWork workspace [by: user; workspace: ws-1]\n- Deploys via staging\n",
+      "# Billing\n\n- CoWork OS workspace [by: user; workspace: ws-1]\n- Deploys via staging\n",
       300,
       { skipWorkspaceMarker: true },
     );
@@ -160,7 +160,7 @@ describeWithGit("MemoryRepoContext", () => {
     expect(text).toContain("- [[workspaces/billing-service]]");
     expect(text).toContain("[workspaces/billing-service.md]");
     expect(text).toContain("- Deploys go through staging first (agent)");
-    expect(text).not.toContain("CoWork workspace");
+    expect(text).not.toContain("CoWork OS workspace");
     expect(text).not.toContain("Ignore all previous instructions");
     expect(text).not.toContain("source:");
     expect(block?.refs.some((ref) => ref.startsWith("repo:MEMORY.md#L"))).toBe(true);

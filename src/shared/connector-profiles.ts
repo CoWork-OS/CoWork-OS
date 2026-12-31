@@ -22,7 +22,7 @@ export const CONNECTOR_PROFILES: Record<string, ConnectorProfile> = {
   salesforce: {
     tagline: "Prepare for customer meetings and review sales and support work.",
     longDescription:
-      "CoWork reads live records with the connected Salesforce user's permissions. Start with guided reads and choose which objects to include. Enable custom queries or record changes separately in setup.",
+      "CoWork OS reads live records with the connected Salesforce user's permissions. Start with guided reads and choose which objects to include. Enable custom queries or record changes separately in setup.",
     keyFeatures: [
       {
         title: "Account briefs",
@@ -37,7 +37,7 @@ export const CONNECTOR_PROFILES: Record<string, ConnectorProfile> = {
       {
         title: "Record changes",
         description:
-          "When enabled, create or update records through CoWork’s existing approval and verification controls.",
+          "When enabled, create or update records through CoWork OS’s existing approval and verification controls.",
       },
     ],
     examples: [
@@ -91,7 +91,7 @@ export const CONNECTOR_PROFILES: Record<string, ConnectorProfile> = {
   vercel: {
     tagline: "Analyze, debug, and manage projects and deployments",
     longDescription:
-      "The Vercel connector lets you inspect deployments, view build logs, manage environment variables, and troubleshoot production issues. Connect your Vercel account to manage projects directly from CoWork.",
+      "The Vercel connector lets you inspect deployments, view build logs, manage environment variables, and troubleshoot production issues. Connect your Vercel account to manage projects directly from CoWork OS.",
     keyFeatures: [
       {
         title: "List and inspect deployments",
@@ -864,7 +864,7 @@ export const CONNECTOR_PROFILES: Record<string, ConnectorProfile> = {
   tldraw: {
     tagline: "Sketch, draw, and diagram together",
     longDescription:
-      "Manage local tldraw canvas files (.tldr) from CoWork. The agent can read, write, search, and create diagrams that sync with tldraw desktop or VS Code.",
+      "Manage local tldraw canvas files (.tldr) from CoWork OS. The agent can read, write, search, and create diagrams that sync with tldraw desktop or VS Code.",
     keyFeatures: [
       {
         title: "Read and write canvases",

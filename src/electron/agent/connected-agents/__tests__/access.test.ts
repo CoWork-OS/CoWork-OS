@@ -59,7 +59,7 @@ describe("the access of an added agent", () => {
   it("refuses both where an administrator sets limits", () => {
     const strict = { ...runtime, requireSandboxForShell: true };
     for (const permissions of [ASK, FULL]) {
-      expect(() => resolve("opencode", permissions, strict)).toThrow("outside CoWork's sandbox");
+      expect(() => resolve("opencode", permissions, strict)).toThrow("outside CoWork OS's sandbox");
     }
   });
 

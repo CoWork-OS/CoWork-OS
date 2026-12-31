@@ -39,9 +39,9 @@ export function FindProjects({
                   : `${chosen.size} of ${projects.length} chosen, added when you start.`
                 : found
                   ? found.alreadyAdded > 0
-                    ? "Your projects are in CoWork."
+                    ? "Your projects are in CoWork OS."
                     : "No project folders found in the history."
-                  : `CoWork can look through your ${sources} history for the folders you worked in, and their git remotes. Nothing leaves this computer.`}
+                  : `CoWork OS can look through your ${sources} history for the folders you worked in, and their git remotes. Nothing leaves this computer.`}
           </span>
         </div>
         {!found ? (
@@ -77,7 +77,7 @@ export function FindProjects({
             onChange={(event) => setIncludeUsage(event.target.checked)}
           />
           <span>
-            Also show my recent use, from the same history. CoWork never reads their sign-ins.
+            Also show my recent use, from the same history. CoWork OS never reads their sign-ins.
           </span>
         </label>
       )}

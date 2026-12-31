@@ -207,7 +207,7 @@ function RenderDetail({ seat, ...rest }: DetailProps) {
         {job.error && <p data-tone="error">{job.error}</p>}
         {job.state === "unreachable" && (
           <p className="fs-quiet">
-            {job.machineName} does not answer. The job may still be running. CoWork will check
+            {job.machineName} does not answer. The job may still be running. CoWork OS will check
             again.
           </p>
         )}
@@ -437,7 +437,7 @@ function RenderActions({
       {asking === "replace" && (
         <ConfirmDialog
           title={`Use the machine's ${conflicts.length === 1 ? "frame" : `${formatNumber(conflicts.length)} frames`}?`}
-          message={`The ${formatCount(conflicts.length, "file")} here ${conflicts.length === 1 ? "is" : "are"} not deleted. CoWork moves them to a folder beside the shot's folder and puts the machine's frames in their place.`}
+          message={`The ${formatCount(conflicts.length, "file")} here ${conflicts.length === 1 ? "is" : "are"} not deleted. CoWork OS moves them to a folder beside the shot's folder and puts the machine's frames in their place.`}
           confirmLabel="Move mine and use the machine's"
           onConfirm={() => {
             setAsking(null);

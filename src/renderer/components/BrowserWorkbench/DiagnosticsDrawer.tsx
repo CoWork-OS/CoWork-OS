@@ -194,7 +194,7 @@ export function DiagnosticsDrawer({
         {kind === "console" && errors.length > 0 && onSendToAgent && (
           <button
             type="button"
-            title="Send console errors to CoWork"
+            title="Send console errors to CoWork OS"
             onClick={() =>
               onSendToAgent(
                 `The page in the browser logged these console errors. Please look into them:\n\n${errors

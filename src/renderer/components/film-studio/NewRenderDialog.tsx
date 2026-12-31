@@ -241,11 +241,11 @@ export function NewRenderDialog({
             Command and files are from {from.name}, <RelativeTime at={from.startedAt} />.
           </>
         ) : movie ? (
-          "Runs in the film's folder on the machine and goes on when CoWork is closed."
+          "Runs in the film's folder on the machine and goes on when CoWork OS is closed."
         ) : (
           "Runs in " +
           (snapshot.serverFolder ?? "the project folder") +
-          " under the machine’s base folder. Continues after CoWork closes."
+          " under the machine’s base folder. Continues after CoWork OS closes."
         )
       }
       onClose={onClose}
@@ -481,7 +481,7 @@ export function NewRenderDialog({
               hint={
                 counted
                   ? "On the machine, inside the film's folder there"
-                  : "Without it CoWork can't count frames or bring them back."
+                  : "Without it CoWork OS can't count frames or bring them back."
               }
             >
               {(control) => (

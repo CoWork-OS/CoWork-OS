@@ -516,7 +516,7 @@ const tools: MCPTool[] = [
   {
     name: "home-assistant.call_service",
     description:
-      "Control a device by calling a Home Assistant service on explicit entities, e.g. light.turn_on for light.kitchen. Only allowlisted domains/entities are accepted and every call goes through CoWork approval.",
+      "Control a device by calling a Home Assistant service on explicit entities, e.g. light.turn_on for light.kitchen. Only allowlisted domains/entities are accepted and every call goes through CoWork OS approval.",
     inputSchema: {
       type: "object",
       properties: {

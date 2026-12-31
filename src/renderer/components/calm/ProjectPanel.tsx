@@ -835,7 +835,7 @@ function PlanTaskEditor({
       )}
       {delivery?.kind === "file" && (
         <p className="project-panel-hint">
-          The task must write this file. CoWork checks the recorded version, up to 16 MB. Text
+          The task must write this file. CoWork OS checks the recorded version, up to 16 MB. Text
           checks require UTF-8.
         </p>
       )}

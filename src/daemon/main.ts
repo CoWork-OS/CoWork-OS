@@ -123,7 +123,7 @@ async function readNodeAppVersion(): Promise<string> {
   const manifestPath = path.resolve(__dirname, "../../../package.json");
   const manifest = JSON.parse(await fs.readFile(manifestPath, "utf8")) as { version?: unknown };
   if (typeof manifest.version !== "string" || !manifest.version.trim()) {
-    throw new Error(`Invalid CoWork package version in ${manifestPath}`);
+    throw new Error(`Invalid CoWork OS package version in ${manifestPath}`);
   }
   return manifest.version;
 }
@@ -336,7 +336,7 @@ async function main(): Promise<void> {
     pulseService.start();
   } catch (error) {
     console.warn(
-      `[Daemon] CoWork Pulse could not start: ${error instanceof Error ? error.message : String(error)}`,
+      `[Daemon] CoWork OS Pulse could not start: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
 

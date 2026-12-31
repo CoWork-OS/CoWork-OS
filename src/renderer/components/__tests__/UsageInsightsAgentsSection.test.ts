@@ -62,7 +62,7 @@ const render = (props: Partial<AgentUsageViewProps> = {}) =>
 describe("AgentUsageView", () => {
   it("explains what it would read before anything is read", () => {
     const markup = render({ state: { agents: ["codex"], enabled: false }, report: null });
-    expect(markup).toContain("See how much you use Codex outside CoWork.");
+    expect(markup).toContain("See how much you use Codex outside CoWork OS.");
     expect(markup).toContain("Show usage");
     expect(markup).not.toContain("Claude Code");
     expect(markup).not.toContain("Turn off");
@@ -81,7 +81,7 @@ describe("AgentUsageView", () => {
     expect(markup).toContain("75%");
     expect(markup).toContain("12 sessions · 99% of input from cache · $1,235 at API prices");
     expect(markup).toContain("1 session · at least $2.00 at API prices");
-    expect(markup).toContain("Not included: 1 session that CoWork started, with 1.0K tokens.");
+    expect(markup).toContain("Not included: 1 session that CoWork OS started, with 1.0K tokens.");
     expect(markup).toContain("price unknown");
     expect(markup).toContain("With a subscription you pay for the plan instead.");
     expect(markup).toContain("Refresh");
@@ -106,8 +106,8 @@ describe("AgentUsageView", () => {
   it("covers a quiet period, a project, reading and a failure", () => {
     const quiet = { ...report, agents: [{ ...report.agents[0], outside: none, models: [] }] };
     const empty = render({ report: quiet, allWorkspaces: false });
-    expect(empty).toContain("No use outside CoWork in this period.");
-    expect(empty).toContain("outside CoWork, in this project&#x27;s folder");
+    expect(empty).toContain("No use outside CoWork OS in this period.");
+    expect(empty).toContain("outside CoWork OS, in this project&#x27;s folder");
     expect(empty).not.toContain("API list prices");
     expect(render({ report: null, loading: true })).toContain("Reading session records…");
     const failed = render({ report: null, error: "Wait a moment, then try again." });

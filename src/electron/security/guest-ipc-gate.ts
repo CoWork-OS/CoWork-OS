@@ -24,7 +24,7 @@ export class GuestIpcRefusedError extends Error {
     super(
       rule?.only
         ? `A guest of a shared session can use this only ${rule.only.describe}.`
-        : "This window joined a shared session as a guest, so it can't do this. Only the owner can. To work as the owner again, quit and reopen CoWork.",
+        : "This window joined a shared session as a guest, so it can't do this. Only the owner can. To work as the owner again, quit and reopen CoWork OS.",
     );
     this.name = "GuestIpcRefusedError";
     logger.warn(`Refused ${channel} from a guest window.`);

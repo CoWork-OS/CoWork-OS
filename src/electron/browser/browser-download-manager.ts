@@ -348,7 +348,7 @@ export class BrowserDownloadManager {
     if (base.agentInitiated && agentDownloadMode === "ask") {
       item.pause?.();
       void this.deps
-        .requestApproval(owner.taskId, `Allow CoWork to download "${filename}"?`, {
+        .requestApproval(owner.taskId, `Allow CoWork OS to download "${filename}"?`, {
           kind: "browser_download",
           url,
           filename,
@@ -370,7 +370,7 @@ export class BrowserDownloadManager {
     mode: BrowserSettings["agentDownloads"],
   ): string {
     if (mode === "block") {
-      throw new Error("CoWork downloads are blocked here in Settings > Browser.");
+      throw new Error("CoWork OS downloads are blocked here in Settings > Browser.");
     }
     return this.workspacePath(taskId, filename);
   }

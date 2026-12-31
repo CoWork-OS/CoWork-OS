@@ -80,7 +80,7 @@ export function ChronicleSettingsCard() {
       <DesktopOnlyCard
         icon={<History size={18} strokeWidth={1.5} />}
         title="Chronicle"
-        description="Chronicle captures recent screen context on the desktop running CoWork. Configure it in the desktop app."
+        description="Chronicle captures recent screen context on the desktop running CoWork OS. Configure it in the desktop app."
       />
     );
   }

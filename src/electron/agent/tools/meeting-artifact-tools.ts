@@ -13,7 +13,7 @@ export class MeetingArtifactTools {
       {
         name: "meeting_artifacts_list",
         description:
-          "List meeting transcripts CoWork has saved locally (Teams meetings the user organized, Google Meet artifacts, and meetings the user recorded on this computer). Use before summarizing a meeting, extracting action items, or answering 'what was decided in…' questions; then read one with meeting_artifact_get.",
+          "List meeting transcripts CoWork OS has saved locally (Teams meetings the user organized, Google Meet artifacts, and meetings the user recorded on this computer). Use before summarizing a meeting, extracting action items, or answering 'what was decided in…' questions; then read one with meeting_artifact_get.",
         input_schema: {
           type: "object",
           properties: {

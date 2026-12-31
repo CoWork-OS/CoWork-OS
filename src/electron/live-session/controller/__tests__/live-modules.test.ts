@@ -738,7 +738,7 @@ describe("spending that has no hold or no price", () => {
       vi.unstubAllGlobals();
     }
     expect(meter.meteredCall).toHaveBeenCalledWith(
-      expect.objectContaining({ source: "CoWork model prices" }),
+      expect.objectContaining({ source: "CoWork OS model prices" }),
       { maxInputTokens: expect.any(Number), maxOutputTokens: 32_768 },
       expect.any(Function),
     );

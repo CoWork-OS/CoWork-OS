@@ -497,7 +497,7 @@ describe("adding an agent", () => {
     const form = renderToStaticMarkup(
       <SignInDialog machines={machines} accounts={[]} actions={actions()} onClose={noop} />,
     );
-    expect(words(form)).toContain("CoWork keeps no password or token of it.");
+    expect(words(form)).toContain("CoWork OS keeps no password or token of it.");
     expect(form).toContain('value="Claude Code"');
   });
 });

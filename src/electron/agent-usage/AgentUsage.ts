@@ -87,7 +87,7 @@ export class AgentUsage {
     const agents = await this.found();
     const ownSessions = await this.deps.ownSessions();
     // Last, so turning it off while this was being prepared still counts.
-    if (!this.deps.loadEnabled()) throw new Error("Usage outside CoWork is turned off.");
+    if (!this.deps.loadEnabled()) throw new Error("Usage outside CoWork OS is turned off.");
     const folders = this.folders();
     const report = await this.ask({
       ...period,

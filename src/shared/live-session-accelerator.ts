@@ -140,7 +140,7 @@ export function checkLiveSessionAccelerator(value: unknown): LiveAcceleratorChec
     }
     if (key !== null) return { ok: false, reason: "Use one key with the modifiers." };
     key = normalizeKey(part);
-    if (!key) return { ok: false, reason: `“${part}” isn't a key CoWork can use here.` };
+    if (!key) return { ok: false, reason: `“${part}” isn't a key CoWork OS can use here.` };
   }
   if (!key) return { ok: false, reason: "Add a key after the modifiers, like Control+Shift+L." };
   const hasMain = modifiers.has("Control") || modifiers.has("Option") || modifiers.has("Command");

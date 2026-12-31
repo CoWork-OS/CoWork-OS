@@ -118,7 +118,7 @@ export async function runMemoryOutboundCommand(
       : createOutboundMemoryProvider({ db: deps.db, client });
     if (args.command === "memory-mcp-serve") {
       deps.writeErr(
-        `CoWork memory MCP server (read-only, ${
+        `CoWork OS memory MCP server (read-only, ${
           scope.workspaceId ? `workspace ${scope.workspaceId}` : "global memory"
         }) on stdio.\n`,
       );

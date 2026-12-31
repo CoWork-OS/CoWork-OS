@@ -147,18 +147,18 @@ function explainRemoteError(host: string, error: unknown): Error {
     /host key verification failed|no matching host key|REMOTE HOST IDENTIFICATION/i.test(message)
   ) {
     return new Error(
-      `CoWork doesn't trust ${host} yet. Run "ssh ${host}" once in Terminal to check and accept its host key.`,
+      `CoWork OS doesn't trust ${host} yet. Run "ssh ${host}" once in Terminal to check and accept its host key.`,
     );
   }
   if (/permission denied|authentication/i.test(message)) {
-    return new Error(`CoWork couldn't sign in to ${host} over SSH. Set up an SSH key for it.`);
+    return new Error(`CoWork OS couldn't sign in to ${host} over SSH. Set up an SSH key for it.`);
   }
   if (/could not resolve|connection refused|timed out|no route/i.test(message)) {
-    return new Error(`CoWork couldn't reach ${host} over SSH.`);
+    return new Error(`CoWork OS couldn't reach ${host} over SSH.`);
   }
   const detail = /stderr=([^\n]*)/.exec(message)?.[1]?.trim();
   return new Error(
-    `CoWork couldn't connect to ${host} over SSH${detail ? ` (${detail})` : ""}. Check that ` +
+    `CoWork OS couldn't connect to ${host} over SSH${detail ? ` (${detail})` : ""}. Check that ` +
       `"ssh ${host}" works in Terminal without asking for anything, and that Docker runs there.`,
   );
 }
@@ -173,7 +173,7 @@ export interface BotDesktopStatus {
 /** Docker Desktop is an app to open; on a Linux server Docker is a service the user must reach. */
 const RUNTIME_MISSING_REASON =
   process.platform === "linux"
-    ? "This bot's desktop needs Docker or Podman. Install one, make sure it is running, and allow the user CoWork runs as to use it."
+    ? "This bot's desktop needs Docker or Podman. Install one, make sure it is running, and allow the user CoWork OS runs as to use it."
     : "Install and open Docker Desktop or Podman to give this bot its own desktop.";
 
 const CONTAINER_PREFIX = "cowork-desktop-";
@@ -1438,7 +1438,7 @@ export class BotDesktopManager {
     if (!(await waitForLocalPort(localPort, 15_000))) {
       tunnel.kill();
       throw new Error(
-        `CoWork couldn't open a secure connection to the desktop on ${record.host}. Check that "ssh ${record.host}" works without a prompt.`,
+        `CoWork OS couldn't open a secure connection to the desktop on ${record.host}. Check that "ssh ${record.host}" works without a prompt.`,
       );
     }
     return localPort;
@@ -1475,7 +1475,7 @@ export class BotDesktopManager {
   private async buildImage(host?: string): Promise<string> {
     const dir = this.deps.resourcesDir();
     if (!dir || !existsSync(path.join(dir, "Dockerfile"))) {
-      throw new Error("The bot desktop files are missing from this CoWork installation.");
+      throw new Error("The bot desktop files are missing from this CoWork OS installation.");
     }
     const hash = createHash("sha256");
     for (const file of BOT_DESKTOP_IMAGE_FILES) {

@@ -130,7 +130,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     label: "Notifications",
     group: "App",
     icon: <Bell {...I} />,
-    description: "When CoWork alerts you, and how.",
+    description: "When CoWork OS alerts you, and how.",
     tabs: [
       {
         target: { tab: "notifications" },
@@ -172,7 +172,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     label: "AI & Models",
     group: "AI",
     icon: <Layers {...I} />,
-    description: "The models and agents CoWork works with.",
+    description: "The models and agents CoWork OS works with.",
     tabs: [
       {
         target: { tab: "aimodels", sub: "llm" },
@@ -417,7 +417,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     label: "Channels",
     group: "Tools",
     icon: <MessageCircle {...I} />,
-    description: "Talk to CoWork from the messaging apps you already use.",
+    description: "Talk to CoWork OS from the messaging apps you already use.",
     tabs: [
       { target: { tab: "whatsapp" }, label: "WhatsApp", terms: ["messaging"] },
       { target: { tab: "telegram" }, label: "Telegram", terms: ["messaging", "bot"] },
@@ -623,7 +623,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
     label: "Usage & Diagnostics",
     group: "About",
     icon: <BarChart3 {...I} />,
-    description: "What CoWork has done, what it cost and what went wrong.",
+    description: "What CoWork OS has done, what it cost and what went wrong.",
     tabs: [
       {
         target: { tab: "insights" },
@@ -637,7 +637,7 @@ export const SETTINGS_PAGES: readonly SettingsPage[] = [
       },
       {
         target: { tab: "pulse" },
-        label: "CoWork Pulse",
+        label: "CoWork OS Pulse",
         terms: ["anonymous telemetry", "usage telemetry", "privacy analytics"],
       },
     ],

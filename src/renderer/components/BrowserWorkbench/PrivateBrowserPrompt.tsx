@@ -119,11 +119,11 @@ export function PrivateBrowserPromptDialog({
           Destination: <strong>{prompt.origin}</strong>
         </p>
         <p>
-          CoWork enters secret fields directly on this site. Passwords, codes, payment details and
-          addresses stay out of chat and AI model input.
+          CoWork OS enters secret fields directly on this site. Passwords, codes, payment details
+          and addresses stay out of chat and AI model input.
         </p>
         {prompt.kind === "login" && (
-          <p>Saved usernames may appear when CoWork lists matching accounts.</p>
+          <p>Saved usernames may appear when CoWork OS lists matching accounts.</p>
         )}
         {prompt.kind === "unlock" && prompt.source === "onepassword" && (
           <p>Leave the password empty to use 1Password desktop app integration.</p>

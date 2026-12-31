@@ -127,7 +127,7 @@ export class PhoneScreens {
     const view = this.view(owner, viewId);
     const { device } = view;
     if (!device || device.kind === "phone")
-      throw new Error("CoWork turns off only simulators and emulators.");
+      throw new Error("CoWork OS turns off only simulators and emulators.");
     const step = this.nextStep(view);
     this.tell(view, { state: "stopping" });
     try {

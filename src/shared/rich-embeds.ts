@@ -19,7 +19,7 @@ const DIRECTIVE_ATTR_REGEX = /(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|true|false)/g;
 const HTML_ATTR_REGEX =
   /([a-z][a-z0-9_-]*)\s*=\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s"'=<>`]+)/gi;
 
-const INTERACTIVE_NOTE = "interactive; open this answer in CoWork to use it";
+const INTERACTIVE_NOTE = "interactive; open this answer in CoWork OS to use it";
 
 /** An html fence the chat renders as a page (a form, or a full document), not as code. */
 export function looksLikeRenderableHtml(html: string): boolean {
@@ -79,7 +79,7 @@ function htmlFenceAfter(lines: string[], start: number): { html: string; end: nu
 }
 
 function fileEmbedLine(title: string | undefined, filePath: string): string {
-  return `**${title || baseName(filePath)}** (${filePath}; open this answer in CoWork to view it)`;
+  return `**${title || baseName(filePath)}** (${filePath}; open this answer in CoWork OS to view it)`;
 }
 
 /**
@@ -174,7 +174,7 @@ export function richEmbedsToPlainText(message: string): string {
       }
       if (attrs.task) {
         out.push(
-          `3D model: ${attrs.title || `Meshy task ${attrs.task}`} (open this answer in CoWork to view it)`,
+          `3D model: ${attrs.title || `Meshy task ${attrs.task}`} (open this answer in CoWork OS to view it)`,
         );
         continue;
       }

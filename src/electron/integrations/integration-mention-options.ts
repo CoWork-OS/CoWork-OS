@@ -193,7 +193,7 @@ const BROWSER_USE_OPTION: IntegrationMentionOption = {
   providerKey: "browser-use",
   iconKey: "browser",
   description:
-    "Use the in-app browser: open it for this task and let CoWork browse while you watch.",
+    "Use the in-app browser: open it for this task and let CoWork OS browse while you watch.",
   aliases: [
     "browser",
     "browser use",

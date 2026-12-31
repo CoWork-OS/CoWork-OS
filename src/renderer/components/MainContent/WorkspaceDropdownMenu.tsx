@@ -343,7 +343,7 @@ export function WorkspaceDropdownMenu({
                     return (
                       <div key={w.id} className="workspace-dropdown-confirm" role="group">
                         <div className="workspace-dropdown-confirm-text">
-                          <strong>Remove “{w.name}” from CoWork?</strong>
+                          <strong>Remove “{w.name}” from CoWork OS?</strong>
                           <span>
                             Removing this workspace deletes its sessions, memory, personal apps and
                             app records. Files in the folder stay.
@@ -403,8 +403,8 @@ export function WorkspaceDropdownMenu({
                           className="workspace-dropdown-remove"
                           data-workspace-id={w.id}
                           disabled={removingId !== null}
-                          aria-label={`Remove ${w.name} from CoWork`}
-                          title="Remove from CoWork"
+                          aria-label={`Remove ${w.name} from CoWork OS`}
+                          title="Remove from CoWork OS"
                           onClick={() => {
                             setConfirmingId(w.id);
                             setError(null);

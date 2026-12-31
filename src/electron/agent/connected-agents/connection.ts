@@ -513,7 +513,7 @@ export class AgentConnection {
 
   private async answer(method: string, params: RpcParams): Promise<unknown> {
     if (method !== "session/request_permission") {
-      throw new RpcError(METHOD_NOT_FOUND, "CoWork does not offer this.");
+      throw new RpcError(METHOD_NOT_FOUND, "CoWork OS does not offer this.");
     }
     if (!this.turn || params.sessionId !== this.sessionId) {
       return { outcome: { outcome: "cancelled" } };

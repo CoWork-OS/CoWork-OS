@@ -25,7 +25,7 @@ export function buildGamePlanningGuidance(): string {
   return [
     "GAME TASK PLANNING:",
     "- First step: make one key choice playable in the project's existing engine. In an empty folder, build one offline HTML file that exposes window.__coworkGame.state() where practical.",
-    "- Plan paid generation at $0: any paid call is its own step naming the service, inputs and worst-case price. CoWork asks a person before each one; when no one can answer, it runs only calls with a listed price inside the vendor's task limit and refuses the rest, so never wait.",
+    "- Plan paid generation at $0: any paid call is its own step naming the service, inputs and worst-case price. CoWork OS asks a person before each one; when no one can answer, it runs only calls with a listed price inside the vendor's task limit and refuses the rest, so never wait.",
     "- Final verification plays two takes, Run A and Run B, from the same start and compares outcomes; a file existing never passes it.",
     "- Last step: update NEXT.md.",
   ].join("\n");
@@ -55,12 +55,12 @@ export function buildGameFinalReplyGuidance(): string {
     "- Start with the playable file and one line of controls.",
     "- Say what was played and what was not checked, and give the honest label: concept, scripted-input capture, live-input capture or playable build.",
     "- Name the next single change.",
-    "- CoWork lists paid calls below your reply; do not state amounts yourself.",
+    "- CoWork OS lists paid calls below your reply; do not state amounts yourself.",
   ].join("\n");
 }
 
 export function buildGameFollowUpGuidance(): string {
-  return "GAME FOLLOW-UP: Keep the last playable build launchable and replay the shortest take after a change; every paid generation call goes through CoWork's spend check first.";
+  return "GAME FOLLOW-UP: Keep the last playable build launchable and replay the shortest take after a change; every paid generation call goes through CoWork OS's spend check first.";
 }
 
 /** One stable workspace_context line naming the engine, or "". */

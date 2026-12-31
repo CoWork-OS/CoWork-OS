@@ -366,7 +366,7 @@ export function GenericApprovalDialog({
     rows.push({
       label: "What happens",
       value:
-        "CoWork deletes this memory, and any synced remote copy, and stops using it in future tasks.",
+        "CoWork OS deletes this memory, and any synced remote copy, and stops using it in future tasks.",
     });
   }
 

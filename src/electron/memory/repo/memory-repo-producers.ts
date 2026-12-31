@@ -43,7 +43,7 @@ export function memoryRepoSkipMessage(
     case "empty":
       return "That text is too short to be a useful memory.";
     case "dirty":
-      return `The memory folder has changes CoWork cannot commit${result.detail ? `: ${result.detail}` : ""}.`;
+      return `The memory folder has changes CoWork OS cannot commit${result.detail ? `: ${result.detail}` : ""}.`;
     default:
       return result.detail ? `Not saved: ${result.detail}` : `Not saved (${result.reason}).`;
   }

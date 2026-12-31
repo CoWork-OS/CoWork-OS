@@ -320,7 +320,7 @@ function buildReport({ args, changedFiles, highRiskFiles, candidates, findings, 
       {
         stage: "prepare",
         status: "completed",
-        summary: "Changed files classified against CoWork high-risk boundaries.",
+        summary: "Changed files classified against CoWork OS high-risk boundaries.",
       },
       {
         stage: "scan",

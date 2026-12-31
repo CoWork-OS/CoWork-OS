@@ -36,7 +36,7 @@ const render = (overrides: Partial<ComputerUseLiveCardViewProps> = {}) =>
       collapsed: false,
       busy: false,
       error: null,
-      agentName: "CoWork",
+      agentName: "CoWork OS",
       onEnlarge: () => {},
       onCollapse: () => {},
       onTakeOver: () => {},
@@ -76,7 +76,7 @@ describe("ComputerUseLiveCard", () => {
     const markup = render({
       state: { ...working, takeoverRequest: { reason: "Enter the one-time code.", at: 1 } },
     });
-    expect(markup).toContain("CoWork needs you");
+    expect(markup).toContain("CoWork OS needs you");
     expect(markup).toContain("Enter the one-time code.");
     expect(markup).toContain("computer-use-live-icon-button is-primary");
   });

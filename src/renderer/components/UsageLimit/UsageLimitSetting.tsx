@@ -26,7 +26,7 @@ export function UsageLimitSetting() {
       </label>
       <p className="settings-hint">
         Off by default. When a plan runs out, the session waits and then goes on with the same model
-        while CoWork is open. This works only if the provider says when its limit resets. Claude
+        while CoWork OS is open. This works only if the provider says when its limit resets. Claude
         Code and agents you added never continue by themselves.
       </p>
       {error && (

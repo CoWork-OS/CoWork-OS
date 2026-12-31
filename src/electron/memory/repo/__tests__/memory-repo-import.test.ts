@@ -146,7 +146,7 @@ describe("import parsing", () => {
           "- Uses pnpm [kind: bogus; added: yesterday; source: https://example.com]",
           "- [ ] Write the release notes",
           "- [[me]]",
-          "- CoWork workspace [by: user; workspace: ws-1]",
+          "- CoWork OS workspace [by: user; workspace: ws-1]",
           "Prose is not a note.",
         ].join("\n"),
       },

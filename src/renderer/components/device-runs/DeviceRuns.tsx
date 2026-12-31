@@ -585,7 +585,7 @@ function KitActions({ runId }: { runId: string }) {
     } catch {
       setNotice(
         save
-          ? "Kit could not be verified. Use new filenames in separate folders outside CoWork and check the bucket."
+          ? "Kit could not be verified. Use new filenames in separate folders outside CoWork OS and check the bucket."
           : "Check both kit files and access to the original bucket.",
       );
     } finally {

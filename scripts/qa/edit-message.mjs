@@ -155,7 +155,7 @@ export default async function editMessage(context) {
   assert(!sent.includes("Suggest a chart"), "Later messages must not");
   assert(sent.includes("totals.txt"), "The model is told which files the first run left");
   await until(async () => (await versionText()) === "2 / 2", "the version switch");
-  assert.equal(await page.getByText("Note from CoWork").count(), 0, "The note isn't shown");
+  assert.equal(await page.getByText("Note from CoWork OS").count(), 0, "The note isn't shown");
   await shot("3-second-version");
 
   // The first session is complete, and one click away.

@@ -228,8 +228,8 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
         <div className="settings-section">
           <h3>Connect Feishu / Lark Bot</h3>
           <p className="settings-description">
-            Use a custom app with event subscriptions enabled. CoWork will host the callback webhook
-            locally and send replies through the IM API.
+            Use a custom app with event subscriptions enabled. CoWork OS will host the callback
+            webhook locally and send replies through the IM API.
           </p>
 
           <div className="settings-field">
@@ -278,7 +278,7 @@ export function FeishuSettings({ onStatusChange }: FeishuSettingsProps) {
               onChange={(e) => setEncryptKey(e.target.value)}
             />
             <p className="settings-hint">
-              If set, CoWork validates Feishu signatures and decrypts callback bodies.
+              If set, CoWork OS validates Feishu signatures and decrypts callback bodies.
             </p>
           </div>
 

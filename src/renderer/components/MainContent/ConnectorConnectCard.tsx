@@ -76,7 +76,7 @@ export function ConnectorConnectCard({
             : state === "cancelled"
               ? "The sign-in was cancelled. You can try again."
               : canSignInHere
-                ? `Sign in on ${target.serverName}'s own page. CoWork never sees your password.`
+                ? `Sign in on ${target.serverName}'s own page. CoWork OS never sees your password.`
                 : native
                   ? `Reconnect ${target.serverName} in Settings > Tools & Integrations > Connectors. The task continues as soon as it is connected.`
                   : `Reconnect ${target.serverName} in Settings > Tools & Integrations > MCP Servers. The task continues as soon as it is connected.`}

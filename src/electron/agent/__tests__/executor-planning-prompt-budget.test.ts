@@ -35,7 +35,7 @@ vi.mock("../../settings/personality-manager", () => ({
   PersonalityManager: {
     getPersonalityPrompt: vi.fn().mockReturnValue("Be warm and direct. ".repeat(45)),
     getPersonalityPromptById: vi.fn().mockReturnValue(""),
-    getIdentityPrompt: vi.fn().mockReturnValue("You are CoWork. ".repeat(200)),
+    getIdentityPrompt: vi.fn().mockReturnValue("You are CoWork OS. ".repeat(200)),
   },
 }));
 

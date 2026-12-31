@@ -16,7 +16,7 @@ describe("Jev settings experience", () => {
   it("keeps Jev optional and separate from the chat model", () => {
     expect(normalizedSettingsSource).toContain("Use Jev for automatic agent-team selection");
     expect(normalizedSettingsSource).toContain("not replace your chat model");
-    expect(normalizedSettingsSource).toContain("Available in CoWork today");
+    expect(normalizedSettingsSource).toContain("Available in CoWork OS today");
     expect(normalizedSettingsSource).toContain("Team composition");
     expect(normalizedSettingsSource).toContain("Enable optional JEV harness");
     expect(normalizedSettingsSource).toContain("Contextual tool review");

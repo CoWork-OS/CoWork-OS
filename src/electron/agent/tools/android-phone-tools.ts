@@ -13,7 +13,7 @@ const definitions: LLMTool[] = [
   {
     name: "android_phone_devices",
     description:
-      "List Android devices attached to this CoWork host and the device selected by the user in Settings → Computer use. Does not connect, pair, rent or select devices. Phone control is opt-in.",
+      "List Android devices attached to this CoWork OS host and the device selected by the user in Settings → Computer use. Does not connect, pair, rent or select devices. Phone control is opt-in.",
     input_schema: { type: "object", properties: {} },
   },
   {

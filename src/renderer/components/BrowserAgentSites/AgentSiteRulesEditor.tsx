@@ -68,7 +68,7 @@ export function AgentSiteRulesEditor({
   return (
     <div className="agent-sites">
       <div className="agent-sites-header">
-        <span className="settings-label agent-sites-title">What CoWork may do on each site</span>
+        <span className="settings-label agent-sites-title">What CoWork OS may do on each site</span>
         <p className="settings-description">
           Browse opens and reads pages; Act clicks, types and submits; Download and Upload move
           files. A site covers its subdomains. Default means browse and act are allowed and

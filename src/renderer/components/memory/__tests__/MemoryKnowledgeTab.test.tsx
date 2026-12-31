@@ -229,7 +229,7 @@ describe("What CoWork knows view", () => {
     expect(readOnly).not.toContain('aria-label="New memory"');
     expect(readOnly).not.toContain("Clear global memories");
     const empty = render({ items: [], total: 0 });
-    expect(empty).toContain("CoWork does not know anything yet.");
+    expect(empty).toContain("CoWork OS does not know anything yet.");
     const filtered = render({ items: [], total: 0, query: "tea" });
     expect(filtered).toContain("No memories match these filters.");
   });
@@ -327,7 +327,7 @@ describe("What CoWork knows flows", () => {
       scope: "global",
     });
     expect(repeat.items).toHaveLength(ITEMS.length);
-    expect(repeat.notice).toBe("CoWork already knew that.");
+    expect(repeat.notice).toBe("CoWork OS already knew that.");
   });
 
   it("clearing global memories needs confirmation and keeps workspace items", async () => {
@@ -346,7 +346,7 @@ describe("What CoWork knows flows", () => {
   it("describes Clear All Memories counts per store", () => {
     expect(
       describePurgeCounts({ memories: 12, memoryItems: 3, transcripts: 0, curatedEntries: 1 }),
-    ).toEqual(["12 archived memories", "3 facts (What CoWork knows)", "1 curated entries"]);
+    ).toEqual(["12 archived memories", "3 facts (What CoWork OS knows)", "1 curated entries"]);
     expect(describePurgeCounts(undefined)).toEqual([]);
   });
 });
@@ -473,7 +473,7 @@ describe("What CoWork knows over the memory folder", () => {
       "Prefers TypeScript",
       "Deploys go through staging",
       "By you",
-      "By CoWork",
+      "By CoWork OS",
       "Imported",
       "Added 2026-10-05",
       "Source task",

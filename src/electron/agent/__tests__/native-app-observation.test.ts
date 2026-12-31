@@ -57,7 +57,9 @@ describe("native action ledger", () => {
           },
         }),
       ]);
-    expect(moved([10, 14])).toContain("pointer moved by the user's physical mouse, not by CoWork");
+    expect(moved([10, 14])).toContain(
+      "pointer moved by the user's physical mouse, not by CoWork OS",
+    );
     expect(moved([10, 14])).toContain("untouched: 1; with an exception: 0");
     expect(moved([10, 10])).toContain("pointer MOVED without physical mouse events");
     expect(moved([10, 10])).toContain("untouched: 0; with an exception: 1");

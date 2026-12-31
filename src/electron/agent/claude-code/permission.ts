@@ -80,7 +80,7 @@ const text = (value: unknown): string => (typeof value === "string" ? value : ""
 
 function pathRefusal(target: string, reason: string): PermissionDecision {
   return deny(
-    `CoWork does not allow access to ${target} (${reason.replace(/_/g, " ")}). This can't be approved.`,
+    `CoWork OS does not allow access to ${target} (${reason.replace(/_/g, " ")}). This can't be approved.`,
   );
 }
 
@@ -138,7 +138,7 @@ async function decideRead(
   deps: PermissionDeps,
 ): Promise<PermissionDecision> {
   const read = readTarget(tool, input, deps.workspace.path);
-  if (!read) return deny("CoWork can't tell which files this would read. Use an absolute path.");
+  if (!read) return deny("CoWork OS can't tell which files this would read. Use an absolute path.");
   const { target } = read;
   const access = evaluateWorkspaceFilesystemAccess(deps.workspace, target, "read", ASKED_FOR);
   if (access.decision !== "allow") return pathRefusal(target, access.reason);
@@ -240,7 +240,7 @@ async function decideCommand(
   if (!command.trim()) return deny("The request did not contain a command.");
   const blocked = GuardrailManager.isCommandBlocked(command);
   if (blocked.blocked) {
-    return deny("This command is on CoWork's blocked list and can't be approved.");
+    return deny("This command is on CoWork OS's blocked list and can't be approved.");
   }
   if (deps.delegated) return deny(DELEGATED);
   if (!deps.unattended && command.length > MAX_APPROVAL_PREVIEW_LENGTH) {
@@ -251,8 +251,8 @@ async function decideCommand(
     // It can run on while Claude Code works, but the runner ends it with the task.
     description:
       input.run_in_background === true
-        ? "Claude Code wants to run a command in the background, outside CoWork's sandbox."
-        : "Claude Code wants to run a command outside CoWork's sandbox.",
+        ? "Claude Code wants to run a command in the background, outside CoWork OS's sandbox."
+        : "Claude Code wants to run a command outside CoWork OS's sandbox.",
     details: {
       tool: "run_command",
       command,
@@ -273,7 +273,7 @@ async function decideWeb(
   const subject = text(tool === "WebFetch" ? input.url : input.query);
   if (!subject) return deny("The request did not say what to fetch.");
   if (tool === "WebFetch" && !GuardrailManager.isDomainAllowed(subject)) {
-    return deny("CoWork's network settings do not allow this address.");
+    return deny("CoWork OS's network settings do not allow this address.");
   }
   if (deps.delegated) return deny(DELEGATED);
   const approved = await deps.ask({
@@ -372,13 +372,13 @@ export async function decidePermission(
         case "AskUserQuestion":
           return decideQuestion(input, deps);
         default:
-          return Promise.resolve(deny(`CoWork does not allow the tool ${tool.slice(0, 80)}.`));
+          return Promise.resolve(deny(`CoWork OS does not allow the tool ${tool.slice(0, 80)}.`));
       }
     })();
     return deps.signal.aborted ? deny("The task was stopped.") : decision;
   } catch (error) {
     if (error instanceof NobodyAnswered && !deps.signal.aborted) return deny(NOBODY_ANSWERED);
-    return deny("CoWork could not get a decision for this, so it was not allowed.");
+    return deny("CoWork OS could not get a decision for this, so it was not allowed.");
   }
 }
 

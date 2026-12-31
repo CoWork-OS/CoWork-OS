@@ -61,7 +61,7 @@ export function ProtectedCredentialCard({ request, onDecline }: ProtectedCredent
         <div className="input-request-hint">
           The task calls it “{target.name}”. Only paste a key that is meant for{" "}
           {target.destinations.length === 1 ? "this site" : "these sites"}: it can't be sent
-          anywhere else. CoWork keeps it in its protected vault and asks you before each use; the
+          anywhere else. CoWork OS keeps it in its protected vault and asks you before each use; the
           agent never sees it. Never paste a secret into the chat.
         </div>
         {canSave ? (
@@ -85,7 +85,7 @@ export function ProtectedCredentialCard({ request, onDecline }: ProtectedCredent
             />
           </form>
         ) : (
-          <div className="input-request-hint">Add it from the CoWork desktop app.</div>
+          <div className="input-request-hint">Add it from the CoWork OS desktop app.</div>
         )}
         {error && (
           <div className="input-request-hint protected-credential-error" role="alert">

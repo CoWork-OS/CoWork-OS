@@ -505,7 +505,7 @@ function parse(json: string): unknown {
 const unclear = (what: string) =>
   fail(
     "unclear",
-    `GitHub didn't answer, so CoWork can't tell whether your ${what} arrived. Look on GitHub before you send it again.`,
+    `GitHub didn't answer, so CoWork OS can't tell whether your ${what} arrived. Look on GitHub before you send it again.`,
   );
 
 /** GitHub can still take what it was sent after it was looked for, so the next try looks again. */

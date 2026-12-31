@@ -48,7 +48,7 @@
         "hardcoded secrets"
       ],
       "useWhen": "Use when the user asks whether code is secure, asks to find vulnerabilities in a file, function, change or codebase, or asks for a security audit, pen-test-style review or security findings report.",
-      "dontUseWhen": "Do not use for listing known-vulnerable dependency versions (use dependency-check), general PR review without a security focus (use code-review), CoWork's own app security settings, or design documents and threat models with no code to inspect.",
+      "dontUseWhen": "Do not use for listing known-vulnerable dependency versions (use dependency-check), general PR review without a security focus (use code-review), CoWork OS's own app security settings, or design documents and threat models with no code to inspect.",
       "outputs": "Advise mode: issues in the conversation with file:line traces, confirmed or needs-validation labels and fixes. Full audit: run.json, architecture.md, coverage-ledger.json, findings.json and REPORT.md in the task's artifact folder.",
       "successCriteria": "Every reported issue has a traced path from attacker input to sink in code that was read; full audits resolve every ledger unit, verify every candidate with an independent agent, and pass both checkers.",
       "expectedArtifacts": ["coverage-ledger.json", "findings.json", "REPORT.md"],
@@ -62,7 +62,7 @@
         "negative": [
           "Which of my npm dependencies have known CVEs?",
           "Review this pull request for readability and naming.",
-          "Turn on two-factor authentication for my CoWork account.",
+          "Turn on two-factor authentication for my CoWork OS account.",
           "Write a high-level security strategy for our company."
         ]
       }

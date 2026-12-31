@@ -417,7 +417,7 @@ export async function removeLinkedSource(
         tone: "success",
         text:
           source.kind === "git"
-            ? `Unlinked "${source.name}". CoWork's copy was deleted; the repository was not changed.`
+            ? `Unlinked "${source.name}". CoWork OS's copy was deleted; the repository was not changed.`
             : source.kind && isLinkedMemoryKeyKind(source.kind)
               ? `Unlinked "${source.name}". Its stored key was deleted; nothing in ${LINKED_MEMORY_KIND_LABELS[source.kind]} was changed.`
               : `Unlinked "${source.name}". Its files were not changed.`,

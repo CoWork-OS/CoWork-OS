@@ -148,7 +148,7 @@ export function buildCoworkAgentCard(input: AgentCardInput): AgentCard {
         {
           uri: TOOL_HINTS_EXTENSION_URI,
           description:
-            "How CoWork's tools behave: readOnly, destructive (null when not stated) and reversible (null when unknown) per tool, the cost class of each tool call, and the default model's price.",
+            "How CoWork OS's tools behave: readOnly, destructive (null when not stated) and reversible (null when unknown) per tool, the cost class of each tool call, and the default model's price.",
           required: false,
           params: {
             builtInTools: builtInToolHints(),

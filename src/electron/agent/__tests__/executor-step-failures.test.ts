@@ -2016,10 +2016,10 @@ describe("TaskExecutor executeStep failure handling", () => {
     const workspacePath = fs.mkdtempSync(path.join(os.tmpdir(), "cowork-exact-lines-"));
     try {
       const targetPath = path.join(workspacePath, "qa-roundtrip.txt");
-      fs.writeFileSync(targetPath, "CoWork task round-trip\n\nprofile-safe QA\n");
+      fs.writeFileSync(targetPath, "CoWork OS task round-trip\n\nprofile-safe QA\n");
       const stat = fs.statSync(targetPath);
       const originalPrompt =
-        "Use write_file to create qa-roundtrip.txt with exactly two lines: CoWork task round-trip, then profile-safe QA. Use read_file on the same path to verify it.";
+        "Use write_file to create qa-roundtrip.txt with exactly two lines: CoWork OS task round-trip, then profile-safe QA. Use read_file on the same path to verify it.";
       executor = createExecutorWithStubs([textResponse("OK")], {});
       (executor as Any).workspace.path = workspacePath;
       (executor as Any).task.prompt = originalPrompt;
@@ -2043,7 +2043,7 @@ describe("TaskExecutor executeStep failure handling", () => {
           {
             id: "create-file",
             description:
-              "Create qa-roundtrip.txt with exactly two lines: 'CoWork task round-trip' followed by a blank line, then 'profile-safe QA'.",
+              "Create qa-roundtrip.txt with exactly two lines: 'CoWork OS task round-trip' followed by a blank line, then 'profile-safe QA'.",
             status: "completed",
           },
           step,

@@ -40,7 +40,7 @@ export function createWorkspaceRemover(deps: WorkspaceRemovalDeps) {
     workspaceId: string,
   ): Promise<{ removed: true; tasks: number; memoryErrors: string[] }> => {
     const workspace = await workspaces.findById(workspaceId);
-    if (!workspace) throw new Error("This folder is no longer in CoWork.");
+    if (!workspace) throw new Error("This folder is no longer in CoWork OS.");
     if (workspace.isTemp || isTempWorkspaceId(workspace.id)) {
       throw new Error("The scratch workspace for work without a folder can't be removed.");
     }

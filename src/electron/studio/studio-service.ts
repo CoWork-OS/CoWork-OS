@@ -168,7 +168,7 @@ export class StudioService implements StudioPart {
     this.sessions = new StudioSessions({
       daemon: deps.daemon,
       startPersonTask: async (request, origin) => {
-        if (!this.startPersonTask) throw new Error("CoWork is still starting. Try again.");
+        if (!this.startPersonTask) throw new Error("CoWork OS is still starting. Try again.");
         return this.startPersonTask(request, origin);
       },
       assertAgentAccess: deps.assertAgentAccess,
@@ -278,7 +278,7 @@ export class StudioService implements StudioPart {
    * that failed are tried again: a rented machine that nobody watches goes on costing money.
    */
   start(): Promise<void> {
-    if (this.closing) return Promise.reject(new Error("CoWork is closing."));
+    if (this.closing) return Promise.reject(new Error("CoWork OS is closing."));
     const again =
       this.notStarted.length > 0 &&
       !this.startsNow &&

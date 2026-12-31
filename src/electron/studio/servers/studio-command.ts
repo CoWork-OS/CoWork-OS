@@ -53,7 +53,7 @@ Put text in single quotes. For longer text, or text with quotes in it, use stand
   The key light is too strong in s3.
   END
 
-Exit codes: 0 done, 1 CoWork said no, 2 the command was not understood, 3 no answer from CoWork.
+Exit codes: 0 done, 1 CoWork OS said no, 2 the command was not understood, 3 no answer from CoWork OS.
 `;
 
 const PROJECT_HELP = `studio: coordinate work in this project. The project owner uses @director.
@@ -128,7 +128,7 @@ class Mail(object):
             self.seat = load(os.path.join(SEAT, "seat.json"))
             self.root = os.path.join(SEAT, "turns", self.seat["turn"], "mail")
         except (OSError, ValueError, KeyError):
-            fail("This command works only while CoWork runs this agent.", 3)
+            fail("This command works only while CoWork OS runs this agent.", 3)
 
     def path(self, box, name=""):
         return os.path.join(self.root, box, name)
@@ -198,7 +198,7 @@ class Mail(object):
                 if found.get("ok"):
                     print(text)
                     sys.exit(0)
-                fail(text or "CoWork refused it.", 1)
+                fail(text or "CoWork OS refused it.", 1)
             now = time.time()
             if now - fresh > 2:
                 fresh = now
@@ -209,19 +209,19 @@ class Mail(object):
             if self.connected():
                 seen = now
             over = now >= deadline
-            # Once CoWork has taken it, it is being done, so there is an answer to wait for.
+            # Once CoWork OS has taken it, it is being done, so there is an answer to wait for.
             if not exists(self.path("taken", name)) and (over or now - seen >= grace):
                 if keep:
                     if exists(self.path("requests", name)):
-                        print("CoWork is not connected right now. Your message is kept and is "
+                        print("CoWork OS is not connected right now. Your message is kept and is "
                               "delivered as soon as it is back. Do not send it again.")
                         sys.exit(0)
                 elif remove(self.path("requests", name)):
                     remove(mark)
-                    fail("CoWork is not connected right now, so nothing was done. Go on with work "
+                    fail("CoWork OS is not connected right now, so nothing was done. Go on with work "
                          "that does not need the crew and try again later.", 3)
             elif over:
-                print("CoWork has it, but there is no answer yet. Do not repeat it. The answer is "
+                print("CoWork OS has it, but there is no answer yet. Do not repeat it. The answer is "
                       "shown the next time you use the studio command.")
                 sys.exit(0 if keep else 3)
             time.sleep(0.2)
@@ -470,4 +470,4 @@ export const STUDIO_COMMAND = studioCommand(true);
  * The briefing before it explains the command. `@STUDIO@` is replaced on the server.
  */
 export const STUDIO_NOTE = `---
-Written by CoWork: if your shell does not find the command \`studio\`, use its full path: @STUDIO@`;
+Written by CoWork OS: if your shell does not find the command \`studio\`, use its full path: @STUDIO@`;

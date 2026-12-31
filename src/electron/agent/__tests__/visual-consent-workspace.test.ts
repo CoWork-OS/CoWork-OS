@@ -184,7 +184,7 @@ describe("Always allow on a picture", () => {
     );
     expect(question.question).toContain(
       "Always allow covers all pictures and PDF pages that tasks in Home look at. " +
-        "Files outside the workspace can still ask first. Do you want CoWork to continue?",
+        "Files outside the workspace can still ask first. Do you want CoWork OS to continue?",
     );
   });
 });

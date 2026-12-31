@@ -16,11 +16,11 @@
     "batch": ["7a3ea33ce792576e"],
     "bird": ["07539ccce5ba372b", "1b6ac0ca70972249", "42b1236abc97d861", "6cb5202140d5b4f4"],
     "blogwatcher": ["1e113c53b51a7ea3", "6a1b214c9d20ea65", "9c6876bec0016638"],
-    "box": ["42c26dee0b7feee8", "a8da72958859ec1d"],
+    "box": ["0fdd1d2af6a0b496", "42c26dee0b7feee8", "a8da72958859ec1d"],
     "calendly": ["4c233a7a69aeb630", "a46e3af4a6701206"],
     "clean-imports": ["479ac7a5fe762893", "942e2e49723138e9", "f77aa92ac4fd7d7f"],
     "cli-anything": ["7d1bb8a9fc45becd"],
-    "cloud-gpu": ["02ade51039ffa817", "29dcf6a406ae5f69", "4329d6e71941e496"],
+    "cloud-gpu": ["02ade51039ffa817", "29dcf6a406ae5f69", "4329d6e71941e496", "5112e75fa61cff53"],
     "cloud-migration": ["58699f7b281fb0be", "7a3d95fe7b4d987c"],
     "code-review": ["157dfa6a554d62ca", "751842074d9e3ddd", "d9e9f0c655cf6365"],
     "code-reviewer": ["106091a753cd9346", "40a07093f7bacf4f", "cf1f94ff9fa2a97b"],
@@ -36,7 +36,7 @@
     "competitive-research": ["e7f33e591e12eafc", "e92ed9a833050edc"],
     "content-monitor": ["242821487f18e84f", "2c3d5b9f122592f1", "6420868319fd6bfd"],
     "convert-code": ["4fa215c82d42fb01", "5ecd32fc253e2f6a", "cce61e9552856b15"],
-    "cowork-multi-agent-research": ["7001b208333b6b59", "aea80e16e5648c6a"],
+    "cowork-multi-agent-research": ["7001b208333b6b59", "aea80e16e5648c6a", "ef7ff8092516980d"],
     "crypto-trading": ["3bc7d4e77febafa0", "acac17879c8341a3"],
     "dcf-valuation": ["7bc5402f5f68cabb", "90cb756612bce59a"],
     "debug-error": ["1f08149efdada2c8", "32472dc5c36c502c", "ffdf3c62d3030833"],
@@ -62,7 +62,7 @@
       "9d0479603e3d2026",
       "e9ff4b89ef06e094"
     ],
-    "game-md": ["5e9e933fd29cce78"],
+    "game-md": ["5e9e933fd29cce78", "645967c8f25dc2a5"],
     "game-performance": ["104189b3691b86a4", "4018bfb660d228d0"],
     "gemini": ["458c0ba58e67762e", "f4283ddf7e7a3d2a", "f5c3cf6007c82869"],
     "generate-readme": ["2ac2629d8860c370", "5c10586e547c0d80", "7671a7c9b31790aa"],
@@ -94,7 +94,7 @@
     "imagegen-frontend-web": ["53db6b839843be16"],
     "imsg": ["5c03bd43b44eb8ee", "7c2ebafb55fe2517", "e2e99ed95ff5a65d"],
     "ios-development": ["85b9810d87b2744c", "d5fa20d38621a279"],
-    "kami": ["7c65b82a86467e55", "b328dfc6859257a8"],
+    "kami": ["55ed0a59370106e7", "7c65b82a86467e55", "b328dfc6859257a8"],
     "karpathy-guidelines": [
       "59abf49883b2ddd4",
       "7526e03d690028b4",
@@ -134,7 +134,7 @@
       "e0d3f592466b64ed",
       "ff4ee461d5b02468"
     ],
-    "meshy-3d": ["6ce989686c4a81b7", "f5ef8e1f0ed3951f"],
+    "meshy-3d": ["1477d55bc830dbac", "6ce989686c4a81b7", "f5ef8e1f0ed3951f"],
     "model-usage": ["2356f21c3128491b", "81f10f1b391e7a18", "ee660c4a03eba091"],
     "moltbook": ["2c361da13d6d972c", "6c49dc2174da15bf"],
     "motion-editor": ["b8a6559555611c15"],
@@ -187,6 +187,7 @@
     "sag": ["8e891b6deeb596f6", "9f8038c93347f6de", "f80ec917f8b54809"],
     "screenshot-capture": ["fe97707676e7d867"],
     "security-audit": [
+      "31c217fa3e3dc35d",
       "38a68fa6a9cb937f",
       "83de1dc6e9705194",
       "8c189c08214e9443",
@@ -232,7 +233,7 @@
     "trello": ["2a001335102c7449", "897f9a8321cb665c", "ff122edbfc2f131f"],
     "twitter": ["aae8ef359aa8411d", "f1fdedced6488730"],
     "typesafe-ai": ["396066df5833d4f6"],
-    "unbroker": ["e83e38f2b270ab7e"],
+    "unbroker": ["b965fc066175ae6c", "e83e38f2b270ab7e"],
     "unity-development": ["b4ed8339b6540f24", "eddcd9e7152d1c7e"],
     "unreal-development": ["7adf95eefac81e5b", "bfd2d63ca096171b"],
     "usecase-booking-options": [
@@ -261,7 +262,7 @@
     "wacli": ["41825e1be9dfedc4", "42e8b3ca498911ee", "a97a911553bc2db8"],
     "weather": ["278965e2ec1b4562", "c7cf08709a098fc7", "d08cb6f0a8f6c0e8"],
     "web-scraper": ["bfc812cb3e5dbb70", "c02bcaa3e3b09beb", "ecc0592a0a5beb10", "f4742e4423b00f08"],
-    "webmcp": ["2e241559c2916405", "e8fb896fafcfb1a4"],
+    "webmcp": ["2e241559c2916405", "d3ebbc7121ecd84a", "e8fb896fafcfb1a4"],
     "write-tests": ["3217761b562c1a07", "6039706cca254222", "708dd4baa43b5fca"],
     "youtube": ["4596be8b4af7be91", "9b65d2e098120662"]
   }

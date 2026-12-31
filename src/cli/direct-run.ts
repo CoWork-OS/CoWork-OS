@@ -1350,7 +1350,7 @@ async function runLocalMetadataCommand(
           action === "show"
             ? formatPulsePreview(settings.preview)
             : [
-                `CoWork Pulse: ${
+                `CoWork OS Pulse: ${
                   settings.deletion.state === "pending"
                     ? "off; deletion pending"
                     : settings.enabled
@@ -2461,7 +2461,7 @@ async function restoreBackup(args: DirectRunArgs): Promise<number> {
   const input = args.output || args.prompt;
   if (!input) throw new Error("Usage: cowork backup restore <backup.json> [--dry-run] [--yes]");
   const parsed = JSON.parse(await fs.readFile(path.resolve(input), "utf8")) as Payload;
-  if (parsed.type !== "cowork_backup") throw new Error("Not a CoWork backup file.");
+  if (parsed.type !== "cowork_backup") throw new Error("Not a CoWork OS backup file.");
   const summary = {
     workspaces: Array.isArray(parsed.workspaces) ? parsed.workspaces.length : 0,
     tasks: Array.isArray(parsed.tasks) ? parsed.tasks.length : 0,
@@ -3693,7 +3693,7 @@ function formatDoctor(payload: Record<string, unknown>): string {
     ? (payload.configuredProviders as Array<{ name?: string; type?: string }>)
     : [];
   return [
-    "CoWork CLI doctor",
+    "CoWork OS CLI doctor",
     "- runtime: local direct runner",
     "- control plane: not required for local CLI",
     `- cwd: ${payload.cwd || process.cwd()}`,

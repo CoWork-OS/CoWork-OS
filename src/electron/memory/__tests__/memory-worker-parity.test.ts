@@ -149,7 +149,7 @@ describe("memory domain on the host and in the database worker", () => {
     );
     const org = await kg.upsertEntity(
       "ws",
-      { entityType: "organization", name: "CoWork" },
+      { entityType: "organization", name: "CoWork OS" },
       "agent",
     );
     const edge = await kg.createEdgeChecked(

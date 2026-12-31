@@ -1987,7 +1987,7 @@ export class ShellTools {
       // Models trained on Codex reach for its `apply_patch` shell helper; CoWork has no
       // such tool, so point them at the file tools that do exist.
       const remediation =
-        "Tool protocol violation: run_command cannot invoke apply_patch, and CoWork has no apply_patch tool. " +
+        "Tool protocol violation: run_command cannot invoke apply_patch, and CoWork OS has no apply_patch tool. " +
         "Use edit_file to change an existing file or write_file to create or replace one.";
       this.daemon.logEvent(this.taskId, "tool_protocol_violation", {
         tool: "run_command",

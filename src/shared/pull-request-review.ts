@@ -376,7 +376,7 @@ export const accountIn = (answer: unknown): string =>
 /** Why nothing may be sent as `shown`, the account the person saw, now that `active` is used. */
 export function accountProblem(shown: string, active: string, on?: OnHost): string | undefined {
   const { name } = hostWords(on);
-  if (!shown || !active) return `CoWork couldn't read which ${name} account is active.`;
+  if (!shown || !active) return `CoWork OS couldn't read which ${name} account is active.`;
   return shown === active
     ? undefined
     : `The active ${name} account is now ${active}, not ${shown}.`;

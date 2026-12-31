@@ -1,8 +1,8 @@
 {
   "name": "cowork-shortcuts-pack",
-  "displayName": "CoWork Shortcuts",
+  "displayName": "CoWork OS Shortcuts",
   "version": "0.1.0",
-  "description": "Bundled workflow shortcuts inspired by common CoWork command patterns for files, research, email, calendar, reports, writing, and scheduled routines.",
+  "description": "Bundled workflow shortcuts inspired by common CoWork OS command patterns for files, research, email, calendar, reports, writing, and scheduled routines.",
   "type": "pack",
   "author": "CoWork OS",
   "keywords": ["shortcuts", "commands", "workflows", "automation"],
@@ -11,7 +11,7 @@
   "outcomeExamples": [
     "Trigger reusable workflow prompts from the message box with slash commands",
     "Run common file, research, email, calendar, writing, and report workflows by name",
-    "Discover practical CoWork shortcuts next to existing skills"
+    "Discover practical CoWork OS shortcuts next to existing skills"
   ],
   "tryAsking": [
     "/strategy Create a launch strategy for my new product",

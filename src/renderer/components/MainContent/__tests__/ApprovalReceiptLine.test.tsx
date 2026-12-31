@@ -12,7 +12,7 @@ const approved: ApprovalReceipt = {
   label: "Approved",
   subject: "git push origin main",
   subjectKind: "command",
-  detail: "CoWork wants to run a shell command.",
+  detail: "CoWork OS wants to run a shell command.",
   preview: { label: "Command", text: "git push origin main" },
 };
 
@@ -26,7 +26,7 @@ describe("ApprovalReceiptLine", () => {
     // The request stays behind the line until it is opened.
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("approval-receipt-detail");
-    expect(html).not.toContain("CoWork wants to run a shell command.");
+    expect(html).not.toContain("CoWork OS wants to run a shell command.");
   });
 
   it("leaves the command to its own row when that row comes next", () => {

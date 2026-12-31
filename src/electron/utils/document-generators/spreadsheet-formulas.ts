@@ -557,7 +557,7 @@ export function computeWorkbookFormulaResults(
       }
       case "call": {
         const fn = FUNCTIONS[node.name];
-        if (!fn) throw new UnsupportedFormula(`${node.name} is not evaluated by CoWork`);
+        if (!fn) throw new UnsupportedFormula(`${node.name} is not evaluated by CoWork OS`);
         return fn(node.args.map((arg) => evaluate(arg, sheet)));
       }
     }
@@ -642,7 +642,7 @@ export function summarizeFormulaReport(report: FormulaComputationReport): {
     ...(report.uncached.length > 0
       ? {
           warning:
-            `${report.uncached.length} formula cell(s) have no saved result because CoWork ` +
+            `${report.uncached.length} formula cell(s) have no saved result because CoWork OS ` +
             "cannot evaluate them (see formulas.uncached). They stay live and Excel calculates " +
             "them when the file is opened, but previews that do not recalculate show the formula.",
         }

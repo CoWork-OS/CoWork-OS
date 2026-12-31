@@ -2360,7 +2360,7 @@ export class ToolRegistry {
       allTools.push({
         name: "manage_connector_events",
         description:
-          "Discover MCP Events and ask CoWork to watch one. A matching event can continue this task with saved instructions or start a new task. Use unsubscribe to stop monitoring.",
+          "Discover MCP Events and ask CoWork OS to watch one. A matching event can continue this task with saved instructions or start a new task. Use unsubscribe to stop monitoring.",
         input_schema: {
           type: "object",
           properties: {
@@ -6311,7 +6311,7 @@ Studio project team
 - Use studio_job_start, studio_job_status and studio_job_stop for authorized Linux jobs.`
           : `
 
-Film crew (you are one of several agents working on a film in CoWork's Studio):
+Film crew (you are one of several agents working on a film in CoWork OS's Studio):
 - studio_status, studio_inbox: See the film, the shots and the crew, and read messages for you, at the start of a turn
 - studio_send / studio_wait: Write to other agents or the director, and wait for an answer you need
 - studio_claim / studio_release: Reserve a shot, a file or this computer's graphics card before you work on it
@@ -17403,7 +17403,7 @@ ${skillDescriptions}`;
         description:
           "Set or change the assistant's name. Use this when the user wants to give you a name, rename you, or asks " +
           '"what should I call you?" The name will be remembered and used in all future interactions. ' +
-          'Default name is "CoWork" if not customized.',
+          'Default name is "CoWork OS" if not customized.',
         input_schema: {
           type: "object",
           properties: {
@@ -17578,7 +17578,7 @@ ${skillDescriptions}`;
       {
         name: "acp_discover",
         description:
-          "Discover ACP/A2A agents that CoWork can delegate work to. Use this before selecting acp_agent_id for spawn_agent or orchestrate_agents.",
+          "Discover ACP/A2A agents that CoWork OS can delegate work to. Use this before selecting acp_agent_id for spawn_agent or orchestrate_agents.",
         input_schema: {
           type: "object",
           properties: {
@@ -17642,7 +17642,7 @@ ${skillDescriptions}`;
             acp_agent_id: {
               type: "string",
               description:
-                "Optional ACP agent ID returned by acp_discover. When provided, CoWork routes the task to that ACP/A2A agent instead of picking a generic sub-agent.",
+                "Optional ACP agent ID returned by acp_discover. When provided, CoWork OS routes the task to that ACP/A2A agent instead of picking a generic sub-agent.",
             },
             personality: {
               type: "string",
@@ -17667,7 +17667,7 @@ ${skillDescriptions}`;
               type: "string",
               enum: ["native", "acpx"],
               description:
-                'Execution runtime for the spawned agent. "native" uses CoWork\'s built-in executor, "acpx" proposes a specific external runtime_agent (each a CLI the user installed) and asks the user to review the brief. Use only for an explicitly requested external handoff. Do not send secrets or unrelated context.',
+                'Execution runtime for the spawned agent. "native" uses CoWork OS\'s built-in executor, "acpx" proposes a specific external runtime_agent (each a CLI the user installed) and asks the user to review the brief. Use only for an explicitly requested external handoff. Do not send secrets or unrelated context.',
             },
             runtime_agent: {
               type: "string",

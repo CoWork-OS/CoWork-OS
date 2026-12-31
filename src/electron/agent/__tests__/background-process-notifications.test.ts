@@ -69,7 +69,7 @@ describe("background completion delivery eligibility", () => {
       message("m2", { kind: "system", fromSeatId: null, body: "The render ended." }),
     ];
     const notice = parseRuntimeNoticeMessage(formatMessages("s-cam", several, names));
-    expect(notice?.summary).toBe("2 messages from @light, CoWork Studio.");
+    expect(notice?.summary).toBe("2 messages from @light, CoWork OS Studio.");
     expect(notice?.details).not.toContain("**Director:**");
     expect(parseRuntimeNoticeMessage(`${one.split("\n")[0]}\n\ncut off`)).toBeNull();
   });

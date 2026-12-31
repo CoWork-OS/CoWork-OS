@@ -48,7 +48,7 @@ describe("channel reply context", () => {
     const reply = [
       "Sure",
       "",
-      "On Mon, Oct 20, 2026 at 9:00 AM CoWork <bot@example.com> wrote:",
+      "On Mon, Oct 20, 2026 at 9:00 AM CoWork OS <bot@example.com> wrote:",
       `> ${RULE_REQUEST}`,
       "> Reply to confirm.",
     ].join("\n");

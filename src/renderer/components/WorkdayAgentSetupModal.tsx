@@ -30,6 +30,7 @@ import {
   type NewSkillForm,
   type WorkdayAdminDisplay,
 } from "./workday-agent-setup-model";
+import { currentAssistantName, PRODUCT_NAME } from "../../shared/product-name";
 
 interface Props {
   serverId: string;
@@ -99,7 +100,9 @@ export function WorkdayAgentSetupModal({
         );
         setSelected(index >= 0 ? String(index) : NEW_AGENT);
       } else if (!draft) {
-        const first = listed.agents.find((agent) => agent.name === "CoWork") ?? listed.agents[0];
+        const first =
+          listed.agents.find((agent) => currentAssistantName(agent.name) === PRODUCT_NAME) ??
+          listed.agents[0];
         selectAgent(first ? String(listed.agents.indexOf(first)) : NEW_AGENT, listed.agents);
       }
     } catch (failure: Any) {
@@ -654,7 +657,7 @@ export function WorkdayAgentSetupModal({
 
               {approvalTools.length > 0 && (
                 <p className="settings-hint">
-                  CoWork asks for approval before running tools that change Workday data:{" "}
+                  CoWork OS asks for approval before running tools that change Workday data:{" "}
                   {approvalTools.map((tool) => tool.toolName).join(", ")}.
                 </p>
               )}

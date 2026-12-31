@@ -796,13 +796,15 @@ export class RentalService implements RentalPort, StudioPart {
           if (unchecked?.length)
             described.push({
               id: "files",
-              name: "CoWork cannot check all project folders on this machine. Review its disk before ending it.",
+              name: "CoWork OS cannot check all project folders on this machine. Review its disk before ending it.",
             });
           return described;
         },
         (error) => {
           log.warn("The files on a rented machine could not be compared:", error);
-          return [{ id: "files", name: "The files on the machine; CoWork can't look at them now" }];
+          return [
+            { id: "files", name: "The files on the machine; CoWork OS can't look at them now" },
+          ];
         },
       );
       const [jobs, active] = await Promise.all([
@@ -813,7 +815,7 @@ export class RentalService implements RentalPort, StudioPart {
         this.deps
           .activeOn(machineId)
           .catch(() => [
-            { id: "activity", name: "CoWork can't check other work on this machine right now" },
+            { id: "activity", name: "CoWork OS can't check other work on this machine right now" },
           ]),
       ]);
       if (before) {
@@ -843,7 +845,7 @@ export class RentalService implements RentalPort, StudioPart {
       if (rental.recovered && !left.some(({ id }) => id === "files")) {
         lost.unsaved.push({
           id: "files",
-          name: "CoWork cannot check every previous folder on this recovered machine. Review its disk before ending it.",
+          name: "CoWork OS cannot check every previous folder on this recovered machine. Review its disk before ending it.",
           missing: 0,
         });
       }
@@ -852,7 +854,7 @@ export class RentalService implements RentalPort, StudioPart {
       // was possible, not that Studio knows this disk is empty.
       lost.unsaved.push({
         id: "files",
-        name: "CoWork cannot check files or running jobs until this recovered machine connects.",
+        name: "CoWork OS cannot check files or running jobs until this recovered machine connects.",
         missing: 0,
       });
     }
@@ -969,7 +971,7 @@ export class RentalService implements RentalPort, StudioPart {
       // Not knowing stops a countdown that runs.
       verdict = await this.judge(rental).catch((error) => {
         log.warn("Whether a machine's work is done could not be read:", error);
-        return { why: "CoWork can't tell whether its work is done." };
+        return { why: "CoWork OS can't tell whether its work is done." };
       });
     }
     const countdown = this.countdowns.get(id);
@@ -1026,7 +1028,8 @@ export class RentalService implements RentalPort, StudioPart {
     if (here.some((job) => job.endedAt === undefined)) return "working";
     if (unsaved.length > 0) return { why: `Not all frames of ${unsaved[0].name} are here.` };
     const saved = here.filter((job) => job.frames && job.sync.state === "verified");
-    if (saved.length === 0) return { why: "No render whose frames CoWork copies has run on it." };
+    if (saved.length === 0)
+      return { why: "No render whose frames CoWork OS copies has run on it." };
     // An agent's trial that belongs to no shot says nothing about how much there is to do.
     if (!saved.some((job) => job.seatId === null || job.shotId !== null)) {
       return { why: "Only renders of agents that belong to no shot have run on it." };
@@ -1034,7 +1037,7 @@ export class RentalService implements RentalPort, StudioPart {
     const missing = await this.unfinishedShot(saved, machineId);
     if (missing) return { why: missing };
     if (!(await this.isAtRest(machineId))) {
-      return { why: "CoWork can't tell whether something still works there." };
+      return { why: "CoWork OS can't tell whether something still works there." };
     }
     return "done";
   }
@@ -1094,14 +1097,14 @@ export class RentalService implements RentalPort, StudioPart {
     try {
       const { files, unchecked } = await this.deps.leftOn(machineId);
       if (unchecked?.length)
-        return { why: "CoWork cannot check all project folders on this machine." };
+        return { why: "CoWork OS cannot check all project folders on this machine." };
       const [left] = describeLeft(files);
       const { unsaved } = await this.deps.unfinishedOn(machineId);
       if (unsaved.length > 0) why = `Not all frames of ${unsaved[0].name} are here any more.`;
       else if (left) why = `${left.name}.`;
     } catch (error) {
       log.warn("A machine that could end could not be looked through:", error);
-      why = "CoWork can't compare its files with the ones here.";
+      why = "CoWork OS can't compare its files with the ones here.";
     }
     if (why === undefined) {
       this.looks.delete(id);
@@ -1151,7 +1154,7 @@ export class RentalService implements RentalPort, StudioPart {
   private async rentNow(
     input: z.infer<typeof rentSchema>,
   ): Promise<{ rental: StudioRental } | { priceChanged: { hourlyUsd: number } }> {
-    if (this.stopping.signal.aborted) throw new Error("CoWork is closing.");
+    if (this.stopping.signal.aborted) throw new Error("CoWork OS is closing.");
     if (input.filmId) {
       const project = await this.deps.store.getFilm(input.filmId);
       if (!project || project.archivedAt !== undefined)
@@ -1189,7 +1192,7 @@ export class RentalService implements RentalPort, StudioPart {
       endsAt: start + Math.round(input.hours * 60 * MINUTE_MS),
     };
     await this.checkMonth(mayCostUsd(planned, provider.endsItself));
-    if (this.stopping.signal.aborted) throw new Error("CoWork is closing.");
+    if (this.stopping.signal.aborted) throw new Error("CoWork OS is closing.");
 
     const id = randomUUID();
     const tag = `cowork-${id.slice(0, 12)}`;
@@ -1285,10 +1288,10 @@ export class RentalService implements RentalPort, StudioPart {
     }));
     throw new Error(
       twin
-        ? `Another CoWork window is renting ${rental.name}. Nothing was rented here.`
+        ? `Another CoWork OS window is renting ${rental.name}. Nothing was rented here.`
         : committed === undefined
           ? "A recovered machine's hourly price is unknown. Nothing was rented here."
-          : "Another CoWork window just rented a machine, and this one would pass your monthly limit.",
+          : "Another CoWork OS window just rented a machine, and this one would pass your monthly limit.",
     );
   }
 
@@ -1329,7 +1332,7 @@ export class RentalService implements RentalPort, StudioPart {
     if (wanted.hours === undefined && wanted.capUsd === undefined) return this.updateNow(wanted);
     return this.budgetTurn(() =>
       this.planChanges.withLock(wanted.rentalId, async () => {
-        if (this.stopping.signal.aborted) throw new Error("CoWork is closing.");
+        if (this.stopping.signal.aborted) throw new Error("CoWork OS is closing.");
         await this.ledger.load();
         return this.updateNow(wanted);
       }),
@@ -1344,7 +1347,7 @@ export class RentalService implements RentalPort, StudioPart {
     }
     if (wanted.endWhenDone === true && rental.recovered)
       throw new Error(
-        "CoWork cannot check every previous folder on a recovered machine. Review the disk and end it manually.",
+        "CoWork OS cannot check every previous folder on a recovered machine. Review the disk and end it manually.",
       );
     if (wanted.endWhenDone === true && !(await this.canEndWhenDone(rental.filmId)))
       throw new Error(
@@ -1649,7 +1652,7 @@ export class RentalService implements RentalPort, StudioPart {
       await this.ledger.load();
     } catch {
       throw new Error(
-        "CoWork could not check which machines depend on this account. The key was not changed.",
+        "CoWork OS could not check which machines depend on this account. The key was not changed.",
       );
     }
     return this.ledger.open().filter((entry) => entry.rental.cloud === cloud);
@@ -1714,7 +1717,7 @@ export class RentalService implements RentalPort, StudioPart {
       );
       if (works) {
         throw new Error(
-          `CoWork is still looking for a machine with the present ${label} key. Try again in half an hour.`,
+          `CoWork OS is still looking for a machine with the present ${label} key. Try again in half an hour.`,
         );
       }
     }
@@ -1724,7 +1727,7 @@ export class RentalService implements RentalPort, StudioPart {
     const open = await this.rentalsUsingAccount(cloud);
     if (open.length > 0) {
       throw new Error(
-        `End ${open.map((entry) => entry.rental.name).join(", ")} first. Without the key CoWork can neither watch nor end it.`,
+        `End ${open.map((entry) => entry.rental.name).join(", ")} first. Without the key CoWork OS can neither watch nor end it.`,
       );
     }
     this.deps.keyStore.remove(cloud);
@@ -1753,7 +1756,7 @@ export class RentalService implements RentalPort, StudioPart {
     const machine = this.deps.settings.get(machineId);
     if (!machine) throw new Error("That GPU machine is no longer in the list.");
     if (this.ledger.open().some(({ rental }) => rental.machineId === machineId)) {
-      throw new Error(`CoWork rented ${machine.name} and follows its address by itself.`);
+      throw new Error(`CoWork OS rented ${machine.name} and follows its address by itself.`);
     }
     return machine;
   }
@@ -1831,7 +1834,7 @@ export class RentalService implements RentalPort, StudioPart {
     if (!instance || instance.phase !== "active" || !instance.address) {
       throw new Error("This machine is not running any more, or not yet. Look again.");
     }
-    if (tagOf(instance)) throw new Error("CoWork rented this machine and lists it by itself.");
+    if (tagOf(instance)) throw new Error("CoWork OS rented this machine and lists it by itself.");
     // Read again: Settings may have changed it while the provider was asked.
     const { hostKey: _old, ...kept } = this.requireAdded(machineId);
     const { host, port, user } = instance.address;

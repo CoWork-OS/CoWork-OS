@@ -5,7 +5,7 @@ export const heldAfterRestartMessage = (name: string): string =>
 export const HELD_AFTER_RESTART_MESSAGE = heldAfterRestartMessage("Claude Code");
 
 export const CONTINUE_AFTER_RESTART_PROMPT =
-  "CoWork was closed while you were working, which cut you off. Continue from where you left off. " +
+  "CoWork OS was closed while you were working, which cut you off. Continue from where you left off. " +
   "A command that was running may be half done, so check its result before you run it again.";
 
 /** The last message is repeated because it may have been sent just before the app closed. */

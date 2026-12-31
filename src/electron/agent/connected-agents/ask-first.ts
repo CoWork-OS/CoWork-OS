@@ -118,7 +118,7 @@ async function readRules(
   if (!isRecord(settings)) {
     throw connectedAgentErrors.cannotAskFirst(
       name,
-      "CoWork could not read which actions its settings forbid. Check that OpenCode starts in a terminal, or choose Full access.",
+      "CoWork OS could not read which actions its settings forbid. Check that OpenCode starts in a terminal, or choose Full access.",
     );
   }
   const own = text(settings.default_agent) || "build";
@@ -152,7 +152,7 @@ export async function askFirstStart(
   if (!isRecord(given) || (env.OPENCODE_CONFIG_CONTENT && Object.keys(given).length === 0)) {
     throw connectedAgentErrors.cannotAskFirst(
       name,
-      "CoWork can't read its variable OPENCODE_CONFIG_CONTENT. Write it as plain JSON, or remove it.",
+      "CoWork OS can't read its variable OPENCODE_CONFIG_CONTENT. Write it as plain JSON, or remove it.",
     );
   }
   // A project could bring tools and plugins, which are code that runs without asking.
@@ -179,7 +179,7 @@ export async function askFirstStart(
       ...(isRecord(given.agent) ? given.agent : {}),
       [profile]: {
         mode: "primary",
-        description: "Asks CoWork before every change.",
+        description: "Asks CoWork OS before every change.",
         permission: endingWith(own, RULES),
       },
     },
@@ -198,7 +198,7 @@ export async function askFirstStart(
 export function askFirstVersionProblem(version: string | undefined): string | undefined {
   const [, major, minor] = /^v?(\d+)\.(\d+)\./.exec(version ?? "") ?? [];
   if (Number(major) === 1 && Number(minor) >= 18) return undefined;
-  return `CoWork knows how to make it ask in version 1.18 and later 1.x versions, not in ${version || "one without a number"}. Update it, or choose Full access.`;
+  return `CoWork OS knows how to make it ask in version 1.18 and later 1.x versions, not in ${version || "one without a number"}. Update it, or choose Full access.`;
 }
 
 export interface SessionMode {

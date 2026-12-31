@@ -139,7 +139,7 @@ export class NumbatRecordIngestor {
             taskId,
             level: "error",
             code: "record_too_large",
-            message: "Numbat record exceeded the CoWork ingestion limit",
+            message: "Numbat record exceeded the CoWork OS ingestion limit",
           },
         });
         continue;

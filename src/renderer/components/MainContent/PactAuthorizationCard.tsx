@@ -117,8 +117,8 @@ export function PactAuthorizationCard({ request, onCancel }: PactAuthorizationCa
         )}
         <div className="input-request-hint">
           {view?.verificationOrigin
-            ? `The sign-in page is ${view.verificationOrigin}. CoWork never sees your password; you can uncheck any permission there.`
-            : "The sign-in happens on the business's own page. CoWork never sees your password."}
+            ? `The sign-in page is ${view.verificationOrigin}. CoWork OS never sees your password; you can uncheck any permission there.`
+            : "The sign-in happens on the business's own page. CoWork OS never sees your password."}
         </div>
         {userCode && (
           <div className="input-request-hint pact-authorization-code">

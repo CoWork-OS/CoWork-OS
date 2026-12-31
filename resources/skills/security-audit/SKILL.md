@@ -90,7 +90,7 @@ Before phase 1, settle these and record them in `run.json` (see
   `{artifactDir}/scratch/`. Never probe a deployed system, staging included. Without that
   consent, leads that need execution stay `needs_validation`.
 
-### How agents are used in CoWork
+### How agents are used in CoWork OS
 
 - **Delegation.** `orchestrate_agents` runs 2 to 8 tasks per call, three at a time. Use it for
   phase 1 and for hunter waves. Use `spawn_agent` with `wait: true` for a single reviewer or

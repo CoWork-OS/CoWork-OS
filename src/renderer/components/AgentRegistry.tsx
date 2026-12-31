@@ -109,8 +109,9 @@ export function AgentRegistry({
         </button>
       </div>
       <p className="settings-description">
-        The Agent Client Protocol project keeps a public list of agents. CoWork reads it only when
-        you ask, starts only programs you installed yourself, and has not tried the agents in it.
+        The Agent Client Protocol project keeps a public list of agents. CoWork OS reads it only
+        when you ask, starts only programs you installed yourself, and has not tried the agents in
+        it.
       </p>
       {error && (
         <p className="claude-code-warning" role="alert">

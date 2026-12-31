@@ -438,7 +438,7 @@ export class WorktreeManager {
   }
 
   private get reviewer() {
-    if (!this.host) throw new Error("Open this checkout in CoWork to verify its revision.");
+    if (!this.host) throw new Error("Open this checkout in CoWork OS to verify its revision.");
     return new WorktreeReview(this.host);
   }
 
@@ -1002,7 +1002,7 @@ export class WorktreeManager {
     const gitignorePath = path.join(storage, ".gitignore");
     try {
       if (!fs.existsSync(gitignorePath)) {
-        fs.writeFileSync(gitignorePath, "# Local CoWork checkout storage\n*\n", {
+        fs.writeFileSync(gitignorePath, "# Local CoWork OS checkout storage\n*\n", {
           encoding: "utf-8",
           flag: "wx",
         });

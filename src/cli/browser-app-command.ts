@@ -33,7 +33,7 @@ export function parseSignInLink(value: unknown): SignInLinkPayload {
     typeof record.appUrl !== "string" ||
     typeof record.expiresAt !== "number"
   ) {
-    throw new Error("The CoWork host did not return a sign-in link.");
+    throw new Error("The CoWork OS host did not return a sign-in link.");
   }
   return { url: record.url, appUrl: record.appUrl, expiresAt: record.expiresAt };
 }

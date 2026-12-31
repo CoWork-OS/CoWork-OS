@@ -211,7 +211,7 @@ export async function deleteKnowledgeItem(
 ): Promise<KnowledgeFlowResult> {
   if (
     !confirm(
-      "Forget this memory? CoWork stops using it right away, and its earlier versions are erased too.",
+      "Forget this memory? CoWork OS stops using it right away, and its earlier versions are erased too.",
     )
   ) {
     return { items, cancelled: true };
@@ -232,7 +232,7 @@ export async function addKnowledgeItem(
   draft: { content: string; kind: MemoryHubAddableKind; scope: "global" | "workspace" },
 ): Promise<KnowledgeFlowResult> {
   const content = draft.content.trim();
-  if (!content) return { items, error: "Type what CoWork should remember." };
+  if (!content) return { items, error: "Type what CoWork OS should remember." };
   try {
     const result = await api.addMemoryItem({ workspaceId, ...draft, content });
     if (!result.success) return { items, error: result.error };
@@ -242,12 +242,12 @@ export async function addKnowledgeItem(
       if (!result.ref) return { items };
       return {
         items,
-        notice: result.action === "reinforced" ? "CoWork already knew that." : "Memory added.",
+        notice: result.action === "reinforced" ? "CoWork OS already knew that." : "Memory added.",
       };
     }
     return {
       items: [added, ...items.filter((item) => item.id !== added.id)],
-      notice: result.action === "reinforced" ? "CoWork already knew that." : "Memory added.",
+      notice: result.action === "reinforced" ? "CoWork OS already knew that." : "Memory added.",
     };
   } catch (error) {
     return { items, error: errorMessage(error, "Failed to add the memory.") };
@@ -263,7 +263,7 @@ export async function clearGlobalKnowledge(
   const count = items.filter((item) => item.scope === "global").length;
   if (
     !confirm(
-      `Clear all global memories${count ? ` (${count} shown)` : ""}? Facts CoWork knows about you in every workspace are erased. This cannot be undone.`,
+      `Clear all global memories${count ? ` (${count} shown)` : ""}? Facts CoWork OS knows about you in every workspace are erased. This cannot be undone.`,
     )
   ) {
     return { items, cancelled: true };
@@ -296,7 +296,7 @@ export function describePurgeCounts(counts: Record<string, number> | undefined):
     playbookEvidence: "playbook evidence rows",
     playbookEntries: "playbook entries",
     suggestions: "suggestions",
-    memoryItems: "facts (What CoWork knows)",
+    memoryItems: "facts (What CoWork OS knows)",
     pendingMemoryWrites: "pending memory writes",
   };
   return Object.entries(counts)

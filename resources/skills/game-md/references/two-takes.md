@@ -46,7 +46,7 @@ Name values the way the brief names them (score, lives, door open or shut), roun
 }
 ```
 
-Use `hold_ms` for movement and charged actions, short presses for taps, and finish with `state`. Read `state` once before the first key as well: CoWork counts a take as played only when a state read after the input returns the game's state and, when there was an earlier read, that state changed. A page without `window.__coworkGame.state()` cannot prove a take this way, so add the hook or use the `browser_*` tools. A `state` action in the middle is also useful just before the Key choice.
+Use `hold_ms` for movement and charged actions, short presses for taps, and finish with `state`. Read `state` once before the first key as well: CoWork OS counts a take as played only when a state read after the input returns the game's state and, when there was an earlier read, that state changed. A page without `window.__coworkGame.state()` cannot prove a take this way, so add the hook or use the `browser_*` tools. A `state` action in the middle is also useful just before the Key choice.
 
 **Several web files.** Start a static file server bound to 127.0.0.1, then drive the page with the `browser_*` tools (navigate, press, click, read). Stop the server when the takes are done.
 

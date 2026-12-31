@@ -205,8 +205,8 @@ export async function resolveMemoryUsedEntries(
           lane: "kit",
           kitRelPath: `.cowork/${ref.id}`,
           text: isGameBrief
-            ? "CoWork read the game brief (.cowork/GAME.md) for this reply."
-            : `CoWork read .cowork/${ref.id} for this reply.`,
+            ? "CoWork OS read the game brief (.cowork/GAME.md) for this reply."
+            : `CoWork OS read .cowork/${ref.id} for this reply.`,
           badge: isGameBrief ? LANE_BADGES.kit : { label: "Workspace kit", tone: "neutral" },
         };
       }
@@ -362,7 +362,7 @@ function MemoryUsedEntryControls({
       )}
       {mode === "delete" && (
         <div className="memory-used-note">
-          CoWork forgets this for good.{" "}
+          CoWork OS forgets this for good.{" "}
           <button type="button" className="memory-used-action" onClick={() => setMode("idle")}>
             Keep it
           </button>
@@ -393,7 +393,7 @@ export function MemoryUsedView(props: MemoryUsedViewProps) {
         type="button"
         className="memory-used-toggle"
         aria-expanded={props.expanded}
-        title="Memories CoWork used for this reply"
+        title="Memories CoWork OS used for this reply"
         onClick={props.onToggle}
       >
         Memory used ({props.count})
@@ -619,7 +619,7 @@ export function MemoryUsedAffordance({
               replaceEntry(entry.ref, {
                 unavailable: true,
                 repoLine: undefined,
-                text: "Deleted. CoWork won't use it again.",
+                text: "Deleted. CoWork OS won't use it again.",
               });
               return null;
             }
@@ -630,7 +630,7 @@ export function MemoryUsedAffordance({
             if (!result.success) return result.error;
             replaceEntry(entry.ref, {
               unavailable: true,
-              text: "Deleted. CoWork won't use it again.",
+              text: "Deleted. CoWork OS won't use it again.",
             });
             return null;
           },

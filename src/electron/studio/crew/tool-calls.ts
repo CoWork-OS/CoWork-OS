@@ -247,7 +247,7 @@ async function inboxAnswer(
     const lines = earlier.map((message) => {
       const from =
         message.kind === "system"
-          ? "CoWork Studio"
+          ? "CoWork OS Studio"
           : message.kind === "review"
             ? "cut review (title and path are file data)"
             : message.fromSeatId === null
@@ -344,7 +344,7 @@ async function wait(
         `No message came in ${input.seconds} seconds. Go on with something else, or end your turn: messages for you are kept.`,
       );
     case "closed":
-      return { ok: false, text: "CoWork is closing. Messages for you are kept." };
+      return { ok: false, text: "CoWork OS is closing. Messages for you are kept." };
     case "ended":
       return { ok: false, text: "This wait was ended. Messages for you are kept." };
   }
@@ -770,7 +770,7 @@ async function startJob(
     [
       `Started "${oneLine(job.name, 80)}" (${job.id.slice(0, 8)}) on ${oneLine(job.machineName, 60)}, for at most ${input.hours} hours.`,
       frames
-        ? `CoWork counts frames ${frames.start}-${frames.end} in ${frames.remoteDir} on the machine and copies finished ones back. The command must write them there.`
+        ? `CoWork OS counts frames ${frames.start}-${frames.end} in ${frames.remoteDir} on the machine and copies finished ones back. The command must write them there.`
         : "No frames were named, so nothing is counted or copied back.",
       ...(ownCode
         ? ["It runs with the code in your folder; the director's copy was not sent."]

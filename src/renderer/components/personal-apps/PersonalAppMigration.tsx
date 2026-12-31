@@ -86,8 +86,8 @@ export function PersonalAppMigration({ preview }: { preview: PersonalAppMigratio
       )}
       {overwrites && (
         <p>
-          Conversions, replacements, and clearing overwrite existing values. CoWork keeps the prior
-          values locally for recovery in History.
+          Conversions, replacements, and clearing overwrite existing values. CoWork OS keeps the
+          prior values locally for recovery in History.
         </p>
       )}
       {preview.fields.map((field) => {

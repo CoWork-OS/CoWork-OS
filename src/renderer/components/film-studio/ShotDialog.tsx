@@ -195,7 +195,7 @@ export function ShotDialog({
       <Field
         label="Folder of the frames"
         optional
-        hint="Below the film's folder, such as frames/s3. CoWork counts the frames in it."
+        hint="Below the film's folder, such as frames/s3. CoWork OS counts the frames in it."
       >
         {(control) => (
           <input

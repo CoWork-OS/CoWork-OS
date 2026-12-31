@@ -1,12 +1,12 @@
 # Proof Lab
 
-Enable **Proof Lab** in **Settings → Feature Packs** and use `/proof` in a workspace. Start with a mathematical question, provide an exact Lean statement and candidate, or name an existing case directory to resume. Proof Lab uses CoWork's agent orchestration to search for proofs and counterexamples. A check compares a candidate against the locked statement with Lean's kernel and the additional checkers selected by `lake comparator --paranoid`.
+Enable **Proof Lab** in **Settings → Feature Packs** and use `/proof` in a workspace. Start with a mathematical question, provide an exact Lean statement and candidate, or name an existing case directory to resume. Proof Lab uses CoWork OS's agent orchestration to search for proofs and counterexamples. A check compares a candidate against the locked statement with Lean's kernel and the additional checkers selected by `lake comparator --paranoid`.
 
 The verifier requires a non-root Linux environment with Node.js, Lean 4.35.0 on PATH, Git, and working bubblewrap. Use a dedicated verifier environment without sensitive mounts. The case and runner must be reachable by the workspace's command tools. Cases can be drafted on other hosts and transferred to a Linux worker for verification.
 
 ## Check an approved statement in Desktop
 
-Put the exact `Statement.lean` in the selected workspace or an existing case subdirectory. Review it and get its SHA-256 with `sha256sum Statement.lean`. Submit the digest and Lean profile in CoWork Desktop:
+Put the exact `Statement.lean` in the selected workspace or an existing case subdirectory. Review it and get its SHA-256 with `sha256sum Statement.lean`. Submit the digest and Lean profile in CoWork OS Desktop:
 
 ```text
 /proof --approved . core STATEMENT_SHA256
@@ -29,7 +29,7 @@ export COWORK_PROOF_MATHLIB_DIR="$HOME/proof-mathlib"
 node skills/proof-lab/scripts/proof.mjs lock /path/to/case mathlib
 ```
 
-Each check stages its own copy of the prepared dependencies before starting the sandbox. If a CoWork command profile filters inherited variables, set `COWORK_PROOF_MATHLIB_DIR` on the command itself using the operator-provided cache path.
+Each check stages its own copy of the prepared dependencies before starting the sandbox. If a CoWork OS command profile filters inherited variables, set `COWORK_PROOF_MATHLIB_DIR` on the command itself using the operator-provided cache path.
 
 ```sh
 COWORK_PROOF_MATHLIB_DIR=/path/to/prepared-cache \
@@ -69,7 +69,7 @@ Every attempt keeps a clean copy of its Lean project, the checker's log, and a J
 
 Use the verified Linux workspace from `/proof`. On Windows, run the verifier inside a configured WSL Linux distribution. On macOS, send the case to an operator-provided Linux workspace or local Linux VM. Keep the runner scripts together when moving them.
 
-Proof Lab uses CoWork's workers to explore proof and counterexample approaches in parallel. Give the research reviewer a different configured model when available. For a blind campaign use a fresh workspace and CoWork's network-denied researcher role. Use the isolated Lean and Python commands for experiments. Record approved, revised, and refuted research drafts by hash. Keep the original candidate files and the reasons that earlier attempts failed.
+Proof Lab uses CoWork OS's workers to explore proof and counterexample approaches in parallel. Give the research reviewer a different configured model when available. For a blind campaign use a fresh workspace and CoWork OS's network-denied researcher role. Use the isolated Lean and Python commands for experiments. Record approved, revised, and refuted research drafts by hash. Keep the original candidate files and the reasons that earlier attempts failed.
 
 The plan file records which obligations each lemma needs. Give each node an ID, a title, and optional `dependsOn` IDs. The main claim uses the ID `root`. Non-root nodes with an optional `claim` string containing complete `Statement.lean` source can be scaffolded. Already verified nodes keep their original definitions when the plan changes. If you revise a claim after scaffolding, use a new lemma ID. Proof Lab preserves the existing files and rejects receipts whose statement digest differs from the planned claim.
 

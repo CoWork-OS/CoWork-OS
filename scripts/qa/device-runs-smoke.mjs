@@ -616,7 +616,7 @@ export default async function run({ app, page, profile, seeded, shot, relaunch, 
         const choose = (options) => {
           const ext = options.filters[0].extensions[0];
           if (!["cwunlock", "cwrun"].includes(ext)) throw new Error("Unexpected dialog");
-          return path.join(dir, ext, "CoWork." + ext);
+          return path.join(dir, ext, "CoWork OS." + ext);
         };
         const confirm = dialog.showMessageBox;
         dialog.showMessageBox = async (...args) =>

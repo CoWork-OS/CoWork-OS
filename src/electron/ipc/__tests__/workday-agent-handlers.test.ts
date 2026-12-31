@@ -13,7 +13,7 @@ import { createWorkdayAgentIpcHandlers } from "../workday-agent-handlers";
 
 const WID = "3cf962648a6a10001482cdbe30920000";
 const agent = {
-  name: "CoWork",
+  name: "CoWork OS",
   description: "CoWork OS desktop agent",
   version: "1.0",
   skills: [
@@ -49,7 +49,7 @@ function setup() {
     search: vi.fn(async () => ({ resources: [], matched: 0 })),
     save: vi.fn(async () => ({
       status: "saved" as const,
-      name: "CoWork",
+      name: "CoWork OS",
       skills: ["time_off_balances"],
       toolCount: 1,
     })),

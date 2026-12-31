@@ -631,7 +631,7 @@ export function renderEventTitle(
         quirks: agentCtx.quirks,
       }
     : {
-        agentName: "CoWork",
+        agentName: "CoWork OS",
         userName: undefined,
         personality: "professional" as const,
         persona: undefined,

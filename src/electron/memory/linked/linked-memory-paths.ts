@@ -89,7 +89,7 @@ export async function linkedSourcePathProblem(
   for (const location of new Set([resolved, real])) {
     if (isProtectedFilesystemPath(location)) return "That location is protected by the system.";
     if (hasProtectedSegment(location))
-      return "That location holds version control or CoWork policy files.";
+      return "That location holds version control or CoWork OS policy files.";
   }
 
   if (kind === "markdown_file") {

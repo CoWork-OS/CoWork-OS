@@ -13,7 +13,7 @@ const BEL = String.fromCodePoint(0x07);
 function workspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
     id: "ws-1",
-    name: "CoWork",
+    name: "CoWork OS",
     path: "/Users/almarion/code/cowork",
     createdAt: 0,
     permissions: { read: true, write: true, delete: false, network: false, shell: true },

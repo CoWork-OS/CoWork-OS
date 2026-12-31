@@ -309,10 +309,10 @@ export function buildIssueReportUrl(
       "",
       ...shown.flatMap((error) => ["```", error.replace(/```/g, "'''"), "```", ""]),
       shown.length > 0
-        ? "(CoWork also copied the full diagnostics to your clipboard. You can replace this line with them.)"
-        : "(Replace this line: CoWork copied the diagnostics to your clipboard. Paste them here with Cmd+V or Ctrl+V, and check them before you submit.)",
+        ? "(CoWork OS also copied the full diagnostics to your clipboard. You can replace this line with them.)"
+        : "(Replace this line: CoWork OS copied the diagnostics to your clipboard. Paste them here with Cmd+V or Ctrl+V, and check them before you submit.)",
       "",
-      "## Filled in by CoWork",
+      "## Filled in by CoWork OS",
       "",
       ...details.filter(([, value]) => value).map(([label, value]) => `- ${label}: ${value}`),
       "",

@@ -141,11 +141,11 @@ describe("the loopback server", () => {
     const server = await serve();
     expect(await ask(server, "tools/list")).toEqual({
       type: "application/json",
-      body: '{"jsonrpc":"2.0","id":7,"result":{"tools":[{"name":"approve","description":"Ask the user of CoWork for permission.","inputSchema":{"type":"object","properties":{"tool_name":{"type":"string"},"input":{"type":"object"},"tool_use_id":{"type":"string"}},"required":["tool_name","input"]}}]}}',
+      body: '{"jsonrpc":"2.0","id":7,"result":{"tools":[{"name":"approve","description":"Ask the user of CoWork OS for permission.","inputSchema":{"type":"object","properties":{"tool_name":{"type":"string"},"input":{"type":"object"},"tool_use_id":{"type":"string"}},"required":["tool_name","input"]}}]}}',
     });
     const refused = await ask(server, "tools/call", { name: "studio_send", arguments: {} });
     expect(refused.body.replaceAll(": waiting\n\n", "")).toBe(
-      'event: message\ndata: {"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"{\\"behavior\\":\\"deny\\",\\"message\\":\\"CoWork could not read this request.\\"}"}]}}\n\n',
+      'event: message\ndata: {"jsonrpc":"2.0","id":7,"result":{"content":[{"type":"text","text":"{\\"behavior\\":\\"deny\\",\\"message\\":\\"CoWork OS could not read this request.\\"}"}]}}\n\n',
     );
   });
 

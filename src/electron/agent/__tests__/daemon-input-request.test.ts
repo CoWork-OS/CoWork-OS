@@ -749,7 +749,7 @@ describe("AgentDaemon calendar action card receipts", () => {
           {
             header: "Permission",
             id: "approval_decision",
-            question: "Create a Google Calendar event. Do you want CoWork to continue?",
+            question: "Create a Google Calendar event. Do you want CoWork OS to continue?",
             actionCard,
             options: [
               { label: "Deny", description: "Stop." },

@@ -84,8 +84,8 @@ describe("Claude Code settings", () => {
 
   it.each([
     [{ installed: false }, "not found"],
-    [{ supported: false, version: "2.0.0" }, "Version 2.0.0 is installed. CoWork needs"],
-    [{ signedIn: false, method: "none" as const }, "CoWork doesn't sign in for you"],
+    [{ supported: false, version: "2.0.0" }, "Version 2.0.0 is installed. CoWork OS needs"],
+    [{ signedIn: false, method: "none" as const }, "CoWork OS doesn't sign in for you"],
     [{ problem: "sign_in_unreadable" as const, signedIn: false }, "did not say"],
     [{ problem: "version_unreadable" as const, supported: false }, "did not report its version"],
     [{}, "Signed in with: Your Claude account"],
@@ -128,7 +128,7 @@ describe("Claude Code plan limits", () => {
     expect(markup).toContain("4 minutes ago, at ");
     expect(markup).toContain("can run out sooner here than in a terminal");
     expect(markup).toContain("Your use since then is not included");
-    expect(markup).toContain("also outside CoWork");
+    expect(markup).toContain("also outside CoWork OS");
   });
 
   it("shows no old percentage for a limit that has reset since", () => {
@@ -141,7 +141,7 @@ describe("Claude Code plan limits", () => {
 
   it("says when a limit could not be read, also at the ring", () => {
     const limits = { ...available, unreadable: 1 };
-    expect(view(limits)).toContain("reported 1 more limit that CoWork can");
+    expect(view(limits)).toContain("reported 1 more limit that CoWork OS can");
     expect(summarizeClaudeCodeLimits(limits, NOW)?.text).toContain(
       "another limit could not be read",
     );
@@ -167,7 +167,7 @@ describe("Claude Code plan limits", () => {
     const markup = view({ ...available, failedAt: NOW - 60_000, retryAt: NOW + 60_000 });
     expect(markup).toContain("42% used");
     expect(markup).toMatch(/The last refresh, at [^<]*, failed/);
-    expect(markup).toContain("CoWork tries again after");
+    expect(markup).toContain("CoWork OS tries again after");
   });
 
   it("warns when a limit is reached or extra usage is billed", () => {

@@ -12,24 +12,25 @@ export const tray = defineMessages("tray", {
   menuBarIcon: "Show menu bar icon",
   trayIcon: "Show system tray icon",
   "iconHint.mac":
-    "Adds the CoWork leopard to the menu bar, with your channels, workspaces and a quick task. Quick Task works without it.",
+    "Adds the CoWork OS leopard to the menu bar, with your channels, workspaces and a quick task. Quick Task works without it.",
   "iconHint.windows":
-    "Adds the CoWork leopard to the system tray, with your channels, workspaces and a quick task. Quick Task works without it.",
+    "Adds the CoWork OS leopard to the system tray, with your channels, workspaces and a quick task. Quick Task works without it.",
   "iconHint.linux":
-    "Adds the CoWork leopard to the system tray, with your channels, workspaces and a quick task. Quick Task works without it. GNOME shows it only with the AppIndicator extension, which Ubuntu includes.",
+    "Adds the CoWork OS leopard to the system tray, with your channels, workspaces and a quick task. Quick Task works without it. GNOME shows it only with the AppIndicator extension, which Ubuntu includes.",
   dockIcon: "Show Dock icon",
   dockIconHint:
     "Turn off to work from the menu bar only. The icon can still appear briefly when you open the app.",
-  dockIconHintLocked: "Stays on while the menu bar icon is off, so you can always reopen CoWork.",
+  dockIconHintLocked:
+    "Stays on while the menu bar icon is off, so you can always reopen CoWork OS.",
   startClosed: "Start with window closed",
   "startClosedHint.mac":
-    "CoWork starts in the background. Open its window from the menu bar or the Dock.",
+    "CoWork OS starts in the background. Open its window from the menu bar or the Dock.",
   "startClosedHint.windows":
-    "CoWork starts in the background. Open its window from the system tray.",
+    "CoWork OS starts in the background. Open its window from the system tray.",
   "startClosedHint.linux":
-    "CoWork starts in the background. Open its window from the system tray, or by opening CoWork again.",
+    "CoWork OS starts in the background. Open its window from the system tray, or by opening CoWork OS again.",
   closeHides: "Close button hides, does not quit",
-  closeHidesHint: "Closing the window keeps CoWork running in the background.",
+  closeHidesHint: "Closing the window keeps CoWork OS running in the background.",
   closeHidesHintLocked: "Needs the system tray icon, which is how you reopen a hidden window.",
   confirmQuit: "Ask before quitting while tasks run",
   confirmQuitHint: "Quitting stops any task that is still running.",
@@ -43,7 +44,7 @@ export const tray = defineMessages("tray", {
   completionHint:
     "For tasks you start. Scheduled tasks and bots have their own notification settings.",
   "completion.never": "Never",
-  "completion.unfocused": "When CoWork is in the background",
+  "completion.unfocused": "When CoWork OS is in the background",
   "completion.always": "Always",
   approvalAlerts: "Approval alerts",
   approvalAlertsHint:
@@ -64,8 +65,8 @@ export const tray = defineMessages("tray", {
     "Attaches a picture of the window, its title and page address to your message. Nothing is sent until you send the message. Needs Screen Recording permission.",
   dictation: "Dictate into any app with ⌃⇧Space",
   dictationHint:
-    "Press it, speak, and press it again: CoWork pastes what you said where your cursor is. Esc cancels. Your speech goes to the speech-to-text provider in Settings > Voice Mode, even when voice mode is off. Needs Microphone and Accessibility permission; without Accessibility the text is copied for you to paste.",
+    "Press it, speak, and press it again: CoWork OS pastes what you said where your cursor is. Esc cancels. Your speech goes to the speech-to-text provider in Settings > Voice Mode, even when voice mode is off. Needs Microphone and Accessibility permission; without Accessibility the text is copied for you to paste.",
   voiceTask: "Start or steer a session by voice with ⌃⇧Return",
   voiceTaskHint:
-    "Say what you want done. After 3 seconds (Esc cancels) CoWork starts a session in the background, in your most recent workspace; click the pill's “To:” chip to send your words to a running session instead. Spoken requests can't change CoWork's own settings or personality. Speech goes to the provider in Settings > Voice Mode. Needs Microphone permission.",
+    "Say what you want done. After 3 seconds (Esc cancels) CoWork OS starts a session in the background, in your most recent workspace; click the pill's “To:” chip to send your words to a running session instead. Spoken requests can't change CoWork OS's own settings or personality. Speech goes to the provider in Settings > Voice Mode. Needs Microphone permission.",
 });

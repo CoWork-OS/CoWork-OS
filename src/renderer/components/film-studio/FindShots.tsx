@@ -89,8 +89,8 @@ export function FoundShots({
   if (found.length === 0) {
     return (
       <EmptyState title="No numbered frames yet">
-        CoWork looks for folders with at least five files such as 0001.exr or shot_0001.png. You can
-        look again once something is drawn.
+        CoWork OS looks for folders with at least five files such as 0001.exr or shot_0001.png. You
+        can look again once something is drawn.
       </EmptyState>
     );
   }
@@ -167,7 +167,7 @@ export function FindShotsDialog({
       title="Find shots in the folder"
       description={
         state.found?.length
-          ? `CoWork found ${formatCount(state.found.length, "folder")} with numbered frames. Files stay where they are.`
+          ? `CoWork OS found ${formatCount(state.found.length, "folder")} with numbered frames. Files stay where they are.`
           : undefined
       }
       onClose={onClose}

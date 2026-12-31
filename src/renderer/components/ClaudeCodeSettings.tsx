@@ -32,7 +32,7 @@ export function describeClaudeCodeStatus(status: ClaudeCodeStatus): {
   }
   if (!status.supported) {
     return {
-      text: `Version ${status.version ?? "unknown"} is installed. CoWork needs ${CLAUDE_CODE_MIN_VERSION} or newer. Update Claude Code, then check again.`,
+      text: `Version ${status.version ?? "unknown"} is installed. CoWork OS needs ${CLAUDE_CODE_MIN_VERSION} or newer. Update Claude Code, then check again.`,
       tone: "action",
     };
   }
@@ -41,7 +41,7 @@ export function describeClaudeCodeStatus(status: ClaudeCodeStatus): {
   }
   if (!status.signedIn) {
     return {
-      text: `Version ${status.version} is installed but not signed in. CoWork doesn't sign in for you: run this command in your own terminal, then check again.`,
+      text: `Version ${status.version} is installed but not signed in. CoWork OS doesn't sign in for you: run this command in your own terminal, then check again.`,
       tone: "action",
     };
   }
@@ -84,7 +84,7 @@ export function ClaudeCodeAccountHelp() {
     <details className="claude-code-account">
       <summary>Change account or sign out</summary>
       <p className="settings-description">
-        CoWork can't sign you in or out. Run these commands in your own terminal. They change the
+        CoWork OS can't sign you in or out. Run these commands in your own terminal. They change the
         account for Claude Code everywhere on this computer, so let running sessions finish first.
       </p>
       <ol>
@@ -168,7 +168,7 @@ export function ClaudeCodeSettings() {
     return (
       <div className="settings-section">
         <h3>Claude Code</h3>
-        <p className="settings-description">Claude Code is set up in the CoWork desktop app.</p>
+        <p className="settings-description">Claude Code is set up in the CoWork OS desktop app.</p>
       </div>
     );
   }
@@ -198,7 +198,7 @@ export function ClaudeCodeSettings() {
       </ul>
       <p className="settings-description">
         <a href={DOCS_URL} target="_blank" rel="noreferrer">
-          What CoWork reads, asks and refuses
+          What CoWork OS reads, asks and refuses
         </a>
       </p>
 
@@ -229,7 +229,7 @@ export function ClaudeCodeSettings() {
               checked={accepted}
               onChange={(event) => setAccepted(event.target.checked)}
             />
-            <span>I have read this and want to use my own Claude Code in CoWork.</span>
+            <span>I have read this and want to use my own Claude Code in CoWork OS.</span>
           </label>
           <button
             type="button"

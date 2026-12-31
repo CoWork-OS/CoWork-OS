@@ -138,7 +138,7 @@ describeWithGit("MemoryRepoService", () => {
     expect(result).toMatchObject({ status: "written", path: "workspaces/billing-service.md" });
     expect(fs.existsSync(path.join(root, "workspaces/billing-service-2.md"))).toBe(false);
     expect(read("workspaces/billing-service.md")).toMatch(
-      /^# Billing service\n\n- CoWork workspace \[by: user; workspace: ws-1\]\n- Written by an older dream/,
+      /^# Billing service\n\n- CoWork OS workspace \[by: user; workspace: ws-1\]\n- Written by an older dream/,
     );
     expect(await service.workspaceFile("ws-1")).toBe("workspaces/billing-service.md");
   });

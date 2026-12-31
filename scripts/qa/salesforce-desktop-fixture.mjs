@@ -93,7 +93,7 @@ function checkRun() {
   );
   const routine = inspector
     .prepare(
-      "SELECT id,agent_config FROM tasks WHERE prompt LIKE '%You are running a saved CoWork Routine%' AND prompt LIKE '%Use Salesforce attention%' AND status='completed'",
+      "SELECT id,agent_config FROM tasks WHERE prompt LIKE '%You are running a saved CoWork OS Routine%' AND prompt LIKE '%Use Salesforce attention%' AND status='completed'",
     )
     .all();
   assert(

@@ -180,7 +180,7 @@ export class CodeEditors {
     const picked = await this.pick();
     const current = named ? picked.all.find((item) => item.spec.id === named) : picked.current;
     if (!current && named) throw new Error("That editor isn't installed on this computer.");
-    if (!current) throw new Error("CoWork found no code editor on this computer.");
+    if (!current) throw new Error("CoWork OS found no code editor on this computer.");
     const plan = launchPlan(current.spec, current.program, place, this.platform);
     try {
       await (this.deps.launch ?? launchProgram)(

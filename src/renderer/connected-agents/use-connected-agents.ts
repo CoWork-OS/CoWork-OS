@@ -166,10 +166,10 @@ export function describeAgentAccess(
 ): string {
   const access = connectedAgentAccessFor(profile, program);
   if (access === "ask") {
-    return `${name} asks you before every change, command and web page. Reading in the workspace doesn't ask. It runs outside CoWork's sandbox, so CoWork relies on it to ask.`;
+    return `${name} asks you before every change, command and web page. Reading in the workspace doesn't ask. It runs outside CoWork OS's sandbox, so CoWork OS relies on it to ask.`;
   }
   return access === "full"
-    ? `${name} changes files, runs commands and uses the network, and decides itself what to ask. CoWork's protected locations and blocked commands stay off limits for what it asks about.`
+    ? `${name} changes files, runs commands and uses the network, and decides itself what to ask. CoWork OS's protected locations and blocked commands stay off limits for what it asks about.`
     : connectedAgentAccessMessage(name, program);
 }
 

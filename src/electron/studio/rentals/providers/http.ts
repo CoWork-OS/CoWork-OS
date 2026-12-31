@@ -140,7 +140,7 @@ export class ProviderHttp {
 
   /** For an answer that arrived but doesn't have the promised shape. */
   unreadable(): ProviderError {
-    return new ProviderError("unavailable", `${this.label} sent an answer CoWork can't read.`);
+    return new ProviderError("unavailable", `${this.label} sent an answer CoWork OS can't read.`);
   }
 
   private waitTurn(): Promise<void> {

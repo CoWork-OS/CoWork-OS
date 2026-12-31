@@ -123,7 +123,7 @@ export class TurnMailbox {
         log.warn(`${request.tool} failed:`, error);
         this.deps.answer(name, {
           ok: false,
-          text: error instanceof Error ? error.message : "CoWork could not do it.",
+          text: error instanceof Error ? error.message : "CoWork OS could not do it.",
         });
       })
       .finally(() => {
@@ -164,7 +164,7 @@ export class TurnMailbox {
     await Promise.all([...this.running.values()].map((call) => call.done));
     await this.saved;
     // What was broken off by closing is not over; the turn is finished after the next start.
-    if (this.closed) throw new Error("CoWork is closing.");
+    if (this.closed) throw new Error("CoWork OS is closing.");
     await this.settleMessages(unread);
   }
 
@@ -246,7 +246,7 @@ export class TurnMailbox {
         ok: before.ok ?? false,
         text:
           before.text ??
-          "CoWork was closed while it did this, so it may be done or not. Look at studio status before you repeat it.",
+          "CoWork OS was closed while it did this, so it may be done or not. Look at studio status before you repeat it.",
       });
       return;
     }
@@ -279,7 +279,7 @@ export class TurnMailbox {
       log.warn(`${request.tool} failed:`, error);
       result = {
         ok: false,
-        text: error instanceof Error ? error.message : "CoWork could not do it.",
+        text: error instanceof Error ? error.message : "CoWork OS could not do it.",
       };
     }
     // An answer that says "cancelled" because CoWork closes must not be the last word.

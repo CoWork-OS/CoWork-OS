@@ -1,6 +1,6 @@
 {
   "id": "cowork-multi-agent-research",
-  "name": "CoWork Multi-Agent Research",
+  "name": "CoWork OS Multi-Agent Research",
   "description": "Multi-agent system research agent for CoWork OS. Use when: researching multi-agent papers, frameworks, production case studies; maintaining a research queue; producing CoWork OS applicability analysis and implementation recommendations. Triggers: 'multi-agent research', 'research multi-agent systems', 'multi-agent papers', 'agent orchestration research', 'CoWork OS research'.",
   "icon": "🔬",
   "category": "Research",

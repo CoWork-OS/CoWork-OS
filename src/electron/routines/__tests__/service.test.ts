@@ -413,7 +413,7 @@ describeWithSqlite("RoutineService", () => {
     });
     await routineService.runNow(marked.id);
     expect(JSON.stringify(createTask.mock.calls[0]?.[0])).toContain(
-      "You are running a saved CoWork Routine.",
+      "You are running a saved CoWork OS Routine.",
     );
   });
 

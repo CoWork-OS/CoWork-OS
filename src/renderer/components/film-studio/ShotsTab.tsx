@@ -139,7 +139,7 @@ export function ShotsTab({ page, selectedShotId, onSelect, onRender }: ShotsTabP
             </>
           }
         >
-          A shot is a range of numbered frames. CoWork counts what is finished in its folder.
+          A shot is a range of numbered frames. CoWork OS counts what is finished in its folder.
         </EmptyState>
       ) : (
         <div ref={ref} className="fs-shots" data-split={split}>

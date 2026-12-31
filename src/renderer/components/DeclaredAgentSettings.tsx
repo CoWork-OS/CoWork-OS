@@ -76,12 +76,12 @@ export function DeclaredAgentSettingsGroup({
     <div className="settings-group">
       <h3 className="settings-label">Agent identity</h3>
       <p className="settings-description">
-        How CoWork identifies itself on the requests it makes for you (web fetch, HTTP requests and
-        pages it opens). Your own browsing is not changed.
+        How CoWork OS identifies itself on the requests it makes for you (web fetch, HTTP requests
+        and pages it opens). Your own browsing is not changed.
       </p>
       <div className="settings-field browser-settings-toggle-row">
         <div>
-          <span className="settings-label">Identify CoWork as an agent</span>
+          <span className="settings-label">Identify CoWork OS as an agent</span>
           <p className="settings-description">
             Sends a CoWork-OS user agent instead of a browser&apos;s, and signs each https request
             with a key you publish (Web Bot Auth) when a key directory is set. Some sites block
@@ -91,7 +91,7 @@ export function DeclaredAgentSettingsGroup({
         <label className="settings-toggle">
           <input
             type="checkbox"
-            aria-label="Identify CoWork as an agent"
+            aria-label="Identify CoWork OS as an agent"
             checked={value.enabled}
             onChange={(event) => save({ enabled: event.target.checked })}
           />

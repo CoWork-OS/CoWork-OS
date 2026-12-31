@@ -8,7 +8,7 @@ import { SettingsBadge, SettingsRow } from "./SettingsRow";
  */
 
 export const GAME_BRIEF_ROW_HINT =
-  "A one-page brief for a game in this folder: its core loop, how to launch it and the two-take check. CoWork reads it on game tasks only. Paid generation asks you first whenever you can answer, and a spending figure in the brief never approves a call.";
+  "A one-page brief for a game in this folder: its core loop, how to launch it and the two-take check. CoWork OS reads it on game tasks only. Paid generation asks you first whenever you can answer, and a spending figure in the brief never approves a call.";
 
 export const GAME_BRIEF_BROWSER_HINT = "Set it up from the desktop app.";
 
@@ -20,9 +20,9 @@ export const GAME_BRIEF_SPEND_TITLE =
   "When someone can answer, every paid image, video, voice or costed connector call asks first, one call per approval. Unattended runs may only make paid calls that have a listed price and fit that service's per-task limit; everything else is refused. A figure in GAME.md is a note you wrote, never an approval.";
 
 const UNREADABLE_TITLES: Record<NonNullable<GameBriefStatus["unreadable"]>, string> = {
-  symlink: "GAME.md is a link to another file, so CoWork does not read it.",
-  too_large: "GAME.md is over 64 KB, so CoWork does not read it.",
-  error: "CoWork could not read GAME.md.",
+  symlink: "GAME.md is a link to another file, so CoWork OS does not read it.",
+  too_large: "GAME.md is over 64 KB, so CoWork OS does not read it.",
+  error: "CoWork OS could not read GAME.md.",
 };
 
 export interface GameBriefRowProps {
@@ -36,7 +36,7 @@ export interface GameBriefRowProps {
 function SummaryBadges({ summary }: { summary: GameBriefSummary }) {
   if (summary.kind === "guide") {
     return (
-      <span title="CoWork does not load a long guide as the brief. Keep the guide elsewhere and fill in the template here.">
+      <span title="CoWork OS does not load a long guide as the brief. Keep the guide elsewhere and fill in the template here.">
         <SettingsBadge tone="warning">Looks like a pasted guide</SettingsBadge>
       </span>
     );

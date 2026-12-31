@@ -96,7 +96,7 @@ export function ClaudeCodeLimitsView({
       {limits.unreadable ? (
         <p className="claude-code-warning">
           Claude Code reported {limits.unreadable} more{" "}
-          {limits.unreadable === 1 ? "limit" : "limits"} that CoWork can't read. Run /usage in
+          {limits.unreadable === 1 ? "limit" : "limits"} that CoWork OS can't read. Run /usage in
           Claude Code to see everything.
         </p>
       ) : null}
@@ -117,7 +117,7 @@ export function ClaudeCodeLimitsView({
       {limits.state === "unavailable" && (
         <p className="settings-description">
           {limits.stopped
-            ? "This version of Claude Code would use a model call to report its limits, so CoWork stopped asking."
+            ? "This version of Claude Code would use a model call to report its limits, so CoWork OS stopped asking."
             : "Claude Code did not report readable limits."}{" "}
           Run /usage in Claude Code to see them.
         </p>
@@ -131,13 +131,13 @@ export function ClaudeCodeLimitsView({
           {limits.checkedAt
             ? ` ${formatLimitAge(limits.checkedAt, now)}, at ${formatLimitTime(limits.checkedAt, now)}`
             : ""}
-          . Your use since then is not included. The figures cover all your use, also outside
-          CoWork.
+          . Your use since then is not included. The figures cover all your use, also outside CoWork
+          OS.
         </p>
       )}
       {limits.state === "available" && (
         <p className="settings-description">
-          Your 5-hour limit can run out sooner here than in a terminal. CoWork starts Claude Code
+          Your 5-hour limit can run out sooner here than in a terminal. CoWork OS starts Claude Code
           with <code>claude -p</code>, and people who compared the two measured about 1.5 to 2 times
           the use for the same work. Anthropic hasn't confirmed or explained it.{" "}
           <button
@@ -153,7 +153,7 @@ export function ClaudeCodeLimitsView({
         <p className="claude-code-warning" role="status">
           The last refresh, at {formatLimitTime(limits.failedAt, now)}, failed.
           {limits.retryAt !== undefined && limits.retryAt > now
-            ? ` CoWork tries again after ${formatLimitTime(limits.retryAt, now)}.`
+            ? ` CoWork OS tries again after ${formatLimitTime(limits.retryAt, now)}.`
             : ""}
         </p>
       )}

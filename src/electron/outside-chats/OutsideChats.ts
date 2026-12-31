@@ -220,7 +220,7 @@ export class OutsideChats {
           ? shown
           : [{ role: "user", text: `${title}\n\n${WITHOUT_MESSAGES}`, at: chat.updatedAt }],
       saved: {
-        message: `This session goes on with a ${agent?.name ?? "Claude Code"} chat from outside CoWork.`,
+        message: `This session goes on with a ${agent?.name ?? "Claude Code"} chat from outside CoWork OS.`,
         ...(agent
           ? { [CONNECTED_AGENT_SESSION_FIELD]: { id, agentId: agent.id, cwd, outside: true } }
           : { [CLAUDE_CODE_SESSION_FIELD]: { id, cwd, outside: true } }),

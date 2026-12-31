@@ -84,7 +84,7 @@ export const APPLICATION_OPERATION_TOOL: LLMTool = {
       request: {
         type: "object",
         description:
-          "Create request: idempotencyKey, capability, objective, input, resources; optional routeId, dependsOn, planRevision, supersedes, decision {reason,question}, constraints. Task/session/workspace are supplied by CoWork. For Android phone actions, omit resources to derive the exact selected-device reference from input.deviceId. For Photoshop creation, existing PSD editing and Excel operating plans, omit resources to derive exact source/output file references from input.",
+          "Create request: idempotencyKey, capability, objective, input, resources; optional routeId, dependsOn, planRevision, supersedes, decision {reason,question}, constraints. Task/session/workspace are supplied by CoWork OS. For Android phone actions, omit resources to derive the exact selected-device reference from input.deviceId. For Photoshop creation, existing PSD editing and Excel operating plans, omit resources to derive exact source/output file references from input.",
       },
     },
     required: ["action"],

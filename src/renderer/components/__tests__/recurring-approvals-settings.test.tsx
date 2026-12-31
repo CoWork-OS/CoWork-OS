@@ -136,7 +136,7 @@ describe("revokeRecurringApproval", () => {
     const revokeRecurringApprovalRule = vi.fn(async () => true);
     const api = { revokeRecurringApprovalRule };
     await expect(revokeRecurringApproval(api, "rule-1")).resolves.toEqual({
-      message: "Revoked. CoWork asks again the next time.",
+      message: "Revoked. CoWork OS asks again the next time.",
       error: false,
     });
     expect(revokeRecurringApprovalRule).toHaveBeenCalledWith("rule-1");

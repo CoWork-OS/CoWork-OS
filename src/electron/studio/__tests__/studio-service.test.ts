@@ -596,7 +596,7 @@ describe("start and end", () => {
     expect(daemon.eventNames()).toEqual([]);
     const sent = changes.length;
     await expect(service.request("films.get", { filmId: film.id }, request)).rejects.toThrow(
-      "CoWork is closing",
+      "CoWork OS is closing",
     );
     expect(changes.length).toBe(sent);
   });

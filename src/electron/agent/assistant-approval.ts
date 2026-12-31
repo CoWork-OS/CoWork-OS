@@ -332,7 +332,7 @@ export function buildAssistantApprovalRequest(
     options.push({
       label: ALWAYS_ALLOW_LABEL,
       // The bundle id, not only the name an app reports for itself, says which app this is.
-      description: `Continue and let CoWork control ${alwaysAllowApp.name} (${alwaysAllowApp.bundleId}) without asking in sessions you start. Remove it in Settings > Built-in Tools > Computer use.`,
+      description: `Continue and let CoWork OS control ${alwaysAllowApp.name} (${alwaysAllowApp.bundleId}) without asking in sessions you start. Remove it in Settings > Built-in Tools > Computer use.`,
     });
   }
   // Task consent already covers the task, and an exact-write review approves one write only.
@@ -370,7 +370,7 @@ export function buildAssistantApprovalRequest(
               ? ` Consent covers ${taskConsent}.`
               : ` Consent covers ${taskConsent} until this task ends.`
             : ""
-        }${coverageText} Do you want CoWork to continue?`,
+        }${coverageText} Do you want CoWork OS to continue?`,
         ...(preview ? { preview } : {}),
         ...(actionCard ? { actionCard } : {}),
         ...(appCard ? { appCard } : {}),

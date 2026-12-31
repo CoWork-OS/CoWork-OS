@@ -63,7 +63,7 @@ export function firstTaskAction(
 export const FIRST_TASK_WORKSPACE_CHANGED =
   "The workspace changed. Review your request before starting it in this workspace.";
 export const FIRST_TASK_UNCONFIRMED =
-  "CoWork couldn’t confirm that this task started. Retry the same request to check for an existing task, or edit the request.";
+  "CoWork OS couldn’t confirm that this task started. Retry the same request to check for an existing task, or edit the request.";
 export const FIRST_TASK_ROUTE_CHANGED =
   "The selected AI model changed. Restore the original selection before retrying, or edit your request to start a new task.";
 

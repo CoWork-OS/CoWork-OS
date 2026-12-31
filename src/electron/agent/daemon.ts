@@ -1986,7 +1986,7 @@ export class AgentDaemon extends EventEmitter {
           this.commitRunTransition(task, { outcomeReason: "effects_reviewed" }, "task_status", {
             status: task.status,
             terminalStatus: task.terminalStatus,
-            message: "CoWork checked its own records of the sub-agents. No action was repeated.",
+            message: "CoWork OS checked its own records of the sub-agents. No action was repeated.",
           });
         }
         protectedIds.delete(id);
@@ -16643,7 +16643,7 @@ export class AgentDaemon extends EventEmitter {
           agentRoleId,
           actorType,
           activityType: "info",
-          title: "What CoWork learned",
+          title: "What CoWork OS learned",
           description: payload?.summary || task.title,
           metadata: {
             ...payload,

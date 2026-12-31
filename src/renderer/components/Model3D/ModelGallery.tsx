@@ -268,7 +268,7 @@ export function ModelGallery({ request }: { request: ModelGalleryRequest }) {
             </button>
           ))}
           {gallery && recentCount === 0 && localCount === 0 && status?.configured && (
-            <p className="model-gallery-note">No models yet. Ask CoWork to make one.</p>
+            <p className="model-gallery-note">No models yet. Ask CoWork OS to make one.</p>
           )}
         </div>
         {gallery && (

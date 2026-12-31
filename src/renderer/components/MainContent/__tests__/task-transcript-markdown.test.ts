@@ -46,8 +46,8 @@ describe("buildTaskTranscriptMarkdown", () => {
         payload: { resultSummary: "The build passes." },
       } as unknown as TaskEvent,
     ];
-    expect(buildTaskTranscriptMarkdown(events, "Check the build", "CoWork")).toBe(
-      "### You\n\nCheck the build\n\n---\n\n### CoWork\n\nThe build passes.",
+    expect(buildTaskTranscriptMarkdown(events, "Check the build", "CoWork OS")).toBe(
+      "### You\n\nCheck the build\n\n---\n\n### CoWork OS\n\nThe build passes.",
     );
   });
 
@@ -57,20 +57,20 @@ describe("buildTaskTranscriptMarkdown", () => {
       timeline("user_message", { message: "Now one about coffee" }),
       timeline("assistant_message", { message: "Dark cup at dawn" }),
     ];
-    expect(buildTaskTranscriptMarkdown(events, "Draft a haiku", "CoWork")).toBe(
+    expect(buildTaskTranscriptMarkdown(events, "Draft a haiku", "CoWork OS")).toBe(
       [
         "### You\n\nDraft a haiku",
-        "### CoWork\n\nTea steam rises",
+        "### CoWork OS\n\nTea steam rises",
         "### You\n\nNow one about coffee",
-        "### CoWork\n\nDark cup at dawn",
+        "### CoWork OS\n\nDark cup at dawn",
       ].join("\n\n---\n\n"),
     );
   });
 
   it("falls back to the prompt when no message was recorded", () => {
-    expect(buildTaskTranscriptMarkdown([], "  Summarize the report  ", "CoWork")).toBe(
+    expect(buildTaskTranscriptMarkdown([], "  Summarize the report  ", "CoWork OS")).toBe(
       "### You\n\nSummarize the report",
     );
-    expect(buildTaskTranscriptMarkdown([], "", "CoWork")).toBe("");
+    expect(buildTaskTranscriptMarkdown([], "", "CoWork OS")).toBe("");
   });
 });

@@ -132,7 +132,7 @@ const ENGINE_MAX_CHARS = 120;
 
 const TEMPLATE = `# Game brief
 
-One page about the game in this workspace: what the player does, how to start it, and how CoWork checks a build. CoWork reads it on game tasks only. A figure written here is a note, never an approval: paid generation is still checked on every call. Keep keys, private links and billing details out of this file.
+One page about the game in this workspace: what the player does, how to start it, and how CoWork OS checks a build. CoWork OS reads it on game tasks only. A figure written here is a note, never an approval: paid generation is still checked on every call. Keep keys, private links and billing details out of this file.
 
 ## The game
 > Which engine, where it runs, the command or file that starts it, and the keys or buttons.

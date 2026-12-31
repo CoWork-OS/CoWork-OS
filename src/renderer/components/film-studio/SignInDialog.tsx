@@ -121,7 +121,7 @@ function AccountForm({
   return (
     <Dialog
       title={account ? `Edit ${account.label}` : "Add a sign-in"}
-      description="Claude Code or Codex works on your server with your own account. CoWork keeps no password or token of it."
+      description="Claude Code or Codex works on your server with your own account. CoWork OS keeps no password or token of it."
       size="sm"
       dirty={
         account

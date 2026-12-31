@@ -42,7 +42,7 @@ export interface ApprovalReceiptState {
 }
 
 const SUBJECT_LIMIT = 140;
-const CONTINUE_SUFFIX = /\s*Do you want CoWork to continue\?\s*$/i;
+const CONTINUE_SUFFIX = /\s*Do you want CoWork(?: OS)? to continue\?\s*$/i;
 /**
  * The ids the main process gives an approval card's question: `ASSISTANT_APPROVAL_QUESTION_ID`
  * and `RESPONSIBILITY_ACTION_REVIEW_DECISION_QUESTION_ID` in

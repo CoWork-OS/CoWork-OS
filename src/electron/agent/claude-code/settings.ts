@@ -86,7 +86,7 @@ export class ClaudeCodeSettingsManager {
 
   private static store(changes: StoredSettings): void {
     if (!SecureSettingsRepository.isInitialized()) {
-      throw new Error("Settings storage is not available. Restart CoWork and try again.");
+      throw new Error("Settings storage is not available. Restart CoWork OS and try again.");
     }
     // It returns false, without throwing, when the settings store refuses the write.
     if (!SecureSettingsRepository.getInstance().save(CATEGORY, { ...this.read(), ...changes })) {

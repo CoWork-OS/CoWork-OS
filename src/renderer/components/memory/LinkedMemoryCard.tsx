@@ -364,10 +364,10 @@ function LinkedSourceRow(props: {
         <div className="linked-memory-confirm" role="group" aria-label="Confirm unlink">
           <span className="settings-form-hint">
             {isGit
-              ? `Unlink "${source.name}"? CoWork stops searching it and deletes its own copy. The repository is not changed.`
+              ? `Unlink "${source.name}"? CoWork OS stops searching it and deletes its own copy. The repository is not changed.`
               : usesKey
-                ? `Unlink "${source.name}"? CoWork stops searching it and deletes its stored key. Nothing in ${service ?? "the service"} is changed.`
-                : `Unlink "${source.name}"? CoWork stops searching it. Your files are not deleted.`}
+                ? `Unlink "${source.name}"? CoWork OS stops searching it and deletes its stored key. Nothing in ${service ?? "the service"} is changed.`
+                : `Unlink "${source.name}"? CoWork OS stops searching it. Your files are not deleted.`}
           </span>
           <div className="memory-hub-stack-gap">
             <button
@@ -666,7 +666,7 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
   return (
     <div className="linked-memory-card" data-testid="linked-memory-card">
       <p className="settings-form-hint">
-        Notes you keep elsewhere, searched read-only when CoWork recalls memory. CoWork never
+        Notes you keep elsewhere, searched read-only when CoWork OS recalls memory. CoWork OS never
         changes your notes.
       </p>
 
@@ -939,8 +939,8 @@ export function LinkedMemoryView(props: LinkedMemoryViewProps) {
                 </button>
               </div>
               <p className="settings-form-hint">
-                CoWork keeps a read-only copy in its own folder and pulls it on Refresh and every 30
-                minutes while in use. It uses your git sign-in and stores no credentials.
+                CoWork OS keeps a read-only copy in its own folder and pulls it on Refresh and every
+                30 minutes while in use. It uses your git sign-in and stores no credentials.
               </p>
             </div>
           )}

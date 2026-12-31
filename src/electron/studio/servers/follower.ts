@@ -255,7 +255,7 @@ export class MachineFollower {
   private async connectOnce(): Promise<string | null> {
     const { run, timing, clientId } = this.deps;
     const machine = this.deps.machine();
-    if (!machine) return "The machine is no longer in CoWork's list.";
+    if (!machine) return "The machine is no longer in CoWork OS's list.";
     const input = new PassThrough();
     // Writing to a connection that just broke is no error; the loop deals with its end.
     input.on("error", () => undefined);

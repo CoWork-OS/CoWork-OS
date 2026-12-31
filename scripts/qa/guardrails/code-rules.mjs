@@ -151,6 +151,23 @@ export const nativeDialog = astRule({
   match: (node, text) => calls(node, text, /^(window\.)?(prompt|confirm|alert)$/),
 });
 
+// Not a name in text: request headers, paths, program names in requests ("CoWork-Jira-Connector")
+// and the two folders older versions already made on people's computers.
+const SHORT_NAME =
+  /(?<!X-|\/|realm=")CoWork(?!\s*-?OS\b|[A-Za-z_/]|-[A-Z]|-environments| (?:Memory|Projects)"$)/;
+
+export const productName = astRule({
+  id: "product-name",
+  why: "The app called itself CoWork in a thousand places and CoWork OS in others.",
+  fix: "Write CoWork OS. For data saved by older versions, use src/shared/product-name.ts.",
+  dirs: ["src", "connectors"],
+  match(node, text, sourceFile) {
+    const shown =
+      ts.isStringLiteralLike(node) || ts.isJsxText(node) || ts.isTemplateHead(node) || ts.isTemplateMiddleOrTemplateTail(node);
+    return shown && sourceFile.fileName !== "src/shared/product-name.ts" && SHORT_NAME.test(text(node));
+  },
+});
+
 export const rawIpcError = astRule({
   id: "raw-ipc-error",
   why: `People saw "Error invoking remote method 'x': Error: ..." in place of the reason (4d7bb8334).`,

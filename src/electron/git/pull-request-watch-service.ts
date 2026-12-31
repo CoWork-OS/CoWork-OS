@@ -106,7 +106,7 @@ export class PullRequestWatchService {
     const key = keyOf(pr);
     const current = this.watches.get(key);
     if (!current && this.watches.size >= MAX_PULL_REQUEST_WATCHES)
-      throw new Error(`CoWork watches at most ${MAX_PULL_REQUEST_WATCHES} pull requests.`);
+      throw new Error(`CoWork OS watches at most ${MAX_PULL_REQUEST_WATCHES} pull requests.`);
     const next =
       current?.taskId === taskId
         ? keepWatching(current, this.now())

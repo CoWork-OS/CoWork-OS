@@ -496,7 +496,7 @@ export class PluginRegistry extends EventEmitter {
 
     // Check compatibility
     if (!isPluginCompatible(manifest, COWORK_VERSION)) {
-      logger.warn(`Plugin ${pluginName} requires CoWork ${manifest.coworkVersion}, skipping`);
+      logger.warn(`Plugin ${pluginName} requires CoWork OS ${manifest.coworkVersion}, skipping`);
       return;
     }
 
@@ -728,7 +728,7 @@ export class PluginRegistry extends EventEmitter {
       frontmatterString(frontmatter, "description") ||
       `Directory-backed skill from ${path.relative(pluginRoot, skillPath)}`;
     const prompt = [
-      `Use the directory-backed CoWork plugin skill \`${definition.id}\`.`,
+      `Use the directory-backed CoWork OS plugin skill \`${definition.id}\`.`,
       "",
       `Plugin root: ${pluginRoot}`,
       `Skill directory: ${skillDir}`,

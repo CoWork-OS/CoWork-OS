@@ -472,7 +472,7 @@ function schedulerRunnerLabel(scheduler?: CronSchedulerObservation): string {
       ? "desktop app"
       : scheduler.runnerKind === "daemon"
         ? "daemon"
-        : "CoWork process";
+        : "CoWork OS process";
   return scheduler.runnerHost ? `${kind} on ${scheduler.runnerHost}` : kind;
 }
 
@@ -1125,7 +1125,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
           <h3>Scheduled Tasks</h3>
         </div>
         <p className="settings-description">
-          Schedules are stored in this CoWork profile and can run while a desktop app or daemon
+          Schedules are stored in this CoWork OS profile and can run while a desktop app or daemon
           process is available. Results appear in your workspace.
         </p>
         <div
@@ -1159,7 +1159,7 @@ export function ScheduledTasksSettings({ onOpenTask, focusJobId }: ScheduledTask
             )}
           </div>
           <span>
-            This reports only the current process. CoWork does not verify whether another desktop
+            This reports only the current process. CoWork OS does not verify whether another desktop
             app or daemon is using the same profile, and this snapshot cannot promise future uptime.
             Keep the scheduler host awake and the process running.
           </span>

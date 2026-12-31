@@ -1061,8 +1061,8 @@ function EmailProviderModal({
                           : "Connect Microsoft Account"}
                     </button>
                     <p className="settings-hint">
-                      CoWork opens the Microsoft sign-in flow in your browser and stores the refresh
-                      token for Microsoft Graph mail access.
+                      CoWork OS opens the Microsoft sign-in flow in your browser and stores the
+                      refresh token for Microsoft Graph mail access.
                     </p>
                     {oauthConnected && (
                       <p className="settings-hint">Microsoft account authorized successfully.</p>
@@ -1124,7 +1124,7 @@ function EmailProviderModal({
                 <input
                   type="text"
                   className="settings-input"
-                  placeholder="[CoWork]"
+                  placeholder="[CoWork OS]"
                   value={subjectFilter}
                   onChange={(e) => setSubjectFilter(e.target.value)}
                 />
@@ -1203,7 +1203,7 @@ function EmailProviderModal({
             <input
               type="text"
               className="settings-input"
-              placeholder="CoWork Bot"
+              placeholder="CoWork OS Bot"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
             />

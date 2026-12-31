@@ -6,12 +6,15 @@ import {
   salesforceMorningReview,
   salesforceReviewRules,
 } from "../../../shared/salesforce";
+import { PRODUCT_NAME, SHORT_PRODUCT_NAME } from "../../../shared/product-name";
 
 /** Match only the built-in review, including the original saved routine template.
  * A customized brief or a follow-up must keep its own planning contract. */
 export function isSalesforceAttentionReview(prompt: string): boolean {
   if (!prompt?.includes(salesforceAttentionInstruction)) return false;
-  const instructions = prompt.startsWith("You are running a saved CoWork Routine.")
+  const instructions = [PRODUCT_NAME, SHORT_PRODUCT_NAME].some((name) =>
+    prompt.startsWith(`You are running a saved ${name} Routine.`),
+  )
     ? prompt.split("\nSaved instructions:\n")[1]?.split("\n---\n")[0]
     : prompt;
   if (!instructions) return false;

@@ -99,7 +99,7 @@ vi.mock("../../../settings/personality-manager", () => ({
     saveSettings: vi.fn(),
     setUserName: vi.fn(),
     getUserName: vi.fn(),
-    getAgentName: vi.fn().mockReturnValue("CoWork"),
+    getAgentName: vi.fn().mockReturnValue("CoWork OS"),
     setActivePersona: vi.fn(),
     setResponseStyle: vi.fn(),
     setQuirks: vi.fn(),

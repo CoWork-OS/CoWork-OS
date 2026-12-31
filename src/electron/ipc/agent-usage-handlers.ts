@@ -37,7 +37,7 @@ export function setupAgentUsageHandlers(deps: AgentUsageHandlerDeps): void {
   }
   handle(C.STATE, () => deps.usage.state());
   handle(C.ENABLE, (raw) =>
-    deps.usage.enable(validateInput(enableSchema, raw, "usage outside CoWork").enabled),
+    deps.usage.enable(validateInput(enableSchema, raw, "usage outside CoWork OS").enabled),
   );
   handle(C.READ, async (raw) => {
     const input = validateInput(readSchema, raw, "usage period");

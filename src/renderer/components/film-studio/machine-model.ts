@@ -370,7 +370,7 @@ export function addedHourlyUsd(machines: readonly StudioMachine[]): number {
 }
 
 export const ADDED_PRICE_NOTE =
-  "The prices you set in Settings. CoWork can't see whether their provider charges them now.";
+  "The prices you set in Settings. CoWork OS can't see whether their provider charges them now.";
 
 /** `$4.36/h rented · own machines $1.10/h` for a short place; empty when none has a price. */
 export function describeHourly(
@@ -392,7 +392,7 @@ export function describeHourly(
 export function describePlannedEnd(cloud: StudioCloudId, hourlyUsd: number): string {
   switch (cloud) {
     case "lambda":
-      return `Lambda does not end it by itself. Keep CoWork open for alerts. Billing continues at ${formatPrice(hourlyUsd)} an hour until the machine is terminated.`;
+      return `Lambda does not end it by itself. Keep CoWork OS open for alerts. Billing continues at ${formatPrice(hourlyUsd)} an hour until the machine is terminated.`;
     case "shadeform":
       return "Shadeform ends it at the planned end, or earlier when this amount is used up, even if a render still runs.";
     case "runpod":
@@ -488,7 +488,7 @@ export function describeRental(rental: StudioRental): {
     requested: {
       label: `Asking ${cloud}`,
       tone: "accent",
-      detail: `CoWork asked ${cloud} once and waits for the answer.`,
+      detail: `CoWork OS asked ${cloud} once and waits for the answer.`,
     },
     starting: {
       label: "Starting",
@@ -511,7 +511,7 @@ export function describeRental(rental: StudioRental): {
     unknown: {
       label: "No clear answer",
       tone: "attention",
-      detail: `${cloud} gave no clear answer. The machine may exist and may be costing you ${price}. CoWork looks for it and does not ask for a second one.`,
+      detail: `${cloud} gave no clear answer. The machine may exist and may be costing you ${price}. CoWork OS looks for it and does not ask for a second one.`,
     },
   };
   if (openPriceUnknown(rental) && ["starting", "ready", "unknown"].includes(rental.state)) {

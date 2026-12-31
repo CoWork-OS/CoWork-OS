@@ -1163,7 +1163,7 @@ export class EditTools {
   private recoveryRequiredError(recordPath: string, reason: string): Error {
     const recordId = path.basename(recordPath, ".json");
     return new Error(
-      `File edit recovery is required (${recordId}): ${reason}. CoWork preserved the private recovery record at ${recordPath}. Save the current file and reconcile it with that record before retrying.`,
+      `File edit recovery is required (${recordId}): ${reason}. CoWork OS preserved the private recovery record at ${recordPath}. Save the current file and reconcile it with that record before retrying.`,
     );
   }
 
@@ -1321,7 +1321,7 @@ export class EditTools {
     const replacedError = () =>
       this.activeEditConflictError(
         recordPath,
-        "another CoWork process replaced the recovery record while it was being reconciled",
+        "another CoWork OS process replaced the recovery record while it was being reconciled",
       );
 
     try {
@@ -1428,7 +1428,7 @@ export class EditTools {
     ) {
       throw this.activeEditConflictError(
         recordPath,
-        "another live CoWork process owns this edit transaction",
+        "another live CoWork OS process owns this edit transaction",
       );
     }
 

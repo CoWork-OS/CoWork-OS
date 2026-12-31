@@ -250,7 +250,7 @@ export function describeSubmission(input: LiveRiskInput): string | undefined {
   if (input.action !== "key" || !RETURN_KEYS.has((input.key?.name ?? "").toLowerCase()))
     return undefined;
   const field = input.focused;
-  if (!field) return "It submits whatever has the focus, which CoWork couldn't read.";
+  if (!field) return "It submits whatever has the focus, which CoWork OS couldn't read.";
   const label = elementText(field).slice(0, 60);
   const role = roleName(field) || "element";
   const text = field.secure ? "" : (field.value ?? "").replace(/\s+/g, " ").trim();

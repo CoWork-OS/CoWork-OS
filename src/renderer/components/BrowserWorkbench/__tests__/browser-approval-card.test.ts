@@ -11,7 +11,7 @@ function approval(details: Record<string, unknown>, status = "pending"): Approva
     id: "a1",
     taskId: "t1",
     type: "network_access",
-    description: "CoWork wants to search your browsing history",
+    description: "CoWork OS wants to search your browsing history",
     details,
     status,
     requestedAt: 1,

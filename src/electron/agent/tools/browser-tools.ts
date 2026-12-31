@@ -848,7 +848,7 @@ export class BrowserTools {
       this.taskId,
       "protected_credential",
       `Load ${count} saved cookie${count === 1 ? "" : "s"} for ${host} into the Camofox browser? ` +
-        `They can sign CoWork in to ${host} there for this task only; later tasks ask again. ` +
+        `They can sign CoWork OS in to ${host} there for this task only; later tasks ask again. ` +
         "Camofox may also keep them unencrypted in ~/.camofox/profiles on this computer until the " +
         "task ends.",
       { kind: "camofox_saved_cookies", host, count },
@@ -1149,7 +1149,7 @@ export class BrowserTools {
         this.daemon,
         this.taskId,
         "browser",
-        `Allow CoWork full DevTools access${origin ? ` on ${origin}` : ""}?`,
+        `Allow CoWork OS full DevTools access${origin ? ` on ${origin}` : ""}?`,
         { kind: "browser_developer_access", tool: toolName, origin: origin || undefined },
         { allowAutoApprove: false },
       ));
@@ -1231,7 +1231,7 @@ export class BrowserTools {
       return {
         success: false,
         error: "site_blocked",
-        message: `Your site settings block CoWork from ${verb} on ${where} (Settings > Browser > What CoWork may do on each site). Don't try another way around it; tell the user.`,
+        message: `Your site settings block CoWork OS from ${verb} on ${where} (Settings > Browser > What CoWork OS may do on each site). Don't try another way around it; tell the user.`,
       };
     }
     // A page whose address isn't known is never remembered as allowed.
@@ -1244,7 +1244,7 @@ export class BrowserTools {
         this.daemon,
         this.taskId,
         "browser",
-        `Allow CoWork to ${capability === "browse" ? "open and read pages on" : "click, type and submit on"} ${where}?`,
+        `Allow CoWork OS to ${capability === "browse" ? "open and read pages on" : "click, type and submit on"} ${where}?`,
         {
           kind: "browser_site_access",
           tool: toolName,
@@ -1258,7 +1258,7 @@ export class BrowserTools {
       return {
         success: false,
         error: "site_not_allowed",
-        message: `The user did not allow CoWork ${verb} on ${where}.`,
+        message: `The user did not allow CoWork OS ${verb} on ${where}.`,
       };
     }
     if (key) this.siteApprovals.add(key);
@@ -1283,7 +1283,7 @@ export class BrowserTools {
     if (mode === "block") {
       return {
         success: false,
-        error: "File uploads by CoWork are blocked here in Settings > Browser.",
+        error: "File uploads by CoWork OS are blocked here in Settings > Browser.",
       };
     }
     const sessionId = this.getSessionId(input);
@@ -1311,7 +1311,7 @@ export class BrowserTools {
         this.daemon,
         this.taskId,
         "browser",
-        `Allow CoWork to upload ${filePath ? `"${path.basename(filePath)}"` : "a file"}${
+        `Allow CoWork OS to upload ${filePath ? `"${path.basename(filePath)}"` : "a file"}${
           host ? ` to ${host}` : ""
         }?`,
         {
@@ -1585,7 +1585,7 @@ export class BrowserTools {
       confirm_real_browser_control: {
         type: "boolean",
         description:
-          "Required only when profile='user' asks CoWork to control the system Chrome profile.",
+          "Required only when profile='user' asks CoWork OS to control the system Chrome profile.",
       },
       session_id: {
         type: "string",
@@ -2542,7 +2542,7 @@ export class BrowserTools {
         error: "paused_by_user",
         message:
           "The user took over the in-app browser tab. Do not use browser tools on it until the " +
-          "user resumes CoWork (they will press Resume or reply in the conversation).",
+          "user resumes CoWork OS (they will press Resume or reply in the conversation).",
       };
     }
     // Show "Using the browser" in the bot's panel from the start of the action.
@@ -3149,7 +3149,7 @@ export class BrowserTools {
               this.daemon,
               this.taskId,
               "browser",
-              "CoWork wants to search your in-app browsing history",
+              "CoWork OS wants to search your in-app browsing history",
               { kind: "browser_history_search", query, workspaceId: this.workspace.id },
               { allowAutoApprove: false },
             ));

@@ -84,6 +84,6 @@ export function gatewayOwnerIdHint(channelType: string): string {
     case "googlechat":
       return "Your Google Chat user resource name, for example users/123456789.";
     default:
-      return "Your user ID on this channel, as shown under Authorized Users after you message CoWork.";
+      return "Your user ID on this channel, as shown under Authorized Users after you message CoWork OS.";
   }
 }

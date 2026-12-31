@@ -855,7 +855,7 @@ export function applyDreamOperations(params: {
     let base = files.get(path);
     if (base === undefined) {
       base = workspace
-        ? `${initialTopicFile(workspace.name)}${renderMemoryRepoEntry("CoWork workspace", {
+        ? `${initialTopicFile(workspace.name)}${renderMemoryRepoEntry("CoWork OS workspace", {
             by: "user",
             workspace: workspace.id,
           })}\n`

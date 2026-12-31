@@ -429,7 +429,7 @@ export function BotFormDialog({
                   <small className="bot-form-hint">
                     Leave empty for this computer, or enter an SSH host from your SSH config (like
                     my-server) to run the desktop on your own server with Docker. Run "ssh
-                    my-server" once first so CoWork can trust it.
+                    my-server" once first so CoWork OS can trust it.
                   </small>
                 </label>
               ) : null}

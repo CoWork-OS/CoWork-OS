@@ -44,11 +44,11 @@ export function laterChoices(now: number): { label: string; at: number }[] {
 }
 
 const ENDED: Record<NonNullable<UsageLimitWait["problem"]>, string> = {
-  still_limited: "CoWork continued this session, and it was refused again.",
-  not_sent: "CoWork tried to continue this session, but it didn't take the message.",
-  too_late: "CoWork wasn't running when the wait ended, so it didn't continue this session.",
+  still_limited: "CoWork OS continued this session, and it was refused again.",
+  not_sent: "CoWork OS tried to continue this session, but it didn't take the message.",
+  too_late: "CoWork OS wasn't running when the wait ended, so it didn't continue this session.",
   reminded: "This session stopped before it was finished.",
-  stopped: "You stopped this session, so CoWork didn't continue it.",
+  stopped: "You stopped this session, so CoWork OS didn't continue it.",
 };
 
 /** What the card says. Every line follows from the wait; nothing here is a guess. */
@@ -71,11 +71,11 @@ export function describeUsageLimitCard(
     return next.how === "continue"
       ? {
           title: `Continues ${at}`,
-          detail: `The ${plan} usage limit is reached. This session goes on by itself${inTime}, while CoWork is open.`,
+          detail: `The ${plan} usage limit is reached. This session goes on by itself${inTime}, while CoWork OS is open.`,
         }
       : {
           title: `Reminder ${at}`,
-          detail: `The ${plan} usage limit is reached. This session only takes messages from you, so CoWork tells you when to go on.`,
+          detail: `The ${plan} usage limit is reached. This session only takes messages from you, so CoWork OS tells you when to go on.`,
         };
   }
   if (problem === "still_limited")

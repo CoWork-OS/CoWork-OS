@@ -429,7 +429,7 @@ export class ConnectedAgentRunner {
         watch?.answered(call.id, verdict.allow && outcome.outcome === "selected");
         if (!verdict.allow) {
           this.say(
-            `CoWork refused ${call.command ? "a command" : call.title || "an action"} of ${agent.name}: ${verdict.reason}.`,
+            `CoWork OS refused ${call.command ? "a command" : call.title || "an action"} of ${agent.name}: ${verdict.reason}.`,
           );
         } else if (outcome.outcome === "cancelled") {
           this.say(

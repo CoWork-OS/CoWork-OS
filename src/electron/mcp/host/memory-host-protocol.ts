@@ -98,7 +98,7 @@ export class MemoryHostSession {
           },
           serverInfo: MEMORY_HOST_SERVER_INFO,
           instructions:
-            "Read-only access to the owner's CoWork memory. Search with memory_search, then " +
+            "Read-only access to the owner's CoWork OS memory. Search with memory_search, then " +
             "memory_read a ref for its full text. Nothing can be written through this server.",
         };
       }

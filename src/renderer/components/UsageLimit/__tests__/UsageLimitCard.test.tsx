@@ -83,6 +83,7 @@ describe("UsageLimitCard", () => {
     const reset = card({ resetsAt: NOW - HOUR }, own);
     expect(reset).toMatch(/primary[^>]*>Continue</);
     expect(reset).toMatch(/"notice-btn"[^>]*>Continue with…</);
+    expect(card({}, { ...own, switchedTo: "Kiro" })).not.toContain("Continue with…");
   });
 
   it("continues right away after the reset or with another model", () => {

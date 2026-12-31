@@ -162,7 +162,7 @@ export function UsageLimitCard({
             {switchedTo ? "Continue now" : "Continue"}
           </button>
         )}
-        {onContinueWith && (
+        {onContinueWith && !switchedTo && (
           <button
             type="button"
             className={canGoOnNow || next ? "notice-btn" : "notice-btn primary"}

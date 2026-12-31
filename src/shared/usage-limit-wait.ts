@@ -7,6 +7,8 @@
  * - Continuing never changes the model. Sending the conversation elsewhere is the person's choice.
  */
 
+import { isClaudeCodeRuntime } from "./claude-code-runtime";
+import { isPersonalRuntime, personalRuntimeName } from "./connected-agents";
 import { formatUsageLimitNoticeMessage } from "./runtime-notice-message";
 import type { Task } from "./types";
 
@@ -131,7 +133,7 @@ export function limitReached(input: {
 }
 
 /**
- * Whether the person moved the session to another model since it was refused. Only their own
+ * Whether the person moved the session to another model or program since it was refused. Only their own
  * choice for this conversation counts; without one, the default may be written differently.
  */
 export function choseAnotherModel(
@@ -139,8 +141,13 @@ export function choseAnotherModel(
   wait: UsageLimitWait,
 ): boolean {
   const config = task?.agentConfig;
-  // While it runs in the person's own program, a model picked earlier isn't the one in use.
-  if (!config?.modelPinned || config.externalRuntime) return false;
+  // In the person's own program, that program counts and not a model picked earlier.
+  if (isPersonalRuntime(config))
+    return (
+      wait.provider !==
+      (isClaudeCodeRuntime(config) ? CLAUDE_CODE_PLAN : agentPlan(personalRuntimeName(config)))
+    );
+  if (!config?.modelPinned) return false;
   if (wait.provider === CLAUDE_CODE_PLAN || agentOfPlan(wait.provider) !== undefined) return true;
   const refused = wait.provider === CHATGPT_PLAN ? "openai" : wait.provider;
   return (

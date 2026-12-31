@@ -10122,7 +10122,8 @@ function MainContentComponent({
             askable={takesUnattendedTurns(task)}
             switchedTo={
               choseAnotherModel(task, usageLimitWait)
-                ? (availableModels.find((model) => model.key === selectedModel)?.displayName ??
+                ? ((runsClaudeCode ? "Claude Code" : runningAgentName) ??
+                  availableModels.find((model) => model.key === selectedModel)?.displayName ??
                   selectedModel)
                 : undefined
             }

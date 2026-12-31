@@ -15,8 +15,10 @@ import {
   type StudioChange,
   isFilmProject,
   requireFilm,
+  NEW_FILM_PICTURE,
   type StudioProject,
   type StudioProjectInput,
+  type StudioProjectStart,
   type StudioProjectSnapshot,
   type StudioProjectSummary,
   type StudioFilmSnapshot,
@@ -47,6 +49,7 @@ import { CrewService } from "./crew/crew-service";
 import { jobEndNotice } from "./crew/message-text";
 import { StudioMcpServer } from "./crew/mcp-server";
 import { createStudioBridge } from "./crew/studio-bridge";
+import { makeProjectFolder } from "./projects/new-folder";
 import { outputPath } from "./projects/output-files";
 import { ProjectWork } from "./projects/project-work";
 import { FilmService, type FilmServiceDeps } from "./films/film-service";
@@ -102,6 +105,8 @@ export interface StudioServiceDeps {
   store: StudioStore;
   /** `<user data>/studio`. */
   dataDir: string;
+  /** Where projects without a chosen folder get theirs. */
+  projectsFolder: string;
   now?: () => number;
   /** Sends to the app's windows. */
   send: (channel: string, change: StudioChange) => void;
@@ -455,6 +460,7 @@ export class StudioService implements StudioPart {
       "projects.list": ({ archived }) => this.listProjects(archived),
       "projects.get": ({ projectId }) => this.getProject(projectId),
       "projects.save": (input) => this.saveProject(input),
+      "projects.start": (input) => this.startProject(input),
       "items.save": (input) => this.work.save(input),
       "items.remove": ({ projectId, id, revision }) => this.work.remove(projectId, id, revision),
       "outputs.pick": async ({ projectId }, request) => {
@@ -706,13 +712,35 @@ export class StudioService implements StudioPart {
     const picked = input.id ? undefined : this.picked.get(input.workspaceId);
     if (!picked) return save(input);
     // Saving again after a mistake in the form finds the workspace that is there by now.
-    const workspace = await this.deps.workspaces.create(picked);
-    const place = await this.films.locateFolder(picked, [workspace]);
+    const place = await this.placeOf(picked);
     return save({
       ...input,
-      workspaceId: workspace.id,
-      folder: [place?.folder, input.folder].filter(Boolean).join("/"),
+      workspaceId: place.workspaceId,
+      folder: [place.folder, input.folder].filter(Boolean).join("/"),
     });
+  }
+
+  /** A folder's place in the workspace that holds it, which is made when there is none. */
+  private async placeOf(folder: string): Promise<{ workspaceId: string; folder: string }> {
+    const workspace = await this.deps.workspaces.create(folder);
+    const place = await this.films.locateFolder(folder, [workspace]);
+    return { workspaceId: workspace.id, folder: place?.folder ?? "" };
+  }
+
+  private async startProject({
+    kind,
+    name,
+    brief,
+    place,
+  }: StudioProjectStart): Promise<StudioProject> {
+    // Before a folder is made that nothing would use.
+    await this.films.assertRoom();
+    const at =
+      place ?? (await this.placeOf(await makeProjectFolder(this.deps.projectsFolder, name)));
+    const fields = { name, brief, workspaceId: at.workspaceId, folder: at.folder };
+    return this.saveProject(
+      kind === "film" ? { ...fields, ...NEW_FILM_PICTURE, kind } : { ...fields, kind },
+    );
   }
 
   private async setCrewMachines(filmId: string, machineIds: string[]): Promise<void> {

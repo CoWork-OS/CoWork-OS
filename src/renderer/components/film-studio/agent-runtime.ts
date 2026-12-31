@@ -271,6 +271,25 @@ const OPUS = [
   CLAUDE_OPUS_5_6_MODEL.gatewayId,
 ] as string[];
 
+/**
+ * What a new project's first agent can work with: everything that is ready and needs no further
+ * yes. An added agent needs one to Full access, which "Add agent" asks for.
+ */
+export const leadSources = (sources: AgentSources): LocalSource[] =>
+  localSources(sources).filter((source) => !source.problem && !source.id.startsWith("agent:"));
+
+/**
+ * The one to preselect: the provider CoWork uses now, else the first one. Null when there is
+ * none, undefined while a better one may still turn up.
+ */
+export function defaultLeadSource(sources: AgentSources): LocalSource | null | undefined {
+  const ready = leadSources(sources);
+  const current = sources.providers && `provider:${sources.providers.currentProvider}`;
+  const used = ready.find((source) => source.id === current);
+  if (used) return used;
+  return areSourcesRead(sources) ? (ready[0] ?? null) : undefined;
+}
+
 /** The model CoWork uses now, when it is this provider's; else a strong one; else the first. */
 export function defaultModel(
   type: string,

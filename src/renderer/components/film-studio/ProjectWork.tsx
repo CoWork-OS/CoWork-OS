@@ -233,10 +233,7 @@ export function WorkTab(page: ProjectPageContext) {
         }
       >
         {items.length === 0 ? (
-          <EmptyState title={profile.exampleTitle}>
-            Add a work item, assign an agent and send the instructions when you’re ready. Assignment
-            alone starts nothing.
-          </EmptyState>
+          <NoWorkYet example={profile.exampleTitle} seats={seats} onCrew={() => openTab("crew")} />
         ) : (
           <>
             <Segmented
@@ -328,6 +325,61 @@ export function WorkTab(page: ProjectPageContext) {
       )}
       {draft && <HandoffDialog draft={draft} page={page} close={() => setDraft(null)} />}
     </div>
+  );
+}
+
+/** What happens next in a project without work items: an agent plans them, or somebody has to. */
+function NoWorkYet({
+  example,
+  seats,
+  onCrew,
+}: {
+  example: string;
+  seats: readonly StudioSeat[];
+  onCrew: () => void;
+}) {
+  const asking = seats.find((seat) => seat.state === "needs_you");
+  const working = seats.find((seat) => seat.state === "working");
+  if (asking) {
+    return (
+      <EmptyState
+        title={`@${asking.handle} needs you`}
+        actions={
+          <Button variant="primary" onClick={onCrew}>
+            See what it asks
+          </Button>
+        }
+      >
+        It goes on when you answer.
+      </EmptyState>
+    );
+  }
+  if (working) {
+    return (
+      <EmptyState title={`@${working.handle} is at work`}>
+        The work items it plans appear here. It writes to you in the channel when it needs you.
+      </EmptyState>
+    );
+  }
+  if (seats.length === 0) {
+    return (
+      <EmptyState
+        title="Add an agent to get started"
+        actions={
+          <Button variant="primary" icon={UserPlus} onClick={onCrew}>
+            Add agents
+          </Button>
+        }
+      >
+        It reads the brief, plans the work and does it. You can also write the work items yourself.
+      </EmptyState>
+    );
+  }
+  return (
+    <EmptyState title={example}>
+      Add a work item, assign an agent and send the instructions when you’re ready. Assignment alone
+      starts nothing.
+    </EmptyState>
   );
 }
 

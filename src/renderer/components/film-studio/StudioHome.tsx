@@ -3,7 +3,7 @@
  * The first visit shows three steps instead of empty lists.
  */
 import { useRef, useState } from "react";
-import { Plus, Server, BookOpen, Library, Layers } from "lucide-react";
+import { Plus, BookOpen, Library, Layers } from "lucide-react";
 import { STUDIO_PROFILES, type StudioProjectSummary } from "../../../shared/studio";
 import type {
   StudioFilmSummary,
@@ -85,12 +85,9 @@ export function StudioHome({
   return (
     <div className="fs-page">
       <header className="fs-title-row">
-        <div>
-          <h1 className="fs-page-title" tabIndex={-1}>
-            Studio
-          </h1>
-          <p>Bring agents, Linux machines and files together in a project.</p>
-        </div>
+        <h1 className="fs-page-title" tabIndex={-1}>
+          Studio
+        </h1>
         <div className="fs-row">
           <Button onClick={onNewFilm}>New film</Button>
           <Button variant="primary" icon={Plus} onClick={onNewProject}>
@@ -117,7 +114,7 @@ export function StudioHome({
 
       {films.error && <InlineError onRetry={() => void films.refresh()}>{films.error}</InlineError>}
       {films.loading && <LoadingNote>Loading projects…</LoadingNote>}
-      {first && <FirstSteps onOpenMachines={() => onOpenMachines()} />}
+      {first && <FirstSteps />}
       {projects && projects.length > 0 && (
         <ul className="fs-films" aria-label="Projects">
           {projects.map((film) =>
@@ -135,7 +132,15 @@ export function StudioHome({
         </ul>
       )}
 
-      {!first && <MachinesSummary machines={machines} onOpen={onOpenMachines} />}
+      {first ? (
+        <div>
+          <Button variant="plain" size="sm" onClick={() => onOpenMachines()}>
+            Open machines
+          </Button>
+        </div>
+      ) : (
+        <MachinesSummary machines={machines} onOpen={onOpenMachines} />
+      )}
 
       {films.data && !folder && (
         <ArchivedFilms
@@ -148,37 +153,29 @@ export function StudioHome({
   );
 }
 
-function FirstSteps({ onOpenMachines }: { onOpenMachines: () => void }) {
+function FirstSteps() {
   return (
     <ol className="fs-steps">
       <li>
         <span className="fs-num" aria-hidden="true">
           1
         </span>
-        <h3>Choose a folder</h3>
-        <p>
-          Start with a book, research, a film or your own project. Choose a folder and write the
-          brief your agents will share.
-        </p>
+        <h3>Say what you want</h3>
+        <p>A guide, a report, a film. One sentence is enough.</p>
       </li>
       <li>
         <span className="fs-num" aria-hidden="true">
           2
         </span>
-        <h3>Add agents</h3>
-        <p>
-          Give each agent a role. Mix models, connected agents and server sign-ins in one channel.
-        </p>
+        <h3>An agent does it</h3>
+        <p>It asks when a decision is yours.</p>
       </li>
       <li>
         <span className="fs-num" aria-hidden="true">
           3
         </span>
-        <h3>Add a machine if you need one</h3>
-        <p>Work locally or run jobs on a Linux server. Choose which machines the team can use.</p>
-        <Button icon={Server} onClick={onOpenMachines}>
-          Open machines
-        </Button>
+        <h3>You approve it</h3>
+        <p>Or ask for changes.</p>
       </li>
     </ol>
   );

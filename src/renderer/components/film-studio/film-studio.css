@@ -1084,11 +1084,6 @@ html:root .film-studio .fs-title-row h1 {
   letter-spacing: -0.02em;
 }
 
-html:root .film-studio .fs-title-row p {
-  margin-top: var(--fs-1);
-  color: var(--calm-text-secondary);
-}
-
 html:root .film-studio .fs-page-back {
   display: flex;
   align-items: center;
@@ -1214,12 +1209,6 @@ html:root .film-studio .fs-steps p {
   grid-column: 2;
   color: var(--calm-text-secondary);
   font-size: var(--fs-text-m);
-}
-
-html:root .film-studio .fs-steps .fs-button {
-  grid-column: 2;
-  justify-self: start;
-  margin-top: var(--fs-2);
 }
 
 html:root .film-studio .fs-readings {
@@ -1810,6 +1799,31 @@ html:root .film-studio .fs-folder-pick {
 }
 
 html:root .film-studio .fs-folder-pick > div {
+  min-width: 0;
+}
+
+/* What a new project uses without being asked, behind "Options". */
+html:root .film-studio .fs-start-options:not([hidden]) {
+  display: grid;
+  gap: var(--fs-2);
+  justify-items: start;
+}
+
+html:root .film-studio .fs-start-option {
+  display: flex;
+  align-items: center;
+  gap: var(--fs-2);
+  width: 100%;
+  min-height: 36px;
+}
+
+html:root .film-studio .fs-start-option > span:first-child {
+  flex: 0 0 72px;
+  color: var(--calm-text-secondary);
+}
+
+html:root .film-studio .fs-start-option > :is(select, .fs-truncate) {
+  flex: 1;
   min-width: 0;
 }
 

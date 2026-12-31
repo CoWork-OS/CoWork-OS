@@ -85,7 +85,7 @@ export class ProjectService implements ProjectPort {
   }
 
   /** Archived projects don't count, or the way out that is named here would be none. */
-  private async assertRoom(): Promise<void> {
+  async assertRoom(): Promise<void> {
     if ((await this.deps.store.listFilms(false)).length >= STUDIO_LIMITS.films) {
       throw new Error(
         `The Studio holds up to ${STUDIO_LIMITS.films} open projects. Archive one of them first.`,

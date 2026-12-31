@@ -49,6 +49,7 @@ import { filmNeedsYou, isJobOpen, seatOf } from "./film-model";
 import { waitsForDecision } from "./format";
 import { MachinesView } from "./MachinesView";
 import { NewFilmDialog } from "./NewFilmDialog";
+import { hasUnfinishedProject, NewProjectDialog, type ProjectPlan } from "./NewProjectDialog";
 import { IconButton, InlineError, LoadingNote, TabPanel, Tabs, type Choice } from "./primitives";
 import { ReviewTab } from "./ReviewTab";
 import { useSettledMessages } from "./settled-messages";
@@ -117,7 +118,9 @@ function StudioPane({
 }: Omit<StudioViewProps, "tabs"> & { paneId: string }) {
   const rootRef = useRef<HTMLElement>(null);
   const [place, setPlace] = useState<StudioPlace>(() => places.get(paneId) ?? HOME);
-  const [creating, setCreating] = useState<"film" | "project" | null>(null);
+  const [creating, setCreating] = useState<"film" | "project" | ProjectPlan | null>(() =>
+    hasUnfinishedProject() ? "project" : null,
+  );
   const [intent, setIntent] = useState<MachinesIntent | null>(null);
   useEffect(() => {
     places.set(paneId, place);
@@ -156,6 +159,11 @@ function StudioPane({
   }, []);
   const goHome = useCallback(() => go({ page: "home" }), [go]);
   useRouteFocus(rootRef, route);
+  const initialFolder =
+    route.page === "home" && route.folder
+      ? { workspaceId: route.folder.id, workspaceName: route.folder.name, folder: "" }
+      : undefined;
+  const plan = typeof creating === "object" ? creating : null;
 
   return (
     <main
@@ -212,14 +220,25 @@ function StudioPane({
           )}
         </FilmLoader>
       )}
-      {creating && (
+      {creating === "project" && (
+        <NewProjectDialog
+          initialFolder={initialFolder}
+          actions={actions}
+          openSettings={context.openSettings}
+          onManual={setCreating}
+          onClose={() => setCreating(null)}
+          onDone={(id, hasAgent) => {
+            setCreating(null);
+            go({ page: "film", filmId: id }, hasAgent ? "work" : "crew");
+          }}
+        />
+      )}
+      {(creating === "film" || plan) && (
         <NewFilmDialog
-          projectMode={creating === "project"}
-          initialFolder={
-            route.page === "home" && route.folder
-              ? { workspaceId: route.folder.id, workspaceName: route.folder.name, folder: "" }
-              : undefined
-          }
+          projectMode={plan !== null}
+          initialFolder={plan?.folder ?? initialFolder}
+          initialKind={plan?.kind}
+          initialBrief={plan?.goal}
           actions={actions}
           onClose={() => setCreating(null)}
           onDone={(id) => {

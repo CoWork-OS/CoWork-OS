@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  failedToolLabel,
   friendlyToolCallTitle,
   friendlyToolLaneCompletedLabel,
   friendlyToolResultTitle,
@@ -19,6 +20,28 @@ describe("timeline-tool-labels", () => {
     expect(friendlyToolRunningLabel("google_calendar_create_event")).toBe(
       "Creating a calendar event",
     );
+  });
+
+  it("names the file a step works on, and only its name", () => {
+    expect(friendlyToolRunningLabel("read_file", { path: "/w/src/total.js" })).toBe(
+      "Reading total.js",
+    );
+    expect(friendlyToolRunningLabel("edit_file", { file_path: "C:\\w\\a.ts" })).toBe(
+      "Editing a.ts",
+    );
+    expect(friendlyToolRunningLabel("write_file", {})).toBe("Writing a file");
+    expect(friendlyToolRunningLabel("run_command", { path: "/w/a.ts" })).toBe("Running a command");
+  });
+
+  it("says what a failed step was for", () => {
+    expect(failedToolLabel("read_file", { path: "/w/src/total.js" })).toBe(
+      "Couldn't read total.js",
+    );
+    expect(failedToolLabel("edit_file")).toBe("Couldn't change a file");
+    expect(failedToolLabel("web_fetch", { url: "https://example.org" })).toBe(
+      "Couldn't open a web page",
+    );
+    expect(failedToolLabel("gmail_send_email")).toBe("Sending an email failed");
   });
 
   it("formats common connector outcomes without exposing arguments", () => {

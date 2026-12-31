@@ -44,6 +44,14 @@ interface EventSource {
   event: TaskEvent;
 }
 
+/** What the files line at the end of a turn already tells, with names instead of a count. */
+const FILE_METRICS: ReadonlySet<TaskImpactMetric["kind"]> = new Set([
+  "artifacts_created",
+  "files_changed",
+  "lines_added",
+  "lines_removed",
+]);
+
 type ActivityProjectionSource = ActivityBlockSource | EventSource;
 
 function asObject(value: unknown): Record<string, unknown> {
@@ -338,7 +346,7 @@ export function activityLabel(event: TaskEvent, running: boolean): string {
   }
   if (type === "tool_call" || type === "tool_result" || type === "tool_error") {
     const tool = typeof payload.tool === "string" ? payload.tool : undefined;
-    if (type === "tool_call") return friendlyToolRunningLabel(tool);
+    if (type === "tool_call") return friendlyToolRunningLabel(tool, asObject(payload.input));
     if (isSubAgentStillRunning(tool, payload.result)) return SUB_AGENT_STILL_RUNNING_LABEL;
     return friendlyToolLaneCompletedLabel(tool, type === "tool_error" || eventIsFailure(event));
   }
@@ -957,18 +965,31 @@ export function deriveTaskStatusStrip(args: {
       phaseLabel = plainStepDescription(activeStep.description);
     }
   }
+  const succeeded = state === "completed" && Boolean(outcome?.successful);
+  // The files of the turn end the conversation, with their names. A count adds nothing to that.
+  const outcomeMetrics = succeeded
+    ? args.outcomeMetrics.filter((metric) => !FILE_METRICS.has(metric.kind))
+    : args.outcomeMetrics;
+  const compactMetricSlots = selectTaskStatusMetricSlots(
+    outcomeMetrics,
+    guidance || waitedFor ? 1 : 2,
+  );
+  const saidByConversation =
+    succeeded &&
+    !guidance &&
+    !verificationLabel &&
+    totalPlanSteps === 0 &&
+    compactMetricSlots.length === 0;
   return {
     visible,
+    ...(saidByConversation ? { saidByConversation } : {}),
     state,
-    tone: state === "completed" && !outcome?.successful ? "warning" : toneForState(state),
+    tone: state === "completed" && !succeeded ? "warning" : toneForState(state),
     primaryLabel,
     ...(failureLabel ? { failureLabel } : {}),
     ...(phaseLabel ? { phaseLabel } : {}),
     ...(nowLabel ? { nowLabel } : {}),
-    compactMetricSlots: selectTaskStatusMetricSlots(
-      args.outcomeMetrics,
-      guidance || waitedFor ? 1 : 2,
-    ),
+    compactMetricSlots,
     planSteps: args.planSteps,
     ...(activeStep ? { activeStepId: activeStep.id } : {}),
     ...(ordinalIndex >= 0 ? { activeStepOrdinal: ordinalIndex + 1 } : {}),

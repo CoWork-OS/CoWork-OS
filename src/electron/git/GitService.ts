@@ -803,6 +803,34 @@ export class GitService {
     return stdout;
   }
 
+  /**
+   * How many lines each of these files, staged or not, gained and lost since the last commit.
+   * A binary file has no count.
+   */
+  static async lineCountsFromLastCommit(folder: string, files: string[]) {
+    const counts = new Map<string, { added: number; removed: number }>();
+    if (!files.length) return counts;
+    const { stdout } = await GitService.execRead(
+      [
+        "diff",
+        "--relative",
+        "--numstat",
+        "--no-renames",
+        "-z",
+        "HEAD",
+        "--",
+        ...files.map((file) => `:(literal)${file}`),
+      ],
+      folder,
+      true,
+    );
+    for (const entry of stdout.split("\0")) {
+      const match = /^(\d+)\t(\d+)\t([\s\S]+)$/.exec(entry);
+      if (match) counts.set(match[3], { added: Number(match[1]), removed: Number(match[2]) });
+    }
+    return counts;
+  }
+
   /** Resolve both values in one local read, without any implicit partial-clone fetches. */
   static async localCheckoutBase(folder: string) {
     const { stdout } = await GitService.execRead(

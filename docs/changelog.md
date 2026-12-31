@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- When an agent asks to change a file, the card shows the lines it would remove and add, in color, with the buttons on top. A file that would be written whole is compared with the one you have, and a new file says so. While a card is open, nothing around it repeats that the task waits for you.
+- Steps say what they are about: "Reading total.js" while it runs, and "Couldn't read total.js" or "Ran 3 commands, 1 failed" when something didn't work. Before, a step that failed could just say "Worked".
+- A turn that went well ends with one line, its files, instead of two. **See changes** in that line opens the changes beside the conversation.
+- **Project changes** lists every changed file with the lines added and removed. Open a file to read its changes.
 - The start screens are minimal. In Calm and Modern, Home is one line of greeting and a message box near the middle of the window, without the logo, the date and **Recent work**, which the sidebar already lists. What waits for you still appears below. **Browse examples** is in the message box's **…** menu, and below the box until your first session. Build has the same layout, and its starter cards are now one line of links.
 - A small leopard stands beside **CoWork OS** at the top of the left sidebar, and the name is in the interface font instead of the logo's spaced capitals.
 - When you review, reply to or merge a pull request, CoWork shows which GitHub account sends it, and refuses if another account became active since. When GitHub can't find the pull request or refuses the merge, the message names the account. See [Which account sends it](pull-request-review.md#which-account-sends-it).

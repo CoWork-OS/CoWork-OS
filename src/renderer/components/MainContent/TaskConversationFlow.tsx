@@ -64,6 +64,7 @@ import { normalizeApprovalActionCard } from "../../../shared/approval-action-car
 import { ApprovalReceiptLine } from "./ApprovalReceiptLine";
 import {
   collectStrandedCommandOutputs,
+  commandFailed,
   commandStepLabel,
   foldStepRuns,
   type StepRunPart,
@@ -206,7 +207,11 @@ import { TurnHeader } from "../timeline/TurnHeader";
 import { FileChangeTitle } from "../timeline/FileChangeTitle";
 import { summarizeFileChange } from "../timeline/file-change-row";
 import { buildActionBlockSummary } from "../timeline/ActionBlockSummary";
-import { friendlyToolRunningLabel, truncateLabel } from "../../utils/timeline-tool-labels";
+import {
+  failedToolLabel,
+  friendlyToolRunningLabel,
+  truncateLabel,
+} from "../../utils/timeline-tool-labels";
 import { type ParallelGroupProjection } from "../timeline/parallel-group-projection";
 import {
   resolveTimelineIndicator,
@@ -1311,6 +1316,8 @@ interface TaskConversationFlowProps {
   activityGroupsById: Map<string, SharedTaskEventUiState["activityGroups"][number]>;
   /** What the task does now; absent while it doesn't work or waits for the person. */
   nowLabel?: string;
+  /** An approval card is open, so the newest step has not run yet. */
+  waitsForApproval?: boolean;
   disclosureIntents: DisclosureIntentState;
   toggleDisclosureIntent: (scope: DisclosureScope, id: string, isCurrent?: boolean) => void;
   handleCanvasClose: (sessionId: string) => void;
@@ -2258,6 +2265,21 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     hasAgentReasoningPanelContent(reasoningPanelState);
   // The line under the feed says what happens now while the model writes; a row does otherwise.
   const rowNowLabel = isReplayMode || showReasoningPanel ? undefined : nowLabel;
+  const waitLabel = props.waitsForApproval && !isReplayMode ? "Waiting for approval" : undefined;
+  // The step that waits: the last row, apart from those that draw nothing or only a status.
+  const newestStepIndex = useMemo(() => {
+    for (const row of [...transcriptRows].reverse()) {
+      if (row.kind !== "timeline") return -1;
+      if (row.item.kind !== "event") return row.timelineIndex;
+      const event = row.item.event as TaskEvent;
+      const type = getEffectiveTaskEventType(event);
+      const drawsNoStep =
+        type === "progress_update" ||
+        (type === "assistant_message" && !isReadableAssistantMessage(event));
+      if (!drawsNoStep) return -1;
+    }
+    return -1;
+  }, [transcriptRows]);
   // The steps between two messages read as one line, the newest step, until the person opens it.
   const blockSummaryCacheRef = useRef(
     new Map<string, { signature: string; summary: ReturnType<typeof buildActionBlockSummary> }>(),
@@ -2305,12 +2327,17 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     };
     const isNotCommand = (call: { tool?: unknown; toolName?: unknown }) =>
       (call.toolName ?? call.tool) !== "run_command";
+    const commandAction = (session: CommandOutputSession): StepAction => ({
+      kind: "command",
+      failed: commandFailed(session),
+      label: commandStepLabel(session),
+    });
     const describeCommands = (sessions: CommandOutputSession[]): StepRunPart => {
       const newest = sessions.at(-1);
       return {
         lines: sessions.length,
         steps: sessions.length,
-        actions: sessions.map(() => ({ kind: "command" })),
+        actions: sessions.map(commandAction),
         label: newest ? commandStepLabel(newest) : "",
         icon: "command",
         isRunning: Boolean(newest?.isRunning),
@@ -2392,6 +2419,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         ) {
           return { lines: 0, steps: 0, label: "", isRunning: false };
         }
+        const blockWaitLabel = row.timelineIndex === newestStepIndex ? waitLabel : undefined;
         const newestCommand = block.commandOutputsForBlock.at(-1);
         const newestCall = block.renderableEvents
           .filter((event) => getEffectiveTaskEventType(event) === "tool_call")
@@ -2422,24 +2450,31 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           lines: 1,
           // A file that was not changed after all is not named as changed.
           actions: [
-            ...block.commandOutputsForBlock.map((): StepAction => ({ kind: "command" })),
+            ...block.commandOutputsForBlock.map(commandAction),
             ...calls
-              .filter(({ tool, failed }) => tool && !failed)
-              .map(({ tool, file }) =>
-                stepActionForTool(tool, typeof file === "string" ? file : undefined),
-              ),
+              .filter(({ tool }) => tool)
+              .map(({ tool, file, failed }): StepAction => {
+                const path = typeof file === "string" ? file : undefined;
+                const action = stepActionForTool(tool, path);
+                return failed
+                  ? { kind: "failed", label: failedToolLabel(tool, { path }), icon: action.icon }
+                  : action;
+              }),
           ],
           // The summary reaches to the next message, so its count can hold a command that is
           // listed after this block, such as one that waited for approval.
           steps: block.commandOutputsForBlock.length + calls.length || Math.max(1, toolCallCount),
           label: endsWithCommand
             ? commandStepLabel(newestCommand)
-            : (isActive && rowNowLabel) ||
+            : blockWaitLabel ||
+              (isActive && rowNowLabel) ||
               namedActivityLabel(activityGroupsById.get(item.blockId)?.latestActivityLabel) ||
               activityPhrase ||
               summary,
           icon: endsWithCommand ? "command" : undefined,
-          isRunning: endsWithCommand ? newestCommand.isRunning : isActive && !showReasoningPanel,
+          isRunning: endsWithCommand
+            ? newestCommand.isRunning
+            : isActive && !blockWaitLabel && !showReasoningPanel,
           isOpen:
             isOpen("group", item.blockId) ||
             block.commandOutputsForBlock.some((session) => isOpen("activity", session.id)),
@@ -2458,6 +2493,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     isTaskWorking,
     parallelGroupsByAnchorEventId,
     rowNowLabel,
+    waitLabel,
+    newestStepIndex,
     searchRowKey,
     showReasoningPanel,
     timelineItems,
@@ -2572,6 +2609,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               }
               return sessions[0]?.command.trim() === command;
             };
+            // The changes pane shows the folder as it is now, so only the newest turn leads to it.
+            const latestOutputsKey = visibleFeedRows
+              .filter((row) => row.kind === "turn-outputs")
+              .at(-1)?.key;
             const getRowRenderSignature = (row: TaskFeedRow): string => {
               if (row.kind === "history-control") {
                 return row.revision;
@@ -2581,7 +2622,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
               }
               if (row.kind === "turn-outputs") {
                 const changeSet = getTurnChangeSet(row.changeKey);
-                return `${row.revision}|${canEditChanges ? 1 : 0}|${
+                return `${row.revision}|${row.key === latestOutputsKey ? 1 : 0}|${canEditChanges ? 1 : 0}|${
                   changeSet
                     ? `${changeSet.canUndo ? 1 : 0}:${changeSet.undoneAt ?? 0}:${changeSet.files.length}`
                     : "-"
@@ -2632,6 +2673,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                   timelineIndex === lastActionBlockTimelineIndex ? 1 : 0,
                   timelineIndex === currentActionBlockTimelineIndex ? 1 : 0,
                   timelineIndex === currentActionBlockTimelineIndex ? (rowNowLabel ?? "") : "",
+                  timelineIndex === newestStepIndex ? (waitLabel ?? "") : "",
                   timelineIndex === lastActionBlockTimelineIndex && showReasoningPanel ? 1 : 0,
                   timelineIndex === lastActionBlockTimelineIndex &&
                   isActivityBlockInLatestTurn(item.events as TaskEvent[], events)
@@ -2772,6 +2814,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     files={row.files}
                     workspacePath={workspace.path}
                     onOpenFile={openFileInPanel}
+                    changesTaskId={row.key === latestOutputsKey ? task?.id : undefined}
                     changeSet={getTurnChangeSet(row.changeKey)}
                     onUndo={canEditChanges ? () => undoTurn(row.changeKey) : undefined}
                     onLoadFileDiff={(filePath) => loadTurnFileDiff(row.changeKey, filePath)}
@@ -3045,8 +3088,10 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     lastVisibleBlockEvent &&
                     isPlanStepLifecycleEvent(lastVisibleBlockEvent),
                   );
+                const blockWaitLabel = timelineIndex === newestStepIndex ? waitLabel : undefined;
                 const lastStepLabel = showsLatestActivity
                   ? // The compact row joins several groups; what happens now is in the newest.
+                    blockWaitLabel ||
                     (isActive ? rowNowLabel : undefined) ||
                     namedActivityLabel(
                       (isActive ? [...activityGroupsById.values()].at(-1) : projectedActivityGroup)
@@ -3073,7 +3118,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                           : summary
                       }
                       // The icon goes with the words, which are not about the newest tool here.
-                      iconKind={isActive && rowNowLabel ? "work" : iconKind}
+                      iconKind={
+                        blockWaitLabel ? "wait" : isActive && rowNowLabel ? "work" : iconKind
+                      }
                       stepCount={stepCount}
                       toolCallCount={toolCallCount}
                       durationMs={actionBlockDurationMs}
@@ -3084,7 +3131,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                       showConnectorAbove={showConnectorAbove}
                       showConnectorBelow={showConnectorBelow}
                       lastStepLabel={lastStepLabel}
-                      compactLabel={activityPhrase}
+                      compactLabel={blockWaitLabel ?? activityPhrase}
                       startedAt={item.events[0]?.timestamp ?? item.timestamp}
                       replay={isReplayMode}
                       minimal={!verboseSteps}
@@ -4618,6 +4665,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       showNowLine,
       nowLabel,
       rowNowLabel,
+      waitLabel,
+      newestStepIndex,
       lastAssistantMessage,
       stepMessageEventIds,
       midTurnReplyEventIds,
@@ -4661,6 +4710,7 @@ function areTaskConversationFlowPropsEqual(
     prev.agentContext === next.agentContext &&
     prev.activityGroupsById === next.activityGroupsById &&
     prev.nowLabel === next.nowLabel &&
+    prev.waitsForApproval === next.waitsForApproval &&
     prev.childEvents === next.childEvents &&
     prev.childTasks === next.childTasks &&
     prev.collaborativeRun === next.collaborativeRun &&

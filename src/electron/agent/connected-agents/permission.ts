@@ -13,6 +13,7 @@ import { studioToolsFor } from "../../studio/tools";
 import { sharedTools } from "../shared-tools/definitions";
 import { absoluteTarget, credentialStoreUnder, NobodyAnswered } from "../claude-code/permission";
 import { redactForHistory } from "../claude-code/process";
+import { markLines } from "../approval-file-changes";
 import { isRecord, text, type RpcParams } from "./rpc";
 import { MAX_PATHS, shortPath, type AgentToolCall } from "./tool-calls";
 
@@ -118,9 +119,10 @@ async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Prom
   const more = places.length > 1 ? ` and ${places.length - 1} more` : "";
   const changes = call.changes
     .map(({ path: file, before: old, after }) =>
-      !old ? `${file}\n\n${after}` : `${file}\n\n- ${old}\n+ ${after}`,
+      !old ? `${file}\n\n${after}` : `${file}\n\n${markLines(old, "-")}\n${markLines(after, "+")}`,
     )
     .join("\n\n");
+  const placeOf = new Map(before.map(({ raw, access }) => [raw, access ? access.path : ""]));
   const approved = await deps.ask({
     type:
       outside.length > 0
@@ -138,6 +140,16 @@ async function decideFiles(call: AgentToolCall, deps: AgentPermissionDeps): Prom
       approvalPreview: {
         label: changes ? "Change" : "Path",
         text: changes || places.map((access) => access.path).join("\n"),
+        ...(changes
+          ? {
+              changes: call.changes.map((change) => ({
+                path: shortPath(placeOf.get(change.path) || change.path, root),
+                target: placeOf.get(change.path) ?? "",
+                ...(change.before ? { before: change.before } : {}),
+                after: change.after,
+              })),
+            }
+          : {}),
       },
     },
   });

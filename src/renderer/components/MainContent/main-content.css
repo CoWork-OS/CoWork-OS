@@ -13187,6 +13187,13 @@ button.collab-timeline-thought-agent:hover {
   font-family: var(--font-ui);
 }
 
+/* Nothing to show: the conversation, or the card below, says it already. */
+.composer-status-strip:not(:has(> .task-status-strip-shell)) {
+  margin-bottom: 0;
+  padding: 0;
+}
+
+.composer-status-strip > .sr-only,
 .task-status-strip-shell .sr-only {
   position: absolute;
   width: 1px;

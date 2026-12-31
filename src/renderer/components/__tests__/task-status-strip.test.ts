@@ -31,6 +31,29 @@ function model(overrides: Partial<TaskStatusStripViewModel> = {}): TaskStatusStr
 }
 
 describe("TaskStatusStrip", () => {
+  it("speaks only to a screen reader when the window says the same elsewhere", () => {
+    const strip = (props: object, overrides: Partial<TaskStatusStripViewModel> = {}) =>
+      renderToStaticMarkup(
+        createElement(TaskStatusStrip, {
+          model: model(overrides),
+          activityGroups: [],
+          outcomeMetrics: [],
+          ...props,
+        }),
+      );
+    for (const html of [
+      strip({ approvalCardOpen: true }),
+      strip({}, { state: "completed", primaryLabel: "Completed", saidByConversation: true }),
+    ]) {
+      expect(html).toMatch(/^<span class="sr-only" aria-live="polite"/);
+      expect(html).not.toContain("task-status-strip-row");
+    }
+    // Something to press stays in view.
+    expect(
+      strip({ approvalCardOpen: true, actions: createElement("button", null, "Stop") }),
+    ).toContain("task-status-strip-row");
+  });
+
   it("keeps room for what goes on now beside the counts, and only then", () => {
     const slot = (id: string, label: string) => ({
       ...model().compactMetricSlots[0],

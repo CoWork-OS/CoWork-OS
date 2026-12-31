@@ -15,6 +15,9 @@ import { installFromGit, installFromUrl, uninstallPack } from "../extensions/pac
 import { getPackRegistry } from "../extensions/pack-registry";
 import { PluginRegistry } from "../extensions/registry";
 import { loadPolicies } from "../admin/policies";
+import { createLogger } from "../utils/logger";
+
+const logger = createLogger("PluginDistribution");
 
 /**
  * Set up Plugin Pack Distribution IPC handlers
@@ -69,10 +72,7 @@ export function setupPluginDistributionHandlers(): void {
           const registry = await ensureRegistryInitialized();
           await registry.discoverNewPlugins();
         } catch (error) {
-          console.warn(
-            "[PluginDistribution] Failed to discover new plugins after scaffold:",
-            error,
-          );
+          logger.warn("Failed to discover new plugins after scaffold:", error);
         }
       }
 
@@ -100,10 +100,7 @@ export function setupPluginDistributionHandlers(): void {
         const registry = await ensureRegistryInitialized();
         await registry.discoverNewPlugins();
       } catch (error) {
-        console.warn(
-          "[PluginDistribution] Failed to discover new plugins after git install:",
-          error,
-        );
+        logger.warn("Failed to discover new plugins after git install:", error);
       }
     }
 
@@ -130,10 +127,7 @@ export function setupPluginDistributionHandlers(): void {
         const registry = await ensureRegistryInitialized();
         await registry.discoverNewPlugins();
       } catch (error) {
-        console.warn(
-          "[PluginDistribution] Failed to discover new plugins after URL install:",
-          error,
-        );
+        logger.warn("Failed to discover new plugins after URL install:", error);
       }
     }
 
@@ -159,7 +153,7 @@ export function setupPluginDistributionHandlers(): void {
           registry.purgePackState(canonicalPackName);
         }
       } catch (error) {
-        console.warn("[PluginDistribution] Failed to unload plugin after uninstall:", error);
+        logger.warn("Failed to unload plugin after uninstall:", error);
       }
     }
 

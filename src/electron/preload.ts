@@ -128,6 +128,15 @@ import {
 } from "../shared/phone-screen";
 import type { MergedCheckout } from "../shared/pull-request-follow-up";
 import {
+  REMOTE_SESSION_CHANNELS,
+  type PairedComputer,
+  type RemoteSessionAnswer,
+  type RemoteSessionEvent,
+  type RemoteSessionRef,
+  type RemoteSessionRequests,
+  type RemoteSessionsChange,
+} from "../shared/remote-sessions";
+import {
   PULL_REQUEST_WATCH_CHANNELS,
   type PullRequestMergeResult,
   type PullRequestWatch,
@@ -3270,6 +3279,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
     const listener = (_: unknown, watches: PullRequestWatch[]) => callback(watches);
     ipcRenderer.on(PULL_REQUEST_WATCH_CHANNELS.CHANGED, listener);
     return () => ipcRenderer.removeListener(PULL_REQUEST_WATCH_CHANNELS.CHANGED, listener);
+  },
+  getPairedComputers: () =>
+    ipcRenderer.invoke(REMOTE_SESSION_CHANNELS.COMPUTERS) as Promise<PairedComputer[]>,
+  getRemoteSessionRequests: (session: RemoteSessionRef) =>
+    ipcRenderer.invoke(REMOTE_SESSION_CHANNELS.REQUESTS, session) as Promise<RemoteSessionRequests>,
+  answerRemoteSession: (session: RemoteSessionRef, answer: RemoteSessionAnswer) =>
+    ipcRenderer.invoke(REMOTE_SESSION_CHANNELS.ANSWER, { session, answer }) as Promise<{
+      status: string;
+    }>,
+  onRemoteSessionsChanged: (callback: (change: RemoteSessionsChange) => void) => {
+    const listener = (_: unknown, change: RemoteSessionsChange) => callback(change);
+    ipcRenderer.on(REMOTE_SESSION_CHANNELS.CHANGED, listener);
+    return () => ipcRenderer.removeListener(REMOTE_SESSION_CHANNELS.CHANGED, listener);
+  },
+  onRemoteSessionEvent: (callback: (event: RemoteSessionEvent) => void) => {
+    const listener = (_: unknown, event: RemoteSessionEvent) => callback(event);
+    ipcRenderer.on(REMOTE_SESSION_CHANNELS.EVENT, listener);
+    return () => ipcRenderer.removeListener(REMOTE_SESSION_CHANNELS.EVENT, listener);
   },
   getCodeEditors: () => ipcRenderer.invoke(CODE_EDITOR_CHANNELS.LIST) as Promise<CodeEditorState>,
   chooseCodeEditor: (id: string | null) =>
@@ -7270,6 +7297,15 @@ export interface ElectronAPI extends ReleaseReviewAPI {
     removal: string,
   ) => Promise<MergedCheckout | null>;
   onPullRequestWatchesChanged: (callback: (watches: PullRequestWatch[]) => void) => () => void;
+  /** Paired computers and what their sessions wait for. Only for the app's main window. */
+  getPairedComputers: () => Promise<PairedComputer[]>;
+  getRemoteSessionRequests: (session: RemoteSessionRef) => Promise<RemoteSessionRequests>;
+  answerRemoteSession: (
+    session: RemoteSessionRef,
+    answer: RemoteSessionAnswer,
+  ) => Promise<{ status: string }>;
+  onRemoteSessionsChanged: (callback: (change: RemoteSessionsChange) => void) => () => void;
+  onRemoteSessionEvent: (callback: (event: RemoteSessionEvent) => void) => () => void;
   /** Projects with a repository on GitHub. Asks nobody; {@link readGitHubWork} does. */
   listGitHubProjects: () => Promise<GitHubProject[]>;
   /** Their open pull requests and issues, and the session that is on each one already. */

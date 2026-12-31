@@ -429,66 +429,96 @@ describeWithSqlite("TaskRepository.delete", () => {
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
-  it("prunes only stale remote shadow tasks covered by the fetched window", () => {
+  it("deletes only the asked-for sessions of the asked-for computer", () => {
     const workspace = insertWorkspace();
-    const now = Date.now();
+    const add = (title: string, targetNodeId?: string) =>
+      taskRepo.create({
+        title,
+        prompt: title,
+        status: "executing",
+        workspaceId: workspace.id,
+        targetNodeId,
+      });
+    const here = add("Here");
+    const kept = add("Kept", "remote-gateway:one");
+    const gone = add("Gone", "remote-gateway:one");
+    const underOldName = add("Stored by an older version", "one-client-id");
+    const other = add("Other computer", "remote-gateway:two");
 
-    const keepTask = taskRepo.create({
-      title: "Keep remote task",
-      prompt: "still exists remotely",
-      status: "in_progress",
-      workspaceId: workspace.id,
-      targetNodeId: "remote-gateway:device-1",
-    });
-    const recentStaleTask = taskRepo.create({
-      title: "Recent stale remote task",
-      prompt: "archived on remote",
-      status: "in_progress",
-      workspaceId: workspace.id,
-      targetNodeId: "remote-gateway:device-1",
-    });
-    const oldStaleTask = taskRepo.create({
-      title: "Old remote history",
-      prompt: "older than current fetch window",
-      status: "completed",
-      workspaceId: workspace.id,
-      targetNodeId: "device-1-client-id",
-    });
-    const otherDeviceTask = taskRepo.create({
-      title: "Other remote device",
-      prompt: "should stay",
-      status: "pending",
-      workspaceId: workspace.id,
-      targetNodeId: "remote-gateway:device-2",
-    });
+    expect(
+      taskRepo.deleteByTargetNodeIds(
+        ["remote-gateway:one", "one-client-id"],
+        [gone.id, underOldName.id, other.id, here.id],
+      ),
+    ).toEqual(expect.arrayContaining([gone.id, underOldName.id]));
+    expect(taskRepo.findAll().map((task) => task.title)).toEqual(
+      expect.arrayContaining(["Here", "Kept", "Other computer"]),
+    );
+    expect(taskRepo.findAll()).toHaveLength(3);
 
-    db.prepare("UPDATE tasks SET created_at = ?, updated_at = ? WHERE id = ?").run(
-      now - 1_000,
-      now - 1_000,
-      keepTask.id,
-    );
-    db.prepare("UPDATE tasks SET created_at = ?, updated_at = ? WHERE id = ?").run(
-      now - 2_000,
-      now - 2_000,
-      recentStaleTask.id,
-    );
-    db.prepare("UPDATE tasks SET created_at = ?, updated_at = ? WHERE id = ?").run(
-      now - 10_000,
-      now - 10_000,
-      oldStaleTask.id,
-    );
-
-    const pruned = taskRepo.pruneByTargetNodeIds(
-      ["remote-gateway:device-1", "device-1-client-id"],
-      [keepTask.id],
-      now - 3_000,
-    );
-
-    expect(pruned).toBe(1);
-    expect(taskRepo.findById(keepTask.id)).toBeDefined();
-    expect(taskRepo.findById(recentStaleTask.id)).toBeUndefined();
-    expect(taskRepo.findById(oldStaleTask.id)).toBeDefined();
-    expect(taskRepo.findById(otherDeviceTask.id)).toBeDefined();
+    // Without ids, every session of a computer that is no longer paired.
+    expect(taskRepo.deleteByTargetNodeIds(["remote-gateway:one"])).toEqual([kept.id]);
+    expect(taskRepo.deleteByTargetNodeIds(["local:this-device"])).toEqual([]);
+    expect(taskRepo.deleteByTargetNodeIds([])).toEqual([]);
+    expect(taskRepo.findById(here.id)).toBeDefined();
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  it("says that a session is archived when it is read on its own", async () => {
+    const { readTaskSnapshot, taskListingFields } =
+      await import("../../control-plane/task-snapshot");
+    const { TaskSessionMetadataStore } = await import("../repositories");
+    const { id } = taskRepo.create({
+      title: "Old",
+      prompt: "Old",
+      status: "blocked",
+      workspaceId: insertWorkspace().id,
+    });
+    expect((await readTaskSnapshot(db, id))?.sessionArchived).toBeUndefined();
+    new TaskSessionMetadataStore(db).archive(id);
+    const archived = await readTaskSnapshot(db, id);
+    expect(archived?.sessionArchived).toBe(true);
+    // Also for a computer that may only read, without the rest of the settings.
+    const agentConfig = { temporary: true, maxTurns: 3 };
+    expect(taskListingFields({ ...archived!, agentConfig })).toMatchObject({
+      sessionArchived: true,
+      agentConfig: { temporary: true, botConversation: undefined },
+    });
+    expect(await readTaskSnapshot(db, "missing")).toBeUndefined();
+  });
+
+  it("leaves paired computers' sessions out of what this computer works on", () => {
+    const workspace = insertWorkspace();
+    const add = (title: string, targetNodeId?: string) =>
+      taskRepo.create({
+        title,
+        prompt: title,
+        status: "executing",
+        workspaceId: workspace.id,
+        targetNodeId,
+      });
+    const here = add("Here");
+    const remote = add("There", "remote-gateway:one");
+    const titles = (tasks: Array<{ title: string }>) => tasks.map((task) => task.title);
+
+    // Start-up recovery reads these: it must never resume, or fail, work of another computer.
+    expect(titles(taskRepo.findByStatus("executing"))).toEqual(["Here"]);
+    expect(titles(taskRepo.findAll(100, 0, { localOnly: true }))).toEqual(["Here"]);
+    expect(titles(taskRepo.findByWorkspace(workspace.id, 10, 0, { localOnly: true }))).toEqual([
+      "Here",
+    ]);
+    expect(titles(taskRepo.findSessionSummaryTasks())).toEqual(["Here"]);
+    // Agents ask these what was done here.
+    const range = { startMs: 0, endMs: Date.now() + 1000 };
+    expect(titles(taskRepo.findByCreatedAtRange(range))).toEqual(["Here"]);
+    expect(titles(taskRepo.searchByTerms({ workspaceId: workspace.id, terms: ["here"] }))).toEqual([
+      "Here",
+    ]);
+    expect(titles(taskRepo.findAll())).toEqual(expect.arrayContaining(["Here", "There"]));
+
+    // Pinning one keeps the time its own computer gave it.
+    db.prepare("UPDATE tasks SET updated_at = 5").run();
+    expect(taskRepo.togglePin(remote.id)).toMatchObject({ pinned: true, updatedAt: 5 });
+    expect(taskRepo.togglePin(here.id)?.updatedAt).toBeGreaterThan(5);
   });
 });

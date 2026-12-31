@@ -3186,6 +3186,8 @@ export interface Task {
   userPrompt?: string; // Original user prompt (before agent dispatch formatting)
   sidebarPromptPreview?: string; // Bounded prompt preview for sidebar title/search summaries
   sidebarAgentLabel?: string; // Display only. Never used to select or start an agent.
+  /** The paired computer it runs on. Set only in the window that lists it, never stored. */
+  pairedComputer?: { id: string; name: string; online: boolean };
   status: TaskStatus;
   pinned?: boolean;
   workspaceId: string;

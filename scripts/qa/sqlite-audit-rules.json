@@ -143,6 +143,14 @@
       "owner": "agent runtime"
     },
     {
+      "pattern": "^src/electron/control-plane/remote-session(s|-sync)\\.ts$",
+      "domain": "runtime wiring",
+      "access": "Sessions of paired computers: the database handle is passed only to the control plane's statement port and the TaskRepository and WorkspaceRepository facades.",
+      "plan": "stays: handles only; SQL runs through the worker-backed units and facades",
+      "owner": "control plane",
+      "ratchetExemptKeys": ["getDatabase"]
+    },
+    {
       "pattern": "^src/electron/ipc/worktree-handlers\\.ts$",
       "domain": "runtime wiring",
       "access": "Worktree IPC (merge review) passes the database handle only to the TaskEventReplayRepository facade, to read a build's latest check result.",

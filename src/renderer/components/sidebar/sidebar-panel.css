@@ -610,6 +610,22 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
   margin: 8px 0 0;
 }
 
+/* One toggle per paired computer: they wrap, and a long name is cut inside its own toggle. */
+.sidebar-session-filter-panel:has(.sidebar-session-filter-computer) {
+  flex-wrap: wrap;
+}
+
+.sidebar-session-filter-option:has(> .sidebar-session-filter-computer) {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.sidebar-session-filter-computer {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .sidebar-session-filter-empty {
   padding: 18px 8px;
   color: var(--color-text-muted);

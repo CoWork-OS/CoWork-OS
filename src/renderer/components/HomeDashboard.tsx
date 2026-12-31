@@ -662,7 +662,10 @@ export function HomeDashboard({
   const rootTasks = useMemo(
     () =>
       tasks
-        .filter((task) => !task.parentTaskId && shouldShowTaskInSidebarSessions(task))
+        .filter(
+          (task) =>
+            !task.parentTaskId && !task.pairedComputer && shouldShowTaskInSidebarSessions(task),
+        )
         .sort((a, b) => b.updatedAt - a.updatedAt),
     [tasks],
   );

@@ -193,6 +193,39 @@ describe("GenericApprovalDialog", () => {
     expect(html).toContain("outdated");
   });
 
+  it("shows a paired computer's whole command in its chat, with one-time answers only", () => {
+    const command = Array.from({ length: 80 }, (_, line) => `echo step-${line}`).join("\n");
+    const approval = makeApproval({
+      type: "run_command",
+      description: "Run a command",
+      details: { command },
+      revisionHash: "a".repeat(64),
+    });
+    const render = (computerName?: string) =>
+      renderToStaticMarkup(
+        React.createElement(GenericApprovalDialog, { approval, computerName, onRespond: vi.fn() }),
+      );
+    const markup = render("Studio");
+    expect(markup).toContain("echo step-79");
+    expect(markup).not.toContain("Preview condensed");
+    expect(markup).not.toContain("aria-modal");
+    expect(markup.match(/session-approval-btn-(allow|deny)/g)).toHaveLength(2);
+    expect(markup).not.toMatch(/Remember for|Advanced permission rules|for this session/);
+    expect(render()).toContain("aria-modal");
+  });
+
+  it("names the paired computer an application opens on", () => {
+    const markup = renderToStaticMarkup(
+      React.createElement(GenericApprovalDialog, {
+        approval: makeApproval(),
+        computerName: "Studio",
+        onRespond: vi.fn(),
+      }),
+    );
+    expect(markup).toContain("CoWork OS launches Safari on Studio.");
+    expect(markup).not.toContain("this computer");
+  });
+
   it("explains open_application approvals with the concrete app and system action", () => {
     const html = renderToStaticMarkup(
       React.createElement(GenericApprovalDialog, {

@@ -15,6 +15,7 @@ import {
   type QueuedAttachmentRecord,
   type QueuedAttachmentRef,
 } from "../agent/runtime/queued-attachment-store";
+import { isLocalTaskNode } from "../../shared/attention";
 import { createLogger } from "../utils/logger";
 
 type SessionPayload = Record<string, unknown>;
@@ -187,7 +188,9 @@ export class SessionRetentionService {
     });
     const sessionIds = [
       ...new Set(
-        tasks.filter((task) => !task.parentTaskId).map((task) => task.sessionId || task.id),
+        tasks
+          .filter((task) => !task.parentTaskId && isLocalTaskNode(task.targetNodeId))
+          .map((task) => task.sessionId || task.id),
       ),
     ];
     const activity = this.taskRepo.findSessionActivityTasks(sessionIds);

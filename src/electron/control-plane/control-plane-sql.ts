@@ -1,5 +1,6 @@
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import { getTaskEventStatus } from "../../shared/task-event-status-map";
+import { remoteSessionRowId } from "../../shared/remote-sessions";
 import { describeOutcomeFollowUp } from "../../shared/run-outcome-presentation";
 import type Database from "better-sqlite3";
 import { randomUUID } from "crypto";
@@ -85,6 +86,29 @@ function currentMonthWindow(now = Date.now()): { start: number; end: number } {
  * import and export, budget enforcement, task updates with their host cache hooks); the
  * facade runs those on the host, so units never call them.
  */
+/** A stored session of a paired computer, as far as keeping it up to date needs it. */
+export interface RemoteShadowRow {
+  id: string;
+  target_node_id: string;
+  title: string;
+  status: string;
+  terminal_status: string | null;
+  outcome_reason: string | null;
+  updated_at: number;
+  created_at: number;
+  run_id: string | null;
+  run_revision: number;
+  awaiting_user_input_reason_code: string | null;
+  parent_task_id: string | null;
+  source: string | null;
+}
+
+export interface RemoteShadowResult {
+  /** The row it is stored in here. */
+  id: string;
+  result: "stored" | "stale" | "unrelated";
+}
+
 export class ControlPlaneStore {
   private static readonly provisionedDatabases = new WeakSet<Database.Database>();
   private taskRepo: TaskStore;
@@ -1309,24 +1333,82 @@ export class ControlPlaneStore {
       .immediate();
   }
 
-  /** A device owns only its own shadow. Both the comparison and the revision
-   * restoration below run in the control-plane write transaction. */
-  syncRemoteShadow(
+  /** What is stored of the sessions of a paired computer, without prompts or results. */
+  listRemoteShadows(nodeIds: string[]): RemoteShadowRow[] {
+    if (nodeIds.length === 0) return [];
+    return this.db
+      .prepare(
+        `SELECT id, target_node_id, title, status, terminal_status, outcome_reason, updated_at, created_at,
+          run_id, run_revision, awaiting_user_input_reason_code, parent_task_id, source
+         FROM tasks WHERE target_node_id IN (${nodeIds.map(() => "?").join(", ")})
+         ORDER BY updated_at DESC LIMIT 2000`,
+      )
+      .all(...nodeIds) as RemoteShadowRow[];
+  }
+
+  /**
+   * Store the sessions a paired computer reported, in one write transaction. A computer owns only
+   * its own rows: one whose id another session here already has gets a row id of its own.
+   * A session is stored before the ones it started, which refer to it, in whatever order they come.
+   */
+  syncRemoteShadows(
+    nodeId: string,
+    entries: Array<{ workspaceId: string; task: Partial<Task> }>,
+    now: number,
+  ): RemoteShadowResult[] {
+    const indexes = new Map(entries.map(({ task }, index) => [task.id, index]));
+    const results = new Map<number, RemoteShadowResult>();
+    const visited = new Set<number>();
+    const store = (index: number): void => {
+      if (visited.has(index)) return;
+      visited.add(index);
+      const { workspaceId, task } = entries[index];
+      const parent = task.parentTaskId ? indexes.get(task.parentTaskId) : undefined;
+      if (parent !== undefined) store(parent);
+      results.set(index, this.syncRemoteShadow(workspaceId, nodeId, task, now));
+    };
+    entries.forEach((_entry, index) => store(index));
+    return entries.map((_entry, index) => results.get(index)!);
+  }
+
+  private remoteRowId(nodeId: string, taskId: string): string {
+    const ownId = remoteSessionRowId(nodeId, taskId);
+    const rows = this.db
+      .prepare("SELECT id, target_node_id FROM tasks WHERE id IN (?, ?)")
+      .all(taskId, ownId) as Array<{ id: string; target_node_id: string | null }>;
+    if (rows.some((row) => row.id === ownId)) return ownId;
+    const taken = rows.find((row) => row.id === taskId);
+    return !taken || taken.target_node_id === nodeId ? taskId : ownId;
+  }
+
+  /** Both the comparison and the revision restoration below run in the caller's transaction. */
+  private syncRemoteShadow(
     workspaceId: string,
     nodeId: string,
     task: Partial<Task>,
     now: number,
-  ): "stored" | "stale" | "unrelated" {
-    if (!nodeId.startsWith("remote-gateway:") || !task.id || typeof task.id !== "string")
-      return "unrelated";
+  ): RemoteShadowResult {
+    const taskId = task.id;
+    if (!nodeId.startsWith("remote-gateway:") || !taskId || typeof taskId !== "string")
+      return { id: "", result: "unrelated" };
     const status = getTaskEventStatus("task_status", { status: task.status });
-    if (!status) return "unrelated";
+    if (!status) return { id: taskId, result: "unrelated" };
+    const id = this.remoteRowId(nodeId, taskId);
+    const parentId = task.parentTaskId ? this.remoteRowId(nodeId, task.parentTaskId) : null;
+    // One of a session that isn't stored here would otherwise look like a session of its own.
+    if (
+      parentId &&
+      !this.db
+        .prepare("SELECT 1 FROM tasks WHERE id = ? AND target_node_id = ?")
+        .get(parentId, nodeId)
+    )
+      return { id, result: "unrelated" };
     const previous = this.db
       .prepare(
         `SELECT target_node_id, run_id, run_revision, status, terminal_status, updated_at,
           outcome_reason, provider_stop, failure_class, verification_verdict FROM tasks WHERE id = ?`,
       )
-      .get(task.id) as
+      .get(id) as
       | {
           target_node_id: string | null;
           run_id: string | null;
@@ -1340,21 +1422,22 @@ export class ControlPlaneStore {
           updated_at: number;
         }
       | undefined;
-    if (previous && previous.target_node_id !== nodeId) return "unrelated";
+    if (previous && previous.target_node_id !== nodeId) return { id, result: "unrelated" };
     const revision =
       typeof task.runRevision === "number" &&
       Number.isSafeInteger(task.runRevision) &&
       task.runRevision >= 0
         ? task.runRevision
         : undefined;
-    const runId = revision === undefined ? null : task.runId || task.id;
+    const runId = revision === undefined ? null : task.runId || taskId;
     const updatedAt =
       typeof task.updatedAt === "number" && Number.isFinite(task.updatedAt)
         ? task.updatedAt
         : undefined;
     if (previous) {
       if (previous.run_id) {
-        if (revision === undefined || revision < previous.run_revision) return "stale";
+        if (revision === undefined || revision < previous.run_revision)
+          return { id, result: "stale" };
         if (
           revision === previous.run_revision &&
           (previous.run_id !== runId ||
@@ -1367,25 +1450,29 @@ export class ControlPlaneStore {
               previous.verification_verdict !== task.verificationVerdict) ||
             (updatedAt ?? 0) < previous.updated_at)
         )
-          return "stale";
-      } else if (revision === undefined && (updatedAt ?? 0) <= previous.updated_at) return "stale";
+          return { id, result: "stale" };
+      } else if (revision === undefined && (updatedAt ?? 0) <= previous.updated_at)
+        return { id, result: "stale" };
     }
     const saved = this.db
       .prepare(`
       INSERT INTO tasks (id, title, prompt, status, workspace_id, target_node_id, terminal_status,
         error, completed_at, created_at, updated_at, failure_class, verification_verdict,
-        outcome_reason, provider_stop, awaiting_user_input_reason_code)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        outcome_reason, provider_stop, awaiting_user_input_reason_code, parent_task_id, source,
+        agent_config)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET title = excluded.title, prompt = excluded.prompt,
         status = excluded.status, workspace_id = excluded.workspace_id,
         terminal_status = excluded.terminal_status, error = excluded.error,
         completed_at = excluded.completed_at, updated_at = excluded.updated_at,
         failure_class = excluded.failure_class, verification_verdict = excluded.verification_verdict,
         outcome_reason = excluded.outcome_reason, provider_stop = excluded.provider_stop,
-        awaiting_user_input_reason_code = excluded.awaiting_user_input_reason_code
+        awaiting_user_input_reason_code = excluded.awaiting_user_input_reason_code,
+        parent_task_id = excluded.parent_task_id, source = excluded.source,
+        agent_config = excluded.agent_config
       WHERE tasks.target_node_id = excluded.target_node_id`)
       .run(
-        task.id,
+        id,
         task.title || task.prompt || "Remote task",
         task.prompt || task.title || "",
         status,
@@ -1401,17 +1488,20 @@ export class ControlPlaneStore {
         task.outcomeReason || null,
         task.providerStop || null,
         task.awaitingUserInputReasonCode || null,
+        parentId,
+        task.source || null,
+        task.agentConfig ? JSON.stringify(task.agentConfig) : null,
       );
     if (saved.changes !== 1) throw new Error("Remote task snapshot could not be saved");
     // The local revision trigger counts local transitions. A snapshot can skip many
     // transitions and must retain the origin's exact identity, including on resume.
     const identity = this.db
       .prepare("UPDATE tasks SET run_id = ?, run_revision = ? WHERE id = ? AND target_node_id = ?")
-      .run(runId, revision ?? 0, task.id, nodeId);
+      .run(runId, revision ?? 0, id, nodeId);
     if (identity.changes !== 1) throw new Error("Remote task identity could not be saved");
     // The writer's connection can have an active read scope of its own.
     invalidateTaskRowReads(this.db);
-    return "stored";
+    return { id, result: "stored" };
   }
 
   summarizeCosts(input: {

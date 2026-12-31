@@ -497,6 +497,7 @@ import {
   ChannelSpecializationUpdateSchema,
   GuardrailSettingsSchema,
   EmailChannelConfigSchema,
+  ListedTaskIdSchema,
   UUIDSchema,
   WorkspaceIdSchema,
   StringIdSchema,
@@ -5615,7 +5616,7 @@ export async function setupIpcHandlers(
 
   ipcMain.handle(IPC_CHANNELS.TASK_PIN, async (_, id: string) => {
     checkRateLimit(IPC_CHANNELS.TASK_PIN);
-    const validated = validateInput(UUIDSchema, id, "task ID");
+    const validated = validateInput(ListedTaskIdSchema, id, "task ID");
     const task = await taskRepo.togglePin(validated);
     if (!task) {
       throw new Error(`Task not found: ${validated}`);
@@ -11485,8 +11486,8 @@ export async function setupIpcHandlers(
         ),
       // Reads the saved device list only; no device is contacted.
       listDevices: async () => {
-        const { listStoredManagedDevices } = await import("../control-plane/handlers");
-        return listStoredManagedDevices();
+        const { listAttentionDevices } = await import("../control-plane/handlers");
+        return listAttentionDevices();
       },
       listWaitingFlowSteps: () => listWaitingFlowSteps(options?.getRoutineService?.() ?? null),
       listDueCommitments: async () =>
@@ -13811,7 +13812,9 @@ function setupMemoryHandlers(
         if (!workspace?.path) {
           return null;
         }
-        const recentTask = (await previewTaskRepo.findByWorkspace(workspaceId, 1))[0];
+        const recentTask = (
+          await previewTaskRepo.findByWorkspace(workspaceId, 1, 0, { localOnly: true })
+        )[0];
         const taskPrompt =
           typeof recentTask?.prompt === "string" && recentTask.prompt.trim().length > 0
             ? recentTask.prompt

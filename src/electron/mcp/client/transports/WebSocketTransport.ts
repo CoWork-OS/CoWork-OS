@@ -391,8 +391,15 @@ export class WebSocketTransport extends EventEmitter implements MCPTransport {
     this.pendingRequests.clear();
 
     if (this.ws) {
-      this.ws.removeAllListeners();
+      const ws = this.ws;
       this.ws = null;
+      ws.removeAllListeners();
+      if (ws.readyState !== WebSocket.CLOSED) {
+        // Dropping the reference does not close the socket. Aborting a handshake that is still
+        // under way emits an error, which would be uncaught without a listener.
+        ws.on("error", () => {});
+        ws.terminate();
+      }
     }
   }
 }

@@ -54,6 +54,10 @@ vi.mock("../client/MCPServerConnection", () => ({
       return { content: [{ type: "text", text: JSON.stringify({ tool: toolName, args }) }] };
     }
 
+    isRecovering() {
+      return false;
+    }
+
     getStatus() {
       return { id: this.cfg.id, name: this.cfg.name, status: this.st, tools: this.tls };
     }

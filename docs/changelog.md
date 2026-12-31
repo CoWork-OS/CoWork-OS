@@ -255,7 +255,7 @@ See [Release Notes 0.5.70](release-notes-0.5.70.md) for highlights and upgrade n
 
 ### Thanks
 
-Pull requests in this release came from @carrabre, @garrett-serviss, @jmmunoz-code, @MikeiasYuri, @mnm364, @pcaarvalho and @robpalumbowow.
+Pull requests in this release came from @akshit9162, @carrabre, @deiniellecruz, @garrett-serviss, @jmmunoz-code, @lwy785050-blip, @MikeiasYuri, @mnm364, @pcaarvalho, @robpalumbowow and @shmuelhizmi.
 
 The notes for 0.5.62 to 0.5.66 left out the people who contributed to them: @AndreIsraelAO, @binyangzhu000-sudo, @danruif, @fab-keak, @FiendSaws, @HeyImBG, @hskl18, @leggetter, @LetMeSleep8h, @pcaarvalho, @pdonohoe02, @robpalumbowow, @rogerthat68, @s1reyash, @sachinkrgarg and @wang2-lat. Thank you.
 

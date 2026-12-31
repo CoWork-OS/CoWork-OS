@@ -30,8 +30,11 @@ export const queue = defineMessages("queue", {
   },
 
   progressWatchdog: "Progress Watchdog",
-  progressWatchdogHint:
-    "A separate check that runs every {minutes} minutes. It recovers tasks stalled by infrastructure problems (lost executors, stuck retries, provider outages) and asks your cheapest model whether long-running tasks still make progress. A task that drifts gets a steering note first; if it keeps drifting, it is paused and you are notified. Every decision is written to the task's activity log.",
+  progressWatchdogHint: {
+    one: "A separate check that runs every {count} minute. It recovers tasks stalled by infrastructure problems (lost executors, stuck retries, provider outages) and asks your cheapest model whether long-running tasks still make progress. A task that drifts gets a steering note first; if it keeps drifting, it is paused and you are notified. Every decision is written to the task's activity log.",
+    other:
+      "A separate check that runs every {count} minutes. It recovers tasks stalled by infrastructure problems (lost executors, stuck retries, provider outages) and asks your cheapest model whether long-running tasks still make progress. A task that drifts gets a steering note first; if it keeps drifting, it is paused and you are notified. Every decision is written to the task's activity log.",
+  },
   watchRunning: "Watch running tasks",
   watchRunningHint:
     "Off by default. Checks start {progressMinutes} minutes into a task; a task silent for {stallMinutes} minutes counts as stalled.",

@@ -239,13 +239,25 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
   padding: 0 calc(var(--sb-axis) - 14px) 0 var(--sb-text-x);
 }
 
-.sidebar-panel-identity,
-.sidebar-panel-identity-copy {
-  display: contents;
+.sidebar-panel-identity {
+  grid-area: title;
+  display: flex;
+  align-items: center;
+  gap: var(--sb-gap);
+  min-width: 0;
 }
 
-.sidebar-panel-header .sidebar-panel-title {
-  grid-area: title;
+/* The leopard is as wide as a row's icon, so the name lines up with the rows' text. It is no
+   taller than the name's line. */
+.sidebar-panel-mark {
+  flex: none;
+  width: 16px;
+  height: 18px;
+  background: url("/cowork-os-mark-paper.svg") center / contain no-repeat;
+}
+
+.theme-light .sidebar-panel-mark {
+  background-image: url("/cowork-os-mark-ink.svg");
 }
 
 .sidebar-panel-header .sidebar-panel-header-actions {

@@ -12062,7 +12062,8 @@ ${skillDescriptions}`;
         name: "calendar_action",
         description:
           "Use the connected Google Calendar account to list and manage events. " +
-          "Write actions (create/update/delete) require user approval.",
+          "Write actions (create/update/delete) require user approval. " +
+          "update_event changes only the fields you give.",
         input_schema: {
           type: "object",
           properties: {
@@ -12129,16 +12130,18 @@ ${skillDescriptions}`;
             },
             start: {
               type: "string",
-              description: "Event start ISO time (for create/update)",
+              description:
+                "Event start (for create/update): ISO time, or YYYY-MM-DD for an all-day event",
             },
             end: {
               type: "string",
-              description: "Event end ISO time (for create/update)",
+              description:
+                "Event end (for create/update): ISO time, or for an all-day event the day after its last day (YYYY-MM-DD)",
             },
             attendees: {
               type: "array",
               items: { type: "string" },
-              description: "Attendee emails (for create/update)",
+              description: "Attendee emails (for create/update). An update replaces the whole list",
             },
             time_zone: {
               type: "string",

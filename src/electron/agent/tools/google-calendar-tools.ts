@@ -33,8 +33,8 @@ interface GoogleCalendarActionInput {
   summary?: string;
   description?: string;
   location?: string;
-  start?: string | { dateTime?: string; date?: string; timeZone?: string };
-  end?: string | { dateTime?: string; date?: string; timeZone?: string };
+  start?: CalendarTimeInput;
+  end?: CalendarTimeInput;
   attendees?: Array<string | { email: string }>;
   time_zone?: string;
   payload?: Record<string, Any>;
@@ -54,47 +54,56 @@ function buildAttendees(
     .filter((attendee) => attendee.email);
 }
 
-function buildEventPayload(input: GoogleCalendarActionInput): Record<string, Any> {
+type CalendarTimeInput = string | { dateTime?: string; date?: string; timeZone?: string };
+
+/** `2026-12-31` is an all-day date, which Google refuses in `dateTime`. */
+function buildEventTime(
+  value: CalendarTimeInput,
+  timeZone: string | undefined,
+  isUpdate: boolean,
+): Record<string, Any> {
+  const text = typeof value === "string" ? value.trim() : undefined;
+  const time: Record<string, Any> =
+    typeof value !== "string"
+      ? { ...value }
+      : /^\d{4}-\d{2}-\d{2}$/.test(text!)
+        ? { date: text }
+        : { dateTime: text };
+  if (time.dateTime) time.timeZone ||= timeZone;
+  // An update keeps what it does not name, and an event cannot have both a date and a time.
+  if (isUpdate && time.date && !time.dateTime) time.dateTime = null;
+  if (isUpdate && time.dateTime && !time.date) time.date = null;
+  return time;
+}
+
+function buildEventPayload(
+  input: GoogleCalendarActionInput,
+  action: "create_event" | "update_event",
+): Record<string, Any> {
   if (input.payload) {
     return input.payload;
   }
 
-  if (!input.summary || !input.start || !input.end) {
+  const isUpdate = action === "update_event";
+  if (!isUpdate && (!input.summary || !input.start || !input.end)) {
     throw new Error("Missing summary/start/end for calendar event");
   }
 
-  const event: Record<string, Any> = {
-    summary: input.summary,
-  };
-
+  const event: Record<string, Any> = {};
+  if (input.summary) event.summary = input.summary;
   if (input.description) event.description = input.description;
   if (input.location) event.location = input.location;
-
-  const timeZone = input.time_zone;
-
-  const buildDateField = (
-    value: string | { dateTime?: string; date?: string; timeZone?: string },
-  ) => {
-    if (typeof value === "string") {
-      return {
-        dateTime: value,
-        timeZone,
-      };
-    }
-    return {
-      ...value,
-      timeZone: value.timeZone || timeZone,
-    };
-  };
-
-  event.start = buildDateField(input.start);
-  event.end = buildDateField(input.end);
+  if (input.start) event.start = buildEventTime(input.start, input.time_zone, isUpdate);
+  if (input.end) event.end = buildEventTime(input.end, input.time_zone, isUpdate);
 
   const attendees = buildAttendees(input.attendees);
   if (attendees) {
     event.attendees = attendees;
   }
 
+  if (Object.keys(event).length === 0) {
+    throw new Error("Nothing to update: give at least one event field to change");
+  }
   return event;
 }
 
@@ -219,7 +228,7 @@ export class GoogleCalendarTools {
           break;
         }
         case "create_event": {
-          const eventPayload = structuredClone(buildEventPayload(input));
+          const eventPayload = structuredClone(buildEventPayload(input, action));
           const method = "POST";
           const requestPath = `/calendars/${encodeURIComponent(calendarId)}/events`;
           const details = integrationEffectReview("calendar_action", input, action, {
@@ -248,7 +257,7 @@ export class GoogleCalendarTools {
         }
         case "update_event": {
           if (!input.event_id) throw new Error("Missing event_id for update_event");
-          const updatePayload = structuredClone(buildEventPayload(input));
+          const updatePayload = structuredClone(buildEventPayload(input, action));
           const method = "PATCH";
           const requestPath = `/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(input.event_id)}`;
           const details = integrationEffectReview("calendar_action", input, action, {

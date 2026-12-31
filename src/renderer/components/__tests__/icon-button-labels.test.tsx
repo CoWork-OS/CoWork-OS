@@ -111,4 +111,15 @@ describe("icon-only button accessible names", () => {
     expect(buttons).toHaveLength(1);
     expect(buttons[0]).toMatch(/\baria-label="[^"]+"/);
   });
+
+  it.each([
+    ["CustomizePanel", "cp-search-clear", "Clear search"],
+    ["MentionInput", "btn-clear", "Clear selected agent"],
+    ["QuickTaskFAB", "quick-task-submit", "Start task"],
+  ])("labels the icon-only button in %s", (component, className, label) => {
+    const source = readComponentSource(`../${component}.tsx`);
+    const buttons = extractButtonOpeningTags(source, className);
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]).toContain(`aria-label="${label}"`);
+  });
 });

@@ -47,7 +47,12 @@ export function QuickTaskFAB({ onCreateTask, disabled }: QuickTaskFABProps) {
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={handleKeyDown}
           />
-          <button className="quick-task-submit" onClick={handleSubmit} disabled={!prompt.trim()}>
+          <button
+            className="quick-task-submit"
+            onClick={handleSubmit}
+            disabled={!prompt.trim()}
+            aria-label="Start task"
+          >
             +
           </button>
         </div>

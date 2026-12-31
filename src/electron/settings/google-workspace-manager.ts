@@ -3,6 +3,9 @@
  *
  * Stores Google Workspace integration settings in encrypted database.
  */
+import { createLogger } from "../utils/logger";
+
+const logger = createLogger("GoogleWorkspaceSettingsManager");
 
 import { SecureSettingsRepository } from "../database/SecureSettingsRepository";
 import { GoogleWorkspaceSettingsData } from "../../shared/types";
@@ -54,7 +57,7 @@ export class GoogleWorkspaceSettingsManager {
         }
       }
     } catch (error) {
-      console.error("[GoogleWorkspaceSettingsManager] Failed to load settings:", error);
+      logger.error("Failed to load settings:", error);
     }
 
     this.cachedSettings = settings;
@@ -69,9 +72,9 @@ export class GoogleWorkspaceSettingsManager {
       const repository = SecureSettingsRepository.getInstance();
       repository.save("google-drive", settings);
       this.cachedSettings = settings;
-      console.log("[GoogleWorkspaceSettingsManager] Settings saved");
+      logger.info("Settings saved");
     } catch (error) {
-      console.error("[GoogleWorkspaceSettingsManager] Failed to save settings:", error);
+      logger.error("Failed to save settings:", error);
     }
   }
 

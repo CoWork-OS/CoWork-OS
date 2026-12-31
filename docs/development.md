@@ -311,10 +311,10 @@ for the defense-layer view.
 
 ## Interface text and languages
 
-CoWork OS ships in English. Settings > General, Appearance, Notifications, the global keys under
-Keyboard shortcuts and Automations > Queue read their text from catalogs in
-`src/renderer/i18n/`, so they can be translated.
-Every other screen still has its English in the component.
+CoWork OS ships in English. Settings > General, Appearance, Notifications, Git, the global keys
+under Keyboard shortcuts and Automations > Queue read their text from catalogs in
+`src/renderer/i18n/`, so they can be translated. Every other screen still has its English in the
+component.
 
 - `en/<screen>.ts` is the English text of one screen. It loads with that screen.
 - `translations/<language>/<screen>.ts` holds the same keys in another language. It loads only when

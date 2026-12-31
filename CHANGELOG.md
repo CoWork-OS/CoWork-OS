@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The final check, and any other helper that can only read, is no longer failed for not producing a file. Its own instructions mention file types such as PowerPoint, and it quotes the request it checks, so CoWork could demand a presentation from it that nobody had asked for. A task that asks for a presentation must still deliver one, and a check that cannot find the file still fails.
+
 ## [0.5.70]
 
 See [Release Notes 0.5.70](docs/release-notes-0.5.70.md) for highlights and upgrade notes.

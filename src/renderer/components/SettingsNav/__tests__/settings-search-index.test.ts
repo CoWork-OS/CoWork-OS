@@ -73,7 +73,7 @@ const SOURCES: Record<string, readonly string[]> = {
   "automations:scheduled": ["ScheduledTasksSettings.tsx"],
   "automations:triggers": ["EventTriggersPanel.tsx", "EventGate/EventGateSettings.tsx"],
   "automations:hooks": ["HooksSettings.tsx"],
-  "automations:queue": ["QueueSettings.tsx", "WatchdogSettingsSection.tsx"],
+  "automations:queue": ["../i18n/en/queue.ts"],
   "automations:subconscious": ["SubconsciousSettingsPanel.tsx"],
   system: [
     'Settings.tsx#case "system":',
@@ -85,7 +85,7 @@ const SOURCES: Record<string, readonly string[]> = {
   policies: ["AdminPoliciesPanel.tsx", "AgentSecurityPanel.tsx"],
   "access:controlplane": ["ControlPlaneSettings.tsx"],
   "access:webaccess": ["WebAccessSettingsPanel.tsx"],
-  "integrations:git": ["WorktreeSettings.tsx"],
+  "integrations:git": ["../i18n/en/worktree.ts"],
   "integrations:gpu": ["GpuMachineSettings.tsx"],
   storage: [
     "StorageSettings/StorageSettingsPanel.tsx",

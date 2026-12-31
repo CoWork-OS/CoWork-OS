@@ -5,8 +5,9 @@
  * "0.0%", "yyyy-mm-dd"), so the preview shows what Excel shows while the raw value stays
  * editable. Supports sections (positive;negative;zero;text), currency and quoted literals,
  * colours (ignored), grouping, fixed and optional decimals, percentages, thousands scaling and
- * date/time codes. Returns null for General and for features it does not cover (conditions,
- * elapsed time, scientific notation, fractions), so callers fall back to the raw value.
+ * date/time codes with fractions of a second. Returns null for General and for features it does
+ * not cover (conditions, elapsed time, scientific notation, fractions), so callers fall back to
+ * the raw value.
  * Separators are always "." and ",", as the app is English-only.
  */
 
@@ -195,7 +196,18 @@ function formatNumber(value: number, parts: Part[]): string {
   );
 }
 
-function formatDate(date: Date, parts: Part[]): string {
+function formatDate(exact: Date, parts: Part[]): string {
+  const secondsAt = parts.findIndex((p) => p.kind === "date" && p.token.startsWith("s"));
+  // Zeros after "ss." are fractions of a second ("mm:ss.0", "hh:mm:ss.000").
+  const fractionAt = secondsAt + 2;
+  let fractionDigits = 0;
+  if (secondsAt >= 0 && parts[secondsAt + 1]?.kind === "point") {
+    while (parts[fractionAt + fractionDigits]?.kind === "digit") fractionDigits += 1;
+  }
+  if (fractionDigits > 3) throw new UnsupportedFormat("more than milliseconds");
+  // Excel rounds to the last digit of the seconds it shows, and carries into the minutes.
+  const unitMs = 10 ** (3 - fractionDigits);
+  const date = secondsAt < 0 ? exact : new Date(Math.round(exact.getTime() / unitMs) * unitMs);
   const hasAmPm = parts.some((p) => p.kind === "ampm");
   const pad = (n: number, width = 2) => String(n).padStart(width, "0");
   const hours = date.getUTCHours();
@@ -205,6 +217,9 @@ function formatDate(date: Date, parts: Part[]): string {
       // In a date code "," and "." are separators ("dddd, mmmm d", "d.m.yyyy").
       if (p.kind === "comma") return ",";
       if (p.kind === "point") return ".";
+      if (p.kind === "digit" && index >= fractionAt && index < fractionAt + fractionDigits) {
+        return pad(date.getUTCMilliseconds(), 3)[index - fractionAt];
+      }
       if (p.kind === "ampm") {
         const pm = hours >= 12;
         return p.token.length > 3 ? (pm ? "PM" : "AM") : pm ? "P" : "A";

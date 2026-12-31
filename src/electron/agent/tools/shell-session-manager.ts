@@ -43,7 +43,6 @@ type ShellSessionRuntime = {
     onOutput?: (event: { stream: "stdout" | "stderr"; output: string }) => void;
   }>;
   cmdSeq: number;
-  exitStatusOverride?: ShellSessionStatus;
   /** How often the session was stopped; a run compares it to notice a stop while it starts. */
   stopCount: number;
   terminalOutputListeners: Map<
@@ -412,7 +411,6 @@ export class ShellSessionManager {
           busy: false,
           pending: [],
           cmdSeq: 0,
-          exitStatusOverride: undefined,
           stopCount: 0,
           terminalOutputListeners: new Map(),
         };
@@ -529,7 +527,6 @@ export class ShellSessionManager {
         busy: false,
         pending: [],
         cmdSeq: 0,
-        exitStatusOverride: undefined,
         stopCount: 0,
         terminalOutputListeners: new Map(),
       };
@@ -575,10 +572,11 @@ export class ShellSessionManager {
       cwd: previousCwd,
       aliases: [],
       envKeys: [],
+      // A shell that already ended on its own has recorded its own reason.
+      ...(processToKill ? { lastTerminationReason: "timeout" as const } : {}),
       lastError: reason,
     });
 
-    runtime.exitStatusOverride = "inactive";
     terminateProcessTree(processToKill);
 
     await this.persistState();
@@ -625,7 +623,6 @@ export class ShellSessionManager {
     runtime.process = child;
     runtime.buffer = "";
     runtime.ready = true;
-    runtime.exitStatusOverride = undefined;
 
     // A stopped shell is signalled but not awaited, so the session can start a
     // replacement before the old process exits. Once a newer process owns the
@@ -661,8 +658,10 @@ export class ShellSessionManager {
 
     child.on("exit", (code, signal) => {
       if (replacedByNewerProcess()) return;
-      const nextStatus = runtime.exitStatusOverride || "ended";
-      runtime.exitStatusOverride = undefined;
+      // Stopping, closing or timing out a shell detaches it from the session and
+      // records the outcome there. The exit can arrive any time after that and
+      // must not replace it; only a shell that ends on its own sets one here.
+      const endedOnItsOwn = runtime.process === child;
       runtime.process = null;
       runtime.ready = false;
       runtime.busy = false;
@@ -673,11 +672,15 @@ export class ShellSessionManager {
           : `\n[terminal exited: ${code ?? "unknown"}]\n`,
       });
       this.updateRuntimeInfo(runtime, {
-        status: nextStatus,
         retained: true,
         lastExitCode: code,
-        lastTerminationReason: signal ? "error" : code === 0 ? "normal" : "error",
       });
+      if (endedOnItsOwn) {
+        this.updateRuntimeInfo(runtime, {
+          status: "ended",
+          lastTerminationReason: !signal && code === 0 ? "normal" : "error",
+        });
+      }
       void this.persistState();
     });
   }
@@ -1258,7 +1261,6 @@ export class ShellSessionManager {
     const session = this.sessions.get(sessionId);
     if (!session) return null;
     session.stopCount += 1;
-    session.exitStatusOverride = "inactive";
     terminateProcessTree(session.process);
     session.process = null;
     session.ready = false;

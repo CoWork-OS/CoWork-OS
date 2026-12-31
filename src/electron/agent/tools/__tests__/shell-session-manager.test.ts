@@ -213,6 +213,123 @@ describe("shell-session-manager", () => {
     },
   );
 
+  describe.skipIf(process.platform === "win32")("why a shell ended", () => {
+    type Shell = import("node:child_process").ChildProcess;
+
+    async function withSession(
+      run: (session: {
+        id: string;
+        start: () => Promise<Shell>;
+        info: () => ReturnType<ShellSessionManager["getSessionInfo"]>;
+        saved: () => Promise<{ status: string; lastTerminationReason?: string } | undefined>;
+        manager: ShellSessionManager;
+      }) => Promise<void>,
+    ): Promise<void> {
+      await mkdir(testUserDataDir, { recursive: true });
+      const manager = ShellSessionManager.getInstance();
+      const internals = manager as unknown as {
+        sessions: Map<string, { process: Shell | null }>;
+        persistQueue: Promise<void>;
+      };
+      const taskId = randomUUID();
+      const workspaceId = randomUUID();
+      const id = `task:${workspaceId}:${taskId}`;
+      try {
+        await run({
+          id,
+          manager,
+          start: async () => {
+            const result = await manager.runCommand({
+              taskId,
+              workspaceId,
+              workspacePath: testUserDataDir,
+              command: "echo started",
+              timeoutMs: 10_000,
+            });
+            expect(result.stdout).toBe("started");
+            return internals.sessions.get(id)!.process!;
+          },
+          info: () => manager.getSessionInfo(taskId, workspaceId),
+          saved: async () => {
+            await internals.persistQueue;
+            const state = JSON.parse(
+              await readFile(`${testUserDataDir}/shell-sessions.json`, "utf-8"),
+            ) as {
+              sessions: Array<{ id: string; status: string; lastTerminationReason?: string }>;
+            };
+            return state.sessions.find((session) => session.id === id);
+          },
+        });
+      } finally {
+        await manager.stopSessionById(id);
+        await rm(testUserDataDir, { recursive: true, force: true, maxRetries: 5 });
+      }
+    }
+
+    const stopped = { status: "inactive", lastTerminationReason: "user_stopped" };
+
+    /** Holds back the shell's real exit, so the test decides when the manager hears of it. */
+    function holdExit(shell: Shell): () => void {
+      const listeners = shell.listeners("exit");
+      shell.removeAllListeners("exit");
+      return () => {
+        for (const listener of listeners) listener.call(shell, null, "SIGTERM");
+      };
+    }
+
+    it("keeps a stop as the reason when the shell exits after it", () =>
+      withSession(async ({ id, manager, start, info, saved }) => {
+        const deliverExit = holdExit(await start());
+        await manager.stopSessionById(id);
+
+        deliverExit();
+
+        expect(info()).toMatchObject(stopped);
+        expect(await saved()).toMatchObject(stopped);
+      }));
+
+    it("keeps a stop as the reason when two stopped shells exit after it", () =>
+      withSession(async ({ id, manager, start, info, saved }) => {
+        const deliverFirstExit = holdExit(await start());
+        await manager.stopSessionById(id);
+        const deliverSecondExit = holdExit(await start());
+        await manager.stopSessionById(id);
+
+        deliverFirstExit();
+        deliverSecondExit();
+
+        expect(info()).toMatchObject(stopped);
+        expect(await saved()).toMatchObject(stopped);
+      }));
+
+    it("reports an error when the shell is killed without a stop", () =>
+      withSession(async ({ start, info, saved }) => {
+        const shell = await start();
+        const exited = new Promise((resolve) => shell.once("exit", resolve));
+        process.kill(shell.pid!, "SIGKILL");
+        await waitFor(exited, 5_000, "the killed shell");
+
+        const failed = { status: "ended", lastTerminationReason: "error" };
+        expect(info()).toMatchObject(failed);
+        expect(await saved()).toMatchObject(failed);
+      }));
+
+    it("still reports an error when the crashed shell's command later times out", () =>
+      withSession(async ({ manager, start, info }) => {
+        await start();
+        const { taskId, workspaceId } = info()!;
+        await manager.runCommand({
+          taskId,
+          workspaceId,
+          workspacePath: testUserDataDir,
+          command: "kill -9 $$",
+          timeoutMs: 1_000,
+        });
+
+        expect(info()?.lastTerminationReason).toBe("error");
+      }));
+  });
+
   it("lets agent commands run past five minutes up to the run_command maximum", () => {
     expect(_testUtils.resolveCommandTimeoutMs("task", 20 * 60 * 1000)).toBe(20 * 60 * 1000);
     expect(_testUtils.resolveCommandTimeoutMs("task", 2 * 60 * 60 * 1000)).toBe(30 * 60 * 1000);
@@ -350,6 +467,10 @@ describe("shell-session-manager", () => {
           usedPersistentSession: true,
         });
         expect(result.stdout).toContain("started");
+        expect(manager.getSessionInfo(taskId, workspaceId)).toMatchObject({
+          status: "inactive",
+          lastTerminationReason: "timeout",
+        });
       } finally {
         const session = manager.getSessionInfo(taskId, workspaceId);
         if (session) await manager.stopSessionById(session.id);

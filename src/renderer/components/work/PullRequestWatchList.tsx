@@ -1,4 +1,5 @@
 import { ExternalLink } from "lucide-react";
+import { hostWords, itemName, itemPlace } from "../../../shared/code-host";
 import { pullRequestHeadline, pullRequestTone } from "../../../shared/pull-request-follow-up";
 import {
   canKeepGoing,
@@ -25,7 +26,7 @@ function WatchRow({
 }) {
   const { pr, status } = watch;
   const { busy, error, start, stop } = usePullRequestWatchActions(watch.taskId, pr);
-  const title = status?.title || `Pull request #${pr.number}`;
+  const title = status?.title || itemName(pr);
   const row = `watched ${pr.url}`;
   return (
     <li className="pr-watch-row" data-phase={watch.phase}>
@@ -39,7 +40,7 @@ function WatchRow({
           {title}
         </button>
         <span className="pr-watch-meta">
-          {pr.owner}/{pr.repo} #{pr.number}
+          {itemPlace(pr)}
           {task && ` · ${getSidebarSessionTitle({ task, displayTitle: undefined })}`}
         </span>
         <span className="pr-watch-text">{describeWatch(watch)}</span>
@@ -60,7 +61,7 @@ function WatchRow({
               type="button"
               className="work-view-more"
               data-row={row}
-              aria-label={`Review the changes of ${pr.repo} #${pr.number}`}
+              aria-label={`Review the changes of ${pr.repo} ${hostWords(pr).mark}${pr.number}`}
               onClick={() => onOpenPullRequest({ url: pr.url, taskId: watch.taskId }, row)}
             >
               Review changes
@@ -77,8 +78,8 @@ function WatchRow({
           <button
             type="button"
             className="work-view-more"
-            aria-label={`Open ${pr.repo} #${pr.number} on GitHub`}
-            title="Open on GitHub"
+            aria-label={`Open ${pr.repo} ${hostWords(pr).mark}${pr.number} on ${hostWords(pr).name}`}
+            title={`Open on ${hostWords(pr).name}`}
             onClick={() => void window.electronAPI?.openExternal?.(pr.url)}
           >
             <ExternalLink size={13} aria-hidden="true" />

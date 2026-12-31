@@ -3206,8 +3206,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.STOP, { taskId, url }) as Promise<
       PullRequestWatch[]
     >,
-  getGitHubAccount: () =>
-    ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.ACCOUNT) as Promise<string>,
+  getPullRequestAccount: (url: string) =>
+    ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.ACCOUNT, { url }) as Promise<string>,
   mergePullRequest: (taskId: string, url: string, headSha: string, account: string) =>
     ipcRenderer.invoke(PULL_REQUEST_WATCH_CHANNELS.MERGE, {
       taskId,
@@ -7243,7 +7243,7 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   getTaskPullRequests: (
     taskId: string,
   ) => Promise<import("../shared/pull-request-follow-up").PullRequestRef[]>;
-  /** Live status of a pull request this session opened, read from GitHub with `gh`. */
+  /** Live status of a pull request this session opened, read with `gh` or `glab`. */
   getPullRequestStatus: (
     taskId: string,
     url: string,
@@ -7253,8 +7253,8 @@ export interface ElectronAPI extends ReleaseReviewAPI {
   listPullRequestWatches: () => Promise<PullRequestWatch[]>;
   watchPullRequest: (taskId: string, url: string) => Promise<PullRequestWatch[]>;
   unwatchPullRequest: (taskId: string, url: string) => Promise<PullRequestWatch[]>;
-  /** The account `gh` acts as on GitHub now. */
-  getGitHubAccount: () => Promise<string>;
+  /** The account `gh` acts as on GitHub, or `glab` on GitLab, wherever this pull request is. */
+  getPullRequestAccount: (url: string) => Promise<string>;
   /** Merges the commit the person was shown, as the account they were shown; refused when anything changed or stands in the way. */
   mergePullRequest: (
     taskId: string,

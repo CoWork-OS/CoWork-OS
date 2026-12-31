@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **GitLab merge requests** work like GitHub pull requests, for projects on gitlab.com. **Work** lists the open ones, a session shows the status of those it opened, and you can watch, read, review and merge them in CoWork. It uses your own `glab` sign-in: install the GitLab CLI and run `glab auth login --hostname gitlab.com`. GitLab issues and self-managed servers are not covered yet. See [GitLab merge requests](pull-request-review.md#gitlab-merge-requests).
+
 ### Changed
 
 - The start screens are minimal. In Calm and Modern, Home is one line of greeting and a message box near the middle of the window, without the logo, the date and **Recent work**, which the sidebar already lists. What waits for you still appears below. **Browse examples** is in the message box's **…** menu, and below the box until your first session. Build has the same layout, and its starter cards are now one line of links.

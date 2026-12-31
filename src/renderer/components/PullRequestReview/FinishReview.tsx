@@ -47,7 +47,7 @@ export function FinishReview({
   onShowNewer: () => void;
   onShowDraft: (draft: PlacedDraft) => void;
 }) {
-  const { target, reload } = useReview();
+  const { target, words, reload } = useReview();
   const text = useDraft(target.url, (draft) => draft.text);
   const chosen = useDraft(target.url, (draft) => draft.event);
   const replies = useDraft(target.url, (draft) => Object.keys(draft.replies).length);
@@ -70,7 +70,7 @@ export function FinishReview({
   const lost = written.length - waiting.length - unfinished.length;
   const onlyComment = commentOnlyReason(page);
   const event = onlyComment ? "COMMENT" : chosen;
-  /** What goes to GitHub, with the lines as they are now. */
+  /** What is sent, with the lines as they are now. */
   const review = () => {
     const ready = new Set(waiting.map((draft) => draft.id));
     const comments = pullRequestDrafts
@@ -120,7 +120,7 @@ export function FinishReview({
       comments: draft.comments.filter(({ id, body: now }) => gone.get(id) !== now),
     }));
     pullRequestDrafts.flush();
-    setSent(result.note ?? "Your review is on GitHub");
+    setSent(result.note ?? `Your review is on ${words.name}`);
     close();
     await reload();
   };
@@ -230,7 +230,9 @@ export function FinishReview({
             </button>
             {!newer && <SendsAs id="prr-finish-account" account={page.account} />}
             {newer && !message ? (
-              <span className="prr-quiet">A newer commit is on GitHub. Look at it first.</span>
+              <span className="prr-quiet">
+                A newer commit is on {words.name}. Look at it first.
+              </span>
             ) : (
               problem && (
                 <span id="prr-finish-problem" className="prr-quiet">

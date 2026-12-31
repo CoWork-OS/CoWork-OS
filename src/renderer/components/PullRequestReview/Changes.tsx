@@ -79,7 +79,7 @@ const FileBlock = memo(function FileBlock({
   line?: number;
   onToggle: (path: string, open: boolean) => void;
 }) {
-  const { target, focusNext } = useReview();
+  const { target, words, focusNext } = useReview();
   const block = useRef<HTMLDetailsElement>(null);
   const { path, patch, before } = file;
   const { top, under } = useMemo(
@@ -208,7 +208,7 @@ const FileBlock = memo(function FileBlock({
                 className="prr-link"
                 onClick={() => void window.electronAPI?.openExternal?.(filesUrl)}
               >
-                Open on GitHub <ExternalLink size={12} aria-hidden="true" />
+                Open on {words.name} <ExternalLink size={12} aria-hidden="true" />
               </button>
             </p>
           )}
@@ -239,7 +239,8 @@ export function Changes({
 }) {
   const { split, wrap, toggle } = usePatchLayout();
   const region = useRef<HTMLDivElement>(null);
-  const filesUrl = `${page.status.url}/files`;
+  const { words } = useReview();
+  const filesUrl = `${page.status.url}/${page.status.host === "gitlab" ? "diffs" : "files"}`;
   const openFirst = useMemo(() => openAtFirst(files), [files]);
   const picked = files.some((file) => file.path === view.file) ? view.file : "";
   const latest = useRef(view);
@@ -318,14 +319,14 @@ export function Changes({
       </div>
       {unread > 0 && (
         <p className="prr-quiet">
-          This pull request changes {total.toLocaleString()} files. The first {files.length} are
+          This {words.item} changes {total.toLocaleString()} files. The first {files.length} are
           shown.{" "}
           <button
             type="button"
             className="prr-link"
             onClick={() => void window.electronAPI?.openExternal?.(filesUrl)}
           >
-            See all on GitHub
+            See all on {words.name}
           </button>
         </p>
       )}

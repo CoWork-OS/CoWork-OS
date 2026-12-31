@@ -214,3 +214,24 @@ describe("drafting a session from GitHub", () => {
     expect(draft?.checkout).toEqual({ mode: "local" });
   });
 });
+
+describe("a project on GitLab", () => {
+  const onGitLab = item(5, {
+    kind: "pull_request",
+    host: "gitlab",
+    url: "https://gitlab.com/acme/widgets/-/merge_requests/5",
+  });
+
+  it("is called what GitLab calls it, beside one of the same name on GitHub", () => {
+    const html = list({
+      projects: [
+        project([item(5, { kind: "pull_request" })]),
+        project([onGitLab], { host: "gitlab", openPullRequests: 80 }),
+      ],
+    });
+    expect(html).toContain("merge request !5");
+    expect(html).toContain("pull request #5");
+    expect(html).toContain("80 open merge requests");
+    expect(html).toContain("See all on GitLab");
+  });
+});

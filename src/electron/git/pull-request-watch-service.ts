@@ -29,6 +29,8 @@ import {
 } from "../../shared/pull-request-watch";
 import { accountProblem } from "../../shared/pull-request-review";
 import { createLogger } from "../utils/logger";
+import { hostWords } from "../../shared/code-host";
+import { acceptMergeRequest, gitLabAccount, runGlab } from "./gitlab";
 import { activeAccount, type RunGh } from "./pull-request-status";
 
 const logger = createLogger("PullRequestWatch");
@@ -52,6 +54,7 @@ export interface PullRequestWatchDeps {
   /** A pull request was found merged, by whoever merged it. */
   merged?(taskId: string, status: PullRequestStatus): void;
   runGh: RunGh;
+  runGlab?: RunGh;
   now?: () => number;
 }
 
@@ -134,6 +137,7 @@ export class PullRequestWatchService {
   ): Promise<PullRequestMergeResult> {
     const pr = parsePullRequestUrl(url);
     if (!pr) throw new Error("Invalid pull request URL");
+    const { name } = hostWords(pr);
     const key = keyOf(pr);
     const taskId = openedBy ?? this.watches.get(key)?.taskId ?? null;
     if (this.merging.has(key)) return { merged: false, message: "Already merging." };
@@ -158,26 +162,35 @@ export class PullRequestWatchService {
           merged: false,
           message:
             status.mergeKnown === false && status.blockers.length === 0
-              ? "GitHub is still checking whether it can be merged. Try again in a moment."
+              ? `${name} is still checking whether it can be merged. Try again in a moment.`
               : `Not merged: ${pullRequestHeadline(status)}.`,
         };
       const session = taskId ? this.deps.session(taskId) : null;
       if (session?.state === "busy" || session?.state === "waiting")
         return { merged: false, message: "The session is still working. Merge once it's done." };
 
-      const method = await this.mergeMethod(pr);
+      const glab = this.deps.runGlab ?? runGlab;
+      // GitLab merges the way the project is set up; GitHub has to be told one of the ways.
+      const method = pr.host === "gitlab" ? "merge" : await this.mergeMethod(pr);
       if (!method) return { merged: false, message: "Couldn't read how this repository merges." };
       // Last, so that as little time as possible passes before the merge.
-      const changed = accountProblem(account, (await activeAccount(this.deps.runGh)).account);
+      const active =
+        pr.host === "gitlab"
+          ? await gitLabAccount(glab)
+          : (await activeAccount(this.deps.runGh)).account;
+      const changed = accountProblem(account, active, pr);
       if (changed) return { merged: false, message: `${changed} Nothing was merged.` };
-      const out = await this.deps.runGh([
-        "pr",
-        "merge",
-        pr.url,
-        `--${method}`,
-        "--match-head-commit",
-        headSha,
-      ]);
+      const out =
+        pr.host === "gitlab"
+          ? (await acceptMergeRequest(glab, pr, headSha)).out
+          : await this.deps.runGh([
+              "pr",
+              "merge",
+              pr.url,
+              `--${method}`,
+              "--match-head-commit",
+              headSha,
+            ]);
       const after = await this.deps.read(pr, { force: true });
       if (after.ok) latest = after;
       if (after.ok && after.status.state === "merged")
@@ -185,12 +198,12 @@ export class PullRequestWatchService {
       if (out.code === 0)
         return {
           merged: false,
-          message: "GitHub accepted it and hasn't finished yet. The status here will follow.",
+          message: `${name} accepted it and hasn't finished yet. The status here will follow.`,
         };
       logger.warn(`Merging ${pr.owner}/${pr.repo}#${pr.number} was refused (exit ${out.code}).`);
       return {
         merged: false,
-        message: `GitHub refused the merge. The account ${account} may not be allowed to merge here, or a rule stopped it. Open it on GitHub to see.`,
+        message: `${name} refused the merge. The account ${account} may not be allowed to merge here, or a rule stopped it. Open it on ${name} to see.`,
       };
     } finally {
       this.merging.delete(key);

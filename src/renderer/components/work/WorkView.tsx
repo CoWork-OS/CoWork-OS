@@ -55,6 +55,7 @@ import { useWorkReviewNavigation } from "./useWorkReviewNavigation";
 import { usePullRequestWatches } from "../../state/pull-request-watch-store";
 import { useUsageLimits } from "../../state/usage-limit-store";
 import { planName } from "../../../shared/usage-limit-text";
+import { hostNames, onSameHost, repositoryKey } from "../../../shared/code-host";
 import { gitHubItemKey, type GitHubItem, type GitHubProject } from "../../../shared/github-work";
 import type { PullRequestPage, PullRequestTarget } from "../../../shared/pull-request-review";
 import { preloadableLazy } from "../../utils/preloadable-lazy";
@@ -560,11 +561,8 @@ function WorkPane({
     />
   );
 
-  const gitHubProjectOf = (item: Pick<GitHubItem, "owner" | "repo">) =>
-    gitHubProjects.find(
-      ({ owner, repo }) =>
-        `${owner}/${repo}`.toLowerCase() === `${item.owner}/${item.repo}`.toLowerCase(),
-    );
+  const gitHubProjectOf = (item: Pick<GitHubItem, "owner" | "repo" | "host">) =>
+    gitHubProjects.find((project) => repositoryKey(project) === repositoryKey(item));
   /** The pull request as the list has it, or as the page read it when the list doesn't. */
   const gitHubItemOf = ({ status, author, mine, headOwner }: PullRequestPage): GitHubItem => {
     const { owner, repo, number, url, title, headBranch } = status;
@@ -575,6 +573,7 @@ function WorkPane({
     return (
       listed ?? {
         kind: "pull_request",
+        ...onSameHost(status),
         owner,
         repo,
         number,
@@ -659,7 +658,7 @@ function WorkPane({
                 aria-pressed={!!github}
                 onClick={() => setGithub((current) => current ?? NO_GITHUB_FILTERS)}
               >
-                GitHub
+                {hostNames([...gitHubProjects, ...watches.map(({ pr }) => pr)])}
                 {waiting > 0 && <span className="work-view-tab-count">{waiting}</span>}
               </button>
             )}

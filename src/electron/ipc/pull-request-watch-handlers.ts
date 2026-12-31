@@ -6,6 +6,9 @@ import {
 } from "../../shared/pull-request-watch";
 import type { AgentDaemon } from "../agent/daemon";
 import type { SecureSettingsRepository } from "../database/SecureSettingsRepository";
+import { hostWords } from "../../shared/code-host";
+import { parsePullRequestUrl } from "../../shared/pull-request-follow-up";
+import { gitLabAccount, runGlab } from "../git/gitlab";
 import type { MergedCheckouts } from "../git/merged-checkouts";
 import { activeAccount, runGh, type PullRequestStatusReader } from "../git/pull-request-status";
 import { PullRequestWatchService } from "../git/pull-request-watch-service";
@@ -21,6 +24,7 @@ const CATEGORY = "pull-request-watches";
 const pullRequestSchema = z
   .object({ taskId: UUIDSchema, url: z.string().min(1).max(300) })
   .strict();
+const accountSchema = z.object({ url: z.string().min(1).max(300) }).strict();
 const mergeSchema = pullRequestSchema.extend({
   headSha: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/),
   account: z.string().max(100),
@@ -95,9 +99,13 @@ export function setupPullRequestWatchHandlers(deps: {
     await deps.authorizeTask(event, taskId, "manage");
     return service.unwatch(url);
   });
-  handle(C.ACCOUNT, async () => {
-    const { account } = await activeAccount(runGh);
-    if (!account) throw new Error("Couldn't read which GitHub account is active. Try again.");
+  handle(C.ACCOUNT, async (_event, raw) => {
+    const pr = parsePullRequestUrl(validateInput(accountSchema, raw, "account request").url);
+    if (!pr) throw new Error("Invalid pull request URL");
+    const account =
+      pr.host === "gitlab" ? await gitLabAccount(runGlab) : (await activeAccount(runGh)).account;
+    if (!account)
+      throw new Error(`Couldn't read which ${hostWords(pr).name} account is active. Try again.`);
     return account;
   });
   handle(C.MERGE, async (event, raw) => {

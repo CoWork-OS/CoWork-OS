@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, ExternalLink } from "lucide-react";
+import { capitalized } from "../../../shared/code-host";
 import { visibleText } from "../../../shared/pull-request-follow-up";
 import {
   MAX_REVIEW_TEXT,
@@ -25,8 +26,9 @@ export function When({ at }: { at: number }) {
   );
 }
 
-/** Who wrote something, when, and the way to it on GitHub. */
+/** Who wrote something, when, and the way to it where it was written. */
 export function NoteHead({ note, did }: { note: PullRequestNote; did?: string }) {
+  const { words } = useReview();
   return (
     <div className="prr-note-head">
       <span>
@@ -38,8 +40,8 @@ export function NoteHead({ note, did }: { note: PullRequestNote; did?: string })
         <button
           type="button"
           className="prr-icon"
-          aria-label={`Open what ${note.mine ? "you" : note.author} wrote on GitHub`}
-          title="Open on GitHub"
+          aria-label={`Open what ${note.mine ? "you" : note.author} wrote on ${words.name}`}
+          title={`Open on ${words.name}`}
           onClick={() => void window.electronAPI?.openExternal?.(note.url!)}
         >
           <ExternalLink size={12} aria-hidden="true" />
@@ -119,7 +121,7 @@ function Reply({ thread, children }: { thread: PullRequestThread; children?: Rea
           if (box && wantsFocus.current) box.focus();
           wantsFocus.current = false;
         }}
-        aria-label={`Reply on ${thread.path}`}
+        aria-label={thread.path ? `Reply on ${thread.path}` : "Reply in the conversation"}
         placeholder="Your reply"
         value={text}
         rows={3}
@@ -164,7 +166,7 @@ export function ThreadCard({
   /** In the discussion: shows the line in the changes. */
   onShow?: () => void;
 }) {
-  const { target, reload } = useReview();
+  const { target, words, reload } = useReview();
   const { busy, message, send } = useSend();
   const [open, setOpen] = useState(!thread.resolved);
   const card = useRef<HTMLElement>(null);
@@ -183,6 +185,7 @@ export function ThreadCard({
   const [first] = thread.notes;
   const line = thread.line ? `:${thread.line}` : "";
   const place = visibleCode(`${thread.path}${line}`);
+  const label = place ? `conversation on ${place}` : "conversation";
   const may = thread.resolved ? thread.canReopen : thread.canResolve;
   const resolve = may && (
     <button type="button" className="prr-button" aria-disabled={busy} onClick={() => void change()}>
@@ -203,7 +206,7 @@ export function ThreadCard({
       className="prr-card prr-thread"
       data-thread-id={thread.id}
       tabIndex={-1}
-      aria-label={`Conversation on ${place}`}
+      aria-label={capitalized(label)}
     >
       <header className="prr-thread-head">
         {thread.resolved && (
@@ -211,13 +214,15 @@ export function ThreadCard({
             type="button"
             className="prr-icon prr-fold"
             aria-expanded={open}
-            aria-label={`Resolved conversation on ${place}`}
+            aria-label={`Resolved ${label}`}
             onClick={() => setOpen(!open)}
           >
             <ChevronRight size={14} aria-hidden="true" />
           </button>
         )}
-        {onShow && !thread.outdated ? (
+        {!thread.path ? (
+          <span className="prr-quiet">Conversation</span>
+        ) : onShow && !thread.outdated ? (
           <button
             type="button"
             className="prr-link prr-path"
@@ -263,7 +268,7 @@ export function ThreadCard({
               {thread.leftOut === 1
                 ? "1 earlier reply is"
                 : `${thread.leftOut} earlier replies are`}{" "}
-              only on GitHub.
+              only on {words.name}.
             </p>
           )}
           {thread.notes.map((note) => (

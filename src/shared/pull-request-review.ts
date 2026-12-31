@@ -3,6 +3,7 @@
  * page shows, and the rules for what may be sent back. Pure functions only: shared by the main
  * process and the renderer.
  */
+import { hostWords, type OnHost } from "./code-host";
 import {
   summarizePullRequest,
   visibleText,
@@ -54,6 +55,7 @@ export interface PullRequestNote {
 
 export interface PullRequestThread {
   id: string;
+  /** "" for a conversation that belongs to no file. Only GitLab has those. */
   path: string;
   /** Absent when the line is gone, and for a comment on the whole file. */
   line?: number;
@@ -234,10 +236,10 @@ export const nodes = (value: unknown): Data[] => {
   const list = record(value).nodes;
   return Array.isArray(list) ? list.map(record) : [];
 };
-const count = (value: unknown): number =>
+export const count = (value: unknown): number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
-const time = (value: unknown): number => Date.parse(visibleText(value, 40)) || 0;
-const text = (value: unknown): string => (typeof value === "string" ? value : "");
+export const time = (value: unknown): number => Date.parse(visibleText(value, 40)) || 0;
+export const text = (value: unknown): string => (typeof value === "string" ? value : "");
 const notRead = (value: unknown): number =>
   Math.max(0, count(record(value).totalCount) - nodes(value).length);
 
@@ -309,8 +311,9 @@ function readThread(node: Data): PullRequestThread | null {
 }
 
 /** The last lines of a hunk, with a header that numbers them. */
-function excerptOf(hunk: string): string {
-  const lines = changedLines(hunk);
+const excerptOf = (hunk: string): string => excerptOfLines(changedLines(hunk));
+
+export function excerptOfLines(lines: readonly PatchLine[]): string {
   const shown = lines.filter(({ tone }) => tone !== "hunk" && tone !== "info");
   const kept = shown.slice(-EXCERPT_LINES);
   if (kept.length === 0) return "";
@@ -328,6 +331,8 @@ const OUTCOMES: Record<string, ReviewOutcome> = {
 };
 
 const CHECK_ORDER = ["failed", "cancelled", "pending", "passed"];
+export const compareChecks = (a: PullRequestCheck, b: PullRequestCheck): number =>
+  CHECK_ORDER.indexOf(a.outcome) - CHECK_ORDER.indexOf(b.outcome);
 
 function readChecks(rollup: Data[]): PullRequestCheck[] {
   const upper = (value: unknown) => text(value).toUpperCase();
@@ -355,7 +360,7 @@ function readChecks(rollup: Data[]): PullRequestCheck[] {
       ...(url ? { url } : {}),
     };
   });
-  return checks.sort((a, b) => CHECK_ORDER.indexOf(a.outcome) - CHECK_ORDER.indexOf(b.outcome));
+  return checks.sort(compareChecks);
 }
 
 /** The pull request in an answer to one of the queries above. */
@@ -369,13 +374,18 @@ export const accountIn = (answer: unknown): string =>
   visibleText(record(record(record(answer).data).viewer).login, 100);
 
 /** Why nothing may be sent as `shown`, the account the person saw, now that `active` is used. */
-export function accountProblem(shown: string, active: string): string | undefined {
-  if (!shown || !active) return "CoWork couldn't read which GitHub account is active.";
-  return shown === active ? undefined : `The active GitHub account is now ${active}, not ${shown}.`;
+export function accountProblem(shown: string, active: string, on?: OnHost): string | undefined {
+  const { name } = hostWords(on);
+  if (!shown || !active) return `CoWork couldn't read which ${name} account is active.`;
+  return shown === active
+    ? undefined
+    : `The active ${name} account is now ${active}, not ${shown}.`;
 }
 
-export const cannotSee = (account: string): string =>
-  `GitHub couldn't find this pull request, or ${account ? `the account ${account}` : "your account"} can't see it.`;
+export function cannotSee(account: string, on?: OnHost): string {
+  const { name, item } = hostWords(on);
+  return `${name} couldn't find this ${item}, or ${account ? `the account ${account}` : "your account"} can't see it.`;
+}
 
 /**
  * Reads GitHub's answer to {@link PULL_REQUEST_PAGE_QUERY}, or null when it isn't the pull request
@@ -502,10 +512,10 @@ export function readPullRequestFiles(pages: readonly unknown[]): {
 export function noPatchReason(file: PullRequestFile): string {
   if (file.additions + file.deletions > 0) return "The changes in this file are too large to show.";
   if (file.status === "renamed") return "Renamed. Its text is the same.";
-  return "Nothing to show here: the file is binary or empty, or GitHub left its changes out.";
+  return "Nothing to show here: the file is binary or empty, or its changes were left out.";
 }
 
-type PatchLine = ReturnType<typeof changedLines>[number];
+export type PatchLine = ReturnType<typeof changedLines>[number];
 const numberOn = (line: PatchLine, side: PatchSide) =>
   Number(side === "LEFT" ? line.before : line.after);
 
@@ -536,9 +546,10 @@ export function placeComment(
 /** Why only comments can be sent, or nothing. */
 export function commentOnlyReason(page: Pick<PullRequestPage, "mine" | "status">): string {
   const { state } = page.status;
+  const { item } = hostWords(page.status);
   if (state === "merged" || state === "closed")
-    return `This pull request is ${state}, so you can only comment.`;
-  return page.mine ? "You opened this pull request, so you can only comment." : "";
+    return `This ${item} is ${state}, so you can only comment.`;
+  return page.mine ? `You opened this ${item}, so you can only comment.` : "";
 }
 
 /** Why a review can't be sent as it is, or nothing. Asked before sending on both sides. */
@@ -546,8 +557,9 @@ export function reviewProblem(
   { event, body, comments }: Pick<PullRequestReview, "event" | "body" | "comments">,
   page: Pick<PullRequestPage, "mine" | "status" | "unfinished">,
 ): string {
+  const { name, item } = hostWords(page.status);
   if (page.unfinished)
-    return "You have an unfinished review of this pull request on GitHub. Send or discard it there first.";
+    return `You have an unfinished review of this ${item} on ${name}. Send or discard it there first.`;
   if (event !== "COMMENT" && commentOnlyReason(page)) return commentOnlyReason(page);
   if (event === "REQUEST_CHANGES" && !body.trim()) return "Say what should change.";
   if (event === "COMMENT" && !body.trim() && comments.length === 0)

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, Eye, FileDiff, GitPullRequest, RefreshCw, Wrench } from "lucide-react";
+import { hostWords, itemName, itemPlace } from "../../../shared/code-host";
 import {
   describeBlocker,
   pullRequestHeadline,
@@ -110,16 +111,9 @@ export function PullRequestDetails({
   };
 
   return (
-    <div
-      ref={popover}
-      className="prfu-popover"
-      role="dialog"
-      aria-label={`Pull request #${pr.number}`}
-    >
+    <div ref={popover} className="prfu-popover" role="dialog" aria-label={itemName(pr)}>
       <div className="prfu-popover-head">
-        <span className="prfu-popover-repo">
-          {pr.owner}/{pr.repo} #{pr.number}
-        </span>
+        <span className="prfu-popover-repo">{itemPlace(pr)}</span>
         {status && <span className="prfu-popover-title">{status.title}</span>}
         {status?.headBranch && (
           <span className="prfu-popover-branch">
@@ -222,7 +216,7 @@ export function PullRequestDetails({
           className="prfu-link"
           onClick={() => void window.electronAPI?.openExternal?.(pr.url)}
         >
-          <ExternalLink size={12} aria-hidden="true" /> Open on GitHub
+          <ExternalLink size={12} aria-hidden="true" /> Open on {hostWords(pr).name}
         </button>
         <button type="button" className="prfu-link" disabled={loading} onClick={onRefresh}>
           <RefreshCw size={12} aria-hidden="true" className={loading ? "prfu-spin" : undefined} />{" "}
@@ -286,11 +280,14 @@ function PullRequestChip({
         className={`prfu-chip prfu-tone-${chipTone(result)}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        title={`Pull request #${pr.number}${text ? `: ${text}` : ""}${watch ? " (watching)" : ""}`}
+        title={`${itemName(pr)}${text ? `: ${text}` : ""}${watch ? " (watching)" : ""}`}
         onClick={() => setOpen((value) => !value)}
       >
         <GitPullRequest size={13} aria-hidden="true" />
-        <span className="prfu-chip-number">#{pr.number}</span>
+        <span className="prfu-chip-number">
+          {hostWords(pr).mark}
+          {pr.number}
+        </span>
         {text && <span className="prfu-chip-status">{text}</span>}
         {watch && <Eye size={12} aria-label="Watching" className="prfu-chip-watch" />}
       </button>

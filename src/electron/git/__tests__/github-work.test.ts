@@ -24,12 +24,22 @@ describe("which repository a checkout belongs to", () => {
     expect(gitHubRepositoryOf(named)).toEqual({ owner: "other", repo: "repo" });
   });
 
-  it("reads SSH addresses and aliases, and nothing outside github.com", () => {
+  it("reads SSH addresses and aliases, and nothing outside github.com and gitlab.com", () => {
     const of = (url: string) => gitHubRepositoryOf(remote("origin", url));
     expect(of("ssh://git@github.com/acme/widgets")?.repo).toBe("widgets");
     expect(of("git@github.com-work:acme/widgets.git")?.owner).toBe("acme");
+    const onGitLab = { host: "gitlab", owner: "acme/tools", repo: "widgets" };
     for (const url of [
-      "https://gitlab.com/acme/widgets",
+      "https://gitlab.com/acme/tools/widgets.git",
+      "git@gitlab.com:acme/tools/widgets.git",
+      "git@gitlab.com-work:acme/tools/widgets.git",
+      "ssh://git@altssh.gitlab.com:443/acme/tools/widgets.git",
+    ])
+      expect(of(url), url).toEqual(onGitLab);
+    for (const url of [
+      "https://gitlab.example.com/acme/widgets",
+      "https://gitlab.com.evil.example/acme/widgets",
+      "https://gitlab.com/widgets",
       "https://github.com.evil.example/acme/widgets",
       "https://github.com-evil.example/acme/widgets",
       "https://github.com/acme",
@@ -203,7 +213,7 @@ describe("GitHubWorkReader", () => {
     it("lists each of them, with its folder", async () => {
       const local = path.join(root, "shop", "elsewhere", ".git");
       fs.mkdirSync(local, { recursive: true });
-      fs.writeFileSync(path.join(local, "config"), remote("origin", "https://gitlab.com/a/b"));
+      fs.writeFileSync(path.join(local, "config"), remote("origin", "https://git.example.com/a/b"));
       const { reader, run } = read([at("shop", 1), at("gone", 2)]);
       const shop = { owner: "acme", workspaceId: "shop", name: "shop" };
       expect(await reader.projects()).toEqual([

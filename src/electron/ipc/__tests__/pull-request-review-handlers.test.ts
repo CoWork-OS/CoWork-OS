@@ -30,6 +30,18 @@ vi.mock("../../git/pull-request-review", () => ({
     }
   },
 }));
+const gitLab = vi.hoisted(() => ({
+  read: vi.fn(async () => "merge request"),
+  resolve: vi.fn(),
+  headBranch: vi.fn(() => "widgets"),
+}));
+vi.mock("../../git/gitlab-review", () => ({
+  GitLabReviewService: class {
+    constructor() {
+      return gitLab;
+    }
+  },
+}));
 vi.mock("../../utils/rate-limiter", () => ({
   RATE_LIMIT_CONFIGS: {},
   rateLimiter: { configure: vi.fn(), check: () => true },
@@ -41,7 +53,9 @@ const headSha = "a".repeat(40);
 const taskId = "3f0e8f7a-1d8c-4c6b-9a34-6f1f6d1d2c11";
 const opener = "0b1d6c3e-52a7-4f0e-8d57-9f5a7c1e2b22";
 const deps = {
-  projects: vi.fn(async () => [{ owner: "acme", repo: "Widgets" }]),
+  projects: vi.fn(async (): Promise<{ host?: "gitlab"; owner: string; repo: string }[]> => [
+    { owner: "acme", repo: "Widgets" },
+  ]),
   opened: vi.fn(async (_id: string, _pr: unknown) => false),
   sessionsOn: vi.fn(async (): Promise<string[]> => []),
   merge: vi.fn(async () => ({ merged: true as const })),
@@ -84,6 +98,25 @@ describe("pull request review IPC", () => {
     deps.authorizeTask.mockRejectedValueOnce(new Error("Not yours"));
     await expect(send(C.READ, { url: elsewhere, taskId })).rejects.toThrow("Not yours");
     expect(service.read).toHaveBeenCalledTimes(2);
+  });
+
+  it("asks GitLab only about projects that are on GitLab", async () => {
+    const url = "https://gitlab.com/acme/widgets/-/merge_requests/7";
+    // The person's project of the same name is on GitHub.
+    await expect(send(C.READ, { url })).rejects.toThrow("isn't in one of your projects");
+    deps.projects.mockResolvedValue([{ host: "gitlab", owner: "acme", repo: "Widgets" }]);
+    expect(await send(C.READ, { url })).toBe("merge request");
+    await send(C.RESOLVE, {
+      url,
+      threadId: "6a9c1750b37d513a43987b574953fceb50b03ce7",
+      resolved: true,
+    });
+    expect(gitLab.resolve).toHaveBeenCalledTimes(1);
+    await expect(send(C.READ, { url: "https://github.com/acme/widgets/pull/7" })).rejects.toThrow(
+      "isn't in one of your projects",
+    );
+    expect(touched()).toBe(false);
+    deps.projects.mockResolvedValue([{ owner: "acme", repo: "Widgets" }]);
   });
 
   it("takes no ids, commands or folders from the window, and nothing too long", async () => {

@@ -1,4 +1,5 @@
 import { CircleDot, GitPullRequest, RefreshCw, Search } from "lucide-react";
+import { hostNames, hostWords, itemPlace, repositoryKey } from "../../../shared/code-host";
 import { useEffect } from "react";
 import {
   compareGitHubItems,
@@ -23,14 +24,11 @@ const PREVIEW_ROWS = 8;
 
 export interface GitHubFilters {
   query: string;
-  /** `owner/repo` in lower case, or "" for every project. */
+  /** The project's `repositoryKey`, or "" for every project. */
   project: string;
 }
 
 export const NO_GITHUB_FILTERS: GitHubFilters = { query: "", project: "" };
-
-const projectKey = (project: Pick<GitHubProject, "owner" | "repo">) =>
-  `${project.owner}/${project.repo}`.toLowerCase();
 
 const open = (url: string) => void window.electronAPI?.openExternal?.(url);
 
@@ -43,15 +41,12 @@ export function gitHubSections(
   const watched = new Set(watches.map((watch) => gitHubItemKey(watch.pr)));
   const query = filters.query.trim().toLowerCase();
   const items = projects
-    .filter((project) => !filters.project || projectKey(project) === filters.project)
+    .filter((project) => !filters.project || repositoryKey(project) === filters.project)
     .flatMap((project) => project.items)
     .filter(
       (item) =>
         !watched.has(gitHubItemKey(item)) &&
-        (!query ||
-          `${item.title} ${item.owner}/${item.repo} #${item.number} ${item.author}`
-            .toLowerCase()
-            .includes(query)),
+        (!query || `${item.title} ${itemPlace(item)} ${item.author}`.toLowerCase().includes(query)),
     )
     .sort(compareGitHubItems);
   // A session takes over what was assigned. A review asked again, or a pull request that got
@@ -107,7 +102,7 @@ export function GitHubWorkFilters({
           >
             <option value="">All</option>
             {projects.map((project) => (
-              <option key={projectKey(project)} value={projectKey(project)}>
+              <option key={repositoryKey(project)} value={repositoryKey(project)}>
                 {gitHubProjectLabel(project, projects)}
               </option>
             ))}
@@ -117,7 +112,7 @@ export function GitHubWorkFilters({
       <button
         type="button"
         className="work-view-more gh-work-refresh"
-        aria-label="Refresh from GitHub"
+        aria-label={`Refresh from ${hostNames(projects)}`}
         title={updated || "Refresh"}
         disabled={loading}
         onClick={() => void loadGitHubWork(true)}
@@ -150,7 +145,9 @@ function ItemRow({
   const Icon = item.kind === "issue" ? CircleDot : GitPullRequest;
   const note = gitHubItemNote(item);
   const action = gitHubItemAction(item);
-  const name = `${item.kind === "issue" ? "issue" : "pull request"} #${item.number}`;
+  const words = hostWords(item);
+  const number = `${words.mark}${item.number}`;
+  const name = `${item.kind === "issue" ? "issue" : words.item} ${number}`;
   const read = item.kind === "pull_request" ? onOpenPullRequest : undefined;
   const row = gitHubItemKey(item);
   return (
@@ -160,7 +157,7 @@ function ItemRow({
         <button
           type="button"
           className="gh-work-title"
-          title={`${item.title}\n${read ? "Read and review it here" : "Open on GitHub"}`}
+          title={`${item.title}\n${read ? "Read and review it here" : `Open on ${words.name}`}`}
           data-row={row}
           onClick={(event) => {
             if (!read || event.metaKey || event.ctrlKey) open(item.url);
@@ -171,7 +168,7 @@ function ItemRow({
         </button>
         <span className="gh-work-meta">
           {[
-            `${project} #${item.number}`.trim(),
+            `${project} ${number}`.trim(),
             item.mine ? "you" : item.author,
             formatHomeSessionTime(item.updatedAt, now),
           ]
@@ -212,7 +209,7 @@ function ItemRow({
 }
 
 /**
- * The person's GitHub: the pull requests CoWork watches, then what is open in their projects,
+ * The person's GitHub and GitLab: the pull requests CoWork watches, then what is open in their projects,
  * first what waits for them. Each one starts a session or leads to the one that is on it.
  */
 export function GitHubWorkList({
@@ -232,7 +229,7 @@ export function GitHubWorkList({
   watches: readonly PullRequestWatch[];
   tasks: readonly Task[];
   onOpenTask: (taskId: string) => void;
-  /** Absent where pull requests can only be read on GitHub. */
+  /** Absent where pull requests can only be read on the web. */
   onOpenPullRequest?: OpenPullRequest;
   onStart: (project: GitHubProject, item: GitHubItem) => void;
 }) {
@@ -245,17 +242,31 @@ export function GitHubWorkList({
   }, []);
   const now = Date.now();
   const shown = (work?.projects ?? []).filter(
-    (project) => !filters.project || projectKey(project) === filters.project,
+    (project) => !filters.project || repositoryKey(project) === filters.project,
   );
   const sections = gitHubSections(shown, watches, filters);
   const isFiltered = filters.query.trim() !== "" || filters.project !== "";
-  const projectOf = new Map(shown.map((project) => [projectKey(project), project]));
+  const projectOf = new Map(shown.map((project) => [repositoryKey(project), project]));
   const problem = failed ? "The list couldn't be read." : work?.problem;
   const errors = problem ? [] : shown.filter((project) => project.error);
   // GitHub gives at most fifty of each kind; the rest is one click away.
   const cut = shown.flatMap((project) => {
     const listed = (kind: GitHubItem["kind"]) =>
       project.items.filter((item) => item.kind === kind).length;
+    const { name } = hostWords(project);
+    if (project.host === "gitlab") {
+      const total = project.openPullRequests;
+      const read = listed("pull_request");
+      return total > read
+        ? [
+            {
+              name,
+              url: `https://gitlab.com/${project.owner}/${project.repo}/-/merge_requests`,
+              label: `${project.repo} has ${total} open merge requests. The ${read} updated last are listed.`,
+            },
+          ]
+        : [];
+    }
     const address = `https://github.com/${project.owner}/${project.repo}`;
     return [
       {
@@ -273,6 +284,7 @@ export function GitHubWorkList({
     ]
       .filter(({ kind, total }) => total > listed(kind))
       .map(({ kind, text, total, url }) => ({
+        name,
         url,
         label: `${project.repo} has ${total} open ${text}. The ${listed(kind)} updated last are listed.`,
       }));
@@ -310,7 +322,7 @@ export function GitHubWorkList({
         </div>
       )}
       {errors.map((project) => (
-        <p key={projectKey(project)} role="status" className="work-view-error">
+        <p key={repositoryKey(project)} role="status" className="work-view-error">
           {project.owner}/{project.repo}: {project.error}
         </p>
       ))}
@@ -346,7 +358,7 @@ export function GitHubWorkList({
                   onOpenTask={onOpenTask}
                   onOpenPullRequest={onOpenPullRequest}
                   onStart={() => {
-                    const itsProject = projectOf.get(projectKey(item));
+                    const itsProject = projectOf.get(repositoryKey(item));
                     if (itsProject) onStart(itsProject, item);
                   }}
                 />
@@ -355,11 +367,11 @@ export function GitHubWorkList({
           </section>
         );
       })}
-      {cut.map(({ url, label }) => (
+      {cut.map(({ name, url, label }) => (
         <p key={url} className="gh-work-cut">
           {label}
           <button type="button" className="work-view-more" onClick={() => open(url)}>
-            See all on GitHub
+            See all on {name}
           </button>
         </p>
       ))}
@@ -373,8 +385,8 @@ export function GitHubWorkList({
           {isFiltered
             ? "No open pull request or issue matches."
             : projects.length === 0
-              ? "None of your projects has a repository on GitHub."
-              : "Nothing else is open in your projects on GitHub."}
+              ? "None of your projects has a repository on GitHub or GitLab."
+              : `Nothing else is open in your projects on ${hostNames(projects)}.`}
         </p>
       )}
     </div>

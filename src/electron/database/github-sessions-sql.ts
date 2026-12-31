@@ -11,7 +11,7 @@ export interface GitHubSessionRow {
 }
 
 /**
- * Sessions that name something on GitHub or have a branch of their own, the last used first.
+ * Sessions that name something on GitHub or GitLab or have a branch of their own, the last used first.
  * Archived ones are left out: their work was put away. Runs inside the task_findGitHubSessions
  * read unit (TaskStore.findGitHubSessions behind the async TaskRepository).
  */
@@ -25,7 +25,9 @@ export function listGitHubSessions(db: Database.Database, limit: number): GitHub
          AND COALESCE(source, 'manual') != 'side_chat'
          AND (NULLIF(worktree_branch, '') IS NOT NULL
            OR prompt LIKE '%https://github.com/%'
-           OR result_summary LIKE '%https://github.com/%')
+           OR prompt LIKE '%https://gitlab.com/%'
+           OR result_summary LIKE '%https://github.com/%'
+           OR result_summary LIKE '%https://gitlab.com/%')
          AND NOT EXISTS (
            SELECT 1 FROM task_session_metadata
            WHERE task_session_metadata.session_id = COALESCE(NULLIF(tasks.session_id, ''), tasks.id)

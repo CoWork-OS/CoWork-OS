@@ -3,6 +3,7 @@ import * as path from "node:path";
 import type { Workspace } from "../../../shared/types";
 import { sanitizeKitTextForInjection } from "../../memory/WorkspaceKitContext";
 import { evaluateWorkspaceFilesystemAccess } from "../../security/access-profile-paths";
+import { isFilesystemPathInside } from "../../utils/path-containment";
 
 const FILES = ["AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md"] as const;
 const MAX_BYTES = 96 * 1024;
@@ -16,6 +17,16 @@ export type ProjectInstructions = {
   /** The files for which no room was left. */
   leftOut: string[];
 };
+
+/** The file itself, when it is in the project. A link that leads out is not one of its files. */
+function realFileInside(root: string, file: string): string | null {
+  try {
+    const real = fs.realpathSync(file);
+    return isFilesystemPathInside(fs.realpathSync(root), real) ? real : null;
+  } catch {
+    return null;
+  }
+}
 
 function readStart(file: string): string {
   try {
@@ -46,11 +57,10 @@ export function readProjectInstructions(
   const seen = new Set<string>();
   let left = MAX_CHARS;
   for (const name of FILES) {
-    const file = path.join(workspace.path, name);
-    const access = evaluateWorkspaceFilesystemAccess(workspace, file, "read");
-    // A link that leads out of the project is not one of its instruction files.
-    if (access.decision !== "allow" || access.reason !== "workspace_path") continue;
-    const raw = readStart(access.path);
+    const file = realFileInside(workspace.path, path.join(workspace.path, name));
+    if (!file) continue;
+    if (evaluateWorkspaceFilesystemAccess(workspace, file, "read").decision !== "allow") continue;
+    const raw = readStart(file);
     const content = sanitizeKitTextForInjection(raw);
     // One is often a link to the other, or a copy of it.
     if (!content || seen.has(content)) continue;

@@ -59,6 +59,17 @@ describe("the project's instructions for Claude Code", () => {
     expect(read()).toBeNull();
   });
 
+  it("follows the rules of an access profile", () => {
+    write("AGENTS.md", "Use tabs.");
+    write("CLAUDE.md", "Run the tests.");
+    const rules = (...accessFilesystemRules: Array<{ path: string; access: "read" | "deny" }>) =>
+      read({ accessFilesystemRules } as Partial<Workspace["permissions"]>)?.files;
+    expect(rules({ path: root, access: "read" })).toEqual(["AGENTS.md", "CLAUDE.md"]);
+    expect(
+      rules({ path: root, access: "read" }, { path: path.join(root, "CLAUDE.md"), access: "deny" }),
+    ).toEqual(["AGENTS.md"]);
+  });
+
   it("reads nothing in a folder it may not read", () => {
     write("AGENTS.md", "Use tabs.");
     expect(

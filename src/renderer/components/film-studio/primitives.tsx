@@ -976,8 +976,11 @@ export function InlineError({
   onRetry,
   retryLabel = "Try again",
   onDismiss,
+  actions,
 }: {
   children: ReactNode;
+  /** More buttons, before the one that tries again. */
+  actions?: ReactNode;
   onRetry?: () => void;
   retryLabel?: string;
   onDismiss?: () => void;
@@ -986,6 +989,7 @@ export function InlineError({
     <div className="fs-error" role="alert">
       <CircleAlert size={16} aria-hidden="true" />
       <span>{children}</span>
+      {actions}
       {onRetry && (
         <Button size="sm" onClick={onRetry}>
           {retryLabel}

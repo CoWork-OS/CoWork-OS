@@ -293,7 +293,11 @@ describe("alerts and rentals", () => {
     expect(act({ kind: "rental_ending" }, { state: "stopped" })).toBe("end");
     expect(act({ kind: "rental_failed" }, { state: "ending" })).toBeUndefined();
     expect(act({ kind: "job_stalled", jobId: "j" })).toBe("render");
-    expect(act({ kind: "machine_unreachable", machineId: "m" })).toBe("check");
+    expect(act({ kind: "machine_unreachable", machineId: "m", rentalId: undefined })).toBe(
+      "address",
+    );
+    // Its provider tells CoWork the address of a rented one.
+    expect(act({ kind: "machine_unreachable", machineId: "m", rentalId: "gone" })).toBe("check");
   });
 
   it("says plainly when the provider gave no clear answer", () => {

@@ -8,10 +8,12 @@ import {
   Ellipsis,
   KeyRound,
   LogIn,
+  MapPin,
   Power,
   RefreshCw,
   Settings2,
   SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
 import {
   STUDIO_CLOUD_LABELS,
@@ -58,6 +60,9 @@ export interface MachineCardProps {
   onCrew: (machineId: string, allowed: boolean) => void;
   onSignIn: (machineId: string) => void;
   onEdit: () => void;
+  /** Both only for a machine the person added; a rented one follows its provider. */
+  onAddress: (machineId: string) => void;
+  onRemove: (machineId: string) => void;
 }
 
 /** The name of the request that lets a film's crew use a machine. */
@@ -73,6 +78,8 @@ export const MachineCard = memo(function MachineCard({
   onCrew,
   onSignIn,
   onEdit,
+  onAddress,
+  onRemove,
 }: MachineCardProps) {
   const checkKey = `machine-check:${machine.id}`;
   const allowKey = crewKey(film?.id ?? "", machine.id);
@@ -105,6 +112,25 @@ export const MachineCard = memo(function MachineCard({
     },
     { id: "edit", label: "Edit in Settings", icon: Settings2, onSelect: onEdit },
   ];
+  const added = !machine.rentalId;
+  if (added) {
+    items.push(
+      {
+        id: "address",
+        label: "Change address…",
+        hint: "When its server was replaced",
+        icon: MapPin,
+        onSelect: () => onAddress(machine.id),
+      },
+      {
+        id: "remove",
+        label: "Remove from the list…",
+        icon: Trash2,
+        separated: true,
+        onSelect: () => onRemove(machine.id),
+      },
+    );
+  }
   if (canEnd) {
     items.push(
       {
@@ -149,7 +175,22 @@ export const MachineCard = memo(function MachineCard({
       <MachineStates machine={machine} checking={checking} checked={checked} />
       {machine.reachable === "needs_trust" && <HostKey machine={machine} actions={actions} />}
       {machine.reachable === "no" && (
-        <InlineError onRetry={() => void check()} retryLabel={checking ? "Trying…" : "Try again"}>
+        <InlineError
+          onRetry={() => void check()}
+          retryLabel={checking ? "Trying…" : "Try again"}
+          actions={
+            added && (
+              <>
+                <Button size="sm" variant="plain" onClick={() => onRemove(machine.id)}>
+                  Remove…
+                </Button>
+                <Button size="sm" onClick={() => onAddress(machine.id)}>
+                  New address…
+                </Button>
+              </>
+            )
+          }
+        >
           {machine.name} does not answer. {machine.error}{" "}
           {machine.runningJobs > 0 && "Jobs on it may still run. "}
           {machine.hourlyUsd || machine.rentalId ? "It may still cost money." : ""}

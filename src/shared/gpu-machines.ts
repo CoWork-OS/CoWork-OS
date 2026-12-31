@@ -245,6 +245,47 @@ export function gpuMachineAddress(machine: Pick<GpuMachine, "host" | "user" | "p
   return `${user}${machine.host}${port}`;
 }
 
+/**
+ * What a person pastes from a provider's page: `203.0.113.5`, `ubuntu@203.0.113.5` or
+ * `ssh -i ~/.ssh/key.pem -p 2222 ubuntu@203.0.113.5`. Null when no single address is in it.
+ */
+export function parseGpuAddress(
+  text: string,
+): Pick<GpuMachine, "host" | "user" | "port" | "identityFile"> | null {
+  const words = text.trim().split(/\s+/);
+  if (words[0]?.toLowerCase() === "ssh") words.shift();
+  let port: number | undefined;
+  let identityFile: string | undefined;
+  let place: string | undefined;
+  while (words.length > 0) {
+    const word = words.shift() as string;
+    const flag = /^-([ip])(.*)$/.exec(word);
+    if (flag) {
+      const value = flag[2] || words.shift();
+      if (!value) return null;
+      if (flag[1] === "i") identityFile = value.replace(/^(["'])(.*)\1$/, "$2");
+      else port = Number(value);
+    } else if (word.startsWith("-") || place !== undefined) return null;
+    else place = word;
+  }
+  if (!place) return null;
+  const at = place.lastIndexOf("@");
+  const user = at > 0 ? place.slice(0, at) : undefined;
+  let host = place.slice(at + 1);
+  const withPort = /^([^:]+):(\d+)$/.exec(host);
+  if (withPort) {
+    host = withPort[1];
+    port ??= Number(withPort[2]);
+  }
+  if (!isValidGpuHost(host)) return null;
+  return {
+    host,
+    ...(user ? { user } : {}),
+    ...(port === undefined ? {} : { port }),
+    ...(identityFile ? { identityFile } : {}),
+  };
+}
+
 /** What the machine cost for a stretch of time, or undefined when no price was given. */
 export function estimateGpuCostUsd(
   machine: Pick<GpuMachine, "hourlyUsd">,

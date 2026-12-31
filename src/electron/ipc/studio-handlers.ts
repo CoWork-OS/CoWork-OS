@@ -324,6 +324,8 @@ export const STUDIO_REQUEST_SCHEMAS: Schemas = {
   "machines.check": z.object({ machineId: id }).strict(),
   "machines.trust": z.object({ machineId: id, fingerprint: someLine(200) }).strict(),
   "machines.dismissAlert": z.object({ alertId: someLine(200) }).strict(),
+  "machines.inClouds": z.object({ machineId: id }).strict(),
+  "machines.follow": z.object({ machineId: id, cloud, instanceId: someLine(200) }).strict(),
   "machines.monthLimit": z.object({ usd: z.number().min(0).max(1_000_000).nullable() }).strict(),
 
   "jobs.start": z
@@ -448,9 +450,11 @@ const RATE_LIMITS: Partial<Record<StudioMethodName, RateLimit>> = {
   "jobs.again": RATE_LIMIT_CONFIGS.expensive,
   "jobs.sync": RATE_LIMIT_CONFIGS.expensive,
   "clouds.offers": perMinute(20),
+  "machines.inClouds": perMinute(20),
   // Money and keys.
   "clouds.saveKey": RATE_LIMIT_CONFIGS.limited,
   "clouds.removeKey": RATE_LIMIT_CONFIGS.limited,
+  "machines.follow": RATE_LIMIT_CONFIGS.limited,
   "machines.monthLimit": RATE_LIMIT_CONFIGS.limited,
   "rentals.rent": RATE_LIMIT_CONFIGS.limited,
   "rentals.end": RATE_LIMIT_CONFIGS.limited,

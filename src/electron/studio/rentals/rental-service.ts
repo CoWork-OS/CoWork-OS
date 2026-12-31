@@ -10,7 +10,8 @@
 import { createHash, randomUUID } from "crypto";
 import * as path from "path";
 import { z } from "zod";
-import type { GpuMachine } from "../../../shared/gpu-machines";
+import { isIP } from "net";
+import { gpuMachineAddress, type GpuMachine } from "../../../shared/gpu-machines";
 import {
   isFilmProject,
   rentalCapMissing,
@@ -21,6 +22,8 @@ import {
   type StudioAlert,
   type StudioCloudAccount,
   type StudioCloudId,
+  type StudioCloudMachine,
+  type StudioCloudMachines,
   type StudioEndConfirmation,
   type StudioEndReview,
   type StudioMachine,
@@ -80,6 +83,7 @@ import { ShadeformProvider } from "./providers/shadeform";
 import {
   ProviderError,
   type CloudProvider,
+  type InstanceAddress,
   type LaunchRequest,
   type ProviderInstance,
 } from "./providers/types";
@@ -1742,6 +1746,111 @@ export class RentalService implements RentalPort, StudioPart {
     return key;
   }
 
+  // ---- Machines the person added -------------------------------------------------------------------
+
+  /** A rented one gets its address from the rounds; this is for the others. */
+  private requireAdded(machineId: string): GpuMachine {
+    const machine = this.deps.settings.get(machineId);
+    if (!machine) throw new Error("That GPU machine is no longer in the list.");
+    if (this.ledger.open().some(({ rental }) => rental.machineId === machineId)) {
+      throw new Error(`CoWork rented ${machine.name} and follows its address by itself.`);
+    }
+    return machine;
+  }
+
+  async inClouds(machineId: string): Promise<StudioCloudMachines> {
+    await this.ledger.load();
+    const machine = this.requireAdded(machineId);
+    const here = placeOf(machine);
+    const taken = new Set(this.deps.settings.list().map(placeOf));
+    const machines: StudioCloudMachine[] = [];
+    const problems: StudioCloudMachines["problems"] = [];
+    const searched: StudioCloudId[] = [];
+    let found: StudioCloudMachines["present"] | undefined;
+    // One without a readable address could be the machine that is looked for.
+    let certain = isIP(machine.host) !== 0;
+    await Promise.all(
+      STUDIO_CLOUDS.map(async (cloud) => {
+        const provider = this.providers[cloud];
+        try {
+          if (this.deps.keyStore.get(cloud) === undefined) return;
+          for (const listed of await provider.list(this.stopping.signal)) {
+            if (listed.phase === "gone" || listed.phase === "ending") continue;
+            // Some lists leave the address out.
+            const instance =
+              listed.phase === "active" && !listed.address
+                ? ((await provider.get(listed.id, this.stopping.signal)) ?? listed)
+                : listed;
+            const { address, phase } = instance;
+            if (address && placeOf(address) === here) {
+              found = {
+                state: phase === "stopped" || phase === "broken" ? phase : "running",
+                cloud,
+              };
+              continue;
+            }
+            if (!address && phase !== "pending") certain = false;
+            // CoWork's own rentals come into the list by themselves.
+            if (tagOf(instance) || (address && taken.has(placeOf(address)))) continue;
+            if (phase !== "pending" && !(phase === "active" && address)) continue;
+            const { hourlyUsd, title, region } = instance;
+            machines.push({
+              cloud,
+              instanceId: instance.id,
+              name: plainText(instance.name, 60),
+              ...(title ? { title } : {}),
+              ...(region ? { region: plainText(region, 60) } : {}),
+              ...(phase === "active" && address ? { address: gpuMachineAddress(address) } : {}),
+              ...(hourlyUsd ? { hourlyUsd } : {}),
+            });
+          }
+          searched.push(cloud);
+        } catch (error) {
+          problems.push({ cloud, message: messageOf(error) });
+        }
+      }),
+    );
+    const all = searched.length > 0 && problems.length === 0;
+    return {
+      machines,
+      present: found ?? { state: certain && all ? "gone" : "unknown" },
+      searched,
+      problems,
+    };
+  }
+
+  /**
+   * The window only names the cloud machine; its address and price are read from the provider
+   * here. The key of the old address is not trusted for the new one, so the person confirms it.
+   */
+  async follow(machineId: string, cloud: StudioCloudId, instanceId: string): Promise<void> {
+    await this.ledger.load();
+    this.requireAdded(machineId);
+    const provider = this.providers[cloud];
+    const instance = await provider.get(instanceId, this.stopping.signal);
+    if (!instance || instance.phase !== "active" || !instance.address) {
+      throw new Error("This machine is not running any more, or not yet. Look again.");
+    }
+    if (tagOf(instance)) throw new Error("CoWork rented this machine and lists it by itself.");
+    // Read again: Settings may have changed it while the provider was asked.
+    const { hostKey: _old, ...kept } = this.requireAdded(machineId);
+    const { host, port, user } = instance.address;
+    const other = this.deps.settings
+      .list()
+      .find((one) => one.id !== machineId && placeOf(one) === placeOf(instance.address!));
+    if (other) throw new Error(`${other.name} already has this address.`);
+    const baseFolder = kept.baseFolder ?? provider.baseFolder;
+    this.deps.settings.save({
+      ...kept,
+      host,
+      port: port === 22 ? undefined : port,
+      user,
+      ...(baseFolder ? { baseFolder } : {}),
+      ...(instance.hourlyUsd ? { hourlyUsd: instance.hourlyUsd } : {}),
+    });
+    this.deps.publish({ scope: "machines" });
+  }
+
   async offers(): Promise<Offers> {
     const now = this.deps.now();
     if (!this.offersCache || Math.abs(now - this.offersCache.at) > OFFERS_FRESH_MS) {
@@ -1766,6 +1875,10 @@ export class RentalService implements RentalPort, StudioPart {
     return { offers, problems, at: this.deps.now() };
   }
 }
+
+/** Containers of one provider can share a host and differ in the port. */
+const placeOf = ({ host, port }: Pick<GpuMachine, "host" | "port"> | InstanceAddress) =>
+  `${host.toLowerCase()}:${port ?? 22}`;
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : "Something went wrong.";

@@ -17,6 +17,7 @@ import type {
   StudioClaim,
   StudioCloudAccount,
   StudioCloudId,
+  StudioCloudMachines,
   StudioCut,
   StudioDelivery,
   StudioEndConfirmation,
@@ -353,6 +354,10 @@ export interface RentalPort {
   clouds(): Promise<StudioCloudAccount[]>;
   saveKey(cloud: StudioCloudId, key: string): Promise<StudioCloudAccount>;
   removeKey(cloud: StudioCloudId): Promise<void>;
+  /** Where a machine the person added could be now. */
+  inClouds(machineId: string): Promise<StudioCloudMachines>;
+  /** Gives a machine the person added the address of one in their cloud account. */
+  follow(machineId: string, cloud: StudioCloudId, instanceId: string): Promise<void>;
   offers(): Promise<{
     offers: StudioOffer[];
     problems: Array<{ cloud: StudioCloudId; message: string }>;

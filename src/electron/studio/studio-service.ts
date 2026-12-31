@@ -557,6 +557,9 @@ export class StudioService implements StudioPart {
         // The alert of a countdown is its stop button: the machine is kept, not only the alert.
         if (!(await rentals.dismissAlert(alertId))) await machines.dismissAlert(alertId);
       },
+      "machines.inClouds": ({ machineId }) => rentals.inClouds(machineId),
+      "machines.follow": ({ machineId, cloud, instanceId }) =>
+        rentals.follow(machineId, cloud, instanceId),
       "machines.monthLimit": ({ usd }) => rentals.setMonthLimit(usd),
 
       "jobs.start": (input) => machines.startJob(input, null),

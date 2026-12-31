@@ -538,7 +538,9 @@ export type AlertAction =
   | { kind: "end"; rentalId: string }
   | { kind: "plan"; rentalId: string }
   | { kind: "render"; jobId: string }
-  | { kind: "check"; machineId: string };
+  | { kind: "check"; machineId: string }
+  /** The person added it, so only they can say where it is now. */
+  | { kind: "address"; machineId: string };
 
 /** The one thing to do about an alert; null when reading it is all. */
 export function alertAction(
@@ -564,6 +566,8 @@ export function alertAction(
     case "job_stalled":
       return alert.jobId ? { kind: "render", jobId: alert.jobId } : null;
     case "machine_unreachable":
-      return alert.machineId ? { kind: "check", machineId: alert.machineId } : null;
+      return alert.machineId
+        ? { kind: alert.rentalId ? "check" : "address", machineId: alert.machineId }
+        : null;
   }
 }

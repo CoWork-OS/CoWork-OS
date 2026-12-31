@@ -12,6 +12,12 @@ import { EndMachineDialog, EndReview } from "../EndMachineDialog";
 import * as answers from "../use-answer";
 import { GpuMeters } from "../GpuMeters";
 import { MachinesView, type MachinesViewProps } from "../MachinesView";
+import {
+  CloudMachines,
+  describePresent,
+  NewAddressDialog,
+  withTypedAddress,
+} from "../NewAddressDialog";
 import { CodeNote, firstMachine, NewRenderDialog } from "../NewRenderDialog";
 import { RentalPlanDialog } from "../RentalPlanDialog";
 import { LogText, RenderRow } from "../RenderRow";
@@ -235,6 +241,7 @@ describe("machines page", () => {
     expect(text).toMatch(/\$34\.45 , spending alert \$55\.00 Planned end in 4 h/);
     expect(text).toContain("Ends when all frames are here");
     expect(text).toContain("Old server does not answer. The connection timed out.");
+    expect(text).toMatch(/Old server does not answer.* Remove… New address… Try again/);
     expect(text).toMatch(/Work account Codex 0\.98\.0 · Lambda 1 · ChatGPT/);
     expect(text).toContain("Not signed in");
     expect(text).toMatch(/Shadeform .*No key Connect/);
@@ -921,5 +928,110 @@ describe("dialogs", () => {
     );
     expect(html).toContain('autoComplete="off"');
     expect(words(html)).toContain("Lambda refused the key.");
+  });
+});
+
+describe("a new address", () => {
+  beforeEach(() => vi.stubGlobal("document", { body: null, visibilityState: "visible" }));
+  afterEach(() => vi.unstubAllGlobals());
+  const answer = {
+    machines: [
+      {
+        cloud: "lambda" as const,
+        instanceId: "i-1",
+        name: "trainer-2",
+        title: "8 × A100",
+        region: "us-west-1",
+        address: "ubuntu@198.51.100.7",
+        hourlyUsd: 14.32,
+      },
+      { cloud: "lambda" as const, instanceId: "i-2", name: "next" },
+    ],
+    present: { state: "gone" as const },
+    searched: ["lambda" as const],
+    problems: [],
+  };
+  const list = (change: Partial<Parameters<typeof CloudMachines>[0]> = {}) =>
+    words(
+      draw(
+        <CloudMachines
+          machine={{ address: "ubuntu@192.0.2.10" }}
+          data={answer}
+          error={null}
+          loading={false}
+          pendingId={null}
+          onChoose={noop}
+          onRetry={noop}
+          {...change}
+        />,
+      ),
+    );
+
+  it("offers the machines of the account and waits for one that starts", () => {
+    const text = list();
+    expect(text).toContain("Lambda lists no machine at ubuntu@192.0.2.10.");
+    expect(text).toMatch(/trainer-2 8 × A100 · us-west-1 · ubuntu@198\.51\.100\.7 \$14\.32\/h Use/);
+    expect(text).toMatch(/next\s+Starting…/);
+    expect(text.match(/Use this one/g)).toHaveLength(1);
+  });
+
+  it("says that a machine is closed only when the accounts could tell", () => {
+    const say = (present: Parameters<typeof describePresent>[0]["present"]) =>
+      describePresent({ ...answer, present }, "a");
+    expect(say({ state: "unknown" })).toBeNull();
+    expect(say({ state: "running", cloud: "lambda" })).toContain("may go on costing money");
+    expect(say({ state: "broken", cloud: "lambda" })).toContain("may not come back");
+    expect(list({ data: null, error: "No answer." })).toContain("can't be read. No answer.");
+  });
+
+  it("does not say that nothing runs when a machine may lack an SSH address", () => {
+    expect(list({ data: { ...answer, machines: [] } })).toContain(
+      "No other machine with an SSH address runs there.",
+    );
+  });
+
+  it("drops the old port and trusted key, and keeps the saved key file", () => {
+    const saved = {
+      id: "m-1",
+      name: "trainer",
+      host: "192.0.2.10",
+      user: "root",
+      port: 2222,
+      identityFile: "~/.ssh/own.pem",
+      hostKey: "ssh-ed25519 old",
+      hourlyUsd: 2,
+    };
+    const typed = { host: "203.0.113.5", user: "ubuntu", identityFile: "example.pem" };
+    const next = withTypedAddress(saved, typed);
+    expect(next).toEqual({
+      id: "m-1",
+      name: "trainer",
+      host: "203.0.113.5",
+      user: "ubuntu",
+      identityFile: "~/.ssh/own.pem",
+      hourlyUsd: 2,
+    });
+    expect(withTypedAddress(saved, { host: "203.0.113.5", port: 22001 }).port).toBe(22001);
+    const { identityFile: _none, ...keyless } = saved;
+    expect(withTypedAddress(keyless, typed).identityFile).toBe("example.pem");
+  });
+
+  it("takes a typed address with no cloud connected", () => {
+    const data = machinesSnapshot();
+    const text = words(
+      draw(
+        <NewAddressDialog
+          machine={{ ...data.machines[0], runningJobs: 2 }}
+          clouds={data.clouds.map((cloud) => ({ ...cloud, hasKey: false }))}
+          actions={quietActions}
+          onClose={noop}
+          onMoved={noop}
+        />,
+      ),
+    );
+    expect(text).toContain("Find it in my account…");
+    expect(text).toContain("Or enter the new address");
+    expect(text).toContain("2 jobs may still run at the old address.");
+    expect(text).not.toContain("Look again");
   });
 });

@@ -6,6 +6,7 @@ import {
   gpuMachineAddress,
   isGpuToolName,
   normalizeGpuMachine,
+  parseGpuAddress,
 } from "../gpu-machines";
 import { toolBoundaryClass, isToolBoundaryAllowedForContainedRun } from "../tool-boundaries";
 
@@ -97,6 +98,34 @@ describe("GPU machine input", () => {
     expect(gpuMachineAddress({ host: "h", port: 22 })).toBe("h");
     expect(estimateGpuCostUsd({ hourlyUsd: 1.29 }, 7200)).toBe(2.58);
     expect(estimateGpuCostUsd({}, 7200)).toBeUndefined();
+  });
+});
+
+describe("a pasted address", () => {
+  it.each([
+    [" 203.0.113.5 ", { host: "203.0.113.5" }],
+    ["ubuntu@203.0.113.5", { host: "203.0.113.5", user: "ubuntu" }],
+    ["root@gpu.example.com:2222", { host: "gpu.example.com", user: "root", port: 2222 }],
+    ["2001:db8::1", { host: "2001:db8::1" }],
+    [
+      "ssh -i ~/.ssh/key.pem ubuntu@203.0.113.5 -p 2222",
+      { host: "203.0.113.5", user: "ubuntu", port: 2222, identityFile: "~/.ssh/key.pem" },
+    ],
+  ])("reads %s", (text, expected) => {
+    expect(parseGpuAddress(text)).toEqual(expected);
+  });
+
+  it.each([
+    "",
+    "ssh",
+    "ssh -i",
+    "ssh ubuntu@203.0.113.5 reboot",
+    "ssh -o ProxyCommand=x 203.0.113.5",
+    "-oProxyCommand=x",
+    "ubuntu@-oX",
+    "a;b",
+  ])("takes nothing from %j", (text) => {
+    expect(parseGpuAddress(text)).toBeNull();
   });
 });
 

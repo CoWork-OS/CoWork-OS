@@ -42,6 +42,16 @@ describe("TaskStore.findAll", () => {
     expect(sql).toContain("CASE WHEN status = 'failed' THEN SUBSTR(error, 1, 512) END");
     expect(sql).toContain("'$.scheduledJobId'");
   });
+  it("carries the session a child session was started from", () => {
+    const { repository, all, prepare } = createRepository();
+    const row = { id: "child", title: "Compare", status: "executing", workspace_id: "ws" };
+    const startedFrom = { taskId: "parent", kind: "asked" };
+    all.mockReturnValue([{ ...row, started_from: JSON.stringify(startedFrom) } as Any]);
+    expect(repository.findSidebarSummaries(10, 0)[0].agentConfig?.startedFrom).toEqual(startedFrom);
+    all.mockReturnValue([{ ...row, started_from: '{"taskId":7}' } as Any]);
+    expect(repository.findSidebarSummaries(10, 0)[0].agentConfig?.startedFrom).toBeUndefined();
+    expect(prepare.mock.calls[0][0]).toContain("'$.startedFrom'");
+  });
   it("queries exact cron occurrences independently of sidebar limits and task status", () => {
     const { repository, prepare, all } = createRepository();
     expect(repository.findByScheduledRun("ws", "job", 123)?.id).toBe("task-1");

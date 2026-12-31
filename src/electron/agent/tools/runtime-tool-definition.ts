@@ -334,7 +334,9 @@ function inferApprovalKind(toolName: string, readOnly: boolean): RuntimeToolAppr
     toolName === "task_list_list" ||
     // A proposal only shows a card; nothing runs until the person starts it.
     toolName === "propose_task" ||
-    toolName === "withdraw_task_proposal"
+    toolName === "withdraw_task_proposal" ||
+    // Runs only on the person's own request, and the new session asks for its own actions.
+    toolName === "start_session"
   ) {
     return "none";
   }

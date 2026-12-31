@@ -142,12 +142,14 @@ import { VisionTools } from "./vision-tools";
 import { SystemTools } from "./system-tools";
 import { EventWaitTools } from "./event-wait-tools";
 import { TASK_PROPOSAL_TOOL_NAMES, TaskProposalTools } from "./task-proposal-tools";
+import { ChildSessionTools } from "./child-session-tools";
 import {
   CONNECTOR_SCREEN_MODEL_NOTE,
   keepConnectorScreen,
 } from "../../connector-screens/keep-screen";
 import { isFollowedInApp } from "../../../shared/automated-task-detection";
 import { TaskProposalService } from "../../task-proposals/TaskProposalService";
+import { ChildSessionService, canStartSessions } from "../../child-sessions/ChildSessionService";
 import { SpeculativeRunTools } from "./speculative-run-tools";
 import { WatchdogTools } from "./watchdog-tools";
 import { ThreadTools } from "./thread-tools";
@@ -819,6 +821,8 @@ export class ToolRegistry {
   private cronTools: CronTools;
   private eventWaitTools: EventWaitTools;
   private taskProposalTools: TaskProposalTools;
+  private childSessionTools: ChildSessionTools;
+  private personRequestSource?: () => string;
   private speculativeRunTools: SpeculativeRunTools;
   private watchdogTools: WatchdogTools;
   private threadTools: ThreadTools;
@@ -969,6 +973,10 @@ export class ToolRegistry {
     this.cronTools = new CronTools(workspace, daemon, taskId);
     this.eventWaitTools = new EventWaitTools(daemon, taskId);
     this.taskProposalTools = new TaskProposalTools(new TaskProposalService(daemon), taskId);
+    this.childSessionTools = new ChildSessionTools(new ChildSessionService(daemon), taskId, () => ({
+      personRequest: this.personRequestSource?.() ?? "",
+      gameSpendLatched: this.isGameSpendGuardActive(),
+    }));
     this.speculativeRunTools = new SpeculativeRunTools(() => this.workspace);
     this.watchdogTools = new WatchdogTools(daemon, taskId);
     this.threadTools = new ThreadTools(daemon, taskId);
@@ -1597,6 +1605,11 @@ export class ToolRegistry {
   /** A follow-up turn begins: the per-turn limit on proposed tasks counts afresh. */
   beginTaskProposalTurn(): void {
     this.taskProposalTools.beginTurn();
+  }
+
+  /** The person's own words in the running turn; "" when something else started it. */
+  setPersonRequestSource(source: () => string): void {
+    this.personRequestSource = source;
   }
 
   getLatestCanvasSessionId(): string | null {
@@ -2327,6 +2340,10 @@ export class ToolRegistry {
     if (this.studioSeat) allTools.push(...StudioTools.getToolDefinitions(this.studioSeat));
     if (!proposingTask?.parentTaskId) {
       allTools.push(...TaskProposalTools.getToolDefinitions());
+    }
+    // Child sessions: only where the person can ask for one and see it.
+    if (canStartSessions(proposingTask)) {
+      allTools.push(...ChildSessionTools.getToolDefinitions());
     }
     // Asking the person to sign in to an integration that needs it, only where they are present.
     const connectTool = this.getConnectIntegrationToolDefinition(proposingTask);
@@ -4956,6 +4973,11 @@ export class ToolRegistry {
       serialSchedulerSpec,
     );
     register(
+      "start_session",
+      async ({ request }) => this.childSessionTools.startSession(request.input),
+      serialSchedulerSpec,
+    );
+    register(
       "speculative_runs",
       async ({ request }) => this.listSpeculativeRuns(request.input),
       readParallelSchedulerSpec,
@@ -7290,6 +7312,7 @@ ${skillDescriptions}`;
     if (name === "withdraw_task_proposal") {
       return await this.taskProposalTools.withdrawTaskProposal(input);
     }
+    if (name === "start_session") return await this.childSessionTools.startSession(input);
     if (name === "speculative_runs") return await this.listSpeculativeRuns(input);
     if (name === "thread_subscribe") return await this.threadTools.subscribe(input);
     if (name === "thread_unsubscribe") return await this.threadTools.unsubscribe(input);

@@ -1,0 +1,265 @@
+/* Child sessions: the card in the chat that started one, and how the new session begins. */
+.child-session-card {
+  display: flex;
+  width: 100%;
+  max-width: 640px;
+  margin: 6px 0 12px;
+  padding: 11px 14px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  overflow: visible;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-bg-primary);
+  color: var(--color-text);
+  font-family: var(--cw-transcript-font, var(--font-ui));
+  font-size: 13.5px;
+  line-height: 1.45;
+  text-align: left;
+}
+
+button.child-session-card {
+  cursor: pointer;
+  transition: background 120ms ease-out;
+}
+
+button.child-session-card:hover {
+  background: var(--color-bg-hover);
+}
+
+button.child-session-card:focus-visible,
+.child-session-origin button:focus-visible,
+.child-session-more:focus-visible,
+.child-session-context > button:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.child-session-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.child-session-title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.child-session-model {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: 12.5px;
+}
+
+.child-session-dot {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-text-muted);
+}
+
+.child-session-title + .child-session-dot {
+  margin-left: auto;
+}
+
+.child-session-dot.running {
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--color-accent);
+  border-right-color: transparent;
+  background: transparent;
+}
+
+.child-session-dot.done {
+  background: var(--color-success);
+}
+
+.child-session-dot.failed {
+  background: var(--color-error);
+}
+
+.child-session-dot.attention {
+  background: var(--color-warning);
+}
+
+.child-session-chevron {
+  flex: 0 0 auto;
+  margin-right: -3px;
+  color: var(--color-text-muted);
+}
+
+.child-session-line {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.child-session-line.attention {
+  color: var(--color-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .child-session-dot.running {
+    animation: spin 1.2s linear infinite;
+  }
+}
+
+.child-session-opening {
+  width: 100%;
+  margin-bottom: 14px;
+  font-family: var(--cw-transcript-font, var(--font-ui));
+}
+
+.child-session-origin {
+  overflow: hidden;
+  margin: 0 0 10px;
+  color: var(--color-text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The title takes a moment to read; the line keeps its place until then. */
+.child-session-origin[aria-busy="true"] {
+  visibility: hidden;
+}
+
+.child-session-origin button {
+  overflow: visible;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+
+.child-session-origin button:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.child-session-task {
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-bg-primary);
+  color: var(--color-text);
+}
+
+.child-session-task > header {
+  display: flex;
+  min-height: 40px;
+  padding: 6px 8px 0 14px;
+  align-items: center;
+  gap: 8px;
+}
+
+.child-session-task-kind {
+  color: var(--color-text-muted);
+  font-size: 13px;
+}
+
+.child-session-task h3 {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  flex: 1;
+  font-size: 13.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.child-session-task .message-actions {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.child-session-task-text,
+.child-session-context-text {
+  padding: 2px 14px 12px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.child-session-task-text :last-child,
+.child-session-context-text :last-child {
+  margin-bottom: 0;
+}
+
+.child-session-task-text {
+  max-height: 156px;
+  overflow: hidden;
+}
+
+.child-session-task-text.open {
+  max-height: none;
+}
+
+.child-session-task-text.cut {
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+}
+
+.child-session-more {
+  margin: 0 0 8px 8px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.child-session-more:hover {
+  color: var(--color-text);
+}
+
+.child-session-context {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.child-session-context > button {
+  display: flex;
+  width: 100%;
+  padding: 8px 14px;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+.child-session-context > button:hover {
+  color: var(--color-text);
+}
+
+.child-session-context > button[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+
+.child-session-context-text {
+  max-height: 320px;
+  overflow: auto;
+  color: var(--color-text-secondary);
+}

@@ -72,6 +72,7 @@ export const TASK_EVENT_STATUS_MAP: Readonly<Partial<Record<string, Task["status
 const STATUS_NEUTRAL_EVENT_TYPES = new Set([
   "task_proposal_created",
   "task_proposal_updated",
+  "child_session_started",
   "connector_screen_created",
   "connector_screen_call",
 ]);

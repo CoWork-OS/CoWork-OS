@@ -1052,6 +1052,11 @@ function isConnectorScreenEvent(event: TaskEvent): boolean {
   return isConnectorScreenEventType(getEffectiveTaskEventType(event));
 }
 
+/** A started session renders as a card, never as a row of its own. */
+function isChildSessionEvent(event: TaskEvent): boolean {
+  return getEffectiveTaskEventType(event) === "child_session_started";
+}
+
 export function filterVerboseTimelineNoise(events: TaskEvent[]): TaskEvent[] {
   const out: TaskEvent[] = [];
   const seenExactIds = new Set<string>();
@@ -1084,6 +1089,7 @@ export function filterVerboseTimelineNoise(events: TaskEvent[]): TaskEvent[] {
     if (isLowValueVerboseLifecycleEvent(event)) continue;
     if (effectiveType === "progress_update") continue;
     if (isTaskProposalEvent(event) || isConnectorScreenEvent(event)) continue;
+    if (isChildSessionEvent(event)) continue;
     const exactId =
       typeof event.eventId === "string" && event.eventId.trim().length > 0
         ? event.eventId.trim()
@@ -1137,6 +1143,7 @@ export function shouldShowTaskEventInSummaryMode(
 export function shouldShowTaskEventInStepFeed(event: TaskEvent): boolean {
   if (isImplementationOnlyBrowserActionEvent(event)) return false;
   if (isTaskProposalEvent(event) || isConnectorScreenEvent(event)) return false;
+  if (isChildSessionEvent(event)) return false;
   if (isToolBatchTimelineGroupEvent(event)) return false;
   if (isToolBatchLaneEvent(event)) return false;
   if (isPlanBookkeepingEvent(event)) return false;

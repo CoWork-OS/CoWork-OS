@@ -91,6 +91,16 @@ export type TaskFeedRow =
       visiblePerfEventId: null;
     }
   | {
+      /** A session started from this conversation (start_session). */
+      kind: "child-session";
+      key: string;
+      estimatedHeight: number;
+      sessionTaskId: string;
+      title: string;
+      revision: string;
+      visiblePerfEventId: null;
+    }
+  | {
       /** The one "Created N files" line at the end of a finished turn. */
       kind: "turn-outputs";
       key: string;
@@ -686,6 +696,7 @@ export function selectVisibleTaskFeedRows(
       if (
         row.kind === "image-stack" ||
         (row.kind === "connector-screen" && !row.screen.superseded) ||
+        row.kind === "child-session" ||
         row.kind === "turn-outputs" ||
         row.kind === "suggested-tasks"
       ) {
@@ -1320,6 +1331,11 @@ export function applyTurnDisclosures(
         if (row.kind === "connector-screen") {
           // Something to use, not a step: it stays, but only the newest of each page.
           if (!row.screen.superseded) rows.push(row);
+          continue;
+        }
+        if (row.kind === "child-session") {
+          // Its session goes on after this turn, so the way to it stays.
+          rows.push(row);
           continue;
         }
         const keptEventId = getTaskFeedRowEvent(row)?.id;

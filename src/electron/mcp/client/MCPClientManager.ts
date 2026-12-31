@@ -46,6 +46,7 @@ import {
   findBlockedConnectorId,
   isConnectorBlockedError,
 } from "../connector-policy";
+import { awaitsFirstSignIn } from "../first-sign-in";
 
 const KNOWN_CONNECTORS = new Set(getKnownConnectorIds());
 const logger = createLogger("MCPClientManager");
@@ -157,6 +158,8 @@ export class MCPClientManager extends EventEmitter {
           autoConnectServers.push(server);
           continue;
         }
+        // Stays on: signing in connects it.
+        if (awaitsFirstSignIn(server)) continue;
 
         const connectorId = this.detectConnectorId(server);
         if (connectorId) {
@@ -1053,6 +1056,8 @@ export class MCPClientManager extends EventEmitter {
   }
 
   private shouldAutoConnect(server: MCPServerConfig): boolean {
+    if (awaitsFirstSignIn(server)) return false;
+
     const connectorId = this.detectConnectorId(server);
     if (!connectorId) {
       return true;

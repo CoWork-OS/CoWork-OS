@@ -59,6 +59,7 @@ const KNOWN_UNPRICED: Record<string, string> = {
   "scrokroad::kimi-k3.1-pro-uncensored": "Scrokroad route, not in the catalogue",
   "scrokroad::qwen4-35b-uncensored": "Scrokroad route, not in the catalogue",
   "scrokroad::kimi-k3.1-pro-turbo": "Scrokroad route, not in the catalogue",
+  "nodecode::nodecode-cyber-v1": "Nodecode route, not in the catalogue",
 };
 
 function offeredModelIds(): string[] {

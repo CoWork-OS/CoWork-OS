@@ -12,6 +12,7 @@ Each logo belongs to its company and is used only to show which provider, agent 
 | `bf16.png`                    | [BF16-AI](https://github.com/BF16-AI)                                                                                                     |
 | `mlx.png`                     | [ml-explore](https://github.com/ml-explore)                                                                                               |
 | `morse.png`                   | [trymorse](https://github.com/trymorse), with less margin                                                                                 |
+| `nodecode.png`                | [nodecode-ai](https://github.com/nodecode-ai)                                                                                             |
 | `runpod.png`                  | [runpod](https://github.com/runpod)                                                                                                       |
 | `scrokroad.png`               | [Scrokroad](https://github.com/Scrokroad)                                                                                                 |
 | `shadeform.png`               | [shadeform](https://github.com/shadeform), on white                                                                                       |

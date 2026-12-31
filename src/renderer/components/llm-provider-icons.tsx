@@ -50,6 +50,7 @@ const PROVIDER_LOGOS: Record<LLMProviderType | "claude-code", string | null> = {
   bf16: "bf16.png",
   cheaperinference: "cheaperinference.svg",
   scrokroad: "scrokroad.png",
+  nodecode: "nodecode.png",
   "kimi-code": "kimi.svg",
   "kimi-coding": "kimi.svg",
   "anthropic-compatible": null,

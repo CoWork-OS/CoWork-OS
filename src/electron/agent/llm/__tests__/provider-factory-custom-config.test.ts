@@ -395,6 +395,27 @@ describe("LLMProviderFactory custom provider config resolution", () => {
     expect(JSON.parse(String(init?.body))).toMatchObject({ model: expected });
   });
 
+  it("routes Nodecode chat through its preset with the default model", async () => {
+    const reply = Response.json({
+      choices: [{ message: { content: "ok" }, finish_reason: "stop" }],
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(reply);
+    const provider = LLMProviderFactory.createProviderFromConfig({
+      type: "nodecode",
+      model: "",
+      providerApiKey: " test-key\r\n",
+    });
+
+    await expect(provider.testConnection()).resolves.toEqual({ success: true });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe("https://api.nodecode.ai/v1/chat/completions");
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer test-key");
+    expect(JSON.parse(String(init?.body))).toMatchObject({ model: "nodecode-cyber-v1" });
+  });
+
   it("uses a documented OpenCode Go chat completions endpoint without appending the path twice", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,

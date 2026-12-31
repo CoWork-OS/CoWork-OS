@@ -6,7 +6,7 @@
     "runtimeImport"
   ],
   "totals": {
-    "prepare": 1652,
+    "prepare": 1651,
     "getDatabase": 126,
     "runtimeImport": 49
   },
@@ -370,7 +370,7 @@
       "prepare": 7
     },
     "src/electron/memory/PlaybookEvidenceStore.ts": {
-      "prepare": 9
+      "prepare": 8
     },
     "src/electron/memory/suggestions-sql.ts": {
       "prepare": 8

@@ -184,6 +184,13 @@ Each proposal stores:
 - draft skill payload
 - lifecycle metadata (`pending | approved | rejected` + timestamps)
 - signature hash used for duplicate/cooldown checks
+- for the card in the conversation: the task, why it is offered (`repeated | corrected | agent`), and whether the task read untrusted content
+
+`list` leaves out pending automatic drafts of older versions that have no checked evidence. The files stay on disk.
+
+### Drafts in the conversation
+
+A proposal that belongs to a task is shown there as a card with **Save**, **Edit** and **Not now**. CoWork OS also makes proposals by itself after a repeated task or a correction. See [Skill Suggestions](skill-suggestions.md).
 
 ### Lifecycle and safeguards
 
@@ -191,6 +198,8 @@ Each proposal stores:
 
 - Creates proposal record only
 - Does not write or mutate any skill
+- Shows the draft's card in the task, and tells the agent that the user decides there
+- Refuses a draft that contains a secret
 - Emits structured task log event for traceability
 
 #### `approve`
@@ -204,7 +213,7 @@ Approval materializes a skill into workspace scope only:
 - blocks writes into bundled skills
 - asks the user before anything is saved. Once the checks pass, the tool shows the exact draft in an approval prompt. The prompt is a risk gate with explicit consent: it is never auto-approved, and a standing "always allow" cannot answer it. A declined request, or a task that cannot ask (no one to answer), saves nothing and leaves the proposal `pending`. The skill loader is pointed at the workspace skill folder only after a yes.
 
-The agent can still `create`, `list` and `reject` proposals without asking. It cannot approve one on its own.
+The agent can still `create`, `list` and `reject` proposals without asking. It cannot approve one on its own, and is told not to call `approve` unless the user asks for it.
 
 Proposal and eval records under `.cowork/skills/**` and the skill files in `<workspace>/skills` also need approval when the agent writes or deletes them with file tools. See [Agent self-modification gates](security/self-modification-gates.md#skill-storage-needs-approval-on-write).
 
@@ -423,7 +432,7 @@ Use this matrix for release and support verification.
 
 ### Skill proposals
 
-1. `skill_proposal.create` creates proposal JSON only.
+1. `skill_proposal.create` creates proposal JSON only and shows its card.
 2. `skill_proposal.approve` asks the user with the exact draft; on yes it materializes the workspace skill and updates proposal state, and on no (or when no one can answer) it saves nothing and the proposal stays pending.
 3. `skill_proposal.reject` records rejection.
 4. Re-submitting rejected duplicate within 24h returns cooldown block.
@@ -445,4 +454,4 @@ Use this matrix for release and support verification.
 - Existing Resend setup payloads remain supported.
 - Existing Settings/UI OAuth flows are unchanged and remain available.
 - New chat integration flow layers on top of current MCP settings and connector registry.
-- Skill auto-mutation remains disabled by default; approval is mandatory through `skill_proposal.approve`, and that approval is the user's answer to a prompt, not the agent's call.
+- Skill auto-mutation remains disabled by default; approval is mandatory, through the draft's card or `skill_proposal.approve`, and in both cases it is the user's answer, not the agent's call.

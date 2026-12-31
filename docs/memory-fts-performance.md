@@ -171,7 +171,6 @@ After applying fixes, re-running the same "what new in gemini based on google IO
 | `src/electron/agent/ProactiveSuggestionsService.ts`    | Switched to `searchByContentMarker()`                                                                                                                                                              |
 | `src/electron/subconscious/SubconsciousLoopService.ts` | Switched to `searchByContentMarker()`                                                                                                                                                              |
 | `src/electron/memory/EvolutionMetricsService.ts`       | Switched to `searchByContentMarker()`                                                                                                                                                              |
-| `src/electron/memory/PlaybookSkillPromoter.ts`         | Switched to `searchByContentMarker()`                                                                                                                                                              |
 
 ## Worker-Backed Search
 

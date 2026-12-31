@@ -612,6 +612,8 @@ const SkillParameterModal = preloadableLazy(() =>
 );
 
 import { useTaskProposals } from "../../hooks/useTaskProposals";
+import { shownSkillDraftIds, useSkillDrafts } from "../../hooks/useSkillDrafts";
+import { SkillDraftsContext } from "./skill-drafts-context";
 import { SuggestedTasksContext, type SuggestedTasksContextValue } from "./suggested-tasks-context";
 import { ChildSessionOpening } from "./ChildSessionOpening";
 import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
@@ -1909,6 +1911,9 @@ function MainContentComponent({
   }, [accessProfiles, selectedProfileId]);
   // Suggested tasks the agent proposed in this task (propose_task), shown under each turn.
   const taskProposals = useTaskProposals(task?.id, events);
+  // Skills drafted from this task's work, offered under the turn they came from.
+  const skillDrafts = useSkillDrafts(task?.id, events);
+  const skillDraftIds = useMemo(() => shownSkillDraftIds(skillDrafts.drafts), [skillDrafts.drafts]);
   const suggestedTaskOptionsContext = useMemo<SuggestedTaskOptionsContext>(
     () => ({
       workspace: workspace
@@ -9325,6 +9330,7 @@ function MainContentComponent({
   const conversationFlow = (
     <SuggestedTasksContext.Provider value={suggestedTasksContextValue}>
       <TaskConversationFlow
+        shownSkillDraftIds={skillDraftIds}
         searchJump={activeSearchJump}
         searchEvent={searchEvent}
         onSearchJumpResult={onTranscriptSearchJumpResult}
@@ -10674,7 +10680,9 @@ function MainContentComponent({
               }
             >
               <MessageEditingContext.Provider value={messageEditing}>
-                {conversationFlow}
+                <SkillDraftsContext.Provider value={skillDrafts}>
+                  {conversationFlow}
+                </SkillDraftsContext.Provider>
               </MessageEditingContext.Provider>
             </Suspense>
             {task?.agentConfig?.goalMode && <GoalEvidencePanel goal={task.agentConfig.goalMode} />}

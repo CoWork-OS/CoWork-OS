@@ -750,6 +750,8 @@ import { SESSION_WINDOW_CHANNELS } from "../../shared/session-windows";
 import { setupSessionWindowHandlers } from "./session-window-handlers";
 import { setupOnboardingHandlers } from "./onboarding-handlers";
 import { setupSecondOpinionHandlers } from "./second-opinion-handlers";
+import { setupSkillDraftHandlers } from "./skill-draft-handlers";
+import { SkillDraftService } from "../agent/skills/SkillDraftService";
 import { setupAgentHandoffHandlers } from "./agent-handoff-handlers";
 import { setupOutsideChatHandlers } from "./outside-chat-handlers";
 import { findWorkspaceOf, OutsideChats } from "../outside-chats/OutsideChats";
@@ -1298,6 +1300,7 @@ rateLimiter.configure(IPC_CHANNELS.TASK_PROPOSAL_START, RATE_LIMIT_CONFIGS.limit
 rateLimiter.configure(IPC_CHANNELS.TASK_PROPOSAL_START_ALL, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_PROPOSAL_DO_HERE, RATE_LIMIT_CONFIGS.limited);
 rateLimiter.configure(IPC_CHANNELS.TASK_PROPOSAL_DISMISS, RATE_LIMIT_CONFIGS.standard);
+rateLimiter.configure(IPC_CHANNELS.CUSTOM_SKILL_SET_SUGGESTIONS, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.SESSION_HANDOFF_EXPORT_IPC, RATE_LIMIT_CONFIGS.standard);
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_LIST, RATE_LIMIT_CONFIGS.frequent);
 rateLimiter.configure(IPC_CHANNELS.SUGGESTIONS_LIST_FOR_WORKSPACES, RATE_LIMIT_CONFIGS.frequent);
@@ -7015,6 +7018,7 @@ export async function setupIpcHandlers(
         : [],
       registryUrl: typeof stored.registryUrl === "string" ? stored.registryUrl : undefined,
       autoUpdate: stored.autoUpdate === true,
+      suggestSkillsFromWork: stored.suggestSkillsFromWork !== false,
       allowlist: Array.isArray(stored.allowlist)
         ? stored.allowlist.filter((value): value is string => typeof value === "string")
         : undefined,
@@ -7149,6 +7153,17 @@ export async function setupIpcHandlers(
     customSkillLoader.clearEligibilityCache();
     await ensureCustomSkillLoaderInitialized();
     await customSkillLoader.reloadSkills();
+    return skillsConfig;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.CUSTOM_SKILL_SET_SUGGESTIONS, async (_, enabled: unknown) => {
+    checkRateLimit(IPC_CHANNELS.CUSTOM_SKILL_SET_SUGGESTIONS);
+    skillsConfig = {
+      ...skillsConfig,
+      suggestSkillsFromWork: validateInput(z.boolean(), enabled, "skill suggestions switch"),
+    };
+    secureSettingsRepo.save("skills", skillsConfig);
+    customSkillLoader.updateConfig(skillsConfig);
     return skillsConfig;
   });
 
@@ -11692,6 +11707,10 @@ export async function setupIpcHandlers(
     getMainWindow: computerUseMainWindow,
     authorizeTask: (event, taskId) => authorizeTaskForEvent(event, taskId, "manage"),
     service: () => agentDaemon.getSecondOpinions(),
+  });
+  setupSkillDraftHandlers({
+    authorizeTask: authorizeTaskForEvent,
+    service: new SkillDraftService(agentDaemon),
   });
 
   // 3D model cards in chat and the Meshy connector's cards and gallery.

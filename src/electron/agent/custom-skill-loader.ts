@@ -152,6 +152,8 @@ export class CustomSkillLoader {
   private externalSkillDirs: string[] = [];
   private workspaceSkillsDir: string | null = null;
   private skills: Map<string, CustomSkill> = new Map();
+  /** Skills of feature packs. A pack registers them once, so every reload puts them back. */
+  private packSkills: Map<string, CustomSkill> = new Map();
   private initialized: boolean = false;
   private initializationPromise: Promise<void> | null = null;
   private skillsConfig?: SkillsConfig;
@@ -560,6 +562,11 @@ export class CustomSkillLoader {
       `Loaded ${counts.total} skills (bundled: ${counts.bundled}, external: ${counts.external}, managed: ${counts.managed}, workspace: ${counts.workspace}, overridden: ${overridden})`,
     );
 
+    // The same precedence as in registerPluginSkill.
+    for (const skill of this.packSkills.values()) {
+      if (this.skills.get(skill.id)?.source !== "workspace") this.skills.set(skill.id, skill);
+    }
+
     await this.populateSecurityReports(
       externalSkills,
       managedSkills.filter((skill) => !setAsideManagedIds.has(skill.id)),
@@ -667,6 +674,7 @@ export class CustomSkillLoader {
       return;
     }
     this.skills.set(skill.id, skill);
+    this.packSkills.set(skill.id, skill);
     this.skillsGeneration += 1;
     logger.debug(`Plugin skill registered: ${skill.id}`);
   }
@@ -690,6 +698,9 @@ export class CustomSkillLoader {
    */
   unregisterPluginSkills(pluginName: string): number {
     if (this.scopeRoot) return this.scopeRoot.unregisterPluginSkills(pluginName);
+    for (const [skillId, skill] of this.packSkills) {
+      if (skill.metadata?.pluginSource === pluginName) this.packSkills.delete(skillId);
+    }
     let removed = 0;
     for (const [skillId, skill] of this.skills) {
       if (skill.source === "workspace") continue;
@@ -1232,6 +1243,14 @@ export class CustomSkillLoader {
     this.eligibilityChecker.updateConfig(config);
   }
 
+  /**
+   * Settings > Skills > "Suggest skills from my work". The desktop app loads the setting, which is
+   * on by default; without loaded settings (daemon, CLI) it is off.
+   */
+  suggestsSkillsFromWork(): boolean {
+    return (this.scopeRoot ?? this).skillsConfig?.suggestSkillsFromWork === true;
+  }
+
   setExternalSkillDirs(directories: string[]): string[] {
     if (this.scopeRoot) return this.scopeRoot.setExternalSkillDirs(directories);
     validateExternalSkillDirectories(directories);
@@ -1257,6 +1276,8 @@ export class CustomSkillLoader {
    */
   async createWorkspaceSkill(
     skill: Omit<CustomSkill, "filePath" | "source">,
+    /** `exclusive` fails instead of replacing a file that already has this id. */
+    options: { exclusive?: boolean } = {},
   ): Promise<CustomSkill> {
     if (!this.workspaceSkillsDir) {
       throw new Error("Workspace skills directory not set");
@@ -1276,7 +1297,10 @@ export class CustomSkillLoader {
       filePath,
     };
 
-    fs.writeFileSync(filePath, JSON.stringify(fullSkill, null, 2), "utf-8");
+    fs.writeFileSync(filePath, JSON.stringify(fullSkill, null, 2), {
+      encoding: "utf-8",
+      flag: options.exclusive ? "wx" : "w",
+    });
 
     // Reload skills to pick up the new one
     await this.reloadSkills();

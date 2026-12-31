@@ -54,10 +54,6 @@ export class PlaybookEvidenceLedger {
     return this.sql.unit("playbook_listReadable", [workspaceId, this.now()]);
   }
 
-  listActiveLinks(workspaceId: string): Promise<Array<{ from: string; to: string }>> {
-    return this.sql.unit("playbook_listActiveLinks", [workspaceId]);
-  }
-
   linkAll(evidenceId: string, reinforcesEvidenceIds: string[]): Promise<string[]> {
     return this.sql.unit("playbook_linkAll", [evidenceId, reinforcesEvidenceIds, this.now()]);
   }

@@ -11,6 +11,14 @@ export function containsNoMemoryDirective(content: unknown): boolean {
   return typeof content === "string" && /<\s*no-memory\s*\/?\s*>/i.test(content);
 }
 
+/** `content` with each inline `<private>` block replaced, so it never leaves the message. */
+export function withoutPrivateBlocks(content: string): string {
+  return content.replace(
+    /<\s*private\s*>[\s\S]*?<\s*\/\s*private\s*>/gi,
+    "[private content redacted]",
+  );
+}
+
 export function taskDisablesMemoryCapture(
   task: TaskMemoryDirectiveSource | null | undefined,
 ): boolean {

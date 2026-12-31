@@ -39,6 +39,7 @@ export class LiveSessionCapability {
   private since: number | undefined;
 
   /** Use LiveTaskRegistry.register. */
+  // oxlint-disable-next-line no-unused-private-class-members -- type brand: no other object has this shape
   constructor(private readonly brand: symbol) {
     if (brand !== CAPABILITY_BRAND) throw new Error("Use LiveTaskRegistry.register.");
   }

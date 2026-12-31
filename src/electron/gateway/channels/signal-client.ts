@@ -196,7 +196,6 @@ export class SignalClient extends EventEmitter {
   private options: Required<SignalClientOptions>;
   private receiveProcess?: ChildProcess;
   private jsonRpcSocket?: net.Socket;
-  private jsonRpcId = 0;
   private pendingRequests = new Map<
     number,
     { resolve: (value: unknown) => void; reject: (error: Error) => void }

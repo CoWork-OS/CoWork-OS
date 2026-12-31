@@ -298,7 +298,7 @@ export class FakeDocument {
   documentElement: FakeElement;
   body: FakeElement;
   activeElement: FakeElement | null = null;
-  constructor(private page: FakePage) {
+  constructor(page: FakePage) {
     this.documentElement = new FakeElement("html");
     this.documentElement.isDocumentRoot = true;
     this.documentElement.page = page;

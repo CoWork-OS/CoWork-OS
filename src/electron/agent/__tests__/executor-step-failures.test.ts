@@ -174,7 +174,6 @@ function applyExecutorFieldDefaults(executor: Any): void {
   executor._suppressNextUserMessageEvent = false;
   executor.planRevisionCount = 0;
   executor.maxPlanRevisions = 5;
-  executor.failedApproaches = new Set();
   executor.totalInputTokens = 0;
   executor.totalOutputTokens = 0;
   executor.totalCost = 0;
@@ -3075,11 +3074,9 @@ relationship_memory:
       status: "pending",
     };
 
-    expect((executor as Any).stepRequiresImageVerification(step)).toBe(false);
     // The words alone do not say there is a canvas; the task's own canvas does.
     expect((executor as Any).resolveVerificationModeForStep(step)).toBe("none");
     (executor as Any).toolRegistry.getLatestCanvasSessionId = () => "canvas-1";
-    expect((executor as Any).stepRequiresImageVerification(step)).toBe(false);
     expect((executor as Any).resolveVerificationModeForStep(step)).toBe("canvas_session");
   });
 
@@ -7022,17 +7019,16 @@ relationship_memory:
       const recovered = await checkpointCrashRoundTrip(diskWorkspace, snapshot);
       const restarted = createExecutorWithStubs([], {}) as Any;
       restarted.fileOperationTracker = new FileOperationTracker();
-      expect(
-        restarted.restoreFromSnapshot([
-          {
-            id: "durable-failure",
-            taskId: "task-1",
-            type: "conversation_snapshot",
-            timestamp: Date.now(),
-            payload: recovered,
-          },
-        ]),
-      ).toBe(true);
+      restarted.rebuildConversationFromEvents([
+        {
+          id: "durable-failure",
+          taskId: "task-1",
+          type: "conversation_snapshot",
+          timestamp: Date.now(),
+          payload: recovered,
+        },
+      ]);
+      expect(restarted.conversationHistory.length).toBeGreaterThan(0);
       const recoveredResults = restarted.conversationHistory.flatMap((message: Any) =>
         Array.isArray(message.content)
           ? message.content.filter((block: Any) => block.type === "tool_result")
@@ -7304,17 +7300,16 @@ relationship_memory:
     const snapshot = JSON.parse(JSON.stringify(snapshots.at(-1)[2]));
     const restored = createExecutorWithStubs([], {}) as Any;
     restored.fileOperationTracker = new FileOperationTracker();
-    expect(
-      restored.restoreFromSnapshot([
-        {
-          id: "malformed-snapshot",
-          taskId: "task-1",
-          type: "conversation_snapshot",
-          timestamp: Date.now(),
-          payload: snapshot,
-        },
-      ]),
-    ).toBe(true);
+    restored.rebuildConversationFromEvents([
+      {
+        id: "malformed-snapshot",
+        taskId: "task-1",
+        type: "conversation_snapshot",
+        timestamp: Date.now(),
+        payload: snapshot,
+      },
+    ]);
+    expect(restored.conversationHistory.length).toBeGreaterThan(0);
     const blocks = restored.conversationHistory.flatMap((message: Any) =>
       Array.isArray(message.content) ? message.content : [],
     );

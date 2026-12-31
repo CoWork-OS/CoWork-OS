@@ -2,9 +2,6 @@
   "$schema": "https://raw.githubusercontent.com/oxc-project/oxc/main/npm/oxlint/configuration_schema.json",
   "rules": {
     "no-unused-vars": "warn",
-    // Since oxlint 1.98 this rule also reports TypeScript `private` members, including type brands and
-    // members that only tests reach. Turn it back on once the existing reports are cleaned up.
-    "no-unused-private-class-members": "off",
     "no-explicit-any": "warn",
     "no-empty": ["error", { "allowEmptyCatch": true }],
     "no-control-regex": "off",

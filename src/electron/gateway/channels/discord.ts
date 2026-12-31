@@ -217,12 +217,6 @@ export class DiscordAdapter implements ChannelAdapter {
   // Track pending interactions that need reply (chatId -> interaction)
   private pendingInteractions: Map<string, ChatInputCommandInteraction> = new Map();
 
-  // Track thread starters for context (threadId -> starter info)
-  private threadStarterCache: Map<
-    string,
-    { authorId: string; authorName: string; content: string }
-  > = new Map();
-
   constructor(config: DiscordConfig) {
     this.config = config;
   }
@@ -783,13 +777,6 @@ export class DiscordAdapter implements ChannelAdapter {
 
     // Force break at max length
     return effectiveMax;
-  }
-
-  /**
-   * Legacy split method for compatibility
-   */
-  private splitMessage(text: string, maxLength: number): string[] {
-    return this.splitMessageSmart(text, maxLength);
   }
 
   /**

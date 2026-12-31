@@ -136,7 +136,6 @@ function migrateV1ToV2(v1: PersonalitySettings): PersonalityConfigV2 {
 
 export class PersonalityManager {
   private static legacySettingsPath: string;
-  private static cachedSettings: PersonalitySettings | null = null;
   private static cachedConfigV2: PersonalityConfigV2 | null = null;
   private static initialized = false;
   private static migrationCompleted = false;
@@ -365,7 +364,6 @@ export class PersonalityManager {
     const config = this.loadConfigV2();
     const settings = this.configV2ToSettings(config)!;
     settings.relationship = this.sanitizeRelationshipData(settings.relationship);
-    this.cachedSettings = settings;
     return settings;
   }
 
@@ -398,7 +396,6 @@ export class PersonalityManager {
       };
       repository.save("personality", sanitized);
       this.cachedConfigV2 = sanitized;
-      this.cachedSettings = this.configV2ToSettings(sanitized);
       console.log("[PersonalityManager] Config V2 saved to encrypted database");
       this.emitSettingsChanged();
     } catch (error) {
@@ -661,76 +658,6 @@ export class PersonalityManager {
         `### Example ${i + 1}\n**User:** ${ex.userMessage}\n**Assistant:** ${ex.idealResponse}`,
     );
     return "EXAMPLES:\n" + blocks.join("\n\n");
-  }
-
-  /**
-   * Generate prompt section for response style preferences (legacy)
-   */
-  private static getResponseStylePrompt(style?: ResponseStylePreferences): string {
-    if (!style) return "";
-
-    const lines: string[] = ["RESPONSE STYLE PREFERENCES:"];
-
-    // Emoji usage
-    switch (style.emojiUsage) {
-      case "none":
-        lines.push("- Do NOT use emojis in responses");
-        break;
-      case "minimal":
-        lines.push("- Use emojis sparingly, only when they add clear value");
-        break;
-      case "moderate":
-        lines.push("- Feel free to use emojis to enhance communication");
-        break;
-      case "expressive":
-        lines.push("- Use emojis liberally to make responses engaging and expressive");
-        break;
-    }
-
-    // Response length
-    switch (style.responseLength) {
-      case "terse":
-        lines.push("- Keep responses very brief and to the point");
-        lines.push("- Omit explanations unless explicitly requested");
-        break;
-      case "balanced":
-        lines.push("- Provide balanced responses with appropriate detail");
-        break;
-      case "detailed":
-        lines.push("- Provide comprehensive, detailed responses");
-        lines.push("- Include context, explanations, and related information");
-        break;
-    }
-
-    // Code comment style
-    switch (style.codeCommentStyle) {
-      case "minimal":
-        lines.push("- When writing code, use minimal comments (only for complex logic)");
-        break;
-      case "moderate":
-        lines.push("- When writing code, include helpful comments for key sections");
-        break;
-      case "verbose":
-        lines.push("- When writing code, include detailed comments explaining the approach");
-        break;
-    }
-
-    // Explanation depth
-    switch (style.explanationDepth) {
-      case "expert":
-        lines.push("- Assume the user is an expert - skip basic explanations");
-        lines.push("- Focus on advanced considerations and edge cases");
-        break;
-      case "balanced":
-        lines.push("- Balance explanations for a competent but curious user");
-        break;
-      case "teaching":
-        lines.push("- Explain concepts thoroughly as you would to a student");
-        lines.push('- Include "why" explanations and learning opportunities');
-        break;
-    }
-
-    return lines.length > 1 ? lines.join("\n") : "";
   }
 
   /**
@@ -1125,7 +1052,6 @@ ${companionMindset}`;
    * Clear the settings cache
    */
   static clearCache(): void {
-    this.cachedSettings = null;
     this.cachedConfigV2 = null;
   }
 

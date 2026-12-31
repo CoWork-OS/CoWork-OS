@@ -5,12 +5,6 @@ import { AgentRoleRepository } from "../agents/agent-repository-facades";
 import { TaskRepository, WorkspaceRepository } from "../database/repository-facades";
 import { ChannelRepository } from "../database/repository-facades";
 import {
-  foldSearchText,
-  foldSearchTextForFts,
-  quoteFtsTerm,
-  splitSearchTokens,
-} from "../database/fts-query";
-import {
   bindStatementContext,
   detachedStatementContext,
 } from "../database/statements/statement-burst";
@@ -1136,51 +1130,6 @@ function normalizeWhitespace(value: string, maxLength = 600): string {
   return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
 }
 
-const MAILBOX_QUERY_STOP_WORDS = new Set([
-  "a",
-  "about",
-  "an",
-  "and",
-  "any",
-  "are",
-  "can",
-  "do",
-  "does",
-  "for",
-  "from",
-  "have",
-  "how",
-  "i",
-  "in",
-  "is",
-  "it",
-  "make",
-  "me",
-  "my",
-  "need",
-  "of",
-  "on",
-  "or",
-  "should",
-  "the",
-  "to",
-  "when",
-  "with",
-]);
-
-function normalizeMailboxSearchText(value: string): string {
-  return foldSearchText(value);
-}
-
-function tokenizeMailboxQuery(query: string, fold = normalizeMailboxSearchText): string[] {
-  const normalized = fold(query);
-  // Unicode tokens (RECALL-9): an ASCII-only split dropped every non-Latin word.
-  const tokens = splitSearchTokens(normalized.replace(/[_-]+/g, " ")).filter(
-    (token) => !MAILBOX_QUERY_STOP_WORDS.has(token),
-  );
-  return Array.from(new Set(tokens)).slice(0, 10);
-}
-
 function normalizeEmailAddress(value?: unknown): string | null {
   const objectValue = asObject(value);
   if (objectValue) {
@@ -1457,13 +1406,6 @@ function clampScore(value: number): number {
 function clampConfidence(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(1, value));
-}
-
-function buildMailboxFtsQuery(query: string): string {
-  // The FTS5 index keeps dotless ı distinct from i, so its terms keep it too.
-  return tokenizeMailboxQuery(query, foldSearchTextForFts)
-    .map((token) => quoteFtsTerm(token))
-    .join(" OR ");
 }
 
 function isSupportedMailboxAttachment(filename: string, mimeType?: string | null): boolean {
@@ -2173,12 +2115,6 @@ export class MailboxService {
     this.gmailTransientSyncNoticeKey = null;
     this.gmailTransientSyncLabel = null;
     this.gmailTransientSyncSuppressedCount = 0;
-  }
-
-  private async isLoomEmailChannel(): Promise<boolean> {
-    const channel = await this.channelRepo.findByType("email");
-    const cfg = (channel?.config as Any) || {};
-    return Boolean(channel?.enabled && asString(cfg.protocol) === "loom");
   }
 
   async getSyncStatus(): Promise<MailboxSyncStatus> {
@@ -3269,105 +3205,6 @@ export class MailboxService {
       usedLlm: answer.usedLlm,
       error: answer.error,
     };
-  }
-
-  private async searchMailboxRows(
-    query: string,
-    limit: number,
-  ): Promise<
-    Array<{
-      thread_id: string;
-      attachment_id: string | null;
-      snippet: string;
-      score: number;
-    }>
-  > {
-    await this.ensureMailboxSearchIndexBackfilled();
-    const tokens = tokenizeMailboxQuery(query);
-    const ftsQuery = buildMailboxFtsQuery(query);
-    if (ftsQuery) {
-      try {
-        const rows = (await this.sql.all("searchMailboxRows_1", [
-          ftsQuery,
-          Math.max(limit * 12, 80),
-        ])) as Array<{
-          thread_id: string;
-          attachment_id: string | null;
-          snippet: string;
-          subject: string;
-          sender: string;
-          body: string;
-          attachment_filename: string;
-          attachment_text: string;
-          fts_score: number;
-        }>;
-        return rows
-          .map((row) => ({
-            thread_id: row.thread_id,
-            attachment_id: row.attachment_id,
-            snippet: row.snippet,
-            score: this.scoreMailboxSearchRow(query, tokens, row),
-          }))
-          .sort((a, b) => b.score - a.score)
-          .slice(0, Math.max(limit * 3, 12));
-      } catch {
-        // Fall back below.
-      }
-    }
-    // LIKE compares stored text, which keeps dotless ı.
-    const needle = `%${foldSearchTextForFts(query)}%`;
-    return (await this.sql.all("searchMailboxRows_2", [needle, Math.max(limit * 3, 12)])) as Array<{
-      thread_id: string;
-      attachment_id: string | null;
-      snippet: string;
-      score: number;
-    }>;
-  }
-
-  private scoreMailboxSearchRow(
-    query: string,
-    tokens: string[],
-    row: {
-      subject?: string | null;
-      sender?: string | null;
-      body?: string | null;
-      attachment_filename?: string | null;
-      attachment_text?: string | null;
-      fts_score?: number;
-    },
-  ): number {
-    const subject = normalizeMailboxSearchText(row.subject || "");
-    const sender = normalizeMailboxSearchText(row.sender || "");
-    const body = normalizeMailboxSearchText(row.body || "");
-    const attachment = normalizeMailboxSearchText(
-      `${row.attachment_filename || ""} ${row.attachment_text || ""}`,
-    );
-    const haystack = `${subject} ${sender} ${body} ${attachment}`;
-    const matched = tokens.filter((token) => haystack.includes(token));
-    const subjectSenderMatches = tokens.filter(
-      (token) => subject.includes(token) || sender.includes(token),
-    );
-    const attachmentMatches = tokens.filter((token) => attachment.includes(token));
-    const importantMatches = matched.filter(
-      (token) => token.length >= 4 || /^[a-z]{2,4}\d*$/.test(token),
-    );
-    const phraseBonus = normalizeMailboxSearchText(query)
-      .split(
-        /\b(?:when|where|what|who|how|do|does|should|need|make|pay|payment|date|for|my|the|a|an)\b/,
-      )
-      .map((part) => part.trim())
-      .filter((part) => part.length >= 4)
-      .some((part) => haystack.includes(part))
-      ? 8
-      : 0;
-    return (
-      matched.length * 10 +
-      importantMatches.length * 6 +
-      subjectSenderMatches.length * 12 +
-      attachmentMatches.length * 4 +
-      phraseBonus -
-      Math.max(0, row.fts_score || 0)
-    );
   }
 
   private async generateMailboxAskAnswer(
@@ -7359,52 +7196,6 @@ export class MailboxService {
     ]);
   }
 
-  private async reconcileMailboxMessageIdentity(
-    accountId: string,
-    targetThreadId: string,
-    targetMessageId: string,
-    providerMessageId: string,
-  ): Promise<void> {
-    const duplicates = (await this.sql.all("reconcileMailboxMessageIdentity_1", [
-      accountId,
-      providerMessageId,
-      targetMessageId,
-    ])) as Array<{
-      id: string;
-      thread_id: string;
-    }>;
-
-    if (duplicates.length === 0) return;
-
-    const orphanedThreadIds = new Set<string>();
-    for (const duplicate of duplicates) {
-      await this.sql.run("reconcileMailboxMessageIdentity_2", [duplicate.id]);
-      if (duplicate.thread_id !== targetThreadId) {
-        orphanedThreadIds.add(duplicate.thread_id);
-      }
-    }
-
-    for (const threadId of orphanedThreadIds) {
-      await this.deleteThreadIfEmpty(threadId);
-    }
-  }
-
-  private async deleteThreadIfEmpty(threadId: string): Promise<void> {
-    const row = (await this.sql.get("deleteThreadIfEmpty_1", [threadId])) as
-      | { count: number }
-      | undefined;
-    if ((row?.count || 0) > 0) return;
-
-    await this.sql.run("deleteThreadIfEmpty_2", [threadId]);
-    await this.sql.run("deleteThreadIfEmpty_3", [threadId]);
-    await this.sql.run("deleteThreadIfEmpty_4", [threadId]);
-    await this.sql.run("deleteThreadIfEmpty_5", [threadId]);
-    await this.sql.run("deleteThreadIfEmpty_6", [threadId]);
-    await this.sql.run("deleteThreadIfEmpty_7", [threadId]);
-    await this.sql.run("deleteThreadIfEmpty_8", [threadId]);
-    await this.sql.run("deleteThreadIfEmpty_9", [threadId]);
-  }
-
   private async upsertThread(thread: NormalizedThreadInput): Promise<ThreadUpsertResult> {
     const now = Date.now();
     const fingerprint = mailboxClassificationFingerprint({
@@ -7793,41 +7584,6 @@ export class MailboxService {
     return writes;
   }
 
-  private async upsertMessageSearchIndex(
-    thread: NormalizedThreadInput,
-    message: NormalizedMailboxMessage,
-  ): Promise<void> {
-    const sender = [message.from?.name, message.from?.email].filter(Boolean).join(" ");
-    const body = `${message.snippet || ""}\n${message.bodyHtml ? stripHtml(message.bodyHtml) : message.body || ""}`;
-    try {
-      await this.sql.run("upsertMessageSearchIndex_1", [message.id]);
-      await this.sql.run("upsertMessageSearchIndex_2", [
-        message.id,
-        thread.id,
-        message.id,
-        message.subject || thread.subject,
-        sender,
-        body,
-      ]);
-    } catch {
-      // FTS is optional; mailbox search falls back to row scanning.
-    }
-    try {
-      await MailboxAgentSearchService.upsertEmbeddingForPlainText(this.sql, {
-        recordType: "message",
-        recordId: message.id,
-        accountId: thread.accountId,
-        threadId: thread.id,
-        messageId: message.id,
-        subject: message.subject || thread.subject,
-        sender,
-        body,
-      });
-    } catch {
-      // Semantic search is additive.
-    }
-  }
-
   private async ensureMailboxSearchIndexBackfilled(): Promise<void> {
     if (this.mailboxSearchIndexBackfillAttempted) return;
     this.mailboxSearchIndexBackfillAttempted = true;
@@ -7868,51 +7624,6 @@ export class MailboxService {
       }
     } catch {
       // FTS is optional; mailbox search falls back to row scanning.
-    }
-  }
-
-  private async upsertMessageAttachments(
-    thread: NormalizedThreadInput,
-    message: NormalizedMailboxMessage,
-    now: number,
-  ): Promise<void> {
-    const nextAttachments = message.attachments || [];
-    const nextIds = new Set(nextAttachments.map((attachment) => attachment.id));
-    const existingRows = (await this.sql.all("upsertMessageAttachments_1", [message.id])) as Array<{
-      id: string;
-    }>;
-    for (const existing of existingRows) {
-      if (nextIds.has(existing.id)) continue;
-      try {
-        await this.sql.run("upsertMessageAttachments_2", [existing.id]);
-      } catch {
-        // Optional FTS table may be unavailable.
-      }
-      try {
-        await this.sql.run("upsertMessageAttachments_3", [existing.id]);
-      } catch {
-        // Semantic search index is additive.
-      }
-      await this.sql.run("upsertMessageAttachments_4", [existing.id]);
-      await this.sql.run("upsertMessageAttachments_5", [existing.id]);
-    }
-
-    for (const attachment of nextAttachments) {
-      await this.sql.run("upsertMessageAttachments_6", [
-        attachment.id,
-        thread.id,
-        message.id,
-        thread.provider,
-        message.providerMessageId,
-        attachment.providerAttachmentId || null,
-        attachment.filename,
-        attachment.mimeType || null,
-        attachment.size ?? null,
-        JSON.stringify({ source: "mailbox_sync" }),
-        now,
-        now,
-      ]);
-      await this.upsertAttachmentSearchIndex(attachment.id);
     }
   }
 

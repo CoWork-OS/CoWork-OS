@@ -12507,8 +12507,7 @@ export class AgentDaemon extends EventEmitter {
         ? {
             appAccess: {
               ...opts.appAccess,
-              sensitive:
-                sensitiveAppCategory(opts.appAccess.bundleId) ?? opts.appAccess.sensitive,
+              sensitive: sensitiveAppCategory(opts.appAccess.bundleId) ?? opts.appAccess.sensitive,
             },
           }
         : {}),

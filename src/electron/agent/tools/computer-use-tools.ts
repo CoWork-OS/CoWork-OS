@@ -1433,7 +1433,7 @@ export class ComputerUseTools {
               "Pass app and/or windowTitle to choose a window. The person is asked before the first use of each app. Actions run in the background when the app allows it. " +
               "When a result has a note, the desktop didn't confirm the action: check the picture before going on."
             : "Capture the current controlled window in a native desktop app. Call this first. " +
-            "Passing app and/or windowTitle retargets control to that window. Defaults to background window capture; visible control is a fallback only when approved.",
+              "Passing app and/or windowTitle retargets control to that window. Defaults to background window capture; visible control is a fallback only when approved.",
         input_schema: {
           type: "object",
           properties: {

@@ -104,7 +104,7 @@ const endingWith = (first: Rules, last: Rules): Rules => ({
 type Ask = (args: string[]) => Promise<string | undefined>;
 
 /** Runs OpenCode for one answer. Nothing when it failed. */
-const asker =
+export const asker =
   (launcher: ClaudeLauncher, cwd: string, env: NodeJS.ProcessEnv): Ask =>
   async (args) => {
     const { code, stdout } = await runClaudeOnce(launcher, args, {
@@ -117,7 +117,7 @@ const asker =
   };
 
 /** OpenCode's settings as it reads them itself: comments, older keys and all their files. */
-async function askJson(ask: Ask, args: string[]): Promise<unknown> {
+export async function askJson(ask: Ask, args: string[]): Promise<unknown> {
   try {
     return JSON.parse((await ask(args)) ?? "");
   } catch {
@@ -246,7 +246,7 @@ export async function askFirstStart(
   return result;
 }
 
-const majorOf = (version: string | undefined): number =>
+export const majorOf = (version: string | undefined): number =>
   Number(/^v?(\d+)\./.exec(version ?? "")?.[1]);
 
 /** Another version may read these settings differently, and then would not ask. */

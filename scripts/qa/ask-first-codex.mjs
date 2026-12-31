@@ -17,7 +17,7 @@ const NOTES = path.join(import.meta.dirname, "fixtures", "notes-mcp.mjs");
 /** Nothing else on this computer runs exactly this. */
 const LONG = "sleep 47.31";
 
-const findProgram = () =>
+export const findCodex = () =>
   [
     // The driver gives this process another home folder.
     path.join(os.userInfo().homedir, ".npm-global/bin/codex"),
@@ -26,7 +26,7 @@ const findProgram = () =>
   ].find((file) => fs.existsSync(file));
 
 /** Answers with the tool call the message names, once, and with "Finished" after that. */
-function startModel() {
+export function startModel() {
   const server = http.createServer((request, response) => {
     let raw = "";
     request.on("data", (part) => (raw += part));
@@ -110,7 +110,7 @@ const isRunning = (command) => {
 };
 
 export default async function ({ profile, relaunch, shot }) {
-  const program = findProgram();
+  const program = findCodex();
   if (!program) {
     console.log("SKIPPED: Codex is not installed.");
     return;

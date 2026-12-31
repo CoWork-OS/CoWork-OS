@@ -5,6 +5,7 @@ import { redactForHistory } from "../claude-code/process";
 import { ClaudeCodeProgress } from "../claude-code/progress";
 import { resolveInWorkspace, TurnFiles } from "../claude-code/turn-files";
 import { sharedCallForHistory } from "../shared-tools/history";
+import type { AgentFileChanges } from "../../turn-changes/agent-file-changes";
 import { isRecord, text } from "./rpc";
 import { sharedInputOf, sharedToolCallOf } from "./shared-tools";
 import {
@@ -33,6 +34,10 @@ export class AgentTurn {
   private readonly calls = new Map<string, KnownCall>();
   private readonly changed = new AcpxChangedPathTracker();
   private readonly changedPaths = new Set<string>();
+  /** The files of each action, by full path, and whether they were there when first named. */
+  private readonly before = new Map<string, Map<string, boolean>>();
+  /** The files that an allowed request named. */
+  private readonly asked = new Map<string, string[]>();
   private kind: "text" | "thinking" | undefined;
   private messageId = "";
   private message = "";
@@ -44,6 +49,7 @@ export class AgentTurn {
     private readonly emit: (type: string, payload: Record<string, unknown>) => void,
     /** Name of the server with the person's connectors and skills, when it was offered. */
     private readonly sharedServer?: string,
+    private readonly changes?: AgentFileChanges,
   ) {
     this.files = new TurnFiles(cwd, emit);
     this.commands = new CommandOutputs((payload) => {
@@ -73,6 +79,27 @@ export class AgentTurn {
   describe(toolCall: unknown): AgentToolCall {
     const update = isRecord(toolCall) ? toolCall : {};
     return readToolCall(mergeUpdate(this.calls.get(text(update.toolCallId))?.update, update));
+  }
+
+  /**
+   * An action got its yes and the agent waits for it: the last moment to see the files as they
+   * were. A patch of OpenCode names its files only here.
+   */
+  async allowed(toolCall: unknown): Promise<void> {
+    const call = this.describe(toolCall);
+    if (!changesFiles(call)) return;
+    const files = this.look(call);
+    this.asked.set(call.id, files);
+    await this.changes?.allowed(call.id, files);
+  }
+
+  /** The action's files by full path. */
+  private look(call: AgentToolCall): string[] {
+    const before = this.before.get(call.id) ?? new Map<string, boolean>();
+    this.before.set(call.id, before);
+    const files = [...new Set(call.paths.map((file) => resolveInWorkspace(this.cwd, file)))];
+    for (const file of files) if (!before.has(file)) before.set(file, this.files.exists(file));
+    return files;
   }
 
   private write(kind: "text" | "thinking", update: Record<string, unknown>): void {
@@ -111,6 +138,7 @@ export class AgentTurn {
     this.changed.observe(update);
     const call = readToolCall(known.update);
     const finished = call.status === "completed" || call.status === "failed";
+    if (changesFiles(call)) this.changes?.reported(id, this.look(call));
     if (!known.announced && (finished || isReady(call))) this.announce(known, call);
     if (finished) this.finishCall(known, call);
     if ([...this.calls.values()].every((entry) => entry.done)) this.progress.waiting();
@@ -150,6 +178,10 @@ export class AgentTurn {
       this.commands.finish(call.id, `${output}${code}`, success);
     }
     const files = changesFiles(call);
+    const targets = files
+      ? [...new Set([...this.look(call), ...(this.asked.get(call.id) ?? [])])]
+      : [];
+    this.changes?.finished(call.id, success, targets);
     this.emit("tool_result", {
       tool,
       toolUseId: call.id,
@@ -163,11 +195,15 @@ export class AgentTurn {
     for (const { path: file, before } of call.changes) {
       if (before === undefined) known.fresh.add(file);
     }
-    for (const file of call.paths) {
-      const target = resolveInWorkspace(this.cwd, file);
-      if (!this.files.exists(target)) continue; // Deleted, or moved away.
-      this.changedPaths.add(target);
-      this.files.changed(target, known.fresh.has(file));
+    const fresh = new Set([...known.fresh].map((file) => resolveInWorkspace(this.cwd, file)));
+    for (const target of targets) {
+      const wasThere = this.before.get(call.id)?.get(target) === true;
+      if (this.files.exists(target)) {
+        this.changedPaths.add(target);
+        this.files.changed(target, fresh.has(target) || !wasThere);
+      } else if (wasThere) {
+        this.files.deleted(target); // Or moved away.
+      }
     }
   }
 

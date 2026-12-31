@@ -219,6 +219,7 @@ describe("collectTurnOutputSummaries", () => {
         key: "prompt",
         changeKey: "prompt",
         files: [{ path: "out/report.docx", action: "created" }],
+        commandCount: 0,
         startIndex: 0,
         endIndex: 3,
       },
@@ -226,6 +227,7 @@ describe("collectTurnOutputSummaries", () => {
         key: "follow-up",
         changeKey: "follow-up",
         files: [{ path: "out/data.xlsx", action: "created" }],
+        commandCount: 0,
         startIndex: 4,
         endIndex: 6,
       },
@@ -382,6 +384,7 @@ describe("pickTurnOutputToAutoOpen", () => {
     key: "turn",
     changeKey: "turn",
     files,
+    commandCount: 0,
     startIndex: 0,
     endIndex: 1,
   });

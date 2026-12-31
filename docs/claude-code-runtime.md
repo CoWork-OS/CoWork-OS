@@ -101,9 +101,13 @@ A call runs in CoWork, through the same policy, permission rules, spending limit
 
 Claude Code gets the result, never a connector's address or sign-in, so what a connector returns goes to Anthropic like the rest of the conversation. The tools work only while a turn runs. Second opinions, work handed over by another agent and Studio crews don't get them. Connectors that control the Mac or pay for things are left out, and so are built-in integrations that are not MCP connectors.
 
+### Undo
+
+A turn in which Claude Code wrote files ends with **Review** and **Undo**. CoWork keeps a copy of each file before Claude Code writes, edits or creates it, and **Undo** puts all files of the turn back. Claude Code hears about it with your next message. What a command changes is not covered, and the question before the undo says when the turn ran some. See [Undoing a turn's file changes](getting-started.md#undoing-a-turns-file-changes).
+
 ### Deletes in Full access
 
-In Full access Claude Code deletes files and folders with `rm`, and puts back files that `git checkout <branch> -- <file>` or `git restore <file>` names, without asking. There is no undo for these. It still asks before `rm` on:
+In Full access Claude Code deletes files and folders with `rm`, and puts back files that `git checkout <branch> -- <file>` or `git restore <file>` names, without asking. These are commands, so **Undo** doesn't bring the files back. It still asks before `rm` on:
 
 - the home folder, a folder in it, or a folder directly in Documents, Downloads and the like
 - the session's own folder as a whole, or a folder above it

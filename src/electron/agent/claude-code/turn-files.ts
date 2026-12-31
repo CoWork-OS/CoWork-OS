@@ -184,6 +184,13 @@ export class TurnFiles {
     this.emit(isNew ? "file_created" : "file_modified", { path: this.relative(target) });
   }
 
+  /** A file that was there before the action and is gone. */
+  deleted(file: string): void {
+    const target = this.resolve(file);
+    if (!isPathStrictlyInside(this.root, target)) return;
+    this.emit("file_deleted", { path: this.relative(target) });
+  }
+
   /**
    * A picture it looked at, when the conversation can show it. A copy is kept: the file is often
    * drawn over or deleted a moment later, and the conversation must go on showing this one.

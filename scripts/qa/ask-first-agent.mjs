@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 
 const STEP = /STEP:(\{.*\}):END/s;
-const findProgram = () =>
+export const findOpenCode = () =>
   [
     process.env.COWORK_QA_OPENCODE,
     // The driver gives this process another home folder.
@@ -20,8 +20,8 @@ const findProgram = () =>
     "/usr/local/bin/opencode",
   ].find((file) => file && fs.existsSync(file));
 
-/** Answers with the tool call the message names, once, and with "Finished" after that. */
-function startModel() {
+/** Answers with the tool calls the message names, once, and with "Finished" after that. */
+export function startModel() {
   const server = http.createServer((request, response) => {
     let raw = "";
     request.on("data", (part) => (raw += part));
@@ -52,12 +52,15 @@ function startModel() {
           })}\n\n`,
         );
       if (step) {
-        const { name, args } = JSON.parse(step[1]);
-        const call = { name, arguments: JSON.stringify(args) };
-        const id = `call-${messages.length}`;
+        const calls = [JSON.parse(step[1]).steps ?? JSON.parse(step[1])].flat();
         send({
           role: "assistant",
-          tool_calls: [{ index: 0, id, type: "function", function: call }],
+          tool_calls: calls.map(({ name, args }, index) => ({
+            index,
+            id: `call-${messages.length}-${index}`,
+            type: "function",
+            function: { name, arguments: JSON.stringify(args) },
+          })),
         });
         send({}, "tool_calls");
       } else {
@@ -72,17 +75,8 @@ function startModel() {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
-export default async function ({ profile, relaunch, shot }) {
-  const program = findProgram();
-  if (!program) {
-    console.log("SKIPPED: OpenCode is not installed.");
-    return;
-  }
-  const version = execFileSync(program, ["--version"], { encoding: "utf8" }).trim();
-  console.log("OpenCode", version);
-  // Version 2 has other names for its tools and their input.
-  const second = /^(?:opencode )?v?2\./.test(version);
-  const at = (file) => (second ? { path: file } : { filePath: file });
+/** A home folder with OpenCode, the scripted model and settings that allow everything but one. */
+export function setUpOpenCode({ profile, program, model, second = false }) {
   assert.ok(path.basename(profile).startsWith("cowork-drive-"));
   const home = path.join(profile, "home");
   const bin = path.join(home, ".local", "bin");
@@ -90,7 +84,6 @@ export default async function ({ profile, relaunch, shot }) {
   fs.mkdirSync(bin, { recursive: true });
   fs.mkdirSync(settings, { recursive: true });
   fs.symlinkSync(program, path.join(bin, "opencode"));
-  const model = await startModel();
   const url = `http://127.0.0.1:${model.address().port}`;
   const allow = { "*": "allow", edit: "allow", bash: "allow", webfetch: "allow" };
   // The only thing this person forbids. It has to stay forbidden.
@@ -120,6 +113,30 @@ export default async function ({ profile, relaunch, shot }) {
     OPENCODE_DISABLE_AUTOUPDATE: "1",
     OPENCODE_DISABLE_MODELS_FETCH: "1",
   });
+  return () => {
+    process.env.PATH = prior.PATH;
+    for (const key of ["OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH"]) {
+      if (prior[key] === undefined) delete process.env[key];
+      else process.env[key] = prior[key];
+    }
+    model.closeAllConnections();
+    model.close();
+  };
+}
+
+export default async function ({ profile, relaunch, shot }) {
+  const program = findOpenCode();
+  if (!program) {
+    console.log("SKIPPED: OpenCode is not installed.");
+    return;
+  }
+  const version = execFileSync(program, ["--version"], { encoding: "utf8" }).trim();
+  console.log("OpenCode", version);
+  // Version 2 has other names for its tools and their input.
+  const second = /^(?:opencode )?v?2\./.test(version);
+  const at = (file) => (second ? { path: file } : { filePath: file });
+  const model = await startModel();
+  const restore = setUpOpenCode({ profile, program, model, second });
   let page;
   try {
     ({ page } = await relaunch());
@@ -216,12 +233,6 @@ export default async function ({ profile, relaunch, shot }) {
     if (page) await shot("failure").catch(() => {});
     throw error;
   } finally {
-    process.env.PATH = prior.PATH;
-    for (const key of ["OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH"]) {
-      if (prior[key] === undefined) delete process.env[key];
-      else process.env[key] = prior[key];
-    }
-    model.closeAllConnections();
-    model.close();
+    restore();
   }
 }

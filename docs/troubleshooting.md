@@ -866,6 +866,7 @@ To tune behavior, use Guardrails > Web Search Policy:
 Notes:
 
 - `cached` is the default mode.
+- Both limits also apply to follow-up messages. Each new message starts with a full allowance, and one follow-up counts as one step.
 - If strict cached provider behavior is unavailable, runtime falls back to `live` and emits `web_search_mode_fallback_live`.
 - Domain filtering emits `web_search_domain_filtered_result_count`. If all results are filtered, `web_search` returns a structured policy error.
 

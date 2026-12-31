@@ -41,7 +41,8 @@ export interface BlockedWebTool {
 /**
  * The web search mode and the search limits, for one plan step or one follow-up turn. Both tool
  * loops use it, so a search counts the same in each. The per-step limit covers the lifetime of
- * this object; the per-task count is the host's and carries over.
+ * this object; the per-task count is the host's: it carries over between
+ * steps and starts again with each new message.
  */
 export class WebToolLimits {
   private searches = 0;

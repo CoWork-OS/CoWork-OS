@@ -1068,6 +1068,14 @@ describe.skipIf(process.platform === "win32")("running Claude Code", () => {
       expect(starts()[0].args).not.toContain("--allowedTools");
     });
 
+    it("gives none when the Studio can't say whether the session is in a crew", async () => {
+      steps({ init: { tools: ["Read"] } }, done());
+      const { getShared } = sharedWith();
+      const getStudio = async () => Promise.reject(new Error("busy"));
+      await create({ getStudio, getShared }).prompt("Go");
+      expect(getShared).not.toHaveBeenCalled();
+    });
+
     it("refuses a start that has them when they were not offered", async () => {
       steps({ init: { tools: ["Read", TOOL] } }, done());
       await expect(create({ getShared: async () => null }).prompt("Go")).rejects.toThrow(

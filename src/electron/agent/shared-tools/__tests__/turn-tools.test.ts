@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { connectorRulesForModel } from "../../../../shared/connector-rules";
 import { MCPClientManager } from "../../../mcp/client/MCPClientManager";
 import { MCPSettingsManager } from "../../../mcp/settings";
 import * as toolPolicy from "../../../mcp/tool-policy";
@@ -240,6 +241,38 @@ describe("connectors and skills for an agent that is a program of its own", () =
     void tools.call("connector_call", close, signal);
     await vi.waitFor(() => expect(ran).toHaveLength(2));
     tools.end();
+  });
+
+  it("keeps two equal slow calls apart, and makes neither a third time", async () => {
+    const finish: Array<(value: string) => void> = [];
+    work = async (_host, name) => {
+      ran.push(name);
+      return new Promise<string>((resolve) => finish.push(resolve));
+    };
+    const tools = await start({ answerCallWithinMs: 20 });
+    const ask = () => tools.call("connector_call", close, signal);
+    const both = await Promise.all([ask(), ask()]);
+    for (const { text } of both) expect(text).toContain("Still waiting");
+    finish[0]("first");
+    finish[1]("second");
+    expect([(await ask()).text, (await ask()).text].sort()).toEqual(["first", "second"]);
+    expect(ran).toHaveLength(2);
+    tools.end();
+  });
+
+  it("shows the person's rules for a connector however long its description is", async () => {
+    const rules = "Never delete tickets";
+    vi.mocked(MCPSettingsManager.loadSettings).mockReturnValue({
+      toolNamePrefix: "mcp_",
+      servers: [{ id: "tickets", name: "Tickets", rules }],
+    } as Any);
+    const tool = mcpTool("close_ticket", "Tickets");
+    tool.description = "x".repeat(5_000) + connectorRulesForModel("Tickets", rules);
+    const tools = await start({ createRegistry: async () => ({ getTools: () => [tool] }) as Any });
+    const { text } = await tools.call("connector_tools", { query: tool.name }, signal);
+    const { description } = JSON.parse(text).tools[0];
+    expect(description.match(/Never delete tickets/g)).toHaveLength(1);
+    expect(description.length).toBeLessThan(2_500);
   });
 
   it("ends a call when the program that waits for it leaves", async () => {

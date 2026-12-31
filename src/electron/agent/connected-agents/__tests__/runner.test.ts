@@ -459,9 +459,37 @@ describe.skipIf(process.platform === "win32")("running an added agent", () => {
     it("offers nothing in a check, and goes on when the Studio does not answer", async () => {
       plan({ turns, mcpCapabilities: { http: true } });
       await checkAgent(stored!, { env, locate: { homedir: base } });
-      await run("Go", create({ getStudio: async () => Promise.reject(new Error("busy")) }));
+      const getShared = vi.fn(async () => null);
+      const getStudio = async () => Promise.reject(new Error("busy"));
+      await run("Go", create({ getStudio, getShared }));
+      // It may be a crew's agent, and those never get the person's connectors.
+      expect(getShared).not.toHaveBeenCalled();
       expect(calls("session/new").map(({ params }) => params.mcpServers)).toEqual([[], []]);
       expect(notes().join()).toContain("The Studio did not answer");
+    });
+
+    it("starts no idle timer for a call that comes after the agent's answer", async () => {
+      plan({ turns: [...turns, ...turns], mcpCapabilities: { http: true } });
+      let check = () => {};
+      const access = {
+        name: "cowork_ab12",
+        offers: "shared",
+        http: { url: "http://127.0.0.1:9/mcp", token: "t" },
+        stdio: { command: "x", args: [], env: {} },
+      };
+      const getShared = async () => ({
+        access,
+        openTurn: (given: () => void) => {
+          check = given;
+          return () => {};
+        },
+      });
+      const runner = create({ getShared, timeouts: { idleMs: 300 } } as Any);
+      await run("Go", runner);
+      check();
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      await run("Again", runner);
+      expect(calls("initialize")).toHaveLength(1);
     });
 
     it("lets the Studio answer only during the turn, with the session's access", async () => {

@@ -6,6 +6,7 @@
  * for CoWork's own agent. The agent gets results only: never a connector's address or sign-in.
  */
 import { randomUUID } from "node:crypto";
+import { connectorRulesForModel } from "../../../shared/connector-rules";
 import type { Task, Workspace } from "../../../shared/types";
 import { MCPClientManager } from "../../mcp/client/MCPClientManager";
 import { MCPSettingsManager } from "../../mcp/settings";
@@ -131,9 +132,21 @@ function servicesOf(tools: readonly LLMTool[]): Array<{ service: string; tools: 
 
 function shown(tool: LLMTool): Record<string, unknown> {
   const schema = JSON.stringify(tool.input_schema);
+  // The person's rules end the description. In Full access they are all that holds the agent back,
+  // so only the server's own words are cut.
+  const { servers, toolNamePrefix } = MCPSettingsManager.loadSettings();
+  const id = MCPClientManager.getInstance().getServerIdForTool(
+    tool.name.slice((toolNamePrefix || "mcp_").length),
+  );
+  const server = (servers ?? []).find((entry) => entry.id === id);
+  const rules = server ? connectorRulesForModel(server.name, server.rules) : "";
+  const own =
+    rules && tool.description.endsWith(rules)
+      ? tool.description.slice(0, -rules.length)
+      : tool.description;
   return {
     tool: tool.name,
-    description: tool.description.slice(0, 2_000),
+    description: own.slice(0, 2_000) + rules,
     inputSchema:
       schema.length <= MAX_SCHEMA_CHARS
         ? tool.input_schema
@@ -254,7 +267,7 @@ export async function createSharedTurnTools(input: SharedToolsInput): Promise<Sh
   const turn = new AbortController();
   const createRegistry = input.createRegistry ?? registryOf;
   /** Calls the program was told to ask about again, by what they call. */
-  const waiting = new Map<string, Promise<SharedToolResult>>();
+  const waiting = new Map<string, Array<Promise<SharedToolResult>>>();
 
   // A new one for every call: the access, the switches and the connectors can change meanwhile.
   const open = async (signal: AbortSignal, state: CallState) => {
@@ -350,7 +363,11 @@ export async function createSharedTurnTools(input: SharedToolsInput): Promise<Sh
       return callTool(name, args, AbortSignal.any([gone, turn.signal]));
 
     const key = JSON.stringify([name, args]);
-    const earlier = waiting.get(key);
+    // Two equal calls can both be slow. Each repeat takes one of them, and puts it back if it
+    // has to wait again.
+    const earlier = waiting.get(key)?.shift();
+    const keep = (call: Promise<SharedToolResult>) =>
+      waiting.set(key, [...(waiting.get(key) ?? []), call]);
     // While the program waits for it, its leaving ends the call. Later only the turn does.
     const left = new AbortController();
     const leave = () => left.abort();
@@ -365,10 +382,10 @@ export async function createSharedTurnTools(input: SharedToolsInput): Promise<Sh
     gone.removeEventListener("abort", leave);
     if (result) {
       // Nobody would hear it: keep it for the program's next question.
-      if (!gone.aborted || !earlier) waiting.delete(key);
+      if (gone.aborted && earlier) keep(earlier);
       return result;
     }
-    waiting.set(key, running);
+    keep(running);
     return { ok: true, text: STILL_WAITING };
   };
 

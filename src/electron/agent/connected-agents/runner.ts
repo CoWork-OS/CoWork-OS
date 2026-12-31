@@ -189,13 +189,15 @@ export class ConnectedAgentRunner {
   }
 
   /** The Studio's tools for this turn. Without an answer the turn still runs, and says so. */
-  private async studioForTurn(agent: SavedAgent): Promise<StudioForAgent | undefined> {
+  private async studioForTurn(
+    agent: SavedAgent,
+  ): Promise<StudioForAgent | "no answer" | undefined> {
     try {
       return (await this.input.getStudio?.()) ?? undefined;
     } catch (error) {
       log.warn("Could not ask the Studio about this session:", error);
       this.say(`The Studio did not answer, so ${agent.name} works without its tools this time.`);
-      return undefined;
+      return "no answer";
     }
   }
 
@@ -216,9 +218,11 @@ export class ConnectedAgentRunner {
       prompt = `${TEMP_FOLDER_LOST_NOTE}\n\n${prompt}`;
     }
 
-    const studio = await this.studioForTurn(agent);
-    // A film's crew works with the project's own tools only.
-    const shared = studio
+    const asked = await this.studioForTurn(agent);
+    const studio = asked === "no answer" ? undefined : asked;
+    // A crew works with the project's own tools only, also when the Studio could not say whether
+    // this session is in one.
+    const shared = asked
       ? null
       : await this.input.getShared?.({ oneAtATime: active.oneAtATime }).catch((error) => {
           log.warn("Could not offer connectors and skills:", error);
@@ -443,6 +447,8 @@ export class ConnectedAgentRunner {
       if (timedOut) throw connectedAgentErrors.timeout(agent.name);
       throw error;
     } finally {
+      // A late call of a tool must not start the timer again: the program may stay for later turns.
+      active.touch = undefined;
       clearTimeout(idleTimer);
       clearTimeout(cancelTimer);
       signal.removeEventListener("abort", onAbort);

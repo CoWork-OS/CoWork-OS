@@ -541,7 +541,7 @@ export class ClaudeCodeRunner {
   }
 
   /** The Studio tools for this turn. Without an answer the turn still runs, and says so. */
-  private async studioForTurn(): Promise<StudioTurnTools | null> {
+  private async studioForTurn(): Promise<StudioTurnTools | "no answer" | null> {
     // A second opinion and a brief of another agent only read.
     if (this.input.review || this.input.delegated) return null;
     try {
@@ -553,7 +553,7 @@ export class ClaudeCodeRunner {
         message: "The Studio did not answer, so Claude Code works without its tools this time.",
         state: "active",
       });
-      return null;
+      return "no answer";
     }
   }
 
@@ -605,13 +605,15 @@ export class ClaudeCodeRunner {
       return readsOnly ? "ask" : access;
     };
     const auto = currentAccess() === "auto";
-    const studio = await this.studioForTurn();
+    const asked = await this.studioForTurn();
+    const studio = asked === "no answer" ? null : asked;
     if (restoreContext && studio?.briefing) {
       prompt = `Current Studio project context:\n${await studio.briefing()}\n\n${prompt}`;
     }
-    // A film's crew works with the project's own tools only, and what only reads gets none.
+    // A crew works with the project's own tools only, also when the Studio could not say whether
+    // this session is in one. What only reads gets none.
     const shared =
-      studio || readsOnly ? null : ((await this.input.getShared?.({ oneAtATime })) ?? null);
+      asked || readsOnly ? null : ((await this.input.getShared?.({ oneAtATime })) ?? null);
     const studioTools = studio
       ? allowedStudioTools(studio)
       : shared

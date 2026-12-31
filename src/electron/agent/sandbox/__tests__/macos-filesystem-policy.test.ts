@@ -149,7 +149,11 @@ describe.skipIf(process.platform !== "darwin")("macOS filesystem policy executio
   it.each(["var", "tmp"] as const)(
     "preserves writes through the immutable /%s system alias",
     async (alias) => {
-      const canonical = fs.realpathSync(workspace.path);
+      // os.tmpdir() may be a folder that isn't under /var.
+      fs.rmSync(base, { recursive: true, force: true });
+      base = fs.mkdtempSync("/var/tmp/cowork-policy-regression-");
+      const canonical = path.join(fs.realpathSync(base), "workspace");
+      fs.mkdirSync(canonical);
       expect(canonical.startsWith("/private/var/")).toBe(true);
       // Both spellings resolve into the managed fixture tree. /tmp/../var also
       // exercises traversal through /tmp without leaving test files in /tmp.

@@ -218,7 +218,7 @@ These apply to every agent working on this repository, including delegated ones.
   general request to fix or test code does not authorize these exceptions.
 - On a Mac, never put a program, a generated script or an agent's throwaway home in the system's
   temporary folder (`$TMPDIR`, `/var/folders`, `/tmp`): antivirus software stops at files that are
-  written and run there. Vitest already uses `.cowork-qa-tmp` beside the main checkout. A Node
+  written and run there. Vitest already uses `cowork-qa-tmp` beside the main checkout. A Node
   test or script calls `useQaTemp()` from `scripts/qa/qa-temp.mjs` first. For a one-off command,
   set `TMPDIR` to that folder.
 - Record the readable command and server bind address in verification evidence, and clean up only

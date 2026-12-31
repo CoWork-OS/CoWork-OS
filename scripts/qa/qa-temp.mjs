@@ -14,7 +14,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const QA_TEMP_NAME = ".cowork-qa-tmp";
+// Without a leading dot: the app refuses hidden folders, so tests of that would fail in one.
+export const QA_TEMP_NAME = "cowork-qa-tmp";
 const KEEP_MS = 3 * 24 * 60 * 60 * 1000;
 
 /** The folder to use, created if needed. Falls back to the system's temporary folder. */

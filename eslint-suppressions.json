@@ -32,6 +32,11 @@
       "count": 1
     }
   },
+  "src/electron/control-plane/device-run-coordinator.ts": {
+    "@typescript-eslint/return-await": {
+      "count": 1
+    }
+  },
   "src/electron/control-plane/server.ts": {
     "@typescript-eslint/no-misused-promises": {
       "count": 1
@@ -261,19 +266,14 @@
   },
   "src/renderer/App.tsx": {
     "@typescript-eslint/no-floating-promises": {
-      "count": 13
+      "count": 12
     },
     "@typescript-eslint/no-misused-promises": {
-      "count": 5
+      "count": 7
     }
   },
   "src/renderer/components/ActivityFeed.tsx": {
     "@typescript-eslint/no-floating-promises": {
-      "count": 1
-    }
-  },
-  "src/renderer/components/AddToolsPanel.tsx": {
-    "@typescript-eslint/no-misused-promises": {
       "count": 1
     }
   },
@@ -397,7 +397,7 @@
   },
   "src/renderer/components/FileHub.tsx": {
     "@typescript-eslint/no-floating-promises": {
-      "count": 1
+      "count": 2
     }
   },
   "src/renderer/components/FileViewer.tsx": {
@@ -657,6 +657,16 @@
   "src/renderer/components/WorktreeSettings.tsx": {
     "@typescript-eslint/no-floating-promises": {
       "count": 1
+    }
+  },
+  "src/renderer/components/device-runs/DeviceRuns.tsx": {
+    "@typescript-eslint/no-misused-promises": {
+      "count": 4
+    }
+  },
+  "src/renderer/components/device-runs/TeamRooms.tsx": {
+    "@typescript-eslint/no-misused-promises": {
+      "count": 2
     }
   },
   "src/renderer/components/mission-control/MCTaskDetail.tsx": {

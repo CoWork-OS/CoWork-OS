@@ -11,6 +11,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { useQaTemp } from "./qa-temp.mjs";
 
 const TEST_FILE = /(?:\.test\.[cm]?[jt]sx?|\/__tests__\/.*|^tests\/.*)$/;
 const RUNNABLE = /\.test\.[cm]?[jt]sx?$/;
@@ -54,6 +55,7 @@ const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" 
 
 /** True when the tests fail with the old code, so they would have caught the bug. */
 export function testsFailWithoutFix(root, base, { code, tests }) {
+  useQaTemp();
   const folder = realpathSync(mkdtempSync(path.join(os.tmpdir(), "fix-has-test-")));
   const copy = path.join(folder, "repository");
   git(root, "worktree", "add", "--detach", "--quiet", copy, "HEAD");

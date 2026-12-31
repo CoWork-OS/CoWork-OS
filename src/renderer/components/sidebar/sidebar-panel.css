@@ -1086,6 +1086,16 @@ html.visual-calm .app-layout .spreadsheet-resizable-sidebar {
   color: var(--color-text-primary);
 }
 
+/* With only child sessions under it, a row needs no count: they are listed right below. */
+.sidebar.sidebar-panel .cli-subagent-toggle.sessions-only {
+  padding: 3px 4px;
+  background: transparent;
+}
+
+.sidebar.sidebar-panel .cli-subagent-toggle.sessions-only:hover {
+  background: var(--color-bg-hover);
+}
+
 .cli-subagent-toggle-chevron {
   transition: transform 0.15s var(--ease-out);
 }

@@ -74,6 +74,7 @@ const TOOL_KINDS: Record<string, ActivityIconKind> = {
   run_command: "command",
   search_files: "search",
   spawn_agent: "agent",
+  start_session: "agent",
   tool_result_read: "read",
   web_fetch: "web",
   web_search: "web",

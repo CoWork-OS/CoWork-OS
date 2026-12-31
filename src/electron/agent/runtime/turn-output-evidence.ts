@@ -59,6 +59,8 @@ export class TurnOutputEvidence {
   private readonly alternatives: string[][];
   private readonly writes = new Map<string, string>();
 
+  private handedOver = false;
+
   constructor(
     private readonly workspace: Workspace,
     request: string,
@@ -125,7 +127,13 @@ export class TurnOutputEvidence {
     }
   }
 
+  /** The turn started a session for its work: saving the files is up to that session. */
+  handOver(): void {
+    this.handedOver = true;
+  }
+
   missing(): string[] {
+    if (this.handedOver) return [];
     const missingPaths = new Set(this.paths);
     const missingExtensions = new Set(this.extensions);
     for (const [filename, digest] of this.writes) {

@@ -1,3 +1,4 @@
+import { startedFromOf } from "../../shared/child-sessions";
 import { classifyRunOutcome } from "../../shared/run-outcome";
 import { describeOutcomeFollowUp, matchesRunEvent } from "../../shared/run-outcome-presentation";
 import { isAutomatedTaskLike, isSpeculativeTask } from "../../shared/automated-task-detection";
@@ -31,7 +32,9 @@ export function isCompletionAlertCandidate(task: CompletionTask | null | undefin
   return (
     task.promptProvenance === "user_typed" ||
     task.promptProvenance === "user_spoken" ||
-    task.source === "suggested_task"
+    task.source === "suggested_task" ||
+    // The person asked for this session from another one.
+    startedFromOf(task) !== undefined
   );
 }
 

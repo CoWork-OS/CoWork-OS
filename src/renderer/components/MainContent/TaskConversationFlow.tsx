@@ -120,6 +120,8 @@ import { FIRST_TURN_KEY } from "../../../shared/turn-changes";
 import { collectTurnProposalGroups } from "./turn-proposals";
 import { ConnectorScreenCard } from "./ConnectorScreenCard";
 import { collectConnectorScreens, type ShownConnectorScreen } from "./connector-screens";
+import { collectChildSessions, type StartedChildSession } from "./child-sessions";
+import { ChildSessionCard } from "./ChildSessionCard";
 import { ConnectedSuggestedTasksCard } from "./SuggestedTasksCard";
 import {
   getAssistantBubbleStatusLabel,
@@ -1768,6 +1770,33 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       }
     };
 
+    const childSessionsByAnchorEventId = new Map<string, StartedChildSession[]>();
+    for (const session of collectChildSessions(events)) {
+      const anchor = findShownAnchorEventId(events, session.eventIndex, (id) =>
+        timelineEventIds.has(id),
+      );
+      if (!anchor) continue;
+      const others = childSessionsByAnchorEventId.get(anchor) ?? [];
+      childSessionsByAnchorEventId.set(anchor, [...others, session]);
+    }
+    const pushChildSessionsForTimelineItem = (item: TaskTimelineItem) => {
+      for (const event of getTimelineItemEvents(item)) {
+        const sessions = (event?.id && childSessionsByAnchorEventId.get(event.id)) || [];
+        if (event?.id) childSessionsByAnchorEventId.delete(event.id);
+        for (const { sessionTaskId, title } of sessions) {
+          rows.push({
+            kind: "child-session",
+            key: `child-session:${sessionTaskId}`,
+            estimatedHeight: 84,
+            sessionTaskId,
+            title,
+            revision: title,
+            visiblePerfEventId: null,
+          });
+        }
+      }
+    };
+
     // Each finished turn gets one file line, placed after the last row that shows any of
     // the turn's events, so it sits under the turn's answer and never moves mid-turn.
     const turnOutputs = collectTurnOutputSummaries(events, {
@@ -1897,6 +1926,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           // Generated images and turn file lines anchored in a hidden block still surface.
           pushImageStacksForTimelineItem(item);
           pushConnectorScreensForTimelineItem(item);
+          pushChildSessionsForTimelineItem(item);
           pushTurnOutputsAfterTimelineItem(timelineIndex);
           return;
         }
@@ -1977,6 +2007,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
       });
       pushImageStacksForTimelineItem(item);
       pushConnectorScreensForTimelineItem(item);
+      pushChildSessionsForTimelineItem(item);
       pushTurnOutputsAfterTimelineItem(timelineIndex);
     });
 
@@ -2560,6 +2591,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 row.kind === "image-stack" ||
                 row.kind === "suggested-tasks" ||
                 row.kind === "connector-screen" ||
+                row.kind === "child-session" ||
                 row.kind === "turn-header"
               ) {
                 return row.revision;
@@ -2726,6 +2758,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                     superseded={row.screen.superseded}
                   />
                 );
+              }
+              if (row.kind === "child-session") {
+                return <ChildSessionCard taskId={row.sessionTaskId} title={row.title} />;
               }
               if (row.kind === "suggested-tasks") {
                 return <ConnectedSuggestedTasksCard proposalIds={row.proposalIds} />;

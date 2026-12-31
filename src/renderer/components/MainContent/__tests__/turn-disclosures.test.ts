@@ -100,6 +100,35 @@ describe("connector screens in a folded turn", () => {
   });
 });
 
+it("keeps the card of a session started in a folded turn", () => {
+  const card: TaskFeedRow = {
+    kind: "child-session",
+    key: "child-session:s-1",
+    estimatedHeight: 84,
+    sessionTaskId: "s-1",
+    title: "Compare the plans",
+    revision: "Compare the plans",
+    visiblePerfEventId: null,
+  };
+  const rows = [
+    eventRow("user-1", 100, "user_message", { message: "Open a new session and compare them" }),
+    blockRow("block-1", [makeEvent("call-1", 120, "tool_call", { tool: "start_session" })]),
+    card,
+    eventRow("answer-1", 200, "assistant_message", { message: "Started it." }),
+    eventRow("user-2", 300, "user_message", { message: "Thanks" }),
+    eventRow("answer-2", 400, "assistant_message", { message: "Sure." }),
+  ];
+  const folded = keysOf(
+    applyTurnDisclosures(rows, {
+      isTaskWorking: false,
+      taskStartedAt: 90,
+      isTurnExpanded: () => false,
+    }).rows,
+  );
+  expect(folded).toContain("child-session:s-1");
+  expect(folded).not.toContain("action-block:block-1");
+});
+
 describe("applyTurnDisclosures", () => {
   const firstTurn = [
     eventRow("commentary-1", 110, "assistant_message", { message: "Listing handlers." }),

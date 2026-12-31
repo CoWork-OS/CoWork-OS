@@ -204,6 +204,8 @@ const EXACT_CLASSES: Readonly<Record<string, ToolBoundaryClass>> = {
   wait_for_event: "app",
   watchdog_status: "app",
   withdraw_task_proposal: "app",
+  // Child sessions: a new session under this one's access limits; its own tools ask as usual.
+  start_session: "app",
   // Files, through the workspace file boundary
   analyze_image: "workspace_files",
   batch_image_process: "workspace_files",

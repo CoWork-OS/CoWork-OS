@@ -34,7 +34,8 @@ export class TaskProposalTools {
           "follow-up your answer calls 'a follow-up' or 'a separate PR'. The user sees a card " +
           "under your answer and decides: start it as its own task, have you do it here, or " +
           "dismiss it. Nothing runs until they choose, so keep working on the current request. " +
-          "Do not use it for anything the user asked you to do, for work you are about to do " +
+          "Do not use it for anything the user asked you to do (work they want in its own " +
+          "session goes to start_session), for work you are about to do " +
           "anyway, for one-line tweaks or speculation, or for the one fix that acts on what you " +
           "just found (ask the user about that in your reply instead). " +
           `At most ${limits.perTurn} per turn, and never the same task twice. The new task ` +

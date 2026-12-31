@@ -758,6 +758,40 @@ describe("Sidebar top-level destinations", () => {
     });
   });
 
+  it("lists a session under the one it was started from, open and with its own menu", () => {
+    vi.stubGlobal("window", { electronAPI: {}, localStorage: { getItem: () => null } });
+    const task = (id: string, extra: object = {}) => ({
+      id,
+      title: id,
+      prompt: id,
+      status: "completed",
+      workspaceId: "__temp_workspace__:child-test",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      ...extra,
+    });
+    const startedFrom = { taskId: "first", kind: "asked" };
+    const markup = renderToStaticMarkup(
+      React.createElement(Sidebar, {
+        workspace: { id: "ws-project", name: "Project", path: "/workspace/project" } as Any,
+        tasks: [
+          task("child", { agentConfig: { startedFrom } }),
+          task("pinned-child", { pinned: true, agentConfig: { startedFrom } }),
+          task("first"),
+        ] as Any,
+        selectedTaskId: null,
+        onSelectTask: () => {},
+        onTasksChanged: () => {},
+      }),
+    );
+    const depthOf = (id: string) =>
+      markup.match(new RegExp(`data-task-id="${id}"[^>]*--cli-task-depth:(\\d)`))?.[1];
+    expect([depthOf("first"), depthOf("child"), depthOf("pinned-child")]).toEqual(["0", "1", "0"]);
+    expect(markup).toContain('aria-label="Hide sessions. 1 session started from here"');
+    expect(markup).not.toContain("sub-agent");
+    expect(markup).not.toContain("task-item-subagent");
+  });
+
   it("keeps project menu icons and labels left-aligned", () => {
     const source = readFileSync(stylesPath, "utf8");
 

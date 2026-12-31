@@ -13,6 +13,7 @@ import { deleteAnswerSurfaceStateForTask } from "../answer-surfaces/answer-surfa
 import { deleteAnswerToolDataForTask } from "../answer-surfaces/tool-data-sql";
 import { deleteConnectorScreensForTask } from "../connector-screens/screen-sql";
 import { deleteTaskProposalsForTask } from "../task-proposals/task-proposal-sql";
+import { isStartedFrom } from "../../shared/child-sessions";
 import { detachStudioSeatsFromTask } from "../studio/store/studio-schema";
 import {
   assertApprovalDraftsCurrent,
@@ -1908,6 +1909,9 @@ export class TaskStore {
         CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.scheduledJobId') = 'text'
           THEN SUBSTR(json_extract(agent_config, '$.scheduledJobId'), 1, 128)
         END AS scheduled_job_id,
+        CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.startedFrom') = 'object'
+          THEN SUBSTR(json_extract(agent_config, '$.startedFrom'), 1, 256)
+        END AS started_from,
         CASE WHEN status = 'failed' THEN SUBSTR(error, 1, 512) END AS failure_error,
         CASE WHEN json_valid(agent_config) AND json_type(agent_config, '$.compareVariant') = 'integer'
           THEN json_extract(agent_config, '$.compareVariant')
@@ -2678,6 +2682,10 @@ export class TaskStore {
     }
     if (typeof row.scheduled_job_id === "string" && row.scheduled_job_id.trim()) {
       agentConfig.scheduledJobId = row.scheduled_job_id;
+    }
+    if (typeof row.started_from === "string") {
+      const startedFrom = safeJsonParse<unknown>(row.started_from, undefined, "task.startedFrom");
+      if (isStartedFrom(startedFrom)) agentConfig.startedFrom = startedFrom;
     }
     if (row.agent_config_task_origin === "build") {
       agentConfig.taskOrigin = "build";

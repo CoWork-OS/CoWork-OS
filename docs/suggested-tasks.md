@@ -8,7 +8,7 @@ When a turn ends, its suggestions appear in one card under the agent's answer:
 
 - **N suggested tasks** heads the card. **Start all** starts every suggestion still waiting, each as its own task.
 - Each suggestion shows a title and a one- or two-sentence summary. Click the summary to read the full task, which is the exact prompt the new task starts from.
-- **Start** starts it as a new task. The row then shows that task's status (Queued, Running, Needs you, Done, Failed); **Open** switches to it.
+- **Start** starts it as a new task. The row then shows that task's status (Queued, Running, Needs you, Done, Failed); **Open** switches to it. The sidebar lists it under the session that suggested it, like a [child session](child-sessions.md).
 - **Do it here** sends the full task to the current conversation as a message, so this agent does it next with everything it already knows. The message is labelled as a suggested task.
 - **Options** lets you choose how the new task runs before you click Start:
   - **Environment**: Local, which is this computer.

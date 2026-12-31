@@ -226,6 +226,8 @@ const ALWAYS_VISIBLE_TOOLS = new Set([
   // Suggested tasks: noticing work worth proposing is never tied to the request's wording.
   "propose_task",
   "withdraw_task_proposal",
+  // The person can ask for another session in any words and any language.
+  "start_session",
   // Defined only while an integration the person set up is signed out, and only where they
   // can answer the card; the request's wording rarely names sign-in.
   "connect_integration",
@@ -788,6 +790,8 @@ const ALWAYS_MUTATING = new Set([
   "thread_subscribe",
   "thread_unsubscribe",
   "spawn_agent",
+  // Starts a session that may write and run commands: not from plan or analyze modes.
+  "start_session",
   "orchestrate_agents",
   "send_agent_message",
   // Sends to a business agent, which may change the user's account: never in plan/analyze mode.

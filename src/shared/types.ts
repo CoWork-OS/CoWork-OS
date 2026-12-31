@@ -916,6 +916,8 @@ export type EventType =
   // Suggested tasks (propose_task): payload TaskProposalEventPayload
   | "task_proposal_created"
   | "task_proposal_updated"
+  // Child sessions (start_session): payload ChildSessionEventPayload
+  | "child_session_started"
   // Connector screens (MCP Apps): payload ConnectorScreenEventPayload
   | "connector_screen_created"
   | "connector_screen_call" // A screen ran one of its connector's tools (audit only)
@@ -2758,6 +2760,11 @@ export interface AgentConfig {
   sideChatTurnContext?: string;
   /** Set only by the daemon, on the hidden session of a second opinion: what it is about. */
   secondOpinion?: import("./second-opinion").SecondOpinionConfig;
+  /**
+   * Set only by the main process: the session this one was started from (child-sessions.ts).
+   * A link for the UI, not a sub-agent relation (that is Task.parentTaskId).
+   */
+  startedFrom?: import("./child-sessions").StartedFrom;
   /** Set only by the daemon: facts for the model's first turn that the conversation doesn't show. */
   startNote?: string;
   /** Main-process origin for the first provider turn, including while it waits in the queue. */
@@ -5775,6 +5782,8 @@ export interface PlanStep {
   verificationAttempts?: number;
   /** What a verification step found, for the step that writes the final message. */
   checkFindings?: string;
+  /** The session this step started (start_session), which now does the work. */
+  startedSessionId?: string;
 }
 
 export interface Plan {

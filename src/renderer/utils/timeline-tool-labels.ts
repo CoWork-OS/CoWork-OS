@@ -28,6 +28,7 @@ const TOOL_LABELS: Record<string, readonly [running: string, done: string]> = {
   revise_plan: ["Changing the plan", "Changed the plan"],
   request_user_input: ["Asking you a question", "Asked you a question"],
   spawn_agent: ["Starting a subagent", "Started a subagent"],
+  start_session: ["Starting a session", "Started a session"],
   orchestrate_agents: ["Starting subagents", "Started subagents"],
   wait_for_agent: ["Waiting for a subagent", "Heard back from a subagent"],
   list_directory: ["Listing a folder", "Listed a folder"],

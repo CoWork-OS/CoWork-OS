@@ -656,6 +656,11 @@ import { createTimelineEmitter } from "./timeline-emitter";
 import { FinishHookGate } from "./executor-finish-hooks";
 import { LifecycleMutex } from "./executor-lifecycle-mutex";
 import {
+  handedOverStepContract,
+  startedSessionId,
+  withoutHandedOverWork,
+} from "./executor-child-sessions";
+import {
   keepsSubAgentTools,
   requestsSubAgents,
   stepStartsSubAgents,
@@ -712,6 +717,8 @@ import { userTypedWords } from "./user-typed-words";
 import { buildWorkspaceRequest } from "../../shared/build-task";
 import { listAttachedFilePaths } from "./runtime/composer-draft-sent-check";
 import { isTaskPromptFromUser } from "./task-prompt-provenance";
+import { isThirdPartyGatewayTask } from "../gateway/gateway-sender-identity";
+import { canStartSessions } from "../child-sessions/ChildSessionService";
 
 const DEFAULT_FAILOVER_PRIMARY_RETRY_COOLDOWN_MS = 60_000;
 const VALID_LLM_PROVIDER_TYPES = new Set<string>(LLM_PROVIDER_TYPES as readonly string[]);
@@ -7410,6 +7417,7 @@ ${transcript}
     registry.setBotWorksOnSource(() => this.resolveBotWorksOn());
     registry.setExecutionModeSource(() => this.getEffectiveExecutionMode());
     registry.setMentionedSessionSource(() => this.mentionedSessionIds);
+    registry.setPersonRequestSource(() => this.currentPersonRequest());
     registry.setWebSearchDomainPolicy({
       allowedDomains: this.webSearchAllowedDomains,
       blockedDomains: this.webSearchBlockedDomains,
@@ -15274,6 +15282,7 @@ ${transcript}
   }
 
   private resolveStepExecutionContract(step: PlanStep): StepExecutionContract {
+    if (step.startedSessionId) return handedOverStepContract();
     const descriptionRaw = String(step.description || "");
     const description = descriptionRaw.toLowerCase();
     const requiredTools = this.getDeclaredRequiredTools(step);
@@ -17223,7 +17232,7 @@ ${transcript}
     if (activeGoal) contract.requiresVerificationEvidence = false;
     // An agent of a film's crew hands its work over in the channel; others and the person check it.
     if (this.toolRegistry?.hasFilmSeat?.()) contract.requiresVerificationEvidence = false;
-    return this.scopeCompletionContractToWorkerRole(contract);
+    return this.scopeCompletionContractToWorkerRole(withoutHandedOverWork(contract, this.plan));
   }
 
   /**
@@ -21005,6 +21014,15 @@ ${transcript}
             "",
           ]
         : []),
+      ...(canStartSessions(this.task)
+        ? [
+            "NEW SESSIONS (start_session):",
+            "- When the user asks to have work done in a new, separate or child session, chat or thread, call start_session, once per session they asked for. Never answer that you cannot open sessions, and do not do that work here as well.",
+            "- Look things up first only if the new session needs it. Put what it must know from this conversation in context: it sees nothing of it.",
+            "- If they did not ask for a separate session, do the work here.",
+            "",
+          ]
+        : []),
       "HONESTY & UNCERTAINTY:",
       "- State uncertainty explicitly when it matters.",
       "- Never fabricate tool outputs or claim a tool succeeded when it did not.",
@@ -22248,6 +22266,8 @@ ${transcript}
       // these only to the task the person talks to.
       "propose_task",
       "withdraw_task_proposal",
+      // The person can ask for another session in any step; the registry offers it only there.
+      "start_session",
       "list_directory",
       "glob",
       "grep",
@@ -22709,6 +22729,15 @@ ${transcript}
     // An empty string is intentional for an automated follow-up. It must not
     // revive a prior request or turn a teammate's report into an instruction.
     return this.lastUserTypedText ?? this.userAuthoredTaskText ?? "";
+  }
+
+  /** What the person typed or said for this turn; "" when something else started it. */
+  private currentPersonRequest(): string {
+    const typed = this.currentDelegationRequest();
+    if (typed || this.lastUserTypedText !== undefined) return typed;
+    const spoken =
+      this.task.promptProvenance === "user_spoken" && !isThirdPartyGatewayTask(this.task);
+    return spoken ? userTypedWords(this.getContractPrompt()).trim() : "";
   }
 
   private hasExplicitBotTeamDelegationRequest(): boolean {
@@ -37801,7 +37830,6 @@ Return ONLY a JSON object:
       let emptyResponseCount = 0;
       let stepFailed = false; // Track if step failed due to all tools being disabled/erroring
       let lastFailureReason = ""; // Track the reason for failure
-      const stepRequiresArtifactEvidence = stepContract.requiresArtifactEvidence;
       const requiredArtifactExtensions = this.getRequiredArtifactExtensionsForStep(
         stepContract,
         step,
@@ -40449,6 +40477,13 @@ Return ONLY a JSON object:
                           this.recordSubAgentReports(canonicalContentName, content.input, result);
                         }
                         if (toolSucceeded) {
+                          const newSessionId = startedSessionId(canonicalContentName, result);
+                          if (newSessionId) {
+                            this.nativeOutputCheck?.outputs.handOver();
+                            step.startedSessionId = newSessionId;
+                            Object.assign(stepContract, this.resolveStepExecutionContract(step));
+                            requiredArtifactExtensions.length = 0;
+                          }
                           this.toolFailureTracker.recordSuccess(content.name, content.input);
                           this.recordToolUsage(content.name);
                           if (content.name === "Skill") {
@@ -42325,7 +42360,7 @@ Return ONLY a JSON object:
         });
       }
 
-      if (!stepFailed && stepRequiresArtifactEvidence) {
+      if (!stepFailed && stepContract.requiresArtifactEvidence) {
         const artifactContractMode = this.resolveStepArtifactContractMode(step);
         const artifactMissing =
           artifactContractMode === "artifact_write_required"
@@ -47536,6 +47571,7 @@ Return ONLY a JSON object:
                             workbookSort.attemptedWrite = true;
                           }
                           this.taskHadAnyToolSuccess = true;
+                          if (startedSessionId(content.name, result)) outputEvidence.handOver();
                           this.recordToolUsage(content.name);
                           if (content.name === "Skill") {
                             this.consumeResolvedSkillInvocationResult(

@@ -100,6 +100,8 @@ import { promptForText } from "./TextPromptDialog";
 import { titleBeforeAttachedFiles } from "../../shared/attachment-summary";
 import { plainTitle, sessionTitle } from "../../shared/session-title";
 import { isAutomatedTaskLike, isSpeculativeTask } from "../../shared/automated-task-detection";
+import { startedFromOf } from "../../shared/child-sessions";
+import { nestChildSessions } from "../utils/child-session-tree";
 import { VirtualList } from "./VirtualList";
 import { capitalizeSidebarSessionTitle } from "../utils/sidebar-title";
 import {
@@ -1609,6 +1611,11 @@ function SidebarComponent({
     });
   }, []);
 
+  const sidebarSections = useMemo(
+    () => normalizeSidebarSections(workspaceNavSettings),
+    [workspaceNavSettings],
+  );
+
   // Build task tree from flat list
   const taskTree = useMemo(() => {
     const childrenMap = new Map<string, Task[]>();
@@ -1715,8 +1722,15 @@ function SidebarComponent({
     }
 
     const remainingNodes = rootTasks.filter((task) => !consumed.has(task.id)).map(buildNode);
-    return [...groupedNodes, ...remainingNodes].sort(compareTaskTreeNodes);
-  }, [tasks, uiDensity, showFailedSessions, limitWaits]);
+    const nested = nestChildSessions([...groupedNodes, ...remainingNodes], {
+      staysApart: (task) =>
+        Boolean(
+          task.pinned || snoozed.asleep.has(task.id) || sectionOfSession(sidebarSections, task.id),
+        ),
+      canHold: (task) => !snoozed.asleep.has(task.id) && !isAutomatedSession(task),
+    });
+    return nested.sort(compareTaskTreeNodes);
+  }, [tasks, uiDensity, showFailedSessions, limitWaits, snoozed, sidebarSections]);
 
   // Split root tasks into user-created vs automated sessions.
   // Automated sessions (improvement, cron, hook, api, heartbeat) are rendered
@@ -1878,10 +1892,6 @@ function SidebarComponent({
   );
   // The person's own sections take their sessions out of the day and project lists. A session
   // that needs you has already left for the group on top, and comes back to its section after.
-  const sidebarSections = useMemo(
-    () => normalizeSidebarSections(workspaceNavSettings),
-    [workspaceNavSettings],
-  );
   const sectionSplit = useMemo(
     () =>
       splitBySections(
@@ -2284,13 +2294,24 @@ function SidebarComponent({
   // Multi-agent sessions start collapsed: a parent is collapsed the first time it is
   // seen with sub-agents, and the user's expand/collapse choice is kept after that.
   // Ancestors of pinned or selected sessions stay open so those rows remain visible.
+  // Child sessions are the person's own, so they start in view, and a new one opens its parent.
   const seenParentTaskIds = useRef(new Set<string>());
+  const seenChildSessionIds = useRef(new Set<string>());
   const previousSelectedTaskId = useRef<string | null>(null);
   useEffect(() => {
     const parentByTaskId = new Map<string, string>();
     const newParents = new Set<string>();
+    const sessionParents = new Set<string>();
+    const newSessionParents = new Set<string>();
 
     for (const task of tasks) {
+      const startedFrom = startedFromOf(task)?.taskId;
+      if (startedFrom) {
+        parentByTaskId.set(task.id, startedFrom);
+        sessionParents.add(startedFrom);
+        if (!seenChildSessionIds.current.has(task.id)) newSessionParents.add(startedFrom);
+        seenChildSessionIds.current.add(task.id);
+      }
       if (task.parentTaskId) {
         parentByTaskId.set(task.id, task.parentTaskId);
         if (!seenParentTaskIds.current.has(task.parentTaskId)) {
@@ -2300,7 +2321,7 @@ function SidebarComponent({
     }
 
     const collectAncestors = (task: Task, into: Set<string>): void => {
-      let currentParent = task.parentTaskId;
+      let currentParent = parentByTaskId.get(task.id);
       while (currentParent && !into.has(currentParent)) {
         into.add(currentParent);
         currentParent = parentByTaskId.get(currentParent);
@@ -2322,8 +2343,9 @@ function SidebarComponent({
     setCollapsedTasks((prev) => {
       const next = new Set(prev);
       for (const parentId of newParents) {
-        if (!pinnedAncestors.has(parentId)) next.add(parentId);
+        if (!pinnedAncestors.has(parentId) && !sessionParents.has(parentId)) next.add(parentId);
       }
+      for (const parentId of newSessionParents) next.delete(parentId);
       for (const parentId of selectedAncestors) next.delete(parentId);
       return areStringSetsEqual(prev, next) ? prev : next;
     });
@@ -3147,31 +3169,52 @@ function SidebarComponent({
               )}
               {hasChildren &&
                 (() => {
-                  const subagentLabel = `Multi-agent session with ${children.length} sub-agent${
-                    children.length === 1 ? "" : "s"
+                  const sessionCount = children.filter(
+                    (child) => startedFromOf(child.task)?.taskId === task.id,
+                  ).length;
+                  const subagentCount = children.length - sessionCount;
+                  const subagentLabel = `Multi-agent session with ${subagentCount} sub-agent${
+                    subagentCount === 1 ? "" : "s"
                   }`;
+                  const sessionLabel = `${sessionCount} session${
+                    sessionCount === 1 ? "" : "s"
+                  } started from here`;
+                  const label = [sessionCount && sessionLabel, subagentCount && subagentLabel]
+                    .filter(Boolean)
+                    .join(". ");
+                  // Child sessions read as rows of their own; only sub-agents are counted.
+                  const subagentMark = subagentCount > 0 && (
+                    <>
+                      <Users size={12} strokeWidth={2} aria-hidden="true" />
+                      {subagentCount}
+                    </>
+                  );
                   // One compact control marks the session as multi-agent and
                   // expands it; while a search or filter forces the tree open
                   // it is a plain marker.
                   if (hasSessionSearch || hasSessionStateFilter) {
                     return (
-                      <span className="cli-task-subagent-count" title={subagentLabel}>
-                        <Users size={12} strokeWidth={2} aria-hidden="true" />
-                        {children.length}
-                      </span>
+                      subagentMark && (
+                        <span className="cli-task-subagent-count" title={subagentLabel}>
+                          {subagentMark}
+                        </span>
+                      )
                     );
                   }
                   return (
                     <button
                       type="button"
-                      className="cli-task-subagent-count cli-subagent-toggle"
+                      className={`cli-task-subagent-count cli-subagent-toggle${
+                        subagentMark ? "" : " sessions-only"
+                      }`}
                       onClick={(e) => toggleCollapse(e, task.id)}
                       aria-expanded={!isCollapsed}
-                      aria-label={`${isCollapsed ? "Show" : "Hide"} subagents. ${subagentLabel}`}
-                      title={`${subagentLabel}. ${isCollapsed ? "Expand" : "Collapse"}`}
+                      aria-label={`${isCollapsed ? "Show" : "Hide"} ${
+                        sessionCount ? "sessions" : "subagents"
+                      }. ${label}`}
+                      title={`${label}. ${isCollapsed ? "Expand" : "Collapse"}`}
                     >
-                      <Users size={12} strokeWidth={2} aria-hidden="true" />
-                      {children.length}
+                      {subagentMark}
                       <ChevronRight
                         className="cli-subagent-toggle-chevron"
                         size={11}

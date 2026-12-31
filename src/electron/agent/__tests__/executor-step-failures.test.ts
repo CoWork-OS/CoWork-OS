@@ -13939,3 +13939,42 @@ describe("a step that needs the result of a sub-agent it started", () => {
     expect(String(step.error)).toContain("gpu_preview");
   });
 });
+
+describe("a step that starts a session for its work", () => {
+  const description = "Open a new session that writes the comparison table to venues.md";
+  const run = async (result: Record<string, Any>) => {
+    const executor = createExecutorWithStubs(
+      [
+        toolUseResponse("start_session", { title: "Venues", task: "Write the table" }),
+        textResponse("I started a session that writes the table."),
+      ],
+      { start_session: result },
+    );
+    executor.task.prompt = "Open a new session and write a comparison table to venues.md.";
+    executor.getAvailableTools = vi.fn().mockReturnValue([
+      { name: "start_session", description: "", input_schema: { type: "object", properties: {} } },
+      { name: "write_file", description: "", input_schema: { type: "object", properties: {} } },
+    ]);
+    const step: Any = { id: "1", description, status: "pending" };
+    executor.plan = { description: "Plan", steps: [step] };
+    expect(executor.resolveStepExecutionContract(step).requiresMutation).toBe(true);
+    await executor.executeStep(step);
+    return { executor, step };
+  };
+
+  it("is done without writing the file here", async () => {
+    const { executor, step } = await run({ success: true, started: true, session_id: "child-1" });
+    expect(step).toMatchObject({ status: "completed", startedSessionId: "child-1" });
+    expect(executor.buildCompletionContract()).toMatchObject({
+      requiresArtifactEvidence: false,
+      requiredArtifactExtensions: [],
+    });
+  });
+
+  it("still owes the file when no session was started", async () => {
+    const { executor, step } = await run({ success: true, started: false, note: "Not allowed" });
+    expect(step.status).toBe("failed");
+    expect(step.startedSessionId).toBeUndefined();
+    expect(executor.buildCompletionContract().requiresArtifactEvidence).toBe(true);
+  });
+});

@@ -33,7 +33,7 @@ export function WatchdogSettingsSection() {
     return () => {
       cancelled = true;
     };
-  }, [api, supported]);
+  }, [api, supported, t]);
 
   if (!supported) return null;
 
@@ -56,7 +56,7 @@ export function WatchdogSettingsSection() {
     <div className="settings-section">
       <h3>{t("progressWatchdog")}</h3>
       <p className="settings-description">
-        {t("progressWatchdogHint", { minutes: settings?.intervalMinutes ?? 5 })}
+        {t("progressWatchdogHint", { count: settings?.intervalMinutes ?? 5 })}
       </p>
 
       {settings && (

@@ -1,6 +1,6 @@
 # Public Adoption Stats
 
-Generated at: 2026-12-30T10:40:41.167Z
+Generated at: 2026-12-31T01:31:56.568Z
 
 These numbers are acquisition and download-intent signals for CoWork OS. They do **not** measure active users, first launch, successful task completion, model configuration, retention, prompts, files, emails, or any in-app content.
 
@@ -8,15 +8,15 @@ These numbers are acquisition and download-intent signals for CoWork OS. They do
 
 | Metric | Value |
 |---|---:|
-| GitHub stars | 593 |
-| GitHub forks | 135 |
+| GitHub stars | 594 |
+| GitHub forks | 141 |
 | GitHub watchers | 3 |
-| GitHub open issues | 25 |
-| Latest release | v0.5.66 |
-| Latest release date | 2026-12-23 |
-| Installer/server downloads, lifetime | 12,845 |
-| Installer/server downloads, since previous snapshot | 73 |
-| npm latest version | 0.5.66 |
+| GitHub open issues | 39 |
+| Latest release | v0.5.70 |
+| Latest release date | 2026-12-31 |
+| Installer/server downloads, lifetime | 12,910 |
+| Installer/server downloads, since previous snapshot | 41 |
+| npm latest version | 0.5.70 |
 | npm downloads, last day | 187 |
 | npm downloads, last week | 1,163 |
 | npm downloads, last month | 2,791 |
@@ -28,34 +28,35 @@ These numbers are acquisition and download-intent signals for CoWork OS. They do
 
 | Platform | Lifetime downloads | Delta |
 |---|---:|---:|
-| macos | 9,050 | +19 |
-| server | 454 | +9 |
-| windows | 3,341 | +45 |
+| linux | 4 | n/a |
+| macos | 9,071 | +17 |
+| server | 468 | +2 |
+| windows | 3,367 | +22 |
 
 ## Recent Release Assets
 
 | Release | Asset | Platform | Downloads | Delta |
 |---|---|---|---:|---:|
-| v0.5.66 | CoWork-OS-0.5.66-arm64-mac.zip | macos | 99 | +8 |
-| v0.5.66 | CoWork-OS-0.5.66-arm64.dmg | macos | 63 | +6 |
-| v0.5.66 | cowork-os-cli-linux-x64-v0.5.66.tar.gz | server | 15 | +1 |
-| v0.5.66 | cowork-os-server-linux-x64-v0.5.66.tar.gz | server | 13 | +2 |
-| v0.5.66 | CoWork-OS-Setup-0.5.66.exe | windows | 371 | +41 |
-| v0.5.66 | registry-packages-0.5.66-0530688913056209b97e614921f814d71f317678.tar.gz | server | 17 | +3 |
+| v0.5.70 | cowork-os_0.5.70_amd64.deb | linux | 2 | n/a |
+| v0.5.70 | CoWork-OS-0.5.70-arm64-mac.zip | macos | 2 | n/a |
+| v0.5.70 | CoWork-OS-0.5.70-arm64.dmg | macos | 2 | n/a |
+| v0.5.70 | cowork-os-0.5.70.x86_64.rpm | linux | 2 | n/a |
+| v0.5.70 | cowork-os-cli-linux-x64-v0.5.70.tar.gz | server | 2 | n/a |
+| v0.5.70 | cowork-os-server-linux-x64-v0.5.70.tar.gz | server | 2 | n/a |
+| v0.5.70 | CoWork-OS-Setup-0.5.70.exe | windows | 4 | n/a |
+| v0.5.70 | registry-packages-0.5.70-07fc5f223c4b00345723cd5d12f05e2268b604e0.tar.gz | server | 8 | n/a |
+| v0.5.66 | CoWork-OS-0.5.66-arm64-mac.zip | macos | 109 | +10 |
+| v0.5.66 | CoWork-OS-0.5.66-arm64.dmg | macos | 70 | +7 |
+| v0.5.66 | cowork-os-cli-linux-x64-v0.5.66.tar.gz | server | 15 | +0 |
+| v0.5.66 | cowork-os-server-linux-x64-v0.5.66.tar.gz | server | 14 | +1 |
+| v0.5.66 | CoWork-OS-Setup-0.5.66.exe | windows | 393 | +22 |
+| v0.5.66 | registry-packages-0.5.66-0530688913056209b97e614921f814d71f317678.tar.gz | server | 17 | +0 |
 | v0.5.65 | CoWork-OS-0.5.65-arm64-mac.zip | macos | 6 | +0 |
 | v0.5.65 | CoWork-OS-0.5.65-arm64.dmg | macos | 4 | +0 |
 | v0.5.65 | cowork-os-cli-linux-x64-v0.5.65.tar.gz | server | 4 | +0 |
 | v0.5.65 | cowork-os-server-linux-x64-v0.5.65.tar.gz | server | 2 | +0 |
 | v0.5.65 | CoWork-OS-Setup-0.5.65.exe | windows | 54 | +0 |
 | v0.5.65 | registry-packages-0.5.65-c474e3ba438b793bb6db7778203f2367e1efb653.tar.gz | server | 9 | +0 |
-| v0.5.64 | CoWork-OS-0.5.64-arm64-mac.zip | macos | 5,985 | +0 |
-| v0.5.64 | CoWork-OS-0.5.64-arm64.dmg | macos | 215 | +2 |
-| v0.5.64 | cowork-os-server-linux-x64-v0.5.64.tar.gz | server | 52 | +0 |
-| v0.5.64 | CoWork-OS-Setup-0.5.64.exe | windows | 837 | +1 |
-| v0.5.64 | registry-packages-0.5.64-2cab177538bedd99903418b4db97c3e3db573fb1.tar.gz | server | 34 | +0 |
-| v0.5.63 | CoWork-OS-0.5.63-arm64-mac.zip | macos | 655 | +0 |
-| v0.5.63 | CoWork-OS-0.5.63-arm64.dmg | macos | 154 | +1 |
-| v0.5.63 | cowork-os-server-linux-x64-v0.5.63.tar.gz | server | 38 | +1 |
 
 ## Top GitHub Referrers
 

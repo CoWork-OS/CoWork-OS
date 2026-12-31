@@ -107,6 +107,14 @@ describe("Linux desktop state", () => {
     expect(client.stop).toHaveBeenCalled();
   });
 
+  it("answers two questions at once with one check", async () => {
+    const { provider, client, sent } = setup();
+    const both = await Promise.all([provider.getDesktopState(), provider.getDesktopState()]);
+    expect(both.map(({ kind }) => kind)).toEqual(["ready", "ready"]);
+    expect(sent("health_report")).toHaveLength(1);
+    expect(client.stop).toHaveBeenCalledTimes(1);
+  });
+
   it("starts nothing without a desktop", async () => {
     const { provider, client } = setup({}, {});
     await expect(provider.ensureReadyWithInteractivePermissions()).rejects.toThrow(
@@ -213,6 +221,32 @@ describe("Linux actions on X11", () => {
     await expect(provider.click(WINDOW, { x: 5, y: 6 }, LEFT, "background")).rejects.toThrow(
       /no effect/,
     );
+  });
+
+  it("takes no picture between looking at a window and acting in it", async () => {
+    const { provider, call } = setup();
+    await Promise.all([
+      provider.click(WINDOW, { x: 5, y: 5 }, LEFT, "background"),
+      provider.screenshot(7),
+    ]);
+    const steps = call.mock.calls.map(([tool]) => tool);
+    expect(steps.filter((tool) => ["get_window_state", "click"].includes(tool))).toEqual([
+      "get_window_state",
+      "click",
+      "get_window_state",
+    ]);
+  });
+
+  it("drops what was waiting when computer use stops", async () => {
+    const { provider, sent } = setup();
+    const first = provider.click(WINDOW, { x: 5, y: 5 }, LEFT, "background");
+    const waiting = provider.press(WINDOW, { key: "enter", modifiers: [] }, "background");
+    const dropped = expect(waiting).rejects.toThrow(/stopped/);
+    await Promise.resolve();
+    provider.stop();
+    await first.catch(() => undefined);
+    await dropped;
+    expect(sent("press_key")).toEqual([]);
   });
 
   it("tells a background refusal from other refusals, in its own words", async () => {
@@ -350,6 +384,27 @@ describe("typing on Linux", () => {
         ),
       });
       await expect(provider.type(WINDOW, "hunter2", delivery)).rejects.toThrow(/password/);
+      expect(sent("type_text")).toEqual([]);
+    },
+  );
+
+  it.each(["background", "foreground"] as const)(
+    "types nothing in the %s when a password field may have the focus",
+    async (delivery) => {
+      const { provider, sent } = setup({
+        get_window_state: ok(
+          {
+            screenshot_width: 400,
+            screenshot_height: 300,
+            elements: [
+              element("name", "entry", [10, 10, 200, 30]),
+              element("secret", "password text", [10, 50, 200, 30]),
+            ],
+          },
+          PNG,
+        ),
+      });
+      await expect(provider.type(WINDOW, "hunter2", delivery)).rejects.toThrow(/password field/);
       expect(sent("type_text")).toEqual([]);
     },
   );

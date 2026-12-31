@@ -3,6 +3,7 @@ import {
   LinuxBackgroundRefusedError,
   LinuxDesktopProvider,
 } from "../../../computer-use/linux/provider";
+import { HelperCommandError } from "../../../computer-use/helper-runtime";
 import type { LinuxAppIdentity } from "../../../computer-use/linux/app-identity";
 import { setComputerUseProviderFactoryForTesting } from "../../../computer-use/provider";
 import { ComputerUseSessionManager } from "../../../computer-use/session-manager";
@@ -316,6 +317,19 @@ describe("computer use on Linux: actions", () => {
     await expect(tools.pressKeys(["enter"])).rejects.toThrow(/Nothing was done.*Wayland/);
     expect(provider.bringToFront).not.toHaveBeenCalled();
     expect(cards()).toEqual([expect.objectContaining({ level: "background" })]);
+  });
+
+  it("asks nothing more when an action closed the window, and doesn't say it wasn't done", async () => {
+    setMode("ask_visible");
+    const { provider } = makeDesktop();
+    const { tools, cards } = makeTools();
+    await tools.screenshot();
+    provider.screenshot = vi.fn(async () => {
+      throw new HelperCommandError("The desktop refused this and did nothing.", "window_not_found");
+    });
+    await expect(tools.click(10, 10)).rejects.toThrow(/took this action.*Don't repeat/);
+    expect(provider.screenshot).toHaveBeenCalledTimes(1);
+    expect(cards()).toHaveLength(1);
   });
 
   it("stops between two steps when the person stops the session", async () => {

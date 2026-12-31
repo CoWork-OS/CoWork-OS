@@ -19,7 +19,10 @@ import {
   type LinuxWindow,
 } from "../../computer-use/linux/provider";
 import { ComputerUseSessionManager } from "../../computer-use/session-manager";
+import { createLogger } from "../../utils/logger";
 import type { AgentDaemon } from "../daemon";
+
+const log = createLogger("LinuxComputerUse");
 
 /** Time for an app to draw the result before its picture is taken. */
 const REDRAW_MS = 150;
@@ -205,7 +208,15 @@ export class LinuxComputerUseActions<
       }
       this.assertStillActive();
       await sleep(REDRAW_MS);
-      const result = await host.capture(assertAllowed, toolName);
+      const result = await host.capture(assertAllowed, toolName).catch((error: unknown) => {
+        this.assertStillActive();
+        assertAllowed();
+        // The picture's own error can say that nothing was done, which is only true of the picture.
+        log.warn(`No picture after ${toolName}:`, error);
+        throw new Error(
+          `${effect === "field_chosen" ? "The text field is chosen" : "The desktop took this action"}, but there is no picture of the window afterwards. It may have closed. Don't repeat the action; call screenshot() to choose a window.`,
+        );
+      });
       let note = "";
       if (effect === "field_chosen") {
         note =

@@ -64,6 +64,15 @@ function open(command, ...args) {
   return app;
 }
 
+/** Runs xdotool on the window an app shows, not on the hidden ones it also has. */
+const onWindow = (name, ...action) =>
+  execFileSync("xdotool", ["search", "--onlyvisible", "--class", name, ...action]);
+/** Puts an app's window at a place on the X11 screen and in front of the others. */
+function place(name, x, y) {
+  onWindow(name, "windowmove", String(x), String(y));
+  onWindow(name, "windowactivate");
+}
+
 const provider = LinuxDesktopProvider.getInstance();
 const sessions = ComputerUseSessionManager.getInstance();
 const tools = new ComputerUseTools(
@@ -87,7 +96,7 @@ async function checkBoth() {
     "a click changes the calculator, and says it isn't confirmed",
     seven.result?.imageBase64 !== calculator.result?.imageBase64 &&
       /didn't confirm/.test(seven.result?.note ?? ""),
-    seven.error,
+    seven.error || seven.result?.note,
   );
   check("the app was asked about once", cards.length === 1, JSON.stringify(cards));
 
@@ -96,7 +105,11 @@ async function checkBoth() {
   check("a click chooses the text", /is chosen/.test(field.result?.note ?? ""), field.error);
   const typed = await attempt(() => tools.typeText("CoWork OS was here. "));
   savePicture("editor", typed.result);
-  check("text is typed in the background", typed.result && !typed.result.note, typed.error);
+  check(
+    "text is typed in the background",
+    typed.result && !typed.result.note,
+    typed.error || typed.result?.note,
+  );
   const key = await attempt(() => tools.pressKeys(["ctrl", "s"]));
   check("a refused key is not called done", /Nothing was done/.test(key.error), key.error);
   const closed = await attempt(() => tools.pressKeys(["alt", "F4"]));
@@ -147,8 +160,8 @@ async function checkX11() {
   check("the password manager has a warning", cards.at(-1).sensitive === "passwords");
   answer = true;
 
-  execFileSync("xdotool", ["search", "--name", "galculator", "windowminimize"]);
-  await sleep(400);
+  onWindow("galculator", "windowminimize");
+  await sleep(800);
   mode = "background";
   const hidden = await attempt(() => tools.screenshot({ app: "galculator" }));
   check("a minimized window is explained", /minimized/.test(hidden.error), hidden.error);
@@ -207,6 +220,12 @@ async function main() {
     open("xterm");
   }
   await sleep(4_000);
+  if (!wayland) {
+    // Without a compositor a covered window has black parts, and the windows open in any order.
+    place("mousepad", 0, 0);
+    place("galculator", 900, 0);
+    await sleep(500);
+  }
   await checkBoth();
   await (wayland ? checkWayland() : checkX11());
   sessions.endSessionIfOwner(TASK);

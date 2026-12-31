@@ -55,7 +55,7 @@ const SESSION_NAMES: Record<LinuxDesktopState["session"], string> = {
 /** What computer use can do on this Linux desktop, and what to do when it can't. */
 export function LinuxDesktopCards({ state }: { state: LinuxDesktopState }) {
   return (
-    <div className="computer-use-status-grid">
+    <div className="computer-use-status-grid computer-use-linux-desktop">
       <div className="computer-use-status-card computer-use-status-card-wide" role="status">
         <div className="computer-use-status-title">Apps on this computer</div>
         <div className={`computer-use-status-value ${state.kind === "ready" ? "ok" : "bad"}`}>

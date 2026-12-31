@@ -606,6 +606,8 @@ export class ComputerUseTools {
         const message = error instanceof Error ? error.message : String(error);
         if (
           attempt > 0 ||
+          // Linux brings a window to the front in its own steps, before the picture.
+          this.provider instanceof LinuxDesktopProvider ||
           (!isRecoverableScreenshotError(error) && !/audio\/video capture failure/i.test(message))
         ) {
           throw error;

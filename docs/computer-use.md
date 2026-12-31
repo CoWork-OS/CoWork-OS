@@ -209,13 +209,14 @@ CoWork OS asks before it looks at an app for the first time in a task, and then 
 | Buttons, menus and check boxes | Yes | Those the app offers to accessibility tools |
 | Type into text fields | Yes | Yes, the same way |
 | Keys, scrolling, dragging, right-click, double-click | Yes, in many apps only with your keyboard and mouse | No |
-| **Esc** stops the agent | Yes | No: use **Stop** in the session. Your keyboard and mouse are never used there |
+| **Esc** stops the agent | Yes, unless the setting is **Background only** | No |
 
 - **Nothing is called done without a sign of it.** The driver reports whether an action was refused, sent or confirmed. A refused one is an error. For one that was only sent, the agent is told to check the new picture first.
 - **Covered windows.** GNOME, KDE and most other desktops show the agent the whole window, also behind others. A desktop without a compositor, such as plain Openbox or i3, shows covered parts as black, and the agent is told so.
 - **Never sent:** combinations that close or switch windows or that desktops keep for themselves: everything with the Super key, everything with `Ctrl+Alt`, `Alt` with a function key, `Alt+Tab` and `Ctrl+Q`.
+- **Stop** in the session always works. **Esc** does too when the agent may use your keyboard and mouse. With **Background only**, which is the default, and on Wayland it never uses them, so Esc stays yours.
 - **Stopping** ends typing in the background at once. With your keyboard, up to 40 characters that are already on their way still arrive.
-- **Password fields** are never typed into. Enter those yourself.
+- **Password fields** are never typed into when the app marks them as such, as most do. Enter those yourself.
 - **Always allow** is offered only for apps with an entry in the app menu that the system installed and only an administrator can change: packages, Flatpak apps installed for all users, and snaps. Programs and Flatpak apps in your own folders, scripts, apps that run in Python or another interpreter, and password managers, terminals, code editors, file managers and settings apps are asked about in each task.
 - The driver is [Cua Driver](https://github.com/trycua/cua) (MIT licence), at a fixed version. CoWork OS checks its SHA-256 before each start, runs it only while a task uses computer use, and talks to it directly, without a network port. Its telemetry is off.
 
@@ -226,7 +227,7 @@ Tried with a text editor, a calculator, a password manager, a terminal and forms
 Computer use runs under a **single global session** on the machine:
 
 - Only **one** computer-use session is active at a time; starting control for a new task coordinates with the session manager.
-- **Esc** aborts the active computer-use session so you can interrupt quickly without hunting in the UI. It does not work in a Wayland session; use **Stop** there.
+- **Esc** aborts the active computer-use session so you can interrupt quickly without hunting in the UI. With **Background only** and in a Wayland session Esc stays with the app you are using; use **Stop** there.
 - **Sequential execution** and a **shortcut guard** reduce the chance of overlapping actions or global hotkeys firing at the wrong time during automation.
 
 The session is torn down when the task finishes or the session ends cleanly after abort.

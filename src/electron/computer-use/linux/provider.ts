@@ -278,6 +278,10 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
   /** The text field each window was last clicked in, for typing without the keyboard. */
   private readonly chosenText = new Map<number, LinuxPoint>();
   private readonly pids = new Map<number, number>();
+  /** A check of the desktop that is still running, for everyone who asks meanwhile. */
+  private checking: Promise<LinuxDesktopState> | null = null;
+  private turn: Promise<unknown> = Promise.resolve();
+  private stops = 0;
 
   constructor(
     private readonly client: LinuxDriverClientLike = new LinuxDriverClient(),
@@ -302,6 +306,13 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
 
   /** Checks the desktop. The driver is stopped again when no task is using it. */
   async getDesktopState(): Promise<LinuxDesktopState> {
+    this.checking ??= this.checkDesktop().finally(() => {
+      this.checking = null;
+    });
+    return await this.checking;
+  }
+
+  private async checkDesktop(): Promise<LinuxDesktopState> {
     const { session } = this;
     if (session === "none") return NO_DESKTOP;
     const wasRunning = this.client.isRunning();
@@ -353,10 +364,27 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
   }
 
   stop(): void {
+    this.stops += 1;
     this.state = null;
     this.chosenText.clear();
     this.pids.clear();
     this.client.stop();
+  }
+
+  /**
+   * One picture or action at a time. Reading a window makes the driver forget the controls it
+   * named before, so the live view must not read it between an action's look and its click.
+   */
+  private async inTurn<T>(run: () => Promise<T>): Promise<T> {
+    const { stops } = this;
+    const mine = this.turn.then(async () => {
+      if (stops !== this.stops) {
+        throw new HelperCommandError("Computer use was stopped.", "computer_use_stopped");
+      }
+      return await run();
+    });
+    this.turn = mine.catch(() => undefined);
+    return await mine;
   }
 
   private async call(tool: string, args: Json, cutShort = false): Promise<DriverResult> {
@@ -494,7 +522,7 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
     if (pid === undefined) {
       throw new HelperCommandError("The window is no longer open.", "window_closed");
     }
-    const { image, width, height, problem } = await this.view({ pid, windowId });
+    const { image, width, height, problem } = await this.inTurn(() => this.view({ pid, windowId }));
     if (!image || width <= 0 || height <= 0) {
       throw new HelperCommandError(
         `The desktop gave no picture of this window${problem ? ` (${problem})` : ""}. It may be minimized or closed.`,
@@ -606,34 +634,36 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
     },
     delivery: LinuxDelivery,
   ): Promise<LinuxActionEffect> {
-    this.assertPossible(delivery);
-    const view = await this.fresh(window, options.size);
-    const control = elementAt(view.elements, point);
-    const plain = options.button === "left" && options.count === 1;
-    if (plain && isText(control)) this.chosenText.set(window.windowId, point);
-    else this.chosenText.delete(window.windowId);
-    // An accessibility click on a field can mean "Enter", which would send a form. Typing
-    // addresses the field itself, so in the background choosing it is enough.
-    if (plain && isText(control) && delivery === "background") {
-      throw new LinuxBackgroundRefusedError("a text field needs the pointer to be clicked", true);
-    }
-    if (this.session === "wayland") {
-      if (!plain || !control?.enabled || control.actions.length === 0) {
-        throw new HelperCommandError(`Nothing was done. ${WAYLAND_LIMIT}`, "wayland_unavailable");
+    return await this.inTurn(async () => {
+      this.assertPossible(delivery);
+      const view = await this.fresh(window, options.size);
+      const control = elementAt(view.elements, point);
+      const plain = options.button === "left" && options.count === 1;
+      if (plain && isText(control)) this.chosenText.set(window.windowId, point);
+      else this.chosenText.delete(window.windowId);
+      // An accessibility click on a field can mean "Enter", which would send a form. Typing
+      // addresses the field itself, so in the background choosing it is enough.
+      if (plain && isText(control) && delivery === "background") {
+        throw new LinuxBackgroundRefusedError("a text field needs the pointer to be clicked", true);
+      }
+      if (this.session === "wayland") {
+        if (!plain || !control?.enabled || control.actions.length === 0) {
+          throw new HelperCommandError(`Nothing was done. ${WAYLAND_LIMIT}`, "wayland_unavailable");
+        }
+        return await this.act("click", {
+          ...this.target(window),
+          element_token: control.token,
+          delivery_mode: "background",
+        });
       }
       return await this.act("click", {
         ...this.target(window),
-        element_token: control.token,
-        delivery_mode: "background",
+        x: point.x,
+        y: point.y,
+        button: options.button,
+        count: options.count,
+        delivery_mode: delivery,
       });
-    }
-    return await this.act("click", {
-      ...this.target(window),
-      x: point.x,
-      y: point.y,
-      button: options.button,
-      count: options.count,
-      delivery_mode: delivery,
     });
   }
 
@@ -643,13 +673,15 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
     size: { width: number; height: number },
     delivery: LinuxDelivery,
   ): Promise<LinuxActionEffect> {
-    this.assertPossible(delivery);
-    await this.fresh(window, size);
-    return await this.act("hover", {
-      ...this.target(window),
-      x: point.x,
-      y: point.y,
-      delivery_mode: delivery,
+    return await this.inTurn(async () => {
+      this.assertPossible(delivery);
+      await this.fresh(window, size);
+      return await this.act("hover", {
+        ...this.target(window),
+        x: point.x,
+        y: point.y,
+        delivery_mode: delivery,
+      });
     });
   }
 
@@ -659,12 +691,14 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
     size: { width: number; height: number },
     delivery: LinuxDelivery,
   ): Promise<LinuxActionEffect> {
-    this.assertPossible(delivery);
-    await this.fresh(window, size);
-    return await this.act("drag", {
-      ...this.target(window),
-      path: points.map((point) => [point.x, point.y]),
-      delivery_mode: delivery,
+    return await this.inTurn(async () => {
+      this.assertPossible(delivery);
+      await this.fresh(window, size);
+      return await this.act("drag", {
+        ...this.target(window),
+        path: points.map((point) => [point.x, point.y]),
+        delivery_mode: delivery,
+      });
     });
   }
 
@@ -674,40 +708,42 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
     size: { width: number; height: number },
     delivery: LinuxDelivery,
   ): Promise<LinuxActionEffect> {
-    this.assertPossible(delivery);
-    const lines = Math.abs(at.scrollX) + Math.abs(at.scrollY);
-    if (lines === 0 || lines > MAX_SCROLL_LINES) {
-      throw new HelperCommandError(
-        `Nothing was scrolled. Scroll between 1 and ${MAX_SCROLL_LINES} lines at a time.`,
-        "invalid_scroll",
-      );
-    }
-    await this.fresh(window, size);
-    const pieces: Parameters<typeof this.inPieces>[0] = [];
-    let done = 0;
-    for (const [delta, forward, back] of [
-      [at.scrollY, "down", "up"],
-      [at.scrollX, "right", "left"],
-    ] as const) {
-      for (let left = Math.abs(delta); left > 0; left -= SCROLL_PIECE) {
-        const amount = Math.min(SCROLL_PIECE, left);
-        pieces.push({
-          tool: "scroll",
-          args: {
-            ...this.target(window),
-            x: at.x,
-            y: at.y,
-            direction: delta > 0 ? forward : back,
-            amount,
-            by: "line",
-            delivery_mode: delivery,
-          },
-          doneBefore: `${done} of ${lines} lines were scrolled`,
-        });
-        done += amount;
+    return await this.inTurn(async () => {
+      this.assertPossible(delivery);
+      const lines = Math.abs(at.scrollX) + Math.abs(at.scrollY);
+      if (lines === 0 || lines > MAX_SCROLL_LINES) {
+        throw new HelperCommandError(
+          `Nothing was scrolled. Scroll between 1 and ${MAX_SCROLL_LINES} lines at a time.`,
+          "invalid_scroll",
+        );
       }
-    }
-    return await this.inPieces(pieces);
+      await this.fresh(window, size);
+      const pieces: Parameters<typeof this.inPieces>[0] = [];
+      let done = 0;
+      for (const [delta, forward, back] of [
+        [at.scrollY, "down", "up"],
+        [at.scrollX, "right", "left"],
+      ] as const) {
+        for (let left = Math.abs(delta); left > 0; left -= SCROLL_PIECE) {
+          const amount = Math.min(SCROLL_PIECE, left);
+          pieces.push({
+            tool: "scroll",
+            args: {
+              ...this.target(window),
+              x: at.x,
+              y: at.y,
+              direction: delta > 0 ? forward : back,
+              amount,
+              by: "line",
+              delivery_mode: delivery,
+            },
+            doneBefore: `${done} of ${lines} lines were scrolled`,
+          });
+          done += amount;
+        }
+      }
+      return await this.inPieces(pieces);
+    });
   }
 
   async type(
@@ -715,62 +751,70 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
     text: string,
     delivery: LinuxDelivery,
   ): Promise<LinuxActionEffect> {
-    this.assertPossible(delivery);
-    const { elements } = await this.fresh(window);
-    const fields = elements.filter(isText);
-    const point = this.chosenText.get(window.windowId);
-    const under = point && elementAt(elements, point);
-    const chosen = isText(under) ? under : undefined;
-    if (point && !chosen) {
-      this.chosenText.delete(window.windowId);
-      throw new HelperCommandError(
-        "The text field that was clicked is no longer there, so nothing was typed. Take a new screenshot.",
-        "stale_snapshot",
-      );
-    }
-    const field =
-      chosen ??
-      fields.find((element) => element.focused) ??
-      (fields.length === 1 ? fields[0] : undefined);
-    if (field && PASSWORD_ROLE.test(field.role)) {
-      throw new HelperCommandError(
-        "CoWork OS doesn't type into password fields. Ask the person to enter it.",
-        "secure_field",
-      );
-    }
-    if (delivery === "background") {
-      const args = {
-        ...this.target(window),
-        text,
-        ...(field ? { element_token: field.token } : {}),
-        delivery_mode: delivery,
-      };
-      return await this.act("type_text", args, true);
-    }
-    if (point && chosen && !chosen.focused) {
-      await this.act("click", {
-        ...this.target(window),
-        x: point.x,
-        y: point.y,
-        button: "left",
-        count: 1,
-        delivery_mode: "foreground",
-      });
-    }
-    const letters = Array.from(text);
-    const pieces: Parameters<typeof this.inPieces>[0] = [];
-    for (let at = 0; at < letters.length; at += FOREGROUND_TEXT_PIECE) {
-      pieces.push({
-        tool: "type_text",
-        args: {
+    return await this.inTurn(async () => {
+      this.assertPossible(delivery);
+      const { elements } = await this.fresh(window);
+      const fields = elements.filter(isText);
+      const point = this.chosenText.get(window.windowId);
+      const under = point && elementAt(elements, point);
+      const chosen = isText(under) ? under : undefined;
+      if (point && !chosen) {
+        this.chosenText.delete(window.windowId);
+        throw new HelperCommandError(
+          "The text field that was clicked is no longer there, so nothing was typed. Take a new screenshot.",
+          "stale_snapshot",
+        );
+      }
+      const field =
+        chosen ??
+        fields.find((element) => element.focused) ??
+        (fields.length === 1 ? fields[0] : undefined);
+      if (field && PASSWORD_ROLE.test(field.role)) {
+        throw new HelperCommandError(
+          "CoWork OS doesn't type into password fields. Ask the person to enter it.",
+          "secure_field",
+        );
+      }
+      if (!field && elements.some(({ enabled, role }) => enabled && PASSWORD_ROLE.test(role))) {
+        throw new HelperCommandError(
+          "This window has a password field and doesn't say which field is chosen, so nothing was typed. Click the text field first.",
+          "secure_field",
+        );
+      }
+      if (delivery === "background") {
+        const args = {
           ...this.target(window),
-          text: letters.slice(at, at + FOREGROUND_TEXT_PIECE).join(""),
+          text,
+          ...(field ? { element_token: field.token } : {}),
           delivery_mode: delivery,
-        },
-        doneBefore: `the first ${at} of ${letters.length} characters were typed`,
-      });
-    }
-    return await this.inPieces(pieces);
+        };
+        return await this.act("type_text", args, true);
+      }
+      if (point && chosen && !chosen.focused) {
+        await this.act("click", {
+          ...this.target(window),
+          x: point.x,
+          y: point.y,
+          button: "left",
+          count: 1,
+          delivery_mode: "foreground",
+        });
+      }
+      const letters = Array.from(text);
+      const pieces: Parameters<typeof this.inPieces>[0] = [];
+      for (let at = 0; at < letters.length; at += FOREGROUND_TEXT_PIECE) {
+        pieces.push({
+          tool: "type_text",
+          args: {
+            ...this.target(window),
+            text: letters.slice(at, at + FOREGROUND_TEXT_PIECE).join(""),
+            delivery_mode: delivery,
+          },
+          doneBefore: `the first ${at} of ${letters.length} characters were typed`,
+        });
+      }
+      return await this.inPieces(pieces);
+    });
   }
 
   async press(
@@ -778,13 +822,15 @@ export class LinuxDesktopProvider implements ComputerUseProvider {
     combo: LinuxKeyCombo,
     delivery: LinuxDelivery,
   ): Promise<LinuxActionEffect> {
-    this.assertPossible(delivery);
-    await this.fresh(window);
-    return await this.act("press_key", {
-      ...this.target(window),
-      key: combo.key,
-      ...(combo.modifiers.length > 0 ? { modifiers: combo.modifiers } : {}),
-      delivery_mode: delivery,
+    return await this.inTurn(async () => {
+      this.assertPossible(delivery);
+      await this.fresh(window);
+      return await this.act("press_key", {
+        ...this.target(window),
+        key: combo.key,
+        ...(combo.modifiers.length > 0 ? { modifiers: combo.modifiers } : {}),
+        delivery_mode: delivery,
+      });
     });
   }
 

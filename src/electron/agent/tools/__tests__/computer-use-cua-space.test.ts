@@ -102,6 +102,7 @@ describe("ComputerUseTools with a Cua Space backend", () => {
     expect(callTool).toHaveBeenCalledWith("press_key", {
       key: "return",
       target: { kind: "window", pid: 42, window_id: 8 },
+      delivery_mode: "foreground",
     });
   });
 

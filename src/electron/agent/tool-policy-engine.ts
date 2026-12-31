@@ -17,6 +17,7 @@ import { isCanonicalWriteToolName, isMemoryWriteToolName } from "./tool-semantic
 import { MEETING_ARTIFACT_TOOLS, hasMeetingArtifactIntent } from "./meeting-tool-intent";
 import { CREDENTIAL_REQUEST_TOOL, hasCredentialIntent } from "./credential-tool-intent";
 import { hasGpuMachineIntent } from "./gpu-tool-intent";
+import { asksForLinuxApp } from "./linux-app-intent";
 import { isGpuToolName } from "../../shared/gpu-machines";
 import { STUDIO_TOOL_NAMES } from "../studio/tools";
 import { isVisualAnalysisTool } from "../../shared/visual-consent";
@@ -327,21 +328,6 @@ const AMBIGUOUS_APP_REFERENCE_PATTERN = new RegExp(
   ].join("|"),
   "i",
 );
-/** Read only on Linux, so these names change nothing on macOS and Windows. */
-const LINUX_APP_NAMES =
-  "(?:the\\s+)?(?:gedit|gnome (?:text editor|calculator|files|settings|terminal)|mousepad|pluma|kwrite|nautilus|thunar|nemo|galculator|kcalc|libreoffice(?: (?:writer|calc|impress|draw))?|gimp|inkscape|evince|okular|thunderbird|konsole|xterm|keepassxc)\\b";
-/**
- * Such a name is a desktop request when the task opens the app or acts on its screen. Alone it
- * can be a command or a file format: "convert it with LibreOffice", "write a GIMP plug-in".
- */
-const LINUX_APP_USE_PATTERN = new RegExp(
-  [
-    `\\b(?:open|launch|activate|focus|switch to|operate)\\s+${LINUX_APP_NAMES}${AMBIGUOUS_APP_STANDS_ALONE}`,
-    `\\b(?:open|click|tap|press|type|scroll|toggle)\\b(?:[^.\\n]|\\.(?!\\s))*\\s(?:in|into|on)\\s+${LINUX_APP_NAMES}${AMBIGUOUS_APP_STANDS_ALONE}`,
-    `\\b(?:in|use)\\s+${LINUX_APP_NAMES}(?:[^.\\n]|\\.(?!\\s))*\\b(?:click|tap|press|type|scroll|toggle)\\b`,
-  ].join("|"),
-  "i",
-);
 const SCREEN_CONTEXT_INTENT_PATTERN =
   /\b(failing one|on screen|latest draft|same doc|what is this|why is this failing|screen context|right side|left side|top right|top left|bottom right|bottom left)\b/i;
 const EXPLICIT_APPLESCRIPT_INTENT_PATTERN =
@@ -407,7 +393,8 @@ export function hasNativeDesktopGuiIntent(taskText: string): boolean {
   if (!taskText) return false;
   if (COMPUTER_USE_INTENT_PATTERN.test(taskText)) return true;
   if (AMBIGUOUS_APP_REFERENCE_PATTERN.test(taskText)) return true;
-  if (process.platform === "linux" && LINUX_APP_USE_PATTERN.test(taskText)) return true;
+  // Only on Linux, so these names change nothing on macOS and Windows.
+  if (process.platform === "linux" && asksForLinuxApp(taskText)) return true;
   const hasOpenOrFocusAction = NATIVE_APP_OPEN_PATTERN.test(taskText);
   if (
     NATIVE_APP_REFERENCE_PATTERN.test(taskText) ||

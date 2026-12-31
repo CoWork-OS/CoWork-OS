@@ -77,6 +77,10 @@ vi.mock("../client/MCPServerConnection", () => {
         };
       }
 
+      isRecovering() {
+        return false;
+      }
+
       getStatus() {
         return { id: this.cfg.id, name: this.cfg.name, status: this.st, tools: this.tls };
       }

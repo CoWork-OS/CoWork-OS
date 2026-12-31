@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Report an issue** for a failed session now says enough to act on. You can write what you were doing and choose to include the masked error text, and the issue also names the agent, how far it came and error codes such as `ENOENT`. Before, a report sent without pasting said only that something failed.
+- Claude Code sessions follow the project's own instructions. CoWork now gives Claude Code the `AGENTS.md` and `CLAUDE.md` at the top of the session's folder, and lists them among the steps of the first turn. The repository's own Claude Code settings are still not loaded. See [Project instructions](claude-code-runtime.md#project-instructions).
 - Deleting a session, temporary ones included, now also deletes the second copy of its conversation that CoWork keeps in its database. Copies left by sessions you deleted earlier are removed in the background after the update.
 - The database grows more slowly. Conversation snapshots are stored once instead of twice, and the 90-day clean-up of finished sessions now covers both copies.
 - Giving freed database space back to the disk no longer freezes the window.

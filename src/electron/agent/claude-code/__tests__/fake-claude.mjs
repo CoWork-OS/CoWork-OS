@@ -12,6 +12,9 @@ if (args[0] === "--version") {
 
 const value = (flag) => args[args.indexOf(flag) + 1];
 const configPath = value("--mcp-config");
+const promptFile = args.includes("--append-system-prompt-file")
+  ? value("--append-system-prompt-file")
+  : undefined;
 const config = JSON.parse(fs.readFileSync(configPath, "utf8")).mcpServers.cowork;
 const input = readline.createInterface({ input: process.stdin });
 const closed = new Promise((resolve) => input.once("close", resolve));
@@ -31,6 +34,13 @@ fs.appendFileSync(
     cwd: process.cwd(),
     pid: process.pid,
     configPath,
+    ...(promptFile
+      ? {
+          promptFile,
+          promptText: fs.readFileSync(promptFile, "utf8"),
+          promptMode: fs.statSync(promptFile).mode & 0o777,
+        }
+      : {}),
     configMode: fs.statSync(configPath).mode & 0o777,
     timeout: config.timeout,
     env: Object.keys(process.env),

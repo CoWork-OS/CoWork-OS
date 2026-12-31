@@ -309,6 +309,16 @@ export class MCPClientManager extends EventEmitter {
 
     logger.debug(`Connecting to server: ${config.name}`);
 
+    // The new connection takes over from one that is still trying to recover, which would
+    // otherwise go on retrying and could connect a second time.
+    const recovering = this.connections.get(serverId);
+    if (recovering?.isRecovering()) {
+      this.connections.delete(serverId);
+      void recovering
+        .disconnect()
+        .catch((error) => logger.debug(`Error stopping the reconnect of ${serverId}:`, error));
+    }
+
     // Get settings for reconnection config
     const settings = MCPSettingsManager.loadSettings();
 
@@ -823,6 +833,8 @@ export class MCPClientManager extends EventEmitter {
    */
   private setupConnectionHandlers(serverId: string, connection: MCPServerConnection): void {
     connection.on("status_changed", (status, error) => {
+      // A connection that was replaced no longer speaks for the server.
+      if (this.connections.get(serverId) !== connection) return;
       logger.debug(`Server ${serverId} status: ${status}`, error || "");
 
       // Update settings with last error
@@ -863,6 +875,7 @@ export class MCPClientManager extends EventEmitter {
     });
 
     connection.on("tools_changed", (tools) => {
+      if (this.connections.get(serverId) !== connection) return;
       logger.debug(`Server ${serverId} tools changed: ${tools.length} tools`);
 
       // Update settings with tools

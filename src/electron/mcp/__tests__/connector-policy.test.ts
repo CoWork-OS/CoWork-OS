@@ -55,6 +55,10 @@ vi.mock("../client/MCPServerConnection", () => ({
       return { content: [{ type: "text", text: JSON.stringify({ tool: toolName, args }) }] };
     }
 
+    isRecovering() {
+      return false;
+    }
+
     async checkAnswers() {
       if (policyState.silent) throw new Error("no answer");
       this.emit("tools_changed", this.tls);

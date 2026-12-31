@@ -753,7 +753,7 @@ import { setupSecondOpinionHandlers } from "./second-opinion-handlers";
 import { setupAgentHandoffHandlers } from "./agent-handoff-handlers";
 import { setupOutsideChatHandlers } from "./outside-chat-handlers";
 import { findWorkspaceOf, OutsideChats } from "../outside-chats/OutsideChats";
-import { assertAgentAccess, startsWithFullAccess } from "../outside-chats/agent-access";
+import { assertAgentAccess, startsWithAccessFor } from "../outside-chats/agent-access";
 import { isProtectedWorkspaceRoot } from "../utils/workspace-roots";
 import { setupMessageRerunHandlers } from "./message-rerun-handlers";
 import { setupWorktreeHandlers } from "./worktree-handlers";
@@ -11632,7 +11632,7 @@ export async function setupIpcHandlers(
       agents: () => ConnectedAgentsStore.list(),
       ownSessions: ownAgentSessions,
       getTask: async (taskId) => (await taskRepo.findById(taskId)) ?? undefined,
-      startsWithFullAccess,
+      startsWithAccessFor,
       assertAgentAccess,
       findWorkspace: async (folder) =>
         findWorkspaceOf(

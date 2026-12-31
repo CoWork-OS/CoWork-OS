@@ -1,12 +1,17 @@
 /** Whether a session may run an added agent, before there is a session to ask it for. */
-import { allowsConnectedAgent } from "../../shared/connected-agents";
+import {
+  connectedAgentAccessFor,
+  getConnectedAgentRuntime,
+  type ConnectedAgentKind,
+} from "../../shared/connected-agents";
 import {
   DEFAULT_WORKSPACE_PERMISSIONS,
   type AgentConfig,
   type Workspace,
 } from "../../shared/types";
 import { loadPolicies } from "../admin/policies";
-import { assertAcpxExecutionAuthority } from "../agent/AcpxRuntimeRunner";
+import { resolveConnectedAgentAccess } from "../agent/connected-agents/access";
+import { ConnectedAgentsStore } from "../agent/connected-agents/settings";
 import {
   applyAccessProfileToWorkspace,
   applyDefaultAccessProfile,
@@ -24,8 +29,9 @@ function accessOf(config: AgentConfig, workspace?: Workspace) {
   });
 }
 
-/** Whether new sessions have it without the person choosing it. */
-export const startsWithFullAccess = (): boolean => allowsConnectedAgent(accessOf({}).definition);
+/** Whether new sessions have an access this program works with, without the person choosing it. */
+export const startsWithAccessFor = (program: ConnectedAgentKind): boolean =>
+  connectedAgentAccessFor(accessOf({}).definition, program) !== null;
 
 /** What every turn of the agent is checked for. `folder` is a path while it is no project yet. */
 export function assertAgentAccess(
@@ -45,9 +51,7 @@ export function assertAgentAccess(
         }
       : folder;
   const { permissions } = applyAccessProfileToWorkspace(workspace, accessOf(config, workspace));
-  try {
-    assertAcpxExecutionAuthority(permissions, loadPolicies().runtime);
-  } catch {
-    throw new Error(`${name} works only with Full access without limits, which isn't on here.`);
-  }
+  const agentId = getConnectedAgentRuntime(config)?.agentId ?? "";
+  const program = ConnectedAgentsStore.get(agentId)?.program ?? "registry";
+  resolveConnectedAgentAccess({ name, program }, permissions, loadPolicies().runtime);
 }

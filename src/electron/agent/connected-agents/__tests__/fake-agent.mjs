@@ -4,6 +4,11 @@ import fs from "node:fs";
 import readline from "node:readline";
 
 const plan = JSON.parse(process.env.FAKE_AGENT || "{}");
+if (process.argv[2] === "debug") {
+  // OpenCode's own reading of its settings.
+  if (plan.settings !== null) console.log(JSON.stringify(plan.settings ?? {}));
+  process.exit(plan.settings === null ? 1 : 0);
+}
 const note = (entry) => fs.appendFileSync(process.env.FAKE_LOG, `${JSON.stringify(entry)}\n`);
 note({ start: process.argv.slice(2), cwd: process.cwd(), pid: process.pid, env: process.env });
 if (plan.crash) {
@@ -17,6 +22,15 @@ const waiting = new Map();
 let nextId = 0;
 let signedIn = !plan.needsSignIn;
 let options = plan.configOptions;
+// Like OpenCode, it offers the agents of its settings as modes.
+const given = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}").default_agent;
+if (plan.askFirstMode && given) {
+  options = options.map((option) =>
+    option.id === "mode"
+      ? { ...option, options: [...option.options, { value: given, name: given }] }
+      : option,
+  );
+}
 let cancelled = () => {};
 const session = plan.sessionId ?? "session-1";
 
@@ -78,7 +92,7 @@ const handlers = {
       sessionCapabilities: plan.sessionCapabilities ?? {},
       ...(plan.mcpCapabilities ? { mcpCapabilities: plan.mcpCapabilities } : {}),
     },
-    agentInfo: { name: "fake", version: "9.8.7" },
+    agentInfo: { name: "fake", version: plan.version ?? "9.8.7" },
     authMethods: plan.authMethods ?? [],
   }),
   authenticate: () => {
@@ -121,6 +135,7 @@ const handlers = {
     return known();
   },
   "session/set_config_option": ({ configId, value }) => {
+    if (plan.ignoreMode && configId === "mode") return { configOptions: options };
     options = options.map((option) =>
       option.id === configId ? { ...option, currentValue: value } : option,
     );

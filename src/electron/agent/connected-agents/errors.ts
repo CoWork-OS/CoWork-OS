@@ -47,6 +47,13 @@ export const connectedAgentErrors = {
       "mode",
       `${name} can't run ${what}, because CoWork can't enforce that limit on it. Start a regular task instead.`,
     ),
+  cannotAskFirst: (name: string, why: string) =>
+    new ConnectedAgentError("mode", `${name} can't work with Ask for approval here: ${why}`),
+  askedTooLate: (name: string, what: string) =>
+    new ConnectedAgentError(
+      "agent",
+      `${name} ${what}, so CoWork ended it. In Ask for approval it has to ask first. Check what it did before you go on.`,
+    ),
   notInstalled: (name: string) =>
     new ConnectedAgentError(
       "not_installed",

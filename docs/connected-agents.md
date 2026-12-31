@@ -7,8 +7,8 @@ CoWork talks to the agent over the [Agent Client Protocol](https://agentclientpr
 ## Read this first
 
 - **The agent runs outside CoWork's sandbox.** It has your own rights on this computer.
-- **The agent decides itself what it asks about.** CoWork answers those questions by your permission rules. It can't see or stop what the agent doesn't ask about. OpenCode, for example, asks about little unless its own configuration says so.
-- **So an agent works only with Full access**, and only on messages you send yourself in the desktop app.
+- **The agent decides itself what it asks about.** CoWork answers those questions by your permission rules. It can't see or stop what the agent doesn't ask about. OpenCode, for example, asks about little in Full access unless its own configuration says so.
+- **So an agent works only with Full access**, and only on messages you send yourself in the desktop app. OpenCode also works with [**Ask for approval**](#ask-for-approval-with-opencode), because CoWork can start it so that it asks before every change.
 - Usage counts against the agent's own account, not against a provider you set up in CoWork. Whether you may use that account this way is between you and its provider.
 
 ## Set it up
@@ -17,11 +17,11 @@ CoWork talks to the agent over the [Agent Client Protocol](https://agentclientpr
 2. On first start, choose **Review programs** under **Installed programs**. Later, open **Settings > AI & Models > Agents** and choose **Refresh programs** if needed. Discovery only finds the executable. It cannot verify your plan, account or the program's support for this protocol.
 3. Choose **Add** beside the program. CoWork starts it in an empty folder and asks for its version, available models and account status. No task is sent. If sign-in is required for Codex ACP, Antigravity or Muse Code, use the program in your own terminal, then choose **Check again** in Settings. Other agents can offer a sign-in command or browser flow. CoWork uses the sign-in you already have in Cursor, whose page opens in your browser only after you choose **Sign in**. Cursor also works only in folders you trust in it: if it refuses one, run `cursor-agent` in that folder in a terminal and choose to trust it. CoWork doesn't do that for you; it tells Cursor to trust only the empty folder of the check.
 4. Choose **Open workspace** if prompted. In New session or Build, open the model menu and choose the agent beside the providers, then one of its models. **Shift + Down** on the model button opens the full list. **Default** leaves the choice to the agent. Options such as reasoning effort appear when the agent offers them.
-5. Choose **Full access** in the access menu (the shield). CoWork never switches it for you.
+5. Choose **Full access** in the access menu (the shield), or **Ask for approval** for OpenCode. CoWork never switches it for you.
 
 Your draft keeps the agent you picked. The list of models comes from the last check. Choose **Check again** to refresh it.
 
-In a Git repository, [compare two approaches](worktrees.md#start-from-a-session-or-build) from New session or Build. Choose an added agent for either branch and a second program or configured model for the other. Both branches start at the same commit and share the access profile you select. An added agent still requires **Full access**. Supply the same check command for both branches. After an installed program finishes, open **Branch review** and choose **Run checks** for that revision. Repeat for the other branch. A completed agent turn alone does not establish that the check passed.
+In a Git repository, [compare two approaches](worktrees.md#start-from-a-session-or-build) from New session or Build. Choose an added agent for either branch and a second program or configured model for the other. Both branches start at the same commit and share the access profile you select. An added agent other than OpenCode requires **Full access**. Supply the same check command for both branches. After an installed program finishes, open **Branch review** and choose **Run checks** for that revision. Repeat for the other branch. A completed agent turn alone does not establish that the check passed.
 
 You can add the same agent more than once and give each its own name. All agents except Codex ACP, Antigravity and Muse Code offer **Environment variables** for an individual agent, such as an API key or another profile folder. The values are stored encrypted, go only into that agent's own environment and are never shown again. Variables that change which program or library is loaded, such as `PATH`, `NODE_OPTIONS` and `DYLD_INSERT_LIBRARIES`, are refused, and so is a [Claude subscription token](security/security-model.md#subscription-tokens). Adding another copy of Codex ACP, Antigravity or Muse Code does not create another account.
 
@@ -78,7 +78,7 @@ To go on with a chat you had in the agent outside CoWork, see [Continuing a chat
 
 The commands are fixed in the app, or [saved from the registry](#more-agents-from-the-registry) when you add an agent. The window can only name an agent, never a command. CoWork looks for the program on your `PATH`, in the folder of the agent's own installer and in the usual folders of package managers. A program inside any of your CoWork workspaces is ignored, so a repository can't plant its own. CoWork does not verify the program's signature.
 
-The program starts without a shell, in the session's folder, with your environment and the variables you saved for it. `COWORK_*` variables are left out. CoWork offers it no file or terminal access of its own, and no MCP servers unless you turn on **Let … use my connectors and skills** for that agent. It then gets the [same four tools](claude-code-runtime.md#your-connectors-and-skills). Because these agents run only with Full access, a connector call that changes something shows a card there too, unless one of your own rules allows it. The tools come over a local connection with a token of its own that works only while a turn runs. Many agents stop waiting for a tool after a minute, so CoWork answers a slow call with "still waiting" and the agent asks again. The call is not made twice. An agent assigned to a [Studio](studio.md) project gets a local connection to its project tools, including the channel and work list. Film crews can also use shot tools.
+The program starts without a shell, in the session's folder, with your environment and the variables you saved for it. `COWORK_*` variables are left out. CoWork offers it no file or terminal access of its own, and no MCP servers unless you turn on **Let … use my connectors and skills** for that agent. It then gets the [same four tools](claude-code-runtime.md#your-connectors-and-skills). A connector call that changes something shows a card in Full access too, unless one of your own rules allows it. The tools come over a local connection with a token of its own that works only while a turn runs. Many agents stop waiting for a tool after a minute, so CoWork answers a slow call with "still waiting" and the agent asks again. The call is not made twice. An agent assigned to a [Studio](studio.md) project gets a local connection to its project tools, including the channel and work list. Film crews can also use shot tools.
 
 After a turn the program stays for ten minutes, because some take long to start, with at most four of them waiting. After that, or after a restart of the app, CoWork continues the conversation by its id. If the agent no longer has it, a new one starts and CoWork says so.
 
@@ -92,9 +92,24 @@ After a turn the program stays for ten minutes, because some take long to start,
 | Open a web page | Refuses an address your network settings don't allow. Otherwise your permission rules answer |
 | Do something CoWork can't recognize | Always asks you, also in Full access |
 
-In Full access your permission rules usually allow without a card. A rule that denies or asks still counts, and so do the few actions that need consent in every profile. A question that nobody answers within 15 minutes counts as a no, and so does a dismissed card.
+This is how it works in Full access. There your permission rules usually allow without a card. A rule that denies or asks still counts, and so do the few actions that need consent in every profile. A question that nobody answers within 15 minutes counts as a no, and so does a dismissed card.
 
 CoWork says yes to one action at a time. It never picks an agent's "always allow", because the agent would then stop asking. An agent's own mode is shown nowhere and left as it is, because some modes ask less.
+
+## Ask for approval with OpenCode
+
+With **Ask for approval**, OpenCode asks you before every command, change, web page and tool of its own servers. Each question is a card for that one action. Your allow rules don't answer it, and the card waits up to 24 hours. Reading and searching in the session's folder don't ask. CoWork's blocked commands and protected places stay refused.
+
+- **It is still a promise of the program.** OpenCode runs outside CoWork's sandbox with your rights, and CoWork can't stop what it doesn't ask about. If it reports that it did something nobody said yes to, CoWork ends the turn and tells you what it was. That is after the fact.
+- **Its settings can't switch the questions off.** CoWork gives OpenCode an agent of its own with a new name each time, whose rules come last. OpenCode has to confirm that it uses this agent before CoWork sends your message.
+- **What you forbid stays forbidden.** CoWork reads OpenCode's settings with `opencode debug config` and keeps the rules that deny, those of your default agent included. What they allow becomes a question.
+- **Some of OpenCode is off.** Its sub-agents, its plugins and your own OpenCode commands don't work, because they can act without asking. The project's `opencode.json` and `.opencode` folder are not loaded, so models and servers that only the project sets up are missing. OpenCode still gets the project's `AGENTS.md`, or its `CLAUDE.md` when there is no other. The prompt and the model of a default agent of yours aren't used.
+- **It refuses to start** when `~/.config/opencode` or `~/.opencode` has tools of your own in a `tool` or `tools` folder, because OpenCode runs those without asking, and with an OpenCode version other than 1.18 or a later 1.x.
+- **Approve for me** and access profiles with folder or site rules don't work with it.
+
+You can change the access between two messages. OpenCode then starts again and goes on with the same conversation. A change from Full access to Ask for approval during a turn makes CoWork refuse what OpenCode asks until the turn ends; what it doesn't ask about goes on, so stop the turn if you want it to end.
+
+The other agents need Full access. GitHub Copilot asks before most changes, but approvals saved in it and hooks of a repository can answer for you, and CoWork can't switch those off. Factory Droid and Hermes Agent run some commands without a question, and Pi asks about nothing by itself. For the rest CoWork has no proof either way.
 
 ## Who can start it
 
@@ -115,7 +130,7 @@ CoWork's suggested replies, automatic titles and icons, and the watchdog's progr
 
 GitHub Copilot 1.0, Cursor (December 2026), Grok Build 1.0, Kiro 3.14 and Pi 1.12 were started for real on macOS, but without an account: each said it wasn't signed in, and Settings showed how to sign in. Sessions in them, and the agents of the registry, were tried only with stand-ins for their commands.
 
-OpenCode 1.18 was run for real on macOS: a command, a new file, a restart of the app in between, and a switch to another provider. Hermes Agent connected and continued a conversation, but no tool call was tried. Factory Droid was asked only whether it is signed in. Windows and Linux were not tried.
+OpenCode 1.18 was run for real on macOS: a command, a new file, a restart of the app in between, and a switch to another provider. With **Ask for approval**, OpenCode 1.18.20 was run for real on macOS with a scripted local model in place of an account, against settings that allow everything: `scripts/qa/ask-first-agent.mjs`. Hermes Agent connected and continued a conversation, but no tool call was tried. Factory Droid was asked only whether it is signed in. Windows and Linux were not tried.
 
 The automated tests are in `src/electron/agent/connected-agents/__tests__/`, `src/electron/agent/__tests__/executor-connected-agent.test.ts`, `src/electron/ipc/__tests__/connected-agent-handlers.test.ts` and `src/renderer/components/__tests__/connected-agents-ui.test.ts`.
 

@@ -583,7 +583,12 @@ describe("installed program comparison", () => {
     expect(comparisonProgramProblem({ ...checkout, check: "" }, first, offers, full)).toContain(
       "same check",
     );
-    expect(comparisonProgramProblem(checkout, first, offers, ask)).toContain("Full access");
+    // OpenCode can be made to ask first; other agents can't.
+    expect(comparisonProgramProblem(checkout, first, offers, ask)).toBeUndefined();
+    const other = connected.agents.map((agent) => ({ ...agent, program: "copilot" as const }));
+    expect(comparisonProgramProblem(checkout, first, { ...offers, agents: other }, ask)).toContain(
+      "Full access",
+    );
     expect(comparisonProgramProblem(checkout, first, offers, full, { temporary: true })).toContain(
       "temporary",
     );

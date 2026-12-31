@@ -450,7 +450,7 @@ import {
   type DraftProgram,
 } from "../../../shared/draft-model";
 import {
-  allowsConnectedAgent,
+  connectedAgentAccessFor,
   connectedAgentAccessMessage,
   isPersonalRuntime,
 } from "../../../shared/connected-agents";
@@ -1718,6 +1718,7 @@ function MainContentComponent({
   const runningAgentName =
     agentSessions.running && !remoteSession ? agentSessions.running.name || "The agent" : null;
   const agentName = task ? runningAgentName : agentChosen?.name;
+  const agentProgram = task ? agentSessions.runningProgram : agentChosen?.program;
   const claudeCodeChoice =
     claudeCodeProblem === undefined
       ? undefined
@@ -2261,7 +2262,7 @@ function MainContentComponent({
     claudeCodeChosen || runsClaudeCode
       ? describeClaudeCodeAccess(profile)
       : agentName
-        ? describeAgentAccess(agentName, profile)
+        ? describeAgentAccess(agentName, profile, agentProgram)
         : getAccessProfilePresentation(profile, approvalPromptsEnabled).description;
   const profileConstraintNotice = useMemo(() => {
     const notices: string[] = [];
@@ -5541,9 +5542,9 @@ function MainContentComponent({
         (claudeCodeState?.noticeChanged && CLAUDE_CODE_NOTICE_CHANGED_MESSAGE) ||
         describeClaudeCodeDraftProblem({ access: selectedAccessProfile, ...agentDraft })
       : agentName
-        ? allowsConnectedAgent(selectedAccessProfile)
+        ? connectedAgentAccessFor(selectedAccessProfile, agentProgram)
           ? describeUnsupportedDraft(agentName, agentDraft)
-          : connectedAgentAccessMessage(agentName)
+          : connectedAgentAccessMessage(agentName, agentProgram)
         : null;
   const launchProblem =
     claudeCodeDraftProblem ??

@@ -53,6 +53,8 @@ export interface AcpxPromptResult {
    * command. These are claims; callers must confirm the files exist before relying on them.
    */
   changedPaths?: string[];
+  /** The last thing it asked for was refused. Some programs end their turn there without a word. */
+  lastRequestRefused?: true;
 }
 
 /**

@@ -68,7 +68,7 @@ function make(more: Partial<OutsideChatsDeps> = {}) {
     agents: () => agents,
     ownSessions: vi.fn(async () => own),
     getTask: async (id: string) => tasks.find((task) => task.id === id),
-    startsWithFullAccess: () => false,
+    startsWithAccessFor: () => false,
     assertAgentAccess: vi.fn<OutsideChatsDeps["assertAgentAccess"]>(),
     findWorkspace: (folder: string) => findWorkspaceOf(folder, workspaces),
     addWorkspace: vi.fn(async (folder: string) => {
@@ -121,7 +121,6 @@ describe("the programs to pick from", () => {
     on = false;
     await expect(make().chats.sources()).resolves.toEqual({
       sources: [],
-      agentsNeedFullAccess: true,
     });
     fs.mkdirSync(path.join(claudeDir, "projects"), { recursive: true });
     fs.mkdirSync(path.join(codexHome, "sessions"), { recursive: true });
@@ -138,7 +137,7 @@ describe("the programs to pick from", () => {
   it("offers Codex through its adapter once that is added", async () => {
     fs.mkdirSync(path.join(codexHome, "sessions"), { recursive: true });
     agents = [agent({ program: "codex-acp", name: "Codex" })];
-    const { sources } = await make({ startsWithFullAccess: () => true }).chats.sources();
+    const { sources } = await make({ startsWithAccessFor: () => true }).chats.sources();
     expect(sources).toEqual([
       { id: "claude", name: "Claude Code", program: "claude" },
       { id: AGENT, name: "Codex", program: "codex-acp" },

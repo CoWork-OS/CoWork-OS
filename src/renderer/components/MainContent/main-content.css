@@ -5850,6 +5850,12 @@ button.collab-timeline-thought-agent:hover {
   font-style: italic;
 }
 
+.turn-outputs-note {
+  flex-basis: 100%;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
 .turn-undo-confirm {
   flex: 1 0 100%;
   max-width: 560px;

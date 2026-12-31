@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  gatewayRequesterConfig,
   gatewaySenderAgentConfig,
   gatewaySenderRef,
   isGatewayOwnerSender,
@@ -49,5 +50,22 @@ describe("gateway sender identity (SEC-16)", () => {
         agentConfig: { originChannel: "whatsapp", gatewaySenderIsOwner: true },
       }),
     ).toBe(false);
+  });
+
+  it("names who is waiting, unless the channel's settings say it is the owner", () => {
+    const dana = { userId: "u-1", userName: "Dana" };
+    const named = { gatewayRequester: { name: "Dana", channel: "slack" } };
+    expect(gatewayRequesterConfig("slack", dana, {})).toEqual(named);
+    expect(gatewayRequesterConfig("slack", dana, { ownerUserIds: ["u-2"] })).toEqual(named);
+    // Also in a group, where the owner's message still isn't treated as the owner's.
+    const inGroup = { ...dana, isGroup: true };
+    expect(gatewayRequesterConfig("slack", inGroup, { ownerUserIds: ["u-1"] })).toEqual({});
+    expect(isGatewayOwnerSender(inGroup, { ownerUserIds: ["u-1"] })).toBe(false);
+    expect(gatewayRequesterConfig("whatsapp", dana, { selfChatMode: true })).toEqual({});
+    for (const userName of [undefined, " "]) {
+      expect(gatewayRequesterConfig("slack", { userId: "u-1", userName }, {})).toEqual({
+        gatewayRequester: { name: "Someone", channel: "slack" },
+      });
+    }
   });
 });

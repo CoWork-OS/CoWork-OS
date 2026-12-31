@@ -35,6 +35,7 @@ async function play() {
     if (step.tell) tell(step.tell, { ...at, ...step.params });
     if (step.ask) note({ answer: await ask(step.ask, { ...at, ...step.params }) });
     if (step.write) fs.writeFileSync(step.write.path, step.write.text);
+    if (step.remove) fs.rmSync(step.remove);
     if (step.fail) return { status: "failed", error: step.fail };
     if (step.exit) process.exit(3);
     if (step.hang) return stopped;

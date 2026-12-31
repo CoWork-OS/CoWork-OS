@@ -22,6 +22,7 @@ import {
   type RequestUserInputArgs,
   type Workspace,
 } from "../../../shared/types";
+import { AgentFileChanges } from "../../turn-changes/agent-file-changes";
 import { createLogger } from "../../utils/logger";
 import {
   recreateMissingTempWorkspaceDirectorySync,
@@ -73,7 +74,7 @@ import {
 import { sharedCallForHistory } from "../shared-tools/history";
 import type { SharedTurnTools } from "../shared-tools/turn-tools";
 import { CLAUDE_CODE_SHARED_TOOLS, sharedToolOf } from "./shared-tools";
-import { TurnFiles } from "./turn-files";
+import { resolveInWorkspace, TurnFiles } from "./turn-files";
 import { claudeCodeUsageLimits, type ClaudeCodeUsageLimits } from "./usage-limits";
 
 const log = createLogger("ClaudeCodeRunner");
@@ -416,6 +417,14 @@ function userMessage(
   return `${JSON.stringify({ type: "user", uuid, message: { role: "user", content } })}\n`;
 }
 
+/** The file that a tool of Claude Code writes, or "". */
+const fileWrittenBy = (tool: string, input: Record<string, unknown>): string =>
+  tool === "Write" || tool === "Edit"
+    ? text(input.file_path)
+    : tool === "NotebookEdit"
+      ? text(input.notebook_path)
+      : "";
+
 interface TurnOutcome {
   result: AcpxPromptResult;
   /** The saved conversation is gone from Claude Code's own storage. */
@@ -599,8 +608,16 @@ export class ClaudeCodeRunner {
     };
     const allowedCalls = new Set<string>();
     const commandOutputs = new Set<string>();
+    const changes = new AgentFileChanges(this.input.taskId);
     let onAllowed = (_id: string) => {};
-    const allow = (id: string) => {
+    const allow = async (tool: string, input: Record<string, unknown>, id?: string) => {
+      // Claude Code waits for the answer, so the file is still as it was.
+      const file = fileWrittenBy(tool, input);
+      if (file) {
+        const target = resolveInWorkspace(this.input.getWorkspace().path, file);
+        await changes.allowed(id || target, [target]);
+      }
+      if (!id) return;
       allowedCalls.add(id);
       onAllowed(id);
     };
@@ -640,7 +657,7 @@ export class ClaudeCodeRunner {
       if (currentAccess() !== "auto" || event.permissionMode !== "auto") {
         return { decision: "ask", reason: "The user decides this in CoWork OS." };
       }
-      if (event.toolUseId) allow(event.toolUseId);
+      await allow(event.tool, checked.input, event.toolUseId);
       return { decision: null, updatedInput: checked.input };
     };
     const decide: DecideRequest = async ({ tool, input, toolUseId }) => {
@@ -661,7 +678,7 @@ export class ClaudeCodeRunner {
         });
         // The person may have narrowed the access while the card was open.
         this.input.getAccess();
-        if (decision.behavior === "allow" && toolUseId) allow(toolUseId);
+        if (decision.behavior === "allow") await allow(tool, decision.updatedInput, toolUseId);
         return decision;
       } finally {
         openRequests -= 1;
@@ -772,6 +789,7 @@ export class ClaudeCodeRunner {
       const reading = this.readStream(child, {
         active,
         files,
+        changes,
         commandOutputs,
         resume,
         cancelled: active.abort.signal,
@@ -807,6 +825,7 @@ export class ClaudeCodeRunner {
       active.stopCommand = undefined;
       active.addMessage = undefined;
       stopTurn();
+      await changes.settle();
       shared?.end();
       active.abort.signal.removeEventListener("abort", stopTurn);
       await server.close();
@@ -819,6 +838,7 @@ export class ClaudeCodeRunner {
     options: {
       active: NonNullable<ClaudeCodeRunner["active"]>;
       files: TurnFiles;
+      changes: AgentFileChanges;
       /** Filled with the files that hold the output of background commands. */
       commandOutputs: Set<string>;
       resume?: string;
@@ -952,11 +972,7 @@ export class ClaudeCodeRunner {
           const name = text(block.name);
           const input = isRecord(block.input) ? block.input : {};
           const shown = describeToolUse(name, input, cwd);
-          const file = ["Write", "Edit"].includes(name)
-            ? text(input.file_path)
-            : name === "NotebookEdit"
-              ? text(input.notebook_path)
-              : "";
+          const file = fileWrittenBy(name, input);
           calls.set(text(block.id), {
             ...shown,
             name: text(input.description).trim() || text(input.command),
@@ -1027,6 +1043,7 @@ export class ClaudeCodeRunner {
           ...picture,
           ...(success ? { result: { output, ...whatItWasFor(call) } } : { error: output }),
         });
+        options.changes.finished(id, success);
         // Only a change the person allowed, and that worked, counts.
         if (call.path && success && options.allowedCalls.has(id)) {
           changedPaths.add(path.resolve(cwd, call.path));

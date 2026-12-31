@@ -106,6 +106,7 @@ export type TaskFeedRow =
       key: string;
       estimatedHeight: number;
       files: TurnOutputFile[];
+      commandCount: number;
       /** The turn's key in the change record, for Undo. */
       changeKey: string;
       revision: string;

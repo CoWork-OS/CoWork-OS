@@ -186,7 +186,7 @@ export function buildSkillDraftPrompt(input: {
     `- save: true or false`,
     `- reason: one sentence for your decision`,
     `- name: at most ${NAME_MAX} characters, what the skill does`,
-    `- when_to_use: one sentence of at most ${WHEN_TO_USE_MAX} characters that tells an agent when to pick this skill`,
+    `- when_to_use: one sentence of at most ${WHEN_TO_USE_MAX} characters that tells an agent when to pick this skill. Name the concrete kind of work in the words the person used for it, such as “a sales report from a CSV file” and not “a document”: a later request is matched by these words`,
     input.kind === "corrected"
       ? "- steps: 3 to 12 short instructions, or fewer when the correction is a single rule"
       : "- steps: 3 to 12 short instructions",

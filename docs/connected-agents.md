@@ -7,7 +7,7 @@ CoWork talks to the agent over the [Agent Client Protocol](https://agentclientpr
 ## Read this first
 
 - **The agent runs outside CoWork's sandbox.** It has your own rights on this computer.
-- **The agent decides itself what it asks about.** CoWork answers those questions by your permission rules. It can't see or stop what the agent doesn't ask about. OpenCode, for example, asks about little in Full access unless its own configuration says so.
+- **The agent decides itself what it asks about.** CoWork answers those questions by your permission rules. It can't see or stop what the agent doesn't ask about. In Full access OpenCode, for example, asks before it changes a file, but runs commands without asking unless its own configuration says so.
 - **So an agent works only with Full access**, and only on messages you send yourself in the desktop app. [Codex](#ask-for-approval-with-codex) and [OpenCode](#ask-for-approval-with-opencode) also work with **Ask for approval**, because CoWork can make them ask before every change.
 - Usage counts against the agent's own account, not against a provider you set up in CoWork. Whether you may use that account this way is between you and its provider.
 
@@ -133,6 +133,14 @@ You can change the access between two messages. OpenCode then starts again and g
 
 The other agents need Full access. GitHub Copilot asks before most changes, but approvals saved in it and hooks of a repository can answer for you, and CoWork can't switch those off. Factory Droid and Hermes Agent run some commands without a question, and Pi asks about nothing by itself. For the rest CoWork has no proof either way.
 
+## Undo what an agent changed
+
+A turn that changed files ends with **Review** and **Undo**, as with CoWork's own agent. CoWork keeps a copy of each file before the agent changes it, puts all of them back when you choose **Undo**, and tells the agent with your next message. See [Undoing a turn's file changes](getting-started.md#undoing-a-turns-file-changes).
+
+- **Codex and OpenCode 1.18 or later** ask CoWork before they change a file, in Full access too, so there is a copy of every file they change themselves. In Full access your permission rules answer, usually without a card, and protected places stay closed. For this CoWork adds a rule to OpenCode's own agents when it starts it. What you forbid there stays forbidden. An agent you made in OpenCode gets the rule only when its `mode` is `primary`, because OpenCode would wait forever for a sub-agent that asks.
+- **Other agents, and OpenCode 2 with Full access,** can change a file before they tell CoWork. A file that is new, or that nobody had touched since the turn began, can still be put back when the agent names it first. For any other file the end of the turn says that no copy could be kept.
+- **Commands are not covered.** What a command changes, such as `rm`, a formatter or `git`, stays as it is, and the question before the undo says when the turn ran some. The same goes for the files that OpenCode's sub-agents change.
+
 ## Who can start it
 
 Only you, in the desktop window. Each message you send allows one turn. CoWork refuses an agent for scheduled tasks, bots, message channels, the browser app, remote and headless callers, sub-agents, autonomous, team and temporary sessions, and chat-only, planning and read-only sessions.
@@ -155,6 +163,8 @@ GitHub Copilot 1.0, Cursor (December 2026), Grok Build 1.0, Kiro 3.14 and Pi 1.1
 OpenCode 1.18 was run for real on macOS: a command, a new file, a restart of the app in between, and a switch to another provider. With **Ask for approval**, OpenCode 1.18.20 was run for real on macOS with a scripted local model in place of an account, against settings that allow everything: `scripts/qa/ask-first-agent.mjs`.
 
 OpenCode 2.7.0 was run for real on macOS in the same way, from a separate copy with a scripted local model. In Full access it started, listed its models, ran a command, wrote and changed a file, opened a page from Code Mode and went on with a conversation after a restart. With **Ask for approval**, commands, new, changed and deleted files, files outside the folder, web searches, skills, worktrees and server tools each asked first. Nothing was done before the answer or after a no. The settings allowed everything, approvals were saved beforehand and a plugin answered "allow". Switching between the two kinds of access kept the conversation. No other 2.x version was tried, and no real model or account.
+
+Undo was tried with the real Codex 0.180.0 and OpenCode 1.18.20 on macOS in Full access, with a scripted local model: `scripts/qa/undo-agents.mjs`. For OpenCode 2 and the other agents it was tried only with stand-ins.
 
 Hermes Agent connected and continued a conversation, but no tool call was tried. Factory Droid was asked only whether it is signed in. Windows and Linux were not tried.
 

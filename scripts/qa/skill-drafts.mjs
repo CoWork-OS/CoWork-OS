@@ -12,6 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const WRITER = "You write skills for CoWork OS";
 const ONE_DAY = "Keep it to one day";
+const SLOW_DRAFT_MS = 6_000;
 const REPORT = {
   save: true,
   reason: "The date format holds for every report.",
@@ -56,7 +57,12 @@ export default async function skillDrafts(context) {
     const all = JSON.stringify(messages);
     if (all.includes(WRITER)) {
       written.push(all);
-      return JSON.stringify(all.includes("agenda") ? AGENDA : REPORT);
+      if (all.includes("agenda")) return JSON.stringify(AGENDA);
+      // As slow as a real model: the chat is done drawing the finished turn by then.
+      return delay(SLOW_DRAFT_MS).then(() => ({
+        role: "assistant",
+        content: JSON.stringify(REPORT),
+      }));
     }
     const asked = messages.findLastIndex((message) => message.role === "user");
     const request = JSON.stringify(messages[asked]?.content ?? "");
@@ -138,12 +144,12 @@ export default async function skillDrafts(context) {
   await open(seeded.task.id);
   const report = await start("Suggest an outline for the weekly sales report");
   assert.equal(written.length, 0, "A first request is no reason for a draft");
-  await send("No, use day.month.year dates in the report");
+  await send("No, please use day.month.year dates in the report");
   await card().waitFor();
   assert.equal(written.length, 1);
-  assert(written[0].includes("No, use day.month.year dates in the report"));
+  assert(written[0].includes("No, please use day.month.year dates in the report"));
   await card()
-    .getByText("From your correction: “No, use day.month.year dates in the report”")
+    .getByText("From your correction: “No, please use day.month.year dates in the report”")
     .waitFor();
   assert.deepEqual(skills(), [], "Nothing is saved before Save");
   const status = () => page.evaluate((id) => window.electronAPI.getTask(id), report);

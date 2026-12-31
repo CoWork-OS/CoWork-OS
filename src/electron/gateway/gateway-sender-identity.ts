@@ -14,6 +14,7 @@
  * so a paired or allowlisted user is not necessarily the owner. The settings UI offers a
  * "This is me" shortcut on those users instead.
  */
+import { cleanRequesterName, parseGatewayRequester } from "../../shared/gateway-requester";
 import type { AgentConfig } from "../../shared/types";
 
 export interface GatewaySenderMessage {
@@ -71,6 +72,24 @@ export function gatewaySenderAgentConfig(
     gatewaySenderIsOwner: isGatewayOwnerSender(message, evidence),
     gatewaySenderRef: gatewaySenderRef(channel, message.userId),
   };
+}
+
+/**
+ * Who is waiting for a gateway task, for the "needs you" queue: the sender, unless the channel's
+ * settings say that is the owner. Unlike `isGatewayOwnerSender`, the owner's account counts in a
+ * group too: this only decides what the queue shows, and "you are waiting for yourself" helps
+ * nobody.
+ */
+export function gatewayRequesterConfig(
+  channel: string,
+  message: GatewaySenderMessage & { userName?: string },
+  evidence: GatewayOwnerEvidence,
+): Pick<AgentConfig, "gatewayRequester"> {
+  const isOwner = isGatewayOwnerSender({ ...message, isGroup: false, ingestOnly: false }, evidence);
+  if (isOwner) return {};
+  const name = cleanRequesterName(message.userName) || "Someone";
+  const requester = parseGatewayRequester({ name, channel });
+  return requester ? { gatewayRequester: requester } : {};
 }
 
 /**

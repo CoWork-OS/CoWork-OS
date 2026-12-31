@@ -1,4 +1,4 @@
-import { detectsCorrection } from "./correction-detection";
+import { detectsCorrection, detectsCorrectionAfterAnswer } from "./correction-detection";
 import type { LLMMessage } from "./llm/types";
 import type { SkillDraftOpportunity } from "./skills/SkillDraftService";
 
@@ -20,24 +20,42 @@ export type SkillDraftTurn = Pick<
 export class TypedMessageLog {
   private messages: string[] = [];
   private correction?: string;
+  /** Whether the agent answered in this session before the turn under way. */
+  private answered = false;
 
   /**
    * A message that opens a turn. `typed` is empty for one the person did not type. A reply that
    * continues a paused turn keeps the correction made earlier in it.
+   *
+   * The task's own prompt doesn't come here, so a new turn follows an answer, also in a session
+   * that was opened again after a restart. (The exception is a first message that is edited and
+   * run again: a wish in it can cost one model request.) A reply to a paused turn answers the
+   * agent's question ("No, the blue one"), so only clear corrections count in it.
    */
   startTurn(typed: string, options: { continues: boolean }): void {
-    if (!options.continues) this.correction = undefined;
-    this.add(typed);
+    if (!options.continues) {
+      this.correction = undefined;
+      this.answered = true;
+    }
+    this.record(typed, !options.continues);
   }
 
   /** A message the person typed while the turn was running. */
   add(typed: string): void {
+    this.record(typed, this.answered);
+  }
+
+  private record(typed: string, followsAnswer: boolean): void {
     const text = typed.trim();
     if (!text) return;
     // A message that is sent again after a turn limit counts once.
     if (this.messages.at(-1) !== text) this.messages.push(text);
     if (this.messages.length > MESSAGES_KEPT) this.messages.shift();
-    if (detectsCorrection(text)) this.correction = text;
+    // A wish typed later in the turn does not replace the correction it already has.
+    const wishCounts = followsAnswer && !this.correction;
+    if (detectsCorrection(text) || (wishCounts && detectsCorrectionAfterAnswer(text))) {
+      this.correction = text;
+    }
   }
 
   /** The turn's correction, if it had one, and everything else the person typed. Once per turn. */

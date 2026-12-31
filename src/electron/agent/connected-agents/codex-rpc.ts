@@ -563,11 +563,16 @@ export class CodexRpc implements AgentRpc {
   // ---- What it asks ------------------------------------------------------------------------
 
   /** One yes is for one action: an answer that Codex would remember is never given. */
-  private async isAllowed(toolCall: Fields): Promise<boolean> {
+  /** `patch` names all parts of the patch it belongs to, and whether more questions follow. */
+  private async isAllowed(
+    toolCall: Fields,
+    patch?: { parts: Fields[]; more: boolean },
+  ): Promise<boolean> {
     const answer = fields(
       await this.handlers.onRequest("session/request_permission", {
         sessionId: this.thread,
         toolCall,
+        ...patch,
         options: OPTIONS,
       }),
     );
@@ -625,7 +630,10 @@ export class CodexRpc implements AgentRpc {
     const updates = item ? itemUpdates(item, false) : [];
     // Without the files there is nothing to decide on, and a folder would be for later changes too.
     if (updates.length === 0 || text(params.grantRoot)) return false;
-    for (const update of updates) if (!(await this.isAllowed(update))) return false;
+    for (const [index, update] of updates.entries()) {
+      const patch = { parts: updates, more: index < updates.length - 1 };
+      if (!(await this.isAllowed(update, patch))) return false;
+    }
     // It could have changed while a card was open.
     if (JSON.stringify(this.items.get(itemId)?.changes) !== JSON.stringify(item?.changes)) {
       return false;

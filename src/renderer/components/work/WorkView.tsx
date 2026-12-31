@@ -104,6 +104,7 @@ const RESULT_OPTIONS: Array<{ id: WorkStatusFilter; label: string }> = [
 const ORIGIN_OPTIONS: Array<{ id: WorkOriginFilter; label: string }> = [
   { id: "any", label: "Anyone" },
   { id: "you", label: "You" },
+  { id: "person", label: "Someone in a chat" },
   { id: "schedule", label: "A schedule" },
   { id: "event", label: "An event" },
   { id: "agent", label: "Another agent" },

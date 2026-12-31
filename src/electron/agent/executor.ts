@@ -714,6 +714,11 @@ import { STUDIO_TOOL_NAMES, isStudioToolName } from "../studio/tools";
 import { studioToolTimeoutMs } from "./tools/studio-tools";
 import { mentionsSession, sessionIdsInText } from "./tools/session-read";
 import { userTypedFollowUpText } from "./follow-up-provenance";
+import {
+  buildSavedSkillPlanningHint,
+  buildSavedSkillTurnHint,
+  selectSavedSkills,
+} from "./executor-saved-skills";
 import { type SkillDraftTurn, TypedMessageLog, toolWork } from "./executor-skill-drafts";
 import { SkillDraftService, type SkillDraftOutcome } from "./skills/SkillDraftService";
 import { userTypedWords } from "./user-typed-words";
@@ -1577,6 +1582,8 @@ export class TaskExecutor {
   private gameWorkspaceProbe?: GameWorkspaceProbe;
   // Skill ids named in the planning hint; null until planning (or a resumed step) computes them.
   private planningHintedSkillIds: string[] | null = null;
+  /** What a skill the model just called says, by invocation, until its tool result is built. */
+  private calledSkillTexts?: Map<string, string>;
   private taskContextNotes: string[] = [];
   /** For the next message to the model: its temporary folder was gone and is empty now. */
   private lostFolderNote: string | null = null;
@@ -2833,7 +2840,22 @@ export class TaskExecutor {
           : undefined,
     );
 
-    return this.keepToolResultAsAnswerData(params, normalizedToolResult.toolResult);
+    return this.withCalledSkillText(
+      params.result,
+      this.keepToolResultAsAnswerData(params, normalizedToolResult.toolResult),
+    );
+  }
+
+  /**
+   * Adds what a called skill says to its result. Only the next step's task context carries it, so
+   * a step that calls a skill and does the work, or a follow-up, would never see it otherwise.
+   */
+  private withCalledSkillText(result: Any, toolResult: LLMToolResult): LLMToolResult {
+    const invocationId = result?.skill_invocation_id;
+    const text = this.calledSkillTexts?.get(invocationId);
+    if (!text || typeof toolResult.content !== "string") return toolResult;
+    this.calledSkillTexts?.delete(invocationId);
+    return { ...toolResult, content: `${toolResult.content}\n\n${text}` };
   }
 
   private toolResultSpillSink?: ToolResultSpillSink;
@@ -9205,7 +9227,8 @@ ${transcript}
   /**
    * Detect clear skill matches for the given query and return explicit
    * planning hints so even weaker models route to the correct skill via Skill.
-   * Returns empty string when no skill clearly leads the ranking.
+   * The project's own skills come first and don't compete with the bundled ones.
+   * Returns empty string when no own skill fits and no other clearly leads the ranking.
    */
   private getHighConfidenceSkillHints(query: string): string {
     // Hints are informational (injected into the planning prompt); the LLM still
@@ -9215,10 +9238,14 @@ ${transcript}
       const availableToolNames = this.buildAvailableToolNameSet(this.getAvailableTools());
       if (!availableToolNames.has("Skill")) return "";
 
-      const ranked = skillLoader.rankModelInvocableSkillsForQuery(query, {
-        availableToolNames,
-        includePrereqBlockedSkills: true,
-      });
+      const saved = this.getSavedSkillsFor(query);
+      const savedHint = buildSavedSkillPlanningHint(saved);
+      const ranked = skillLoader
+        .rankModelInvocableSkillsForQuery(query, {
+          availableToolNames,
+          includePrereqBlockedSkills: true,
+        })
+        .filter(({ skill }) => !saved.some(({ id }) => id === skill.id));
       const { hints: scored, reason, strength } = selectSkillPlanningHints(ranked);
       this.planningHintedSkillIds = scored.map(({ skill }) => skill.id);
       this.emitEvent("log", {
@@ -9227,9 +9254,10 @@ ${transcript}
         queryHash: createHash("sha1").update(query).digest("hex").slice(0, 12),
         candidates: ranked.slice(0, 3).map(({ skill, score }) => ({ skillId: skill.id, score })),
         hintedSkillIds: scored.map(({ skill }) => skill.id),
+        savedSkillIds: saved.map(({ id }) => id),
       });
 
-      if (scored.length === 0) return "";
+      if (scored.length === 0) return savedHint;
 
       const hints = scored.map(
         (entry) =>
@@ -9239,6 +9267,7 @@ ${transcript}
         // A tentative lead may share only vocabulary with the request, so the planner
         // must be free to drop it without a primed example step.
         return [
+          ...(savedHint ? [savedHint, ``] : []),
           `Possibly relevant skills (matched on wording only, so they may not apply):`,
           ...hints,
           ``,
@@ -9247,6 +9276,7 @@ ${transcript}
         ].join("\n");
       }
       return [
+        ...(savedHint ? [savedHint, ``] : []),
         `Relevant skills for this task:`,
         ...hints,
         ``,
@@ -9257,6 +9287,40 @@ ${transcript}
     } catch {
       return "";
     }
+  }
+
+  private getSavedSkillsFor(request: string): CustomSkill[] {
+    try {
+      return selectSavedSkills(
+        this.getSkillLoader().listModelInvocableSkills({ includePrereqBlockedSkills: true }),
+        request,
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * The project's own skills that fit the work at hand: the whole request during a step, since a
+   * step's own words can paraphrase it or be in another language, and the message in a follow-up.
+   * Read again each time, so it also holds for a resumed task and a plan made without the model.
+   */
+  private getSavedSkillsForTurn(): CustomSkill[] {
+    const message = this.lastUserMessage || "";
+    return this.getSavedSkillsFor(
+      this.currentStepId ? `${this.getSkillRoutingQuery()}\n${message}` : message,
+    );
+  }
+
+  /** Names those skills to a step or a follow-up that can call Skill. */
+  private buildSavedSkillTurnGuidance(): string {
+    const skills = this.getSavedSkillsForTurn().filter(
+      // A step's task context already carries what an applied skill says; a follow-up's doesn't.
+      ({ id }) => !this.currentStepId || !this.hasAppliedSkill(id),
+    );
+    if (skills.length === 0) return "";
+    if (!this.buildAvailableToolNameSet(this.getAvailableTools()).has("Skill")) return "";
+    return buildSavedSkillTurnHint(skills);
   }
 
   private getRoleContextPrompt(): string {
@@ -17174,6 +17238,9 @@ ${transcript}
       });
       return false;
     }
+    if (fallbackTrigger === "model" && application.content) {
+      (this.calledSkillTexts ??= new Map()).set(invocationId, application.content);
+    }
     const trigger =
       application.trigger === "slash" ||
       application.trigger === "planner" ||
@@ -22970,9 +23037,18 @@ ${transcript}
       if (!sendTool || alreadyIncluded) return candidateTools;
       return [...candidateTools, sendTool];
     };
-    // Both read from `tools`, so neither can bring back a tool an earlier filter took away.
+    const retainSkillTool = (candidateTools: Any[]): Any[] => {
+      const skillTool = tools.find((tool) => tool.name === "Skill");
+      if (!skillTool || candidateTools.includes(skillTool)) return candidateTools;
+      const step = this.plan?.steps?.find((candidate) => candidate.id === this.currentStepId);
+      if (!step || this.isVerificationStep(step)) return candidateTools;
+      return this.getSavedSkillsForTurn().length > 0
+        ? [...candidateTools, skillTool]
+        : candidateTools;
+    };
+    // All read from `tools`, so none can bring back a tool an earlier filter took away.
     const retainRequestedTools = (candidateTools: Any[]): Any[] => {
-      const retained = retainVerifiedBotMessagingTool(candidateTools);
+      const retained = retainSkillTool(retainVerifiedBotMessagingTool(candidateTools));
       return this.keepsSubAgentTools() ? withSubAgentTools(retained, tools) : retained;
     };
 
@@ -23383,7 +23459,8 @@ ${transcript}
   /**
    * Leave out the least relevant tools when their definitions do not fit the model's
    * window. Always kept: the tools the current step requires, tools the task or the
-   * latest message names exactly, and tools that already succeeded in this turn.
+   * latest message names exactly, tools that already succeeded in this turn, and Skill
+   * while one of the project's own skills fits.
    */
   private applyContextToolBudget(tools: Any[], limit: number): Any[] {
     if (estimateToolSchemaTokens(tools) <= limit) return tools;
@@ -23423,6 +23500,8 @@ ${transcript}
         pinned.add(name);
       }
     }
+
+    if (this.getSavedSkillsForTurn().length > 0) pinned.add("skill");
 
     const contextWords = this.buildToolSelectionContextWords();
     const fit = fitToolsToTokenBudget({
@@ -37609,6 +37688,8 @@ Return ONLY a JSON object:
       }
 
       const isVerifyStep = this.isVerificationStep(step);
+      const savedSkillGuidance = isVerifyStep ? "" : this.buildSavedSkillTurnGuidance();
+      if (savedSkillGuidance) stepContext += `\n\n${savedSkillGuidance}`;
       const isSummaryStep = this.isSummaryStep(step);
       const salesforceAudit = isVerifyStep || isSummaryStep ? this.getSalesforceUpdateAudit() : "";
       const isLastStep = this.isLastPlanStep(step);
@@ -46023,6 +46104,7 @@ Return ONLY a JSON object:
       adaptiveRecoveryGuidance,
       this.buildCitationGuidancePrompt(),
       this.getGameActivation().tier === "full" ? buildGameFollowUpGuidance() : undefined,
+      this.buildSavedSkillTurnGuidance(),
     ]
       .filter(Boolean)
       .join("\n\n");

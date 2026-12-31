@@ -1510,6 +1510,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     (task.status === "completed" || task.status === "cancelled" || task.status === "failed");
   const {
     changeSets: turnChangeSets,
+    loaded: turnChangesLoaded,
     undoTurn,
     loadFileDiff: loadTurnFileDiff,
     revertFile: revertTurnFile,
@@ -1880,13 +1881,15 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
           key: `turn-outputs:${summary.key}`,
           estimatedHeight: 44,
           files: summary.files,
+          commandCount: summary.commandCount,
           changeKey: summary.changeKey,
-          revision: summary.files
-            .map(
+          revision: [
+            summary.commandCount,
+            ...summary.files.map(
               (file) =>
                 `${file.action}:${file.path}${file.review ? JSON.stringify(file.review) : ""}`,
-            )
-            .join("|"),
+            ),
+          ].join("|"),
           visiblePerfEventId: null,
         });
       }
@@ -2082,7 +2085,11 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
         const onlySeen = row.images.every((image) => image.seen);
         return Boolean(workspace?.path) && !(isConversationOnlySurface && onlySeen);
       }
-      if (row.kind === "turn-outputs") return Boolean(workspace?.path);
+      if (row.kind === "turn-outputs") {
+        // A turn that only deleted files has nothing to show but its Undo.
+        const shows = row.files.length > 0 || turnChangeSets.has(row.changeKey);
+        return shows && Boolean(workspace?.path);
+      }
       if (row.kind !== "timeline") return true;
 
       const { item } = row;
@@ -2188,6 +2195,7 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
     suppressedParallelEventIds,
     task?.createdAt,
     trimmedPrompt,
+    turnChangeSets,
     workspace?.path,
   ]);
   const turnDisclosuresEnabled = shouldUseTurnDisclosures({
@@ -2651,7 +2659,9 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 return `${row.revision}|${row.key === latestOutputsKey ? 1 : 0}|${canEditChanges ? 1 : 0}|${
                   changeSet
                     ? `${changeSet.canUndo ? 1 : 0}:${changeSet.undoneAt ?? 0}:${changeSet.files.length}`
-                    : "-"
+                    : turnChangesLoaded
+                      ? "none"
+                      : "-"
                 }`;
               }
               if (
@@ -2842,10 +2852,16 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
                 return (
                   <TurnOutputsRow
                     files={row.files}
+                    commandCount={row.commandCount}
                     workspacePath={workspace.path}
                     onOpenFile={openFileInPanel}
                     changesTaskId={row.key === latestOutputsKey ? task?.id : undefined}
                     changeSet={getTurnChangeSet(row.changeKey)}
+                    noRecord={
+                      turnChangesLoaded &&
+                      !turnChangeSets.has(row.changeKey) &&
+                      !(row.changeKey === FIRST_TURN_KEY && hasMoreTimelineHistory)
+                    }
                     onUndo={canEditChanges ? () => undoTurn(row.changeKey) : undefined}
                     onLoadFileDiff={(filePath) => loadTurnFileDiff(row.changeKey, filePath)}
                     onRevertFile={
@@ -4719,7 +4735,8 @@ export const TaskConversationFlow = memo(function TaskConversationFlow(
   return conversationFlow;
 }, areTaskConversationFlowPropsEqual);
 
-function areTaskConversationFlowPropsEqual(
+/** The chat is drawn again only when one of these changes. List every new value it shows. */
+export function areTaskConversationFlowPropsEqual(
   prev: TaskConversationFlowProps,
   next: TaskConversationFlowProps,
 ): boolean {
@@ -4748,6 +4765,8 @@ function areTaskConversationFlowPropsEqual(
     prev.currentStep?.description === next.currentStep?.description &&
     prev.eventTitleMarkdownComponents === next.eventTitleMarkdownComponents &&
     prev.events === next.events &&
+    prev.shownSkillDraftIds === next.shownSkillDraftIds &&
+    prev.suggestedTasksEnabled === next.suggestedTasksEnabled &&
     prev.disclosureIntents === next.disclosureIntents &&
     prev.toggleDisclosureIntent === next.toggleDisclosureIntent &&
     prev.isChatTask === next.isChatTask &&

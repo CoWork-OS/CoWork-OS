@@ -155,4 +155,11 @@ describe("the record of the work", () => {
     expect(prompt.trim().endsWith("</work_record>")).toBe(true);
     expect(prompt).toContain("- Weekly report: Writes it");
   });
+
+  it("asks for the words a later request will use", () => {
+    const prompt = buildSkillDraftPrompt({ kind: "corrected", record: "x", existingSkills: [] });
+    const field = prompt.split("\n").find((line) => line.startsWith("- when_to_use:"));
+    expect(field).toContain("at most 200 characters");
+    expect(field).toContain("concrete kind of work in the words the person used");
+  });
 });

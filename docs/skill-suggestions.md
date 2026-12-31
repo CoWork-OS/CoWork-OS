@@ -20,11 +20,26 @@ The draft appears under the answer of the turn it came from:
 
 A saved or declined card stays that way after a restart. If something goes wrong, the card says so and keeps the draft. You can change or remove a saved skill in **Settings > Skills**.
 
+## How a saved skill is used
+
+You don't have to name a saved skill. When a request shares enough words with a skill's name and its "When to use it" sentence, the task is told about the skill, and the agent decides whether it fits. At most three are named at a time. Saved skills are not compared with the skills that come with CoWork OS, so one of those can't push yours out.
+
+- **A new session** names the skill while it plans, and again in each step, so a step can use it even when the plan doesn't mention it. This also holds for a task that continues after a restart.
+- **A follow-up message** is compared by its own words.
+- **Chat mode** has no tools, so it can't use skills.
+
+The match works on words. "Sales report from a CSV file" is found more often than "document", so name the kind of work the way you ask for it, in the language you ask in.
+
+This goes for every skill in the project's `skills/` folder, also one that came with a cloned repository. Until the agent uses it, the task only gets its ID, name and "When to use it" sentence. Using a skill gives no extra access: the usual permissions and approvals still apply.
+
 ## When a draft is offered
 
 A draft is offered at most once per task, only after a turn that ended successfully, and only for one of two reasons:
 
-- **You corrected the agent.** You typed a correction in the session, such as "No, use day.month.year dates", and the turn after it ended well. Only words you typed count, not quoted text, attached files or messages from other agents.
+- **You corrected the agent.** You typed a correction in the session, in English or Turkish, and the turn after it ended well. Only words you typed count, not quoted text, attached files or messages from other agents.
+  - Clear corrections always count, such as "That's not right", "You forgot to run the tests" or "Wrong folder."
+  - Once the agent has answered, so do "No, please use day.month.year dates", rules such as "Next time put the totals first" or "In my reports the totals always come first", and how the result should be, such as "The totals should be at the top".
+  - Plain change requests such as "Make it shorter" or "Can you put the totals first?" don't count, and neither do questions or answers such as "No, that's all". If a change should hold for later tasks too, say so: "Always put the totals first".
 - **You asked for something similar at least three times.** The task that just ended and at least two earlier ones in the same project ask for a similar thing, and at least half of the tools they used are the same. Only tasks you typed count. Scheduled runs, automations, heartbeats and sub-agents never do.
 
 No draft is offered when:
@@ -66,3 +81,5 @@ Drafts are JSON files in the project's `.cowork/skills/proposals` folder, and sa
 ## Tests
 
 `src/electron/agent/skills/__tests__/SkillDraftService.test.ts`, `skill-draft-triggers.test.ts` and `skill-draft-writer.test.ts` cover the rules, the writer and saving. `src/electron/ipc/__tests__/skill-draft-handlers.test.ts` covers who may decide, and `src/renderer/components/MainContent/__tests__/SkillDraftCard.test.tsx` the card. `scripts/qa/skill-drafts.mjs` tries it in the desktop app (see [Live Checks](live-checks.md)).
+
+For saved skills, `src/electron/agent/__tests__/executor-saved-skills.test.ts` covers which requests find one, `executor-skill-routing.test.ts` the plan, the steps and follow-ups, and `scripts/qa/saved-skill-use.mjs` a session in the desktop app.

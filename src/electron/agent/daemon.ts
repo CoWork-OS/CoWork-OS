@@ -489,6 +489,7 @@ import {
 import { MemoryService } from "../memory/MemoryService";
 import { taskDisablesMemoryCapture } from "../memory/no-memory-directive";
 import { isThirdPartyGatewayTask } from "../gateway/gateway-sender-identity";
+import { parseGatewayRequester } from "../../shared/gateway-requester";
 import { buildSalientTaskEventCapture } from "../memory/memory-capture-salience";
 import { GuardrailManager } from "../guardrails/guardrail-manager";
 import { PermissionSettingsManager } from "../security/permission-settings-manager";
@@ -8255,6 +8256,13 @@ export class AgentDaemon extends EventEmitter {
         } else {
           delete next.gatewaySenderRef;
         }
+      }
+      // Whoever waits for the parent waits for its helpers; a caller can't name someone itself.
+      const parentRequester = parseGatewayRequester(parent?.agentConfig?.gatewayRequester);
+      if (parentRequester) {
+        next.gatewayRequester = parentRequester;
+      } else {
+        delete next.gatewayRequester;
       }
       if (mergedToolRestrictions) {
         next.toolRestrictions = mergedToolRestrictions;

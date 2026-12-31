@@ -166,6 +166,38 @@ describe.skipIf(process.platform !== "darwin")("macOS filesystem policy executio
     },
   );
 
+  it.each([false, true])(
+    "runs a script in a workspace below ordinary folders, which stay closed (legacy=%s)",
+    async (legacy) => {
+      // Node looks up every folder above a script. macOS's temporary folder can't show
+      // that, because the profile opens the folders above a workspace in /private.
+      const scratch = path.join(process.cwd(), "tmp");
+      fs.mkdirSync(scratch, { recursive: true });
+      fs.rmSync(base, { recursive: true, force: true });
+      base = fs.mkdtempSync(path.join(scratch, "cowork-policy-regression-"));
+      workspace.path = path.join(base, "projects", "workspace");
+      const outside = path.join(base, "projects", "outside.txt");
+      fs.mkdirSync(workspace.path, { recursive: true });
+      fs.writeFileSync(outside, "private");
+      const script = path.join(workspace.path, "script.cjs");
+      fs.writeFileSync(
+        script,
+        `const fs = require("fs");
+        const attempt = (run) => { try { run(); return "open"; } catch (error) { return error.code; } };
+        console.log(JSON.stringify([
+          attempt(() => fs.readdirSync(${JSON.stringify(path.dirname(outside))})),
+          attempt(() => fs.statSync(${JSON.stringify(outside)})),
+          attempt(() => fs.readFileSync(${JSON.stringify(outside)})),
+        ]));`,
+      );
+      const sandbox = legacy ? new SandboxRunner(workspace) : new MacOSSandbox(workspace);
+      sandboxes.push(sandbox);
+      const result = await sandbox.execute(process.execPath, [script], { cwd: workspace.path });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual(["EPERM", "EPERM", "EPERM"]);
+    },
+  );
+
   it.each([
     "nested/.git/config",
     "new/.GiT/hooks/pre-commit",

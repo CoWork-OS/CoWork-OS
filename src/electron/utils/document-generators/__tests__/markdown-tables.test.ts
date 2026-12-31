@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { parseMarkdownTable, parseMarkdownTableAt, splitMarkdownTableRow } from "../markdown-tables";
+import {
+  parseMarkdownTable,
+  parseMarkdownTableAt,
+  splitMarkdownTableRow,
+} from "../markdown-tables";
 
 describe("splitMarkdownTableRow", () => {
   it.each([
